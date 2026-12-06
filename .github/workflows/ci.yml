@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Syntax check ESM modules
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path src, public -Recurse -Filter *.mjs | Where-Object { $_.FullName -notmatch '\\vendor\\' }
+          foreach ($f in $files) {
+            node --check $f.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Type check JSDoc modules (CI-only, zero runtime deps)
+        run: npx -y -p typescript tsc --noEmit --allowJs --target es2022 --module esnext --moduleResolution bundler public/pane-tree.mjs public/keybindings.mjs public/theme-editor.mjs public/pane-changes.mjs public/pane-files.mjs public/pane-terminal.mjs public/pane-chat.mjs public/terminal-theme.mjs public/terminal-media.mjs public/pane-finder.mjs
+
+      - name: Build Windows desktop host
+        shell: pwsh
+        run: pwsh -NoProfile -File desktop/build.ps1
+
+      - name: Run unit and integration tests
+        run: npm test
+
+      - name: Run headless Edge UI feature proof
+        run: npm run test:ui
