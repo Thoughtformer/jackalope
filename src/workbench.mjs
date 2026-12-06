@@ -816,7 +816,6 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       return writeWorkspaceFile(rangeRoot(rangeId), [folder.display, name].filter(Boolean).join('/'), bytes);
     },
     'tool.openExplorer': async ({ path = '', rangeId, jobId, select = false, native = false }) => {
-      if (!windows) throw fault(501, 'Windows Explorer is available on Windows.');
       const baseRoot = jobId ? changeRoot(rangeId, jobId) : rangeRoot(rangeId);
       let targetPath, display, isDir;
       try {
@@ -835,9 +834,19 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
         } else throw err;
       }
       const useSelect = Boolean(select || !isDir);
-      if (native) return { path: display, fullPath: targetPath, select: useSelect, opened: true };
-      const args = useSelect ? ['/select,', targetPath] : [targetPath];
-      const child = spawn('explorer.exe', args, { detached: true, stdio: 'ignore' });
+      if (windows && native) return { path: display, fullPath: targetPath, select: useSelect, opened: true };
+      let bin, args;
+      if (windows) {
+        bin = 'explorer.exe';
+        args = useSelect ? ['/select,', targetPath] : [targetPath];
+      } else if (process.platform === 'darwin') {
+        bin = 'open';
+        args = useSelect ? ['-R', targetPath] : [targetPath];
+      } else {
+        bin = 'xdg-open';
+        args = [isDir ? targetPath : dirname(targetPath)];
+      }
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore' });
       await once(child, 'spawn');
       child.unref();
       return { path: display, opened: true };
@@ -868,7 +877,8 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
 
       const folder = scoped(rangeRoot(rangeId), path);
       if (!folder.stat.isDirectory()) throw fault(400, 'Choose a terminal folder.');
-      const shell = windows ? 'pwsh.exe' : '/bin/sh';
+      const posixShell = process.env.SHELL && isAbsolute(process.env.SHELL) && existsSync(process.env.SHELL) ? process.env.SHELL : '/bin/sh';
+      const shell = windows ? 'pwsh.exe' : posixShell;
       const args = windows ? ['-NoLogo', '-NoProfile'] : [];
       const interactiveArgs = windows && predictions === false
         ? [...args, '-NoExit', '-Command', 'try { Set-PSReadLineOption -PredictionSource None -ErrorAction Stop } catch {}']

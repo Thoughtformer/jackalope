@@ -27,6 +27,6 @@ Snapshot: 2026-12-06. For chronological change history, see git log (`git log --
 - **Runtime integrity checker** (`src/check-baseline.mjs`): verifies zero-npm-dependency `package.json`, `src/allocation-data.json`, `kit/VERSION`, and vendored xterm (`npm run check:baseline`).
 
 ## 4. Known Non-Goals (Current Release)
-- macOS / Linux desktop host support (Windows 10/11 x64 only).
+- Native desktop shell on macOS / Linux (browser-only loopback mode + headless `jackalope` CLI run cross-platform on Node >= 24 and are CI-tested on `ubuntu-latest`; native WebView2 shell is Windows 10/11 x64 only).
 - Full IDE language-server / AST code editor (Editor pane is intentionally a fast plain-text editor).
 - Code-signed MSI installer (currently distributed via `desktop/package-release.ps1` ZIP bundle).

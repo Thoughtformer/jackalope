@@ -37,3 +37,19 @@ jobs:
 
       - name: Run headless Edge UI feature proof
         run: npm run test:ui
+
+  linux-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Runtime integrity check
+        run: npm run check:baseline
+
+      - name: Run cross-platform unit and integration tests
+        run: npm test
