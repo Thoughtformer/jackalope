@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createControl } from '../src/control.mjs';
+import { openStore } from '../src/store.mjs';
+
+test('skills transfer preserves files and folders, installs imports, and rejects collisions', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'jackalope-skills-'));
+  const prior = process.env.USERPROFILE;
+  process.env.USERPROFILE = root;
+  t.after(() => { if (prior === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prior; });
+  const base = openStore(':memory:');
+  const control = createControl({ root, stateDirectory: root, base, adapters: {} });
+  t.after(async () => { await control.close(); base.close(); });
+  writeFileSync(join(root, 'layout.json'), JSON.stringify({ ranges: [{ id: 'r', root }] }));
+  const installed = join(root, '.codex', 'skills');
+  mkdirSync(join(installed, 'bundle'), { recursive: true });
+  writeFileSync(join(installed, 'bundle', 'SKILL.md'), 'original');
+  writeFileSync(join(installed, 'single.py'), 'print(1)');
+  const destination = join(root, 'export'); mkdirSync(destination);
+  const input = { rangeId: 'r', running: ['codex'] };
+  await control.handle('skills.libraryExport', { ...input, names: ['bundle', 'single'], destination });
+  assert.equal(readFileSync(join(destination, 'bundle', 'SKILL.md'), 'utf8'), 'original');
+  assert.equal(readFileSync(join(destination, 'single.py'), 'utf8'), 'print(1)');
+  await assert.rejects(control.handle('skills.libraryExport', { ...input, names: ['bundle'], destination }), { statusCode: 409 });
+  await assert.rejects(control.handle('skills.libraryExport', { ...input, names: ['bundle'], destination: join(root, 'missing') }), { statusCode: 400 });
+  await assert.rejects(control.handle('skills.libraryExport', { ...input, names: ['bundle'], destination: join(installed, 'bundle') }), { statusCode: 400 });
+  const file = join(root, 'new.md'); writeFileSync(file, 'new skill');
+  const second = join(root, 'other.ts'); writeFileSync(second, 'other skill');
+  assert.deepEqual(await control.handle('skills.libraryImport', { ...input, paths: [file, second] }), { names: ['new', 'other'] });
+  await assert.rejects(control.handle('skills.libraryImport', { ...input, paths: [file] }), { statusCode: 409 });
+  await control.handle('skills.libraryInstall', { ...input, name: 'new', agents: ['codex'] });
+  assert.equal(readFileSync(join(installed, 'new', 'SKILL.md'), 'utf8'), 'new skill');
+  await control.handle('skills.libraryInstall', { ...input, name: 'other', agents: ['codex'] });
+  assert.equal(readFileSync(join(installed, 'other', 'other.ts'), 'utf8'), 'other skill');
+});

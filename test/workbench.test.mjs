@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { createWorkbench } from '../src/workbench.mjs';
+
+async function fixture(t) {
+  const temp = resolve(tmpdir());
+  const directory = await mkdtemp(join(temp, 'jackalope-workbench-'));
+  const root = join(directory, 'workspace');
+  const stateDirectory = join(root, '.jackalope');
+  await mkdir(root);
+  const workbench = createWorkbench({ root, stateDirectory });
+  t.after(async () => {
+    await workbench.close();
+    if (dirname(directory) === temp && /^jackalope-workbench-[a-z0-9]+$/i.test(basename(directory))) {
+      await rm(directory, { recursive: true, maxRetries: 6, force: true });
+    }
+  });
+  return { directory, root, run: workbench.handle };
+}
+
+async function eventual(read, accept, message) {
+  const start = Date.now();
+  while (Date.now() - start < 6000) {
+    const result = await read();
+    if (accept(result)) return result;
+    await delay(80);
+  }
+  assert.fail(message);
+}
+
+test('scoped explorer, text editor and binary upload keep outside locations protected', async (t) => {
+  const { directory, root, run } = await fixture(t);
+  await mkdir(join(root, 'docs'));
+  await writeFile(join(root, '.env'), 'workspace secret fixture');
+  await writeFile(join(directory, 'outside.txt'), 'outside fixture');
+  const outsideFolder = join(directory, 'outside');
+  await mkdir(outsideFolder);
+  await writeFile(join(outsideFolder, 'outside.txt'), 'outside fixture');
+  await symlink(outsideFolder, join(root, 'junction'), 'junction');
+  assert.deepEqual((await run('tool.files')).entries, [{ name: 'docs', path: 'docs', kind: 'directory' }]);
+  assert.deepEqual(await run('tool.write', { path: 'docs/note.txt', text: 'café · 日本語' }), { path: 'docs/note.txt' });
+  assert.deepEqual(await run('tool.read', { path: 'docs/note.txt' }), { path: 'docs/note.txt', text: 'café · 日本語' });
+  assert.deepEqual(await run('tool.write', { path: 'docs/note.txt', text: 'updated' }), { path: 'docs/note.txt' });
+  assert.equal((await run('tool.read', { path: 'docs/note.txt' })).text, 'updated');
+
+  const upload = { path: 'docs', name: 'drop.png', data: Buffer.from([137, 0, 45]).toString('base64') };
+  assert.deepEqual(await run('tool.upload', upload), { path: 'docs/drop.png' });
+  await assert.rejects(run('tool.upload', upload), { statusCode: 409 });
+  await assert.rejects(run('tool.read', { path: 'docs/drop.png' }), { statusCode: 415 });
+  for (const path of ['../outside.txt', 'junction/outside.txt', '.env', 'docs/note.txt:stream', 'NUL.txt']) {
+    await assert.rejects(run('tool.read', { path }), { statusCode: 403 });
+  }
+  await assert.rejects(run('tool.read', { path: join(directory, 'outside.txt') }), { statusCode: 400 });
+  assert.equal((await run('tool.integration', { kind: 'git' })).ok, true);
+  await assert.rejects(run('tool.integration', { kind: 'git', operation: 'push' }), { statusCode: 403 });
+  await assert.rejects(run('tool.integration', { kind: 'cloudflare', operation: 'deploy' }), { statusCode: 403 });
+});
+
+test('the terminal runs PowerShell or the local shell, retains output and stops its own session', { timeout: 15000 }, async (t) => {
+  const { run } = await fixture(t);
+  const terminal = await run('tool.terminalStart');
+  assert.ok(['herdr', 'pipe'].includes(terminal.transport));
+  if (process.env.JACKALOPE_REQUIRE_HERDR === '1') assert.equal(terminal.transport, 'herdr');
+  const marker = 'WORK' + 'BENCH-TERMINAL-OK';
+  const command = process.platform === 'win32' ? "Write-Output ('WORK' + 'BENCH-TERMINAL-OK')" : "printf '%s%s\n' WORK BENCH-TERMINAL-OK";
+  await run('tool.terminalInput', { id: terminal.id, text: command, submit: true });
+  const output = await eventual(
+    () => run('tool.terminalRead', { id: terminal.id }),
+    ({ output }) => output.includes(marker), `no terminal output over ${terminal.transport}`);
+  assert.equal(output.active, true);
+  assert.ok(['idle', 'working', 'blocked'].includes(output.state));
+  const tail = await run('tool.terminalRead', { id: terminal.id, offset: output.nextOffset });
+  assert.deepEqual(
+    { output: tail.output, nextOffset: tail.nextOffset, truncated: tail.truncated, active: tail.active, format: tail.format, state: tail.state },
+    { output: '', nextOffset: output.nextOffset, truncated: false, active: true, format: terminal.format, state: output.state },
+  );
+  if (terminal.transport === 'herdr') {
+    assert.deepEqual(await run('tool.terminalResize', { id: terminal.id, cols: 90, rows: 24 }), { cols: 90, rows: 24 });
+    await run('tool.terminalKeys', { id: terminal.id, keys: ['enter'] });
+  }
+  assert.deepEqual(await run('tool.terminalStop', { id: terminal.id }), { stopped: true });
+  await assert.rejects(run('tool.terminalRead', { id: terminal.id }), { statusCode: 404 });
+});
+
+test('static preview confines files and sends a reload event when edits land', { timeout: 15000 }, async (t) => {
+  const { run, root } = await fixture(t);
+  await mkdir(join(root, 'site'));
+  await run('tool.write', { path: 'site/index.html', text: '<body><h1>Version one</h1><link rel="stylesheet" href="/theme.css"></body>' });
+  await run('tool.write', { path: 'site/theme.css', text: 'h1{color:green}' });
+  await writeFile(join(root, 'site', '.env'), 'hidden fixture');
+  const preview = await run('tool.previewStart', { path: 'site' });
+  const rootUrl = new URL(preview.url);
+  assert.equal(rootUrl.hostname, '127.0.0.1');
+  const page = await fetch(preview.url);
+  assert.match(page.headers.get('content-security-policy'), /default-src 'none'/);
+  assert.ok(page.headers.get('content-security-policy').includes(rootUrl.origin));
+  assert.match(await page.text(), /Version one.*jackalope_preview_reload/);
+  assert.equal(await (await fetch(new URL('theme.css', preview.url))).text(), 'h1{color:green}');
+  assert.equal((await fetch(new URL('.env', preview.url))).status, 403);
+  assert.equal((await fetch(new URL('api/control', preview.url))).status, 404);
+  assert.equal((await fetch(preview.url, { method: 'POST' })).status, 403);
+
+  const updates = await fetch(new URL('__jackalope_preview_updates', preview.url));
+  const reader = updates.body.getReader();
+  const decoder = new TextDecoder();
+  assert.match(decoder.decode((await reader.read()).value), /connected/);
+  await run('tool.write', { path: 'site/index.html', text: '<h1>Version two</h1>' });
+  assert.match(decoder.decode((await reader.read()).value), /reload/);
+  await reader.cancel();
+  assert.match(await (await fetch(preview.url)).text(), /Version two/);
+  assert.deepEqual(await run('tool.previewStop', { id: preview.id }), { stopped: true });
+  await assert.rejects(fetch(preview.url));
+});
+
+test('trusted Node module preview returns responses, reloads changes and surfaces runtime evidence', { timeout: 15000 }, async (t) => {
+  const { run } = await fixture(t);
+  const path = 'preview.mjs';
+  const script = (version) => `export default (request) => {
+    console.log('render ${version}');
+    return new Response(new URL(request.url).pathname + ': ${version}');
+  };`;
+  await run('tool.write', { path, text: script('first') });
+  await assert.rejects(run('tool.previewStart', { path, mode: 'node' }), { statusCode: 400 });
+  const preview = await run('tool.previewStart', { path, mode: 'node', trusted: true });
+  const endpoint = new URL('example/route', preview.url);
+  assert.equal(await (await fetch(endpoint)).text(), '/example/route: first');
+  await run('tool.write', { path, text: script('second') });
+  await eventual(async () => (await fetch(endpoint)).text(), (output) => output === '/example/route: second', 'Node preview did not reload');
+  await eventual(() => run('tool.previewRead', { id: preview.id }), ({ output }) => output.includes('render second'), 'missing Node preview logs');
+});
+
+test('concurrent terminals stay isolated and detect blocked and done states', { timeout: 20000 }, async (t) => {
+  const { run } = await fixture(t);
+  const first = await run('tool.terminalStart');
+  const second = await run('tool.terminalStart');
+  assert.equal(first.state, 'idle');
+  assert.equal(second.state, 'idle');
+  const firstCmd = process.platform === 'win32' ? "Write-Output ('FIRST' + '-TERM-ONLY')" : "printf '%s%s\\n' FIRST -TERM-ONLY";
+  const secondCmd = process.platform === 'win32' ? "Write-Output ('SECOND' + '-TERM-ONLY')" : "printf '%s%s\\n' SECOND -TERM-ONLY";
+  await run('tool.terminalInput', { id: first.id, text: firstCmd, submit: true });
+  await run('tool.terminalInput', { id: second.id, text: secondCmd, submit: true });
+  const firstOut = await eventual(() => run('tool.terminalRead', { id: first.id }), ({ output }) => output.includes('FIRST-TERM-ONLY'), 'missing first terminal output');
+  const secondOut = await eventual(() => run('tool.terminalRead', { id: second.id }), ({ output }) => output.includes('SECOND-TERM-ONLY'), 'missing second terminal output');
+  assert.ok(!firstOut.output.includes('SECOND-TERM-ONLY'));
+  assert.ok(!secondOut.output.includes('FIRST-TERM-ONLY'));
+
+  const promptCmd = process.platform === 'win32' ? "$null = Read-Host 'Confirm value'" : "printf 'Confirm value: '; read _v";
+  await run('tool.terminalInput', { id: first.id, text: promptCmd, submit: true });
+  const blocked = await eventual(() => run('tool.terminalRead', { id: first.id }), (state) => state.state === 'blocked', 'terminal did not report blocked state');
+  assert.equal(blocked.state, 'blocked');
+  await run('tool.terminalInput', { id: first.id, text: 'ok', submit: true });
+  await run('tool.terminalInput', { id: first.id, text: 'exit', submit: true });
+  const done = await eventual(() => run('tool.terminalRead', { id: first.id }), (state) => state.state === 'done', 'terminal did not report done state');
+  assert.equal(done.active, false);
+  await run('tool.terminalStop', { id: first.id });
+  await run('tool.terminalStop', { id: second.id });
+});
+
+test('headless Edge verifies a button in the owned workspace preview', { timeout: 30000 }, async (t) => {
+  if (process.platform !== 'win32') return t.skip('Edge verification is for Windows.');
+  const { run } = await fixture(t);
+  await run('tool.write', {
+    path: 'check.html',
+    text: '<button id="run">Run</button><p id="status">Waiting</p><script>run.onclick = () => statusNode.textContent = "Verified"; const statusNode = document.getElementById("status");</script>',
+  });
+  const { id } = await run('tool.previewStart', { path: 'check.html' });
+  const result = await run('tool.browserCheck', { id, selector: '#status', expected: 'Verified', clickSelector: '#run' });
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.equal(result.browserErrors, 0);
+  assert.match(result.sha256, /^[a-f0-9]{64}$/);
+});
+
+test('saved layouts write schemaVersion + .bak and recover cleanly from corrupt JSON', async (t) => {
+  const { run, root } = await fixture(t);
+  await run('tool.savedLayoutSave', { name: 'first', layout: { id: 'p1', kind: 'empty' } });
+  await run('tool.savedLayoutSave', { name: 'second', layout: { id: 'p2', kind: 'files' } });
+  const savedFile = join(root, '.jackalope', 'saved-layouts.json');
+  const parsed = JSON.parse(await readFile(savedFile, 'utf8'));
+  assert.equal(parsed.schemaVersion, 1);
+  assert.equal(parsed.layouts.length, 2);
+  // Corrupt the primary file; readSaved should quarantine it and fall back to .bak
+  await writeFile(savedFile, '{corrupt json', 'utf8');
+  const recovered = await run('tool.savedLayoutsList');
+  assert.equal(recovered.layouts.length, 1);
+  assert.equal(recovered.layouts[0].name, 'first');
+});
