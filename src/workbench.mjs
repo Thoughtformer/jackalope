@@ -1,0 +1,1119 @@
+import { execFile, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, watch } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { CoreStream, kind } from './core-stream.mjs';
+import { browserSession } from './test-browser.mjs';
+import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './git-workspace.mjs';
+import { detectedSkillAgents } from './control.mjs';
+
+const execute = promisify(execFile);
+const windows = process.platform === 'win32';
+const agentExit = { codex: '/exit', claude: '/exit', gemini: '/quit', agy: '/quit', grok: '/exit' };
+const resumeCommand = /^(?:codex resume|claude (?:--resume|-r)) [^\s\x00-\x1f\x7f]+$(?![\s\S])/;
+const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview']);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const fileLimit = 1024 * 1024;
+const outputLimit = 320000;
+const LAYOUT_SCHEMA_VERSION = 1;
+const previewTypes = new Map([
+  ['.html', 'text/html; charset=utf-8'], ['.css', 'text/css; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'], ['.mjs', 'text/javascript; charset=utf-8'],
+  ['.json', 'application/json'], ['.txt', 'text/plain; charset=utf-8'],
+  ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'],
+  ['.gif', 'image/gif'], ['.webp', 'image/webp'], ['.svg', 'image/svg+xml'],
+  ['.ico', 'image/x-icon'], ['.woff', 'font/woff'], ['.woff2', 'font/woff2'],
+]);
+const previewPolicy = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'";
+const reloadScript = `<script src="/__jackalope_preview_reload.js" crossorigin="anonymous"></script>`;
+const keyBytes = new Map([
+  ['enter', '\r'], ['tab', '\t'], ['esc', '\x1b'], ['backspace', '\x7f'],
+  ['ctrl+c', '\x03'], ['ctrl+d', '\x04'], ['up', '\x1b[A'], ['down', '\x1b[B'],
+  ['right', '\x1b[C'], ['left', '\x1b[D'],
+]);
+
+function fault(statusCode, message) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+function validateTerminalSize(cols, rows) {
+  if (![cols, rows].every((value) => Number.isInteger(value) && value >= 2 && value <= 300)) {
+    throw fault(400, 'Invalid terminal size.');
+  }
+}
+
+function within(root, location) {
+  const path = relative(root, location);
+  return !isAbsolute(path) && path !== '..' && !path.startsWith(windows ? '..\\' : '../');
+}
+
+function fileSegment(segment) {
+  const lower = segment.toLowerCase();
+  return !/^(\.|\.\.)$/.test(segment) && !/[<>:"|?*\x00-\x1f]|[. ]$/.test(segment)
+    && !/^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(segment)
+    && !isPrivateSegment(lower) && !lower.startsWith('.env') && !lower.startsWith('.jackalope-');
+}
+
+function scoped(root, requested = '', { create = false } = {}) {
+  if (typeof requested !== 'string' || requested.length > 2048 || isAbsolute(requested) || /^[\\/]/.test(requested)) {
+    throw fault(400, 'Use a workspace-relative path.');
+  }
+  const parts = requested.split(/[\\/]/).filter(Boolean);
+  let path = root;
+  let stat = lstatSync(root);
+  for (const [index, part] of parts.entries()) {
+    if (!fileSegment(part)) throw fault(403, 'This workspace path is protected.');
+    path = join(path, part);
+    try {
+      stat = lstatSync(path);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      if (create && index === parts.length - 1) return { path, display: parts.join('/'), stat: null };
+      throw fault(404, 'Workspace path does not exist.');
+    }
+    if (stat.isSymbolicLink() || !within(root, realpathSync(path)) || (stat.isFile() && stat.nlink > 1)) {
+      throw fault(403, 'Linked workspace paths are protected.');
+    }
+    if (index < parts.length - 1 && !stat.isDirectory()) throw fault(404, 'Workspace folder does not exist.');
+  }
+  return { path, display: parts.join('/'), stat };
+}
+
+function shellIdentity(pid) {
+  if (!windows || !Number.isSafeInteger(pid) || pid <= 0) return Promise.resolve(null);
+  return execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    "(Get-Process -Id " + pid + " -ErrorAction Stop).StartTime.ToUniversalTime().Ticks.ToString()"],
+    { timeout: 1500, windowsHide: true })
+    .then(({ stdout }) => /^\d+$/.test(stdout.trim()) ? { pid, ticks: stdout.trim() } : null)
+    .catch(() => null);
+}
+
+async function killOwnedPid(identity) {
+  if (!identity) return;
+  const { pid, ticks } = identity;
+  await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    "$shellProcess = Get-Process -Id " + pid + " -ErrorAction SilentlyContinue; " +
+    "if ($shellProcess -and $shellProcess.StartTime.ToUniversalTime().Ticks -eq " + ticks + ") { taskkill.exe /PID " + pid + " /T /F }"],
+    { timeout: 1500, windowsHide: true });
+}
+
+function sessionLog(trackResume = false) {
+  let output = '';
+  let firstOffset = 0;
+  let lastOutputAt = 0;
+  let resume;
+  let pendingLine = '';
+  return {
+    append(value) {
+      if (!value) return;
+      if (trackResume) {
+        const lines = (pendingLine + value).split(/[\r\n]/);
+        pendingLine = lines.pop().slice(-4096);
+        for (const line of lines) {
+          const detected = line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+            .match(/\b(?:codex resume|claude (?:--resume|-r)) [^\s\x00-\x1f\x7f]+/)?.[0];
+          if (detected) resume = detected;
+        }
+      }
+      output += value;
+      lastOutputAt = Date.now();
+      const trim = Math.max(0, output.length - outputLimit);
+      output = output.slice(trim);
+      firstOffset += trim;
+    },
+    get resume() { return resume; },
+    tail(limit = 512) {
+      return output.slice(-limit);
+    },
+    get lastOutputAt() {
+      return lastOutputAt;
+    },
+    read(offset = 0) {
+      if (!Number.isSafeInteger(offset) || offset < 0) throw fault(400, 'Invalid output cursor.');
+      const nextOffset = firstOffset + output.length;
+      return { output: output.slice(Math.max(0, Math.min(offset, nextOffset) - firstOffset)), nextOffset, truncated: offset < firstOffset };
+    },
+  };
+}
+
+function terminalState(session) {
+  if (!session.active) return 'done';
+  if (!session.lastInputAt) return 'idle';
+  const clean = session.log.tail(512).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '');
+  const trimmed = clean.trimEnd();
+  const lastLine = trimmed.split('\n').at(-1)?.trim() ?? '';
+  if (/(?:(?:enter|input|password|continue|proceed|confirm|approve|prompt)[^:\n]*:|\[(?:y\/n|yes\/no)\]\s*:?)$/i.test(lastLine)) {
+    return 'blocked';
+  }
+  if (/^(?:PS\s+[^>]*>|[^>\n]*[$#>])$/.test(lastLine)) return 'idle';
+  return 'working';
+}
+
+function recordOutput(child, log) {
+  for (const stream of [child.stdout, child.stderr]) stream?.setEncoding('utf8').on('data', (data) => log.append(data));
+  child.on('error', (error) => log.append(`\n${error.message}\n`));
+}
+
+function herdrExecutable() {
+  if (process.env.LOCALAPPDATA) {
+    const installed = join(process.env.LOCALAPPDATA, 'Programs', 'herdr-core', 'hc.exe');
+    if (existsSync(installed)) return installed;
+  }
+  return windows ? 'hc.exe' : 'hc';
+}
+
+function callHerdr(argv) {
+  const env = { ...process.env };
+  delete env.HC_TERMINAL_ID;
+  return execute(herdrExecutable(), argv, { env, timeout: 6000, maxBuffer: 512000, windowsHide: true })
+    .then(({ stdout }) => JSON.parse(stdout));
+}
+
+async function startHerdrTerminal(root, shell, args, log, cols, rows) {
+  const name = `jk-${randomUUID().slice(0, 12)}`;
+  const target = await callHerdr(['run', '--bg', '--json', '--no-parent', '--no-notify', '--name', name, '--cwd', root, '--', shell, ...args]);
+  const address = target.address;
+  if (typeof address !== 'string' || !/^t[a-z0-9]+$/i.test(address)) throw new Error('Herdr did not return an owned local terminal.');
+
+  async function killOwned() {
+    const terminal = await callHerdr(['get', '--json', address]);
+    if (terminal.name !== name) throw new Error('The terminal no longer belongs to this workspace.');
+    if (terminal.state === 'live') await callHerdr(['kill', '--json', address]);
+  }
+
+  const connection = new CoreStream(herdrExecutable());
+  const decoder = new StringDecoder('utf8');
+  const early = [];
+  const shellPid = target.shell_pid ?? target.pid;
+  const identity = Number.isSafeInteger(shellPid) ? shellIdentity(shellPid) :
+    callHerdr(['get', '--json', address]).then((record) =>
+      record.name === name ? shellIdentity(record.shell_pid ?? record.pid) : null).catch(() => null);
+  const session = { transport: 'herdr', format: 'ansi', active: true, identity, log };
+  let channel;
+  function accept(message) {
+    if (channel === undefined) {
+      early.push(message);
+      return;
+    }
+    if (message.channel !== channel) return;
+    if (message.type === kind.DATA) {
+      log.append(decoder.write(message.body));
+      const credit = Buffer.alloc(4);
+      credit.writeUInt32LE(message.body.length);
+      connection.send(channel, kind.CREDIT, credit);
+    }
+    if (message.type === kind.CLOSE) {
+      session.active = false;
+      log.append(decoder.end());
+    }
+  }
+  connection.on('frame', accept);
+  connection.on('disconnect', () => { session.active = false; });
+  try {
+    ({ channel } = await connection.call('terminal.attach', { terminal: address, cols, rows, history: 300 }));
+    for (const message of early) accept(message);
+    connection.drain();
+    connection.send(channel, kind.FOCUS, Buffer.from([1]));
+  } catch (error) {
+    connection.close();
+    await killOwned().catch(() => {});
+    throw error;
+  }
+  session.input = (bytes) => connection.send(channel, kind.DATA, Buffer.from(bytes));
+  session.resize = (cols, rows) => {
+    const size = Buffer.alloc(4);
+    size.writeUInt16LE(cols, 0);
+    size.writeUInt16LE(rows, 2);
+    connection.send(channel, kind.RESIZE, size);
+  };
+  session.stop = async () => {
+    connection.close();
+    await killOwned();
+  };
+  return session;
+}
+
+function sanitizedEnv(extra = {}) {
+  const env = { ...process.env, ...extra };
+  delete env.JACKALOPE_API_TOKEN;
+  return env;
+}
+
+async function startPipeTerminal(root, shell, args, log) {
+  const child = spawn(shell, windows ? [...args, '-Command', '-'] : args, { cwd: root, env: sanitizedEnv(), windowsHide: true });
+  const session = { transport: 'pipe', format: 'text', active: true, log };
+  recordOutput(child, log);
+  await once(child, 'spawn');
+  session.identity = shellIdentity(child.pid);
+  child.stdin.on('error', () => { session.active = false; });
+  const closed = new Promise((resolveClose) => child.once('close', () => {
+    session.active = false;
+    resolveClose();
+  }));
+  session.input = (bytes) => child.stdin.write(bytes.replace(/\r/g, '\n'));
+  session.resize = () => { throw fault(409, 'This shell does not support terminal resizing.'); };
+  session.stop = async () => {
+    if (session.active) child.kill();
+    await closed;
+  };
+  return session;
+}
+
+// The app-owned loopback server retains the stable browser origin while this
+// process is replaced when a trusted Node module changes.
+const nodeWorker = `
+  const target = process.argv[1];
+  const errorText = (error) => error instanceof Error ? error.message : String(error);
+  const handler = import(target).then(({ default: fn }) => {
+    if (typeof fn !== 'function') throw Error('Export a default function that returns a Response.');
+    return fn;
+  }).catch((error) => { console.error(errorText(error)); return null; });
+  process.on('message', async ({ id, url, method }) => {
+    try {
+      const fn = await handler;
+      if (!fn) throw Error('Node preview module could not be loaded. Check its logs.');
+      const result = await fn(new Request(url, { method }));
+      if (!(result instanceof Response)) throw Error('Node preview module must return a Response.');
+      let length = 0;
+      const chunks = [];
+      if (result.body && method !== 'HEAD') {
+        for await (const chunk of result.body) {
+          length += chunk.byteLength;
+          if (length > 1048576) throw Error('Node preview response exceeds 1 MiB.');
+          chunks.push(chunk);
+        }
+      }
+      process.send({ id, status: result.status, type: result.headers.get('content-type'), body: Buffer.concat(chunks).toString('base64') });
+    } catch (error) {
+      const message = errorText(error);
+      console.error(message);
+      process.send({ id, error: message });
+    }
+  });
+`;
+
+function deployNodePreview(path, directory, log) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'LANG'].includes(key.toUpperCase())));
+  const child = spawn(process.execPath, [
+    '--permission', `--allow-fs-read=${directory}/*`, '--input-type=module', '--eval', nodeWorker, pathToFileURL(path).href,
+  ], { cwd: directory, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
+  recordOutput(child, log);
+  const pending = new Map();
+  child.on('message', ({ id, ...result }) => pending.get(id)?.finish(result));
+  const closed = new Promise((resolveClose) => child.once('close', () => {
+    for (const item of pending.values()) item.finish({ error: 'Node preview process ended.' });
+    resolveClose();
+  }));
+  return {
+    request(url, method) {
+      return new Promise((resolveRequest) => {
+        const id = randomUUID();
+        const finish = (result) => {
+          clearTimeout(timeout);
+          pending.delete(id);
+          resolveRequest(result);
+        };
+        const timeout = setTimeout(() => finish({ error: 'Node preview request timed out.' }), 5000);
+        pending.set(id, { finish });
+        child.send({ id, url, method }, (error) => {
+          if (error) finish({ error: error.message });
+        });
+      });
+    },
+    async close() {
+      child.kill();
+      await closed;
+    },
+  };
+}
+
+async function createPreview(path, directory, mode, entry) {
+  const viewers = new Set();
+  const log = sessionLog();
+  let worker = mode === 'node' ? deployNodePreview(path, directory, log) : null;
+  let refreshTimer;
+  let closing = false;
+  let reload = Promise.resolve();
+
+  function refresh() {
+    if (closing) return;
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      reload = reload.then(async () => {
+        if (worker) {
+          await worker.close();
+          if (closing) return;
+          worker = deployNodePreview(path, directory, log);
+        }
+        for (const response of viewers) {
+          if (response.writableLength > 32768) response.end();
+          else response.write('data: reload\n\n');
+        }
+      }).catch((error) => log.append(`\n${error.message}\n`));
+    }, 160);
+  }
+
+  const server = createServer(async (request, response) => {
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    try {
+      const host = `127.0.0.1:${server.address().port}`;
+      if (request.headers.host !== host || !['GET', 'HEAD'].includes(request.method)) {
+        response.writeHead(403).end();
+        return;
+      }
+      const url = new URL(request.url, `http://${host}`);
+      if (url.origin !== `http://${host}`) throw fault(403, 'Use this preview origin.');
+      const name = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+      if (name === '__jackalope_preview_updates') {
+        response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Access-Control-Allow-Origin': 'null' });
+        viewers.add(response);
+        response.write(': connected\n\n');
+        response.once('close', () => viewers.delete(response));
+        return;
+      }
+      if (name === '__jackalope_preview_reload.js') {
+        response.writeHead(200, { 'Content-Type': 'text/javascript', 'Access-Control-Allow-Origin': 'null' });
+        response.end("const updates = new EventSource('/__jackalope_preview_updates'); updates.onmessage = () => location.reload();");
+        return;
+      }
+      response.setHeader('Content-Security-Policy', `${previewPolicy}; connect-src 'self' ${url.origin}`);
+      let content, type, status = 200;
+      let asset;
+      if (name) {
+        try {
+          asset = scoped(directory, name);
+        } catch (error) {
+          if (error.statusCode !== 404 || !worker) throw error;
+        }
+      }
+      // Node modules are served through their handler. Static files in the
+      // same folder (for example a stylesheet) keep their ordinary URLs.
+      if (worker && (!asset?.stat?.isFile() || !previewTypes.has(extname(name).toLowerCase()) || asset.path === path)) {
+        const result = await worker.request(url.href, request.method);
+        if (result.error) throw fault(502, result.error);
+        ({ type, status } = result);
+        content = Buffer.from(result.body, 'base64');
+      } else {
+        const file = scoped(directory, name || entry, { create: false });
+        const { size } = file.stat;
+        type = previewTypes.get(extname(file.path).toLowerCase());
+        if (!type || !file.stat.isFile()) throw fault(404, 'This preview file type is unavailable.');
+        if (size > fileLimit) throw fault(413, 'Preview files are limited to 1 MiB.');
+        content = await readFile(file.path);
+      }
+      if (/^text\/html\b/i.test(type ?? '')) {
+        const html = content.toString('utf8');
+        content = html.includes('</body>') ? html.replace('</body>', `${reloadScript}</body>`) : html + reloadScript;
+      }
+      response.writeHead(status, { 'Content-Type': type || 'text/plain; charset=utf-8' });
+      response.end(request.method === 'HEAD' ? undefined : content);
+    } catch (error) {
+      const status = error.statusCode ?? (error instanceof URIError ? 400 : 500);
+      response.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }).end(status === 500 ? 'Preview request failed.' : error.message);
+    }
+  });
+  let watcher;
+  try {
+    watcher = watch(directory, { recursive: true }, (_event, filename) => {
+      if (filename && !String(filename).split(/[\\/]/).every(fileSegment)) return;
+      refresh();
+    });
+    watcher.on('error', (error) => log.append(`\nLive reload: ${error.message}\n`));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+  } catch (error) {
+    watcher?.close();
+    await worker?.close();
+    throw error;
+  }
+
+  return {
+    url: `http://127.0.0.1:${server.address().port}/`,
+    log,
+    async stop() {
+      if (closing) return;
+      closing = true;
+      clearTimeout(refreshTimer);
+      watcher.close();
+      for (const response of viewers) response.end();
+      const closed = new Promise((resolveClose) => server.close(resolveClose));
+      server.closeAllConnections();
+      await reload;
+      await worker?.close();
+      await closed;
+    },
+  };
+}
+
+export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
+  const workspace = realpathSync(root);
+  const sessions = new Map();
+  const previews = new Map();
+  let closing = false;
+  let startingPreview = 0;
+  const firstSeen = new Map();
+  const layoutFile = join(stateDirectory, 'layout.json');
+  const savedLayoutsFile = join(stateDirectory, 'saved-layouts.json');
+  const registeredRanges = new Map();
+  const layoutRevisions = new Map();
+  const pendingTerminals = new Set();
+  let shutdown;
+  const validId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id);
+
+  function readSaved(path, fallback) {
+    try {
+      const parsed = JSON.parse(readFileSync(path, 'utf8'));
+      if (parsed && typeof parsed === 'object' && typeof parsed.schemaVersion === 'number' && parsed.schemaVersion > LAYOUT_SCHEMA_VERSION) {
+        throw fault(500, `Unsupported layout schema version ${parsed.schemaVersion} (max supported: ${LAYOUT_SCHEMA_VERSION}).`);
+      }
+      return parsed;
+    }
+    catch (error) {
+      if (error.code === 'ENOENT') return fallback;
+      if (error instanceof SyntaxError) {
+        try { renameSync(path, `${path}.corrupt-${Date.now()}`); } catch {}
+        try { return JSON.parse(readFileSync(path + '.bak', 'utf8')); } catch {}
+        return fallback;
+      }
+      throw error;
+    }
+  }
+
+  function save(path, value) {
+    mkdirSync(dirname(path), { recursive: true });
+    const payload = value && typeof value === 'object' && !Array.isArray(value) && value.schemaVersion === undefined
+      ? { schemaVersion: LAYOUT_SCHEMA_VERSION, ...value }
+      : value;
+    if (existsSync(path)) {
+      try { copyFileSync(path, path + '.bak'); } catch {}
+    }
+    const temp = path + '.tmp';
+    const fd = openSync(temp, 'w');
+    try {
+      writeFileSync(fd, JSON.stringify(payload), 'utf8');
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, path);
+  }
+
+  function rangeRoot(rangeId) {
+    if (rangeId === undefined) return workspace;
+    const range = registeredRanges.get(rangeId);
+    if (!range) throw fault(404, 'Unknown Range.');
+    return range.root;
+  }
+
+  function changeRoot(rangeId, jobId) {
+    const projectRoot = rangeRoot(rangeId);
+    if (!jobId) return projectRoot;
+    const job = getJobs().find((entry) => entry.id === jobId && entry.worktree?.path);
+    const worktree = job && resolve(job.worktree.path);
+    const directory = join(stateDirectory, 'worktrees');
+    if (projectRoot !== workspace || !worktree || worktree === directory || !within(directory, worktree)) {
+      throw fault(403, 'Worktree is unavailable.');
+    }
+    return scoped(directory, relative(directory, worktree)).path;
+  }
+
+  function paneShape(pane, depth = 0) {
+    if (pane === null) return null;
+    if (!pane || typeof pane !== 'object' || depth > 100) throw fault(400, 'Invalid pane layout.');
+    if (pane.children) {
+      if (!['right', 'below'].includes(pane.direction) || !Array.isArray(pane.children) ||
+          pane.children.length !== 2 || pane.children.some((child) => !child)) throw fault(400, 'Invalid pane split.');
+      return { direction: pane.direction, ratio: Number.isFinite(pane.ratio) ? pane.ratio : undefined,
+        children: pane.children.map((child) => paneShape(child, depth + 1)) };
+    }
+    if (pane.tabs !== undefined) {
+      if (!validId(pane.id) || !Array.isArray(pane.tabs) || pane.tabs.length < 1 || pane.tabs.length > 101 ||
+          pane.tabs.some((tab) => !tab || !['terminal', 'files', 'editor', 'preview'].includes(tab.kind) || tab.children || tab.tabs) ||
+          new Set(pane.tabs.map((tab) => tab.id)).size !== pane.tabs.length ||
+          !pane.tabs.some((tab) => tab.id === pane.active)) throw fault(400, 'Invalid pane group.');
+      const shape = { id: pane.id, tabs: pane.tabs.map((tab) => paneShape(tab, depth + 1)), active: pane.active };
+      if (pane.collapsed === true) {
+        shape.collapsed = true;
+        if (Number.isFinite(pane.previousRatio)) shape.previousRatio = pane.previousRatio;
+      }
+      return shape;
+    }
+    if (!validId(pane.id) || !paneKinds.has(pane.kind)) throw fault(400, 'Invalid pane.');
+    const shape = { id: pane.id, kind: pane.kind };
+    if (validId(pane.linkGroup)) shape.linkGroup = pane.linkGroup;
+    if (pane.collapsed === true) {
+      shape.collapsed = true;
+      if (Number.isFinite(pane.previousRatio)) shape.previousRatio = pane.previousRatio;
+    }
+    if (pane.kind === 'files' && Array.isArray(pane.openFolders)) shape.openFolders = pane.openFolders.filter((path) => typeof path === 'string' && path.length <= 4096);
+    if (pane.kind === 'chat') {
+      if (Array.isArray(pane.accounts)) shape.accounts = pane.accounts.filter((id) => typeof id === 'string');
+      if (typeof pane.account === 'string') shape.account = pane.account;
+    }
+    if (pane.kind === 'terminal' && typeof pane.resume === 'string' && pane.resume.length <= 4096 && resumeCommand.test(pane.resume)) shape.resume = pane.resume;
+    return shape;
+  }
+
+  async function stopTerminals() {
+    await Promise.allSettled(pendingTerminals);
+    const terminals = [...sessions.values()];
+    const agents = terminals.filter((session) => session.active && session.agent);
+    if (agents.length) {
+      for (const session of agents) {
+        try { session.input(agentExit[session.agent] + '\r'); } catch {}
+      }
+      await wait(3000);
+      for (const session of agents) {
+        if (!session.active) continue;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try { session.input('\x03'); } catch {}
+        }
+      }
+      await wait(2000);
+    }
+    await Promise.allSettled(terminals.map(({ id }) => actions['tool.terminalStop']({ id })));
+    await Promise.allSettled(terminals.map(async ({ identity }) => killOwnedPid(await identity)));
+  }
+
+
+  function item(collection, id, label) {
+    if (!collection.has(id)) throw fault(404, `${label} is not open in this workspace.`);
+    return collection.get(id);
+  }
+
+  async function writeWorkspaceFile(root, requested, bytes, replace = false) {
+    const file = scoped(root, requested, { create: true });
+    if (file.stat && (!replace || !file.stat.isFile())) throw fault(409, 'That workspace path is already in use.');
+    if (!replace) {
+      try {
+        await writeFile(file.path, bytes, { flag: 'wx' });
+      } catch (error) {
+        if (error.code === 'EEXIST') throw fault(409, 'That workspace path is already in use.');
+        throw error;
+      }
+    } else {
+      const temp = join(dirname(file.path), `.jackalope-${randomUUID()}.tmp`);
+      try {
+        await writeFile(temp, bytes, { flag: 'wx' });
+        await rename(temp, file.path);
+      } finally {
+        await rm(temp, { force: true });
+      }
+    }
+    return { path: file.display };
+  }
+
+  let updateCheckedAt = 0;
+  let coreUpdate;
+  const actions = {
+    'state.load': () => {
+      const state = readSaved(layoutFile, null);
+      if (state) state.ranges = state.ranges.map((range) => ({ ...range, layout: paneShape(range.layout) }));
+      for (const { id, name, root } of state?.ranges ?? []) {
+        if (!registeredRanges.has(id)) registeredRanges.set(id, { id, name, root });
+      }
+      return state;
+    },
+    'state.save': ({ state, writer, revision }) => {
+      if (validId(writer) && Number.isSafeInteger(revision) && revision <= (layoutRevisions.get(writer) ?? 0)) return { saved: true };
+      if (!Array.isArray(state?.ranges) || !state.ranges.some((range) => range?.id === state.activeRange)) {
+        throw fault(400, 'Layout needs an active Range.');
+      }
+      const ranges = state.ranges.map(({ id, layout }) => {
+        const range = registeredRanges.get(id);
+        if (!range) throw fault(404, 'Unknown Range.');
+        return { ...range, layout: paneShape(layout) };
+      });
+      save(layoutFile, { activeRange: state.activeRange, ranges });
+      if (validId(writer) && Number.isSafeInteger(revision)) layoutRevisions.set(writer, revision);
+      return { saved: true };
+    },
+    'app.shutdown': async () => {
+      closing = true;
+      shutdown ??= stopTerminals();
+      await shutdown;
+      await Promise.allSettled([...previews.values()].map((preview) => preview.stop()));
+      return { stopped: true };
+    },
+    'tool.coreUpdate': () => {
+      if (Date.now() - updateCheckedAt >= 60 * 60 * 1000) {
+        updateCheckedAt = Date.now();
+        coreUpdate = (async () => {
+          const { stdout } = await execute(herdrExecutable(), ['--version'], { timeout: 5000, windowsHide: true });
+          const installed = stdout.match(/\d+\.\d+\.\d+/)?.[0];
+          if (!installed) return {};
+          const response = await fetch('https://api.github.com/repos/herdrdev/herdr-core/releases/latest', {
+            signal: AbortSignal.timeout(5000),
+          });
+          if (!response.ok) return {};
+          const version = (await response.json()).tag_name?.match(/^v?(\d+\.\d+\.\d+)$/)?.[1];
+          if (!version) return {};
+          const current = installed.split('.').map(Number);
+          for (const [index, part] of version.split('.').map(Number).entries()) {
+            if (part !== current[index]) return part > current[index] ? { version } : {};
+          }
+          return {};
+        })().catch(() => ({}));
+      }
+      return coreUpdate;
+    },
+    'tool.rangeSave': ({ id, name, root }) => {
+      if (!validId(id) || (name !== undefined && (typeof name !== 'string' || !name.trim()))) throw fault(400, 'Provide a Range name.');
+      const previous = registeredRanges.get(id);
+      let folder = previous?.root ?? workspace;
+      if (root !== undefined && root !== previous?.root) {
+        if (typeof root !== 'string' || !isAbsolute(root)) throw fault(400, 'Choose an absolute folder path.');
+        try {
+          folder = realpathSync(root);
+          if (!statSync(folder).isDirectory()) throw new Error();
+        } catch { throw fault(400, 'Range folder does not exist or is not a directory.'); }
+      }
+      const range = { id, name: name || previous?.name || basename(folder) || folder, root: folder };
+      registeredRanges.set(id, range);
+      return range;
+    },
+    'tool.rangeRemove': ({ id }) => {
+      rangeRoot(id);
+      registeredRanges.delete(id);
+      return { removed: true };
+    },
+    'tool.terminalAgent': ({ id, agent }) => {
+      if (agent !== null && !Object.hasOwn(agentExit, agent)) throw fault(400, 'Unknown agent.');
+      item(sessions, id, 'Terminal').agent = agent ?? undefined;
+      return { detected: true };
+    },
+    'tool.terminalAgents': ({ rangeId }) => {
+      const root = rangeRoot(rangeId);
+      const running = [...sessions.values()].filter((session) => session.active && session.rangeId === rangeId)
+        .map((session) => session.agent === 'agy' ? 'antigravity' : session.agent).filter(Boolean);
+      return { detected: detectedSkillAgents(root, running) };
+    },
+
+    'tool.changes': ({ rangeId }) => {
+      const projectRoot = rangeRoot(rangeId);
+      try {
+        if (!hasOwnRepository(projectRoot, { requireGit: true })) return { repository: false, changes: [] };
+      } catch (error) {
+        return { repository: false, changes: [], gitError: error.message };
+      }
+      const changes = [];
+      const observed = new Set();
+      const jobs = projectRoot === workspace ? getJobs().filter((job) => job.status === 'running') : [];
+      const roots = [{ root: projectRoot, job: null }];
+      for (const job of jobs) {
+        if (!job.worktree?.path) continue;
+        const absolute = resolve(job.worktree.path);
+        if (within(join(stateDirectory, 'worktrees'), absolute) && existsSync(absolute)) roots.push({ root: absolute, job });
+      }
+      for (const source of roots) {
+        const result = git(source.root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+        if (result.status !== 0) throw fault(409, 'Could not read version history changes.');
+        const rows = result.stdout.split('\0').filter(Boolean);
+        for (let index = 0; index < rows.length; index += 1) {
+          const row = rows[index];
+          const status = row.slice(0, 2);
+          const path = row.slice(3).replaceAll('\\', '/');
+          if (/^[RC]|^.[RC]/.test(status)) index += 1;
+          if (path.split('/').some((part) => isPrivateSegment(part)) ||
+              path === '.agent/archive' || path.startsWith('.agent/archive/')) continue;
+          try { scoped(source.root, path, { create: true }); } catch { continue; }
+          const key = `${projectRoot}\0${source.job?.id ?? 'workspace'}:${path}`;
+          observed.add(key);
+          if (!firstSeen.has(key)) firstSeen.set(key, Date.now());
+          const owner = source.job ?? jobs.find((job) => !job.worktree && job.cwd && job.cwd !== '.' &&
+            (path === job.cwd || path.startsWith(job.cwd.replaceAll('\\', '/') + '/')));
+          changes.push({ status, path, firstSeen: firstSeen.get(key), owner: owner?.owner || 'manual or unattributed', jobId: source.job?.id ?? null });
+        }
+      }
+      for (const key of firstSeen.keys()) if (key.startsWith(projectRoot + '\0') && !observed.has(key)) firstSeen.delete(key);
+      changes.sort((a, b) => b.firstSeen - a.firstSeen);
+      return { repository: true, changes };
+    },
+    'tool.diff': ({ path, jobId, rangeId }) => {
+      const root = changeRoot(rangeId, jobId);
+      const file = scoped(root, path, { create: true });
+      if (file.stat && !file.stat.isFile()) throw fault(400, 'Choose a file.');
+      const result = git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', file.display]);
+      if (result.status !== 0) throw fault(409, 'Could not read the file diff.');
+      return { path: file.display, text: result.stdout.slice(0, 200 * 1024), truncated: result.stdout.length > 200 * 1024 };
+    },
+    'tool.initVersionHistory': ({ rangeId }) => initVersionHistory(rangeRoot(rangeId)),
+    'tool.files': ({ path = '', rangeId }) => {
+      const folder = scoped(rangeRoot(rangeId), path);
+      if (!folder.stat.isDirectory()) throw fault(400, 'Choose a workspace folder.');
+      const entries = readdirSync(folder.path, { withFileTypes: true })
+        .filter((entry) => fileSegment(entry.name) && (entry.isDirectory() || entry.isFile()))
+        .map((entry) => ({ name: entry.name, path: [folder.display, entry.name].filter(Boolean).join('/'), kind: entry.isDirectory() ? 'directory' : 'file' }))
+        .sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+      return { path: folder.display, workspace: rangeRoot(rangeId), entries };
+    },
+    'tool.findFiles': ({ query = '', rangeId }) => {
+      const needle = String(query).trim().toLowerCase();
+      if (!needle) return { matches: [] };
+      const rootDir = rangeRoot(rangeId);
+      const matches = [];
+      const queue = [''];
+      let visited = 0;
+      while (queue.length && matches.length < 200 && visited < 10000) {
+        const rel = queue.shift();
+        const dir = rel ? join(rootDir, rel) : rootDir;
+        let entries;
+        try { entries = readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+        for (const entry of entries) {
+          if (++visited > 10000) break;
+          if (!fileSegment(entry.name) || entry.name === 'node_modules') continue;
+          if (!entry.isDirectory() && !entry.isFile()) continue;
+          const entryRel = rel ? `${rel}/${entry.name}` : entry.name;
+          if (entryRel.toLowerCase().includes(needle)) {
+            matches.push({ name: entry.name, path: entryRel, kind: entry.isDirectory() ? 'directory' : 'file' });
+            if (matches.length >= 200) break;
+          }
+          if (entry.isDirectory()) queue.push(entryRel);
+        }
+      }
+      return { matches };
+    },
+    'tool.read': async ({ path, rangeId, jobId }) => {
+      const file = scoped(changeRoot(rangeId, jobId), path);
+      if (!file.stat.isFile()) throw fault(400, 'Choose a workspace file.');
+      if (file.stat.size > fileLimit) throw fault(413, 'File editing is limited to 1 MiB.');
+      const data = await readFile(file.path);
+      if (data.includes(0)) throw fault(415, 'This file contains binary data.');
+      let text;
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+      } catch {
+        throw fault(415, 'The editor supports UTF-8 text.');
+      }
+      return { path: file.display, text };
+    },
+    'tool.write': ({ path, text, rangeId, jobId }) => {
+      if (typeof text !== 'string' || typeof path !== 'string' || !path) throw fault(400, 'Provide a file path and text.');
+      const bytes = Buffer.from(text);
+      if (bytes.length > fileLimit) throw fault(413, 'File editing is limited to 1 MiB.');
+      return writeWorkspaceFile(changeRoot(rangeId, jobId), path, bytes, true);
+    },
+    'tool.upload': ({ name, path = '', data, rangeId }) => {
+      if (typeof name !== 'string' || !name || name !== basename(name) || /[\\/]/.test(name) || !fileSegment(name)) {
+        throw fault(400, 'Choose a valid upload filename.');
+      }
+      if (typeof data !== 'string' || data.length > Math.ceil(fileLimit / 3) * 4) throw fault(413, 'Uploads are limited to 1 MiB.');
+      const bytes = Buffer.from(data, 'base64');
+      if (bytes.toString('base64') !== data) throw fault(400, 'Invalid base64 upload data.');
+      if (bytes.length > fileLimit) throw fault(413, 'Uploads are limited to 1 MiB.');
+      const folder = scoped(rangeRoot(rangeId), path);
+      if (!folder.stat.isDirectory()) throw fault(400, 'Choose an upload folder.');
+      return writeWorkspaceFile(rangeRoot(rangeId), [folder.display, name].filter(Boolean).join('/'), bytes);
+    },
+    'tool.openExplorer': async ({ path = '', rangeId, jobId, select = false, native = false }) => {
+      if (!windows) throw fault(501, 'Windows Explorer is available on Windows.');
+      const baseRoot = jobId ? changeRoot(rangeId, jobId) : rangeRoot(rangeId);
+      let targetPath, display, isDir;
+      try {
+        const file = scoped(baseRoot, path);
+        targetPath = file.path;
+        display = file.display;
+        isDir = file.stat.isDirectory();
+      } catch (err) {
+        if (err.statusCode === 404 && path) {
+          const parentRel = path.split('/').slice(0, -1).join('/');
+          const parent = scoped(baseRoot, parentRel);
+          targetPath = parent.path;
+          display = parent.display;
+          isDir = true;
+          select = false;
+        } else throw err;
+      }
+      const useSelect = Boolean(select || !isDir);
+      if (native) return { path: display, fullPath: targetPath, select: useSelect, opened: true };
+      const args = useSelect ? ['/select,', targetPath] : [targetPath];
+      const child = spawn('explorer.exe', args, { detached: true, stdio: 'ignore' });
+      await once(child, 'spawn');
+      child.unref();
+      return { path: display, opened: true };
+    },
+    'tool.copyFile': async ({ path = '', rangeId, jobId }) => {
+      if (!windows) throw fault(501, 'File clipboard copy is available on Windows.');
+      if (typeof path !== 'string' || !path) throw fault(400, 'Choose a file or folder to copy.');
+      const baseRoot = jobId ? changeRoot(rangeId, jobId) : rangeRoot(rangeId);
+      const file = scoped(baseRoot, path);
+      await new Promise((resolveCopy, rejectCopy) => {
+        const proc = spawn('powershell.exe', [
+          '-NoProfile', '-NonInteractive', '-STA', '-WindowStyle', 'Hidden',
+          '-Command', 'Set-Clipboard -LiteralPath $env:JACKALOPE_COPY_PATH',
+        ], {
+          stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true,
+          env: sanitizedEnv({ JACKALOPE_COPY_PATH: file.path }),
+        });
+        let err = '';
+        proc.stderr.on('data', (d) => { err += d.toString(); });
+        proc.once('error', rejectCopy);
+        proc.once('close', (code) => code === 0 ? resolveCopy() : rejectCopy(fault(500, err.trim() || 'Could not copy file to clipboard.')));
+      });
+      return { path: file.display, copied: true };
+    },
+    'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28 }) => {
+      validateTerminalSize(cols, rows);
+      if (resume !== undefined && (typeof resume !== 'string' || resume.length > 4096 || !resumeCommand.test(resume))) throw fault(400, 'Invalid resume command.');
+
+      const folder = scoped(rangeRoot(rangeId), path);
+      if (!folder.stat.isDirectory()) throw fault(400, 'Choose a terminal folder.');
+      const shell = windows ? 'pwsh.exe' : '/bin/sh';
+      const args = windows ? ['-NoLogo', '-NoProfile'] : [];
+      const interactiveArgs = windows && predictions === false
+        ? [...args, '-NoExit', '-Command', 'try { Set-PSReadLineOption -PredictionSource None -ErrorAction Stop } catch {}']
+        : args;
+      const log = sessionLog(true);
+      const starting = (async () => {
+        const session = await startHerdrTerminal(folder.path, shell, interactiveArgs, log, cols, rows).catch(() =>
+          startPipeTerminal(folder.path, shell, args, log));
+        const id = randomUUID();
+        sessions.set(id, Object.assign(session, { id, rangeId, path: folder.display, shell, lastInputAt: 0 }));
+        if (resume && !closing && session.active) session.input(resume);
+        return { id, path: folder.display, shell, transport: session.transport, format: session.format, state: 'idle' };
+      })();
+      pendingTerminals.add(starting);
+      try { return await starting; }
+      finally { pendingTerminals.delete(starting); }
+    },
+
+    'tool.terminalList': () => [...sessions.values()].map((session) =>
+      ({ id: session.id, path: session.path, shell: session.shell, active: session.active, transport: session.transport, format: session.format, state: terminalState(session) })),
+    'tool.terminalRead': ({ id, offset, tail }) => {
+      const session = item(sessions, id, 'Terminal');
+      return { ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)), active: session.active, format: session.format, state: terminalState(session), lastOutputAt: session.log.lastOutputAt, resume: session.log.resume };
+    },
+    'tool.terminalInput': ({ id, text, submit = false }) => {
+      const session = item(sessions, id, 'Terminal');
+      if (!session.active) throw fault(409, 'Terminal is stopped.');
+      if (typeof text !== 'string' || Buffer.byteLength(text) > 16384) throw fault(400, 'Terminal input is limited to 16 KiB.');
+      session.lastInputAt = Date.now();
+      session.input(text + (submit ? '\r' : ''));
+      return { sent: true };
+    },
+    'tool.terminalKeys': ({ id, keys }) => {
+      const session = item(sessions, id, 'Terminal');
+      if (!session.active) throw fault(409, 'Terminal is stopped.');
+      if (!Array.isArray(keys) || keys.length > 16 || !keys.every((key) => keyBytes.has(key))) throw fault(400, 'Invalid terminal keys.');
+      if (session.transport !== 'herdr' && keys.some((key) => key !== 'enter')) throw fault(409, 'This shell supports submitted commands only.');
+      session.lastInputAt = Date.now();
+      session.input(keys.map((key) => keyBytes.get(key)).join(''));
+      return { sent: true };
+    },
+    'tool.terminalResize': ({ id, cols, rows }) => {
+      const session = item(sessions, id, 'Terminal');
+      if (!session.active) throw fault(409, 'Terminal is stopped.');
+      validateTerminalSize(cols, rows);
+      session.resize(cols, rows);
+      return { cols, rows };
+    },
+    'tool.terminalStop': async ({ id, rangeId }) => {
+      const session = sessions.get(id);
+      if (session && rangeId !== undefined && session.rangeId !== undefined && rangeId !== session.rangeId) throw fault(404, 'Terminal is not in this Range.');
+      if (session) {
+        await session.stop();
+        sessions.delete(id);
+      }
+      return { stopped: true };
+    },
+
+    'tool.savedLayoutsList': () => {
+      const data = readSaved(savedLayoutsFile, { layouts: [] });
+      return { layouts: Array.isArray(data?.layouts) ? data.layouts : [] };
+    },
+    'tool.savedLayoutSave': ({ name, layout }) => {
+      const trimmed = typeof name === 'string' ? name.trim() : '';
+      if (!trimmed || trimmed.length > 80 || /[\x00-\x1f]/.test(trimmed)) {
+        throw fault(400, 'Enter a layout name between 1 and 80 characters.');
+      }
+      if (!layout || typeof layout !== 'object' || Array.isArray(layout)) {
+        throw fault(400, 'Layout data is invalid.');
+      }
+      const data = readSaved(savedLayoutsFile, { layouts: [] });
+      const layouts = Array.isArray(data?.layouts) ? data.layouts.slice() : [];
+      const idx = layouts.findIndex((entry) => entry.name.toLowerCase() === trimmed.toLowerCase());
+      const entry = { name: trimmed, layout, savedAt: new Date().toISOString() };
+      if (idx >= 0) layouts[idx] = entry;
+      else layouts.push(entry);
+      save(savedLayoutsFile, { layouts });
+      return { layouts };
+    },
+    'tool.savedLayoutDelete': ({ name }) => {
+      const trimmed = typeof name === 'string' ? name.trim() : '';
+      const data = readSaved(savedLayoutsFile, { layouts: [] });
+      const layouts = (Array.isArray(data?.layouts) ? data.layouts : [])
+        .filter((entry) => entry.name.toLowerCase() !== trimmed.toLowerCase());
+      save(savedLayoutsFile, { layouts });
+      return { layouts };
+    },
+    'tool.previewStart': async ({ path = '', mode = 'static', trusted = false, rangeId }) => {
+      if (previews.size + startingPreview >= 4) throw fault(409, 'Close a preview before opening another.');
+      if (!['static', 'node'].includes(mode)) throw fault(400, 'Choose static or Node preview mode.');
+      const file = scoped(rangeRoot(rangeId), path);
+      const directory = file.stat.isDirectory() ? file.path : dirname(file.path);
+      let entry = file.stat.isDirectory() ? 'index.html' : basename(file.path);
+      if (mode === 'node') {
+        if (!trusted) throw fault(400, 'Confirm that you trust the Node preview module.');
+        if (!file.stat.isFile() || !['.js', '.mjs', '.cjs'].includes(extname(file.path).toLowerCase())) {
+          throw fault(400, 'Choose a JavaScript module that exports a default response handler.');
+        }
+      } else {
+        const html = scoped(directory, entry);
+        if (!html.stat.isFile() || !previewTypes.has(extname(entry).toLowerCase())) throw fault(400, 'Choose a supported preview file or a folder containing index.html.');
+      }
+      startingPreview += 1;
+      try {
+        const preview = await createPreview(file.path, directory, mode, entry);
+        if (closing) {
+          await preview.stop();
+          throw fault(503, 'Workspace is closing.');
+        }
+        const id = randomUUID();
+        previews.set(id, preview);
+        return { id, url: preview.url, path: file.display, mode };
+      } finally {
+        startingPreview -= 1;
+      }
+    },
+    'tool.previewRead': ({ id, offset }) => item(previews, id, 'Preview').log.read(offset),
+    'tool.previewStop': async ({ id }) => {
+      const preview = item(previews, id, 'Preview');
+      await preview.stop();
+      previews.delete(id);
+      return { stopped: true };
+    },
+    'tool.browserCheck': async ({ id, selector, expected, clickSelector }) => {
+      const preview = item(previews, id, 'Preview');
+      const queries = [selector, clickSelector].filter((query) => query !== undefined);
+      if (typeof selector !== 'string' || !queries.every((query) => typeof query === 'string' && query.length <= 300) ||
+          (expected !== undefined && (typeof expected !== 'string' || expected.length > 4000))) {
+        throw fault(400, 'Provide a CSS selector and optional expected text.');
+      }
+      await mkdir(stateDirectory, { recursive: true });
+      const profile = await mkdtemp(join(stateDirectory, 'check-edge-'));
+      let browser;
+      try {
+        try {
+          browser = await browserSession(profile);
+        } catch {
+          browser = await browserSession(profile);
+        }
+        const previewOrigin = new URL(preview.url).origin;
+        const outerCheck = async () => {
+          if (await browser.evaluate('location.origin') !== previewOrigin) throw fault(403, 'Browser check left its workspace preview.');
+        };
+        await browser.cdp('Network.enable');
+        await browser.cdp('Network.setBlockedURLs', { urls: ['http://*', 'https://*'], urlPatterns: [{ urlPattern: `${previewOrigin}/__jackalope_preview_updates*`, block: true }, { urlPattern: `${previewOrigin}/*`, block: false }, { urlPattern: 'http://*', block: true }, { urlPattern: 'https://*', block: true }] });
+        await browser.cdp('Page.navigate', { url: preview.url });
+        await browser.wait(`document.readyState === "complete" && location.origin === ${JSON.stringify(previewOrigin)}`, 'workspace preview to load');
+        if (clickSelector) {
+          await outerCheck();
+          await browser.wait(`(() => { const el = document.querySelector(${JSON.stringify(clickSelector)}); if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; })()`, 'click target');
+          await browser.evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+          await browser.clickElement(clickSelector);
+          if (expected !== undefined) {
+            for (let attempt = 0; attempt < 15; attempt += 1) {
+              const current = await browser.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ""`);
+              if (typeof current === 'string' && current.includes(expected)) break;
+              if (attempt === 3) await browser.clickElement(clickSelector);
+              await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+            }
+          }
+        }
+        await outerCheck();
+        const text = await browser.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent?.slice(0, 4000) ?? null`);
+        const directory = join(stateDirectory, 'browser-evidence');
+        await mkdir(directory, { recursive: true });
+        const artifact = `browser-${randomUUID()}.json`;
+        const pixels = Buffer.from(JSON.stringify({
+          url: preview.url, text, expected: expected ?? null, selector, clickSelector: clickSelector ?? null,
+          browserErrors: browser.errors.length, capturedAt: new Date().toISOString(),
+        }, null, 2));
+        await writeFile(join(directory, artifact), pixels, { flag: 'wx' });
+        return {
+          passed: text !== null && (expected === undefined || text.includes(expected)) && browser.errors.length === 0,
+          text, url: preview.url, browserErrors: browser.errors.length, artifact,
+          sha256: createHash('sha256').update(pixels).digest('hex'),
+        };
+      } finally {
+        try {
+          await browser?.close();
+        } finally {
+          if (/^check-edge-[a-z0-9]+$/i.test(basename(profile)) && dirname(profile) === resolve(stateDirectory)) {
+            await rm(profile, { recursive: true, force: true, maxRetries: 4 }).catch(() => {});
+          }
+        }
+      }
+    },
+    'tool.integration': async ({ kind: integration, operation = 'version' }) => {
+      let command, argv;
+      if (integration === 'git' && ['version', 'status'].includes(operation)) {
+        command = 'git';
+        argv = operation === 'version' ? ['--version'] : ['--no-optional-locks', 'status', '--short', '--branch'];
+      } else if (integration === 'cloudflare' && operation === 'version') {
+        command = 'wrangler';
+        argv = ['--version'];
+      } else {
+        throw fault(403, 'This integration command is outside the read-only workbench scope.');
+      }
+      const options = { cwd: workspace, timeout: 6000, maxBuffer: 128000, windowsHide: true };
+      try {
+        const result = windows && command === 'wrangler'
+          ? await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', '& wrangler --version; exit $LASTEXITCODE'], options)
+          : await execute(command, argv, options);
+        return { available: true, ok: true, output: result.stdout.trim() };
+      } catch (error) {
+        if (integration === 'cloudflare' && command === 'wrangler') {
+          return { available: false, ok: false, output: 'Wrangler CLI is unavailable. Install it locally to enable this integration.' };
+        }
+        return { available: error.code !== 'ENOENT', ok: false, output: String(error.stderr || error.message).trim() };
+      }
+    },
+  };
+
+  return {
+    terminalHandoff({ sessionId, rangeId, providerId, skipVersionHistory }) {
+      const session = item(sessions, sessionId, 'Terminal');
+      const provider = session.agent === 'agy' ? 'gemini' : session.agent === 'gemini' ? 'gemini-cli' : session.agent;
+      if (!session.active || session.rangeId !== rangeId || provider !== providerId) throw fault(409, 'Terminal session does not match the requested Range and provider.');
+      const root = rangeRoot(rangeId);
+      const range = registeredRanges.get(rangeId);
+      let diff;
+      try {
+        if (hasOwnRepository(root, { requireGit: true })) {
+          const result = git(root, ['diff', '--no-ext-diff']);
+          diff = result.status === 0 ? result.stdout.slice(0, 200 * 1024) : 'Could not read the Range git diff.';
+        } else {
+          if (!skipVersionHistory) return { needsVersionHistory: true };
+          diff = 'No git repository in this Range — file changes are not tracked.';
+        }
+      } catch (error) {
+        diff = error.message;
+      }
+      return { range, output: actions['tool.terminalRead']({ id: sessionId, tail: true }).output, diff };
+    },
+    async handle(action, input = {}) {
+      if (closing && action !== 'app.shutdown' && action !== 'state.save') throw fault(503, 'Workspace is closing.');
+      if (!Object.hasOwn(actions, action)) throw fault(404, 'Unknown workbench action.');
+      return actions[action](input);
+    },
+    async close() {
+      closing = true;
+      await Promise.allSettled([
+        shutdown ??= stopTerminals(),
+        ...[...previews.values()].map((preview) => preview.stop()),
+      ]);
+      sessions.clear();
+      previews.clear();
+    },
+  };
+}

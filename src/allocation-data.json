@@ -1,0 +1,330 @@
+{
+  "snapshotDate": "2026-11-26",
+  "providers": [
+    "ChatGPT Plus",
+    "Google AI Pro",
+    "Claude Free",
+    "Grok Free"
+  ],
+  "ratings": [
+    "TOP",
+    "STRONG",
+    "FAIR",
+    "WEAK",
+    "NONE"
+  ],
+  "edges": [
+    "CLEAR",
+    "SLIGHT",
+    "EVEN"
+  ],
+  "tiers": [
+    "FRONTIER",
+    "STRONG",
+    "LIGHT"
+  ],
+  "capability": [
+    [
+      "Market and competitor research",
+      "STRONG (Deep Research)",
+      "TOP (Deep Research, Neon)",
+      "FAIR (web search, capped)",
+      "FAIR (fast, shallow)",
+      "Gemini"
+    ],
+    [
+      "Live trends and social sentiment",
+      "FAIR",
+      "STRONG (search grounding)",
+      "WEAK",
+      "TOP (X + web search)",
+      "Grok"
+    ],
+    [
+      "Long-document / repo analysis",
+      "STRONG",
+      "TOP (1M-token context)",
+      "STRONG (~200K context)",
+      "WEAK",
+      "Gemini"
+    ],
+    [
+      "Architecture and system design",
+      "STRONG (Sol)",
+      "TOP (Neon)",
+      "STRONG (strong critic)",
+      "WEAK",
+      "Gemini"
+    ],
+    [
+      "Strategy and planning",
+      "STRONG",
+      "STRONG",
+      "STRONG",
+      "FAIR",
+      "Any (even)"
+    ],
+    [
+      "Full-stack agentic build",
+      "TOP (Codex, Sol - cheap/task)",
+      "TOP (Antigravity, Neon)",
+      "FAIR (chat only, no agent)",
+      "WEAK",
+      "Codex (cost) / Neon"
+    ],
+    [
+      "Code review and debugging",
+      "STRONG",
+      "STRONG",
+      "STRONG",
+      "WEAK",
+      "Any (even)"
+    ],
+    [
+      "Frontend, web and animation code",
+      "STRONG (Codex)",
+      "TOP (Antigravity)",
+      "STRONG (Artifacts preview)",
+      "WEAK",
+      "Gemini"
+    ],
+    [
+      "Security testing (authorized, defensive)",
+      "STRONG (Codex + Sol)",
+      "TOP (Neon - vendor-reported)",
+      "FAIR (cyber may reroute)",
+      "WEAK",
+      "Gemini"
+    ],
+    [
+      "UI/UX design and prototyping",
+      "STRONG (Images for mockups)",
+      "TOP (Neon + Nano Banana)",
+      "STRONG (Artifacts clickable)",
+      "WEAK",
+      "Gemini"
+    ],
+    [
+      "Logos and text inside images",
+      "TOP (Images)",
+      "STRONG (Nano Banana)",
+      "WEAK (SVG code only)",
+      "WEAK (Imagine is paid)",
+      "ChatGPT"
+    ],
+    [
+      "Concept art and photoreal imagery",
+      "STRONG",
+      "TOP (Nano Banana)",
+      "NONE",
+      "WEAK (Imagine is paid)",
+      "Gemini"
+    ],
+    [
+      "Video and motion graphics",
+      "NONE",
+      "TOP (Flow, Omni Flash)",
+      "NONE",
+      "NONE (paid only)",
+      "Gemini"
+    ],
+    [
+      "Writing and editing",
+      "STRONG",
+      "STRONG (Notebook for sources)",
+      "TOP (Sonnet 5.5)",
+      "FAIR",
+      "Claude"
+    ],
+    [
+      "Average capability (0–4)",
+      "2.9",
+      "3.6",
+      "2.1",
+      "1.4",
+      "Breadth, not value"
+    ],
+    [
+      "Usage headroom",
+      "STRONG (metered Codex pool)",
+      "STRONG (several separate pools)",
+      "WEAK (tight caps)",
+      "WEAK (capped)",
+      "How long you can keep working"
+    ]
+  ],
+  "resourceRoles": [
+    [
+      "ChatGPT Plus ($20/mo)",
+      "GPT-6.2 Sol and Astra in Codex and Work (metered, shared pool); GPT-5.6 Sol (Medium/High) in plain Chat; Images with Thinking mode; Deep Research; Agent mode.",
+      "1. Hands-on coding in Codex<br>2. Image/logo work with readable text<br>3. Planning and general strategy",
+      "Codex/Work usage is metered; Astra is not in plain Chat; image runs burn quota 3–5x faster; no reliable video.",
+      "BUILD ENGINE + text-heavy images"
+    ],
+    [
+      "Google AI Pro ($19.99/mo)",
+      "Gemini 4 Neon + Hydrogen (1M context); Antigravity agentic IDE (Neon default, 5-hour quota clock); Jules; Deep Research; Gemini Notebook; Nano Banana images; Flow video (1,000 credits/mo). Reportedly also exposes Claude Sonnet/Opus 5.5 inside Antigravity — verify in-app.",
+      "1. Research and long-document/repo analysis<br>2. Visual and media creation (image, video)<br>3. Widest toolkit for the money",
+      "Neon is days old and its lead is mostly vendor-reported; ~4–5x the per-task cost of Sol at medium effort; quotas run on 5-hour and weekly clocks.",
+      "RESEARCH + DESIGN HUB + second build engine"
+    ],
+    [
+      "Claude Free ($0)",
+      "Sonnet 5.5 and Haiku 5.5 (no Opus, Fable, or Claude Code); web search; Artifacts for instant interactive prototypes.",
+      "1. Writing and editing quality<br>2. Careful code review and reasoning<br>3. Quick clickable UI prototypes",
+      "Tight message caps (5-hour reset); no agentic coding; sensitive cyber requests may route to a fallback model.",
+      "REVIEWER + WRITER (spend messages where judgment matters)"
+    ],
+    [
+      "Grok Free ($0)",
+      "Lightweight Grok model (not the flagship); web and X search; voice. Image/video generation (Imagine) is paid.",
+      "1. Live X/social pulse and sentiment<br>2. Fresh-news sanity checks",
+      "Capped usage; no flagship model; no free image/video; weakest for build work.",
+      "LIVE-PULSE SCOUT only"
+    ]
+  ],
+  "preferences": [
+    [
+      "Market and competitor research",
+      "Gemini Deep Research (Neon)",
+      "CLEAR",
+      "Grok for live sentiment; ChatGPT Deep Research",
+      "Long context plus live web. Always spot-check cited sources."
+    ],
+    [
+      "Live trends and social sentiment",
+      "Grok (web + X search)",
+      "CLEAR",
+      "Gemini",
+      "The one place Grok leads. Hand its findings to another model to analyze."
+    ],
+    [
+      "Video and motion graphics",
+      "Google Flow (Omni Flash)",
+      "CLEAR",
+      "None in your stack",
+      "Grok Imagine is paid; ChatGPT has no reliable video."
+    ],
+    [
+      "Architecture and system design",
+      "Gemini Neon (whole-repo context)",
+      "SLIGHT",
+      "Claude to stress-test; ChatGPT Sol",
+      "Draft in Gemini, critique in Claude, decide yourself."
+    ],
+    [
+      "Product strategy and planning",
+      "ChatGPT Sol (Chat)",
+      "EVEN",
+      "Claude for the written narrative",
+      "All three reason well here; use whichever has quota."
+    ],
+    [
+      "Full-stack build (multi-file, agentic)",
+      "Codex (6.2 Sol, medium to high)",
+      "SLIGHT",
+      "Antigravity (Neon) when Codex quota runs out",
+      "Capability is a tie; Sol wins on cost per task, Neon on raw strength."
+    ],
+    [
+      "Code review and debugging",
+      "Claude Sonnet 5.5",
+      "EVEN",
+      "Codex or Neon",
+      "Value is a second vendor's eyes on code the others wrote."
+    ],
+    [
+      "UI/UX and interface design",
+      "Gemini Neon + Nano Banana",
+      "SLIGHT",
+      "Claude Artifacts for clickable prototypes; ChatGPT Images for mockup concepts",
+      "Explore visuals in Gemini; prototype and refine in Claude Artifacts."
+    ],
+    [
+      "Web dev and animation (code)",
+      "Gemini Neon in Antigravity",
+      "SLIGHT",
+      "Claude Artifacts; Codex",
+      "Antigravity suits whole projects; Artifacts suit quick motion experiments."
+    ],
+    [
+      "Image and logo generation",
+      "ChatGPT Images",
+      "SLIGHT",
+      "Nano Banana for variety and photoreal",
+      "ChatGPT for text in logos and edits; ask Claude or Codex for true vector SVG."
+    ],
+    [
+      "Writing and content",
+      "Claude Sonnet 5.5",
+      "SLIGHT",
+      "ChatGPT Sol; Gemini Notebook for source-grounded drafts",
+      "Draft in Claude; fact-check against sources in Gemini Notebook."
+    ],
+    [
+      "Security testing (authorized systems only)",
+      "Gemini Neon + Codex for defensive review and patching",
+      "SLIGHT",
+      "Claude for threat modeling",
+      "Neon leads on vendor-reported CWE-Bench v2 (70.7 vs 66.0 for Sol). Expect refusals on exploit-building."
+    ]
+  ],
+  "modelLadder": [
+    [
+      "GPT-6.2 Astra",
+      "ChatGPT Plus",
+      "FRONTIER",
+      "Codex and Work only; small metered share",
+      "Hardest coding problems — use sparingly"
+    ],
+    [
+      "GPT-6.2 Sol",
+      "ChatGPT Plus",
+      "STRONG",
+      "Codex and Work; medium effort is the efficient default",
+      "Everyday build work"
+    ],
+    [
+      "GPT-5.6 Sol",
+      "ChatGPT Plus",
+      "STRONG",
+      "Plain Chat (Medium/High)",
+      "Planning, writing, Q&A, images"
+    ],
+    [
+      "Gemini 4 Neon",
+      "Google AI Pro",
+      "FRONTIER",
+      "App and Antigravity (5-hour clock)",
+      "Research, architecture, full-stack, security review"
+    ],
+    [
+      "Gemini 4 Hydrogen",
+      "Google AI Pro",
+      "LIGHT",
+      "App (also the free-plan model)",
+      "Quick tasks and first drafts"
+    ],
+    [
+      "Claude Sonnet 5.5",
+      "Claude Free",
+      "STRONG",
+      "Chat and Artifacts, capped",
+      "Review, writing, prototypes"
+    ],
+    [
+      "Claude Haiku 5.5",
+      "Claude Free",
+      "LIGHT",
+      "Chat, capped",
+      "Quick edits and fast checks"
+    ],
+    [
+      "Grok free model",
+      "Grok Free",
+      "LIGHT",
+      "Chat, capped; web + X search",
+      "Live pulse only"
+    ]
+  ]
+}

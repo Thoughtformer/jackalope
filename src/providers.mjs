@@ -1,0 +1,499 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { accessSync, constants, statSync } from 'node:fs';
+import { delimiter, isAbsolute, join } from 'node:path';
+import process from 'node:process';
+
+const outputLimit = 64 * 1024;
+const lineLimit = 1024 * 1024;
+const selectedId = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const efforts = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+const excludedEnvironment = new Set([
+  'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY',
+  'ANTIGRAVITY_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS',
+  'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_QUOTA_PROJECT', 'JACKALOPE_API_TOKEN',
+]);
+const cliEntries = [
+  { id: 'codex', label: 'Codex', mode: 'cli', url: 'https://chatgpt.com/codex' },
+  { id: 'gemini', label: 'Google Antigravity', mode: 'cli', url: 'https://antigravity.google/' },
+];
+const manualEntries = [
+  ['claude', 'Claude', 'https://claude.ai/new'],
+  ['grok', 'Grok', 'https://grok.com/'],
+  ['chatgpt-web', 'ChatGPT', 'https://chatgpt.com/'],
+  ['chatgpt-images', 'ChatGPT Images', 'https://chatgpt.com/images'],
+  ['gemini-web', 'Gemini', 'https://gemini.google.com/app'],
+  ['gemini-deep-research', 'Gemini Deep Research', 'https://gemini.google.com/app'],
+  ['nano-banana', 'Gemini image generation', 'https://gemini.google.com/app'],
+  ['notebooklm', 'NotebookLM', 'https://notebooklm.google.com/'],
+  ['flow', 'Google Flow', 'https://labs.google/fx/tools/flow'],
+];
+
+function executable(path) {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function findProviderBinary(providerId) {
+  const name = providerId === 'codex' ? 'codex' : 'agy';
+  const windows = process.platform === 'win32';
+  const paths = (process.env.PATH ?? '').split(delimiter).map((value) => value.trim().replace(/^"|"$/g, ''));
+  for (const directory of paths.filter(isAbsolute)) {
+    if (windows && providerId === 'codex' && executable(join(directory, 'codex.cmd'))) {
+      const target = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+      const npmRoot = join(directory, 'node_modules', '@openai');
+      const packageName = `codex-win32-${process.arch}`;
+      for (const install of [join(npmRoot, 'codex', 'node_modules', '@openai'), npmRoot]) {
+        const native = join(install, packageName, 'vendor', target, 'bin', 'codex.exe');
+        if (executable(native)) return native;
+      }
+    }
+    const candidate = join(directory, windows ? `${name}.exe` : name);
+    if (executable(candidate)) return candidate;
+  }
+  return null;
+}
+
+function providerEnvironment() {
+  return Object.fromEntries(Object.entries(process.env)
+    .filter(([name]) => !excludedEnvironment.has(name.toUpperCase())));
+}
+
+function listenLines(stream, accept) {
+  let partial = '';
+  let discard = false;
+  stream.setEncoding('utf8');
+  stream.on('data', (chunk) => {
+    const parts = chunk.split('\n');
+    for (let index = 0; index < parts.length; index += 1) {
+      const part = parts[index];
+      if (!discard && partial.length + part.length <= lineLimit) partial += part;
+      else discard = true;
+      if (index !== parts.length - 1) {
+        if (!discard && partial) accept(partial.replace(/\r$/, ''));
+        partial = '';
+        discard = false;
+      }
+    }
+  });
+  stream.on('end', () => {
+    if (!discard && partial) accept(partial.replace(/\r$/, ''));
+  });
+}
+
+function parseJson(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function killTree(child) {
+  if (child.pid && child.exitCode === null && child.signalCode === null) {
+    try {
+      if (process.platform === 'win32') {
+        const system = process.env.SystemRoot ?? 'C:\\Windows';
+        spawnSync(join(system, 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'],
+          { windowsHide: true, stdio: 'ignore', timeout: 3000 });
+      } else {
+        process.kill(-child.pid, 'SIGKILL');
+      }
+      child.kill('SIGKILL');
+    } catch {
+      child.kill('SIGKILL');
+    }
+  }
+}
+
+function launch(binary, args, { cwd, input, signal, timeout = 15000, onLine } = {}) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve({ code: null, reason: 'Provider run was canceled' });
+    const child = spawn(binary, args, {
+      cwd, env: providerEnvironment(), windowsHide: true, detached: process.platform !== 'win32',
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    let reason;
+    const cancel = (why) => {
+      reason ??= why;
+      killTree(child);
+    };
+    const abort = () => cancel('Provider run was canceled');
+    const timer = setTimeout(() => cancel('Provider command timed out'), timeout);
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+    listenLines(child.stdout, (line) => {
+      if (onLine) onLine(line);
+      else stdout = `${stdout}${line}\n`.slice(-outputLimit);
+    });
+    child.stderr.setEncoding('utf8').on('data', (value) => { stderr = (stderr + value).slice(-outputLimit); });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+    child.on('error', () => { reason ??= 'Could not start the provider command'; });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      resolve({ code, stdout, stderr, reason });
+    });
+  });
+}
+
+function codexRead(binary, requests) {
+  return new Promise((resolve) => {
+    const args = ['app-server', '--listen', 'stdio://', '-c', 'model_provider="openai"',
+      '--disable', 'plugins', '--disable', 'hooks', '--disable', 'apps'];
+    const child = spawn(binary, args, {
+      cwd: process.cwd(), env: providerEnvironment(), windowsHide: true, detached: process.platform !== 'win32',
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    const results = {};
+    let received = 0;
+    let initialized = false;
+    let done = false;
+    const stop = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      child.stdin.end();
+      killTree(child);
+      resolve(results);
+    };
+    const timer = setTimeout(stop, 12000);
+    const write = (value) => child.stdin.write(`${JSON.stringify(value)}\n`);
+    child.stdin.on('error', () => {});
+    child.once('error', stop);
+    child.once('close', stop);
+    listenLines(child.stdout, (line) => {
+      const message = parseJson(line);
+      if (done || !message) return;
+      if (message.id === 0 && !initialized) {
+        if (!message.result) return stop();
+        initialized = true;
+        write({ method: 'initialized' });
+        requests.forEach(([method, params], index) => write({ id: index + 1, method, params }));
+        return;
+      }
+      const request = requests[message.id - 1];
+      if (!initialized || !request || message.method || Object.hasOwn(results, request[0])) return;
+      results[request[0]] = message.result ?? null;
+      received += 1;
+      if (received === requests.length) stop();
+    });
+    write({ id: 0, method: 'initialize', params: {
+      clientInfo: { name: 'jackalope', title: 'J.A.C.K.A.L.O.P.E.', version: '0.1.0' },
+    } });
+  });
+}
+
+function codexModels(payload) {
+  return (Array.isArray(payload?.data) ? payload.data : []).filter((entry) => entry.hidden !== true)
+    .map((entry) => ({
+      id: entry.model ?? entry.id,
+      label: entry.displayName ?? entry.model ?? entry.id,
+      defaultEffort: entry.defaultReasoningEffort ?? null,
+      efforts: (entry.supportedReasoningEfforts ?? []).map(({ reasoningEffort }) => reasoningEffort),
+      isDefault: entry.isDefault === true,
+    })).filter(({ id }) => typeof id === 'string' && selectedId.test(id));
+}
+
+function geminiModels(stdout) {
+  return stdout.split('\n').flatMap((line) => {
+    const match = /^([\w][\w.-]*)\t(.+)$/.exec(line.trim());
+    if (!match) return [];
+    const [, id, label] = match;
+    const effort = id.split('-').at(-1);
+    return [{ id, label, defaultEffort: efforts.has(effort) ? effort : null, efforts: [] }];
+  });
+}
+
+async function discoverCli(entry) {
+  const command = findProviderBinary(entry.id);
+  const empty = { ...entry, available: false, installed: Boolean(command), version: null, models: [],
+    modelDetails: [], plan: null };
+  if (!command) return empty;
+  const version = await launch(command, ['--version'], { timeout: 6000 });
+  if (version.code !== 0) return empty;
+  if (entry.id === 'gemini') {
+    const result = await launch(command, ['models']);
+    const modelDetails = result.code === 0 ? geminiModels(result.stdout) : [];
+    return { ...empty, available: modelDetails.length > 0, version: version.stdout.trim(),
+      models: modelDetails.map(({ id }) => id), modelDetails, signIn: modelDetails.length ? 'Google account' : null,
+      supportsWorkspaceWrite: true };
+  }
+  const detail = await codexRead(command, [
+    ['account/read', { refreshToken: false }], ['model/list', { limit: 100, includeHidden: false }],
+  ]);
+  const account = detail['account/read']?.account;
+  const signedIn = account?.type === 'chatgpt';
+  const modelDetails = signedIn ? codexModels(detail['model/list']) : [];
+  return { ...empty, available: signedIn, version: version.stdout.trim(), modelDetails,
+    models: modelDetails.map(({ id }) => id), plan: signedIn ? account.planType ?? null : null,
+    signIn: signedIn ? 'ChatGPT' : null, supportsWorkspaceWrite: true };
+}
+
+let discovery;
+export function discoverProviders({ refresh = false } = {}) {
+  if (!discovery || refresh || Date.now() - discovery.at > 5 * 60 * 1000) {
+    const result = Promise.all(cliEntries.map(discoverCli)).then((cli) => [
+      ...cli, ...manualEntries.map(([id, label, url]) => ({
+        id, label, url, mode: 'manual', available: true, availability: 'handoff', version: null,
+        models: [], modelDetails: [], plan: null, supportsWorkspaceWrite: false,
+      })),
+    ]);
+    discovery = { at: Date.now(), result };
+  }
+  return discovery.result;
+}
+
+function validPercentage(percent) {
+  return Number.isFinite(percent) && percent >= 0 && percent <= 100;
+}
+
+function isoReset(value) {
+  const timestamp = typeof value === 'number' ? value * 1000 : Date.parse(value);
+  return Number.isFinite(timestamp) && timestamp > 0 ? new Date(timestamp).toISOString() : null;
+}
+
+export function decodeCodexQuota(providerId, payload, usage, now = new Date()) {
+  const buckets = { ...(payload?.rateLimitsByLimitId ?? {}) };
+  if (payload?.rateLimits) buckets[payload.rateLimits.limitId ?? 'codex'] ??= payload.rateLimits;
+  const windows = Object.entries(buckets).flatMap(([key, bucket]) =>
+    ['primary', 'secondary'].flatMap((slot) => {
+      const data = bucket?.[slot];
+      if (!validPercentage(data?.usedPercent)) return [];
+      return [{
+        id: `${key}-${slot}`, group: key, label: bucket.limitName ?? key,
+        durationMinutes: data.windowDurationMins ?? null, remainingPercent: 100 - data.usedPercent,
+        resetAt: isoReset(data.resetsAt),
+      }];
+    }));
+  const dailyBuckets = Array.isArray(usage?.dailyUsageBuckets) ? usage.dailyUsageBuckets
+    .filter(({ startDate, tokens }) => /^\d{4}-\d{2}-\d{2}$/.test(startDate) && Number.isSafeInteger(tokens) && tokens >= 0)
+    .map(({ startDate, tokens }) => ({ date: startDate, tokens })) : null;
+  return quotaSummary(providerId, windows, now, 'codex', { dailyBuckets });
+}
+
+export function decodeGeminiQuota(providerId, payload, now = new Date(), model = '') {
+  const groups = payload?.status === 'SUCCESS' && payload?.command?.name === 'usage'
+    ? payload.command.data?.groups : null;
+  const windows = (Array.isArray(groups) ? groups : []).flatMap(({ name, buckets }) =>
+    (Array.isArray(buckets) ? buckets : []).flatMap((bucket) => {
+      const remainingPercent = typeof bucket.remaining_fraction === 'number' ? 100 * bucket.remaining_fraction : null;
+      if (!validPercentage(remainingPercent) || !/^(gemini|3p)-/.test(bucket.id)) return [];
+      return [{
+        id: bucket.id, group: bucket.id.startsWith('gemini-') ? 'gemini' : '3p',
+        label: name, durationMinutes: ({ weekly: 10080, '5h': 300 })[bucket.window] ?? null,
+        remainingPercent, resetAt: isoReset(bucket.reset_time),
+      }];
+    }));
+  const group = /^(claude-|gpt-oss)/.test(model) ? '3p' : 'gemini';
+  return quotaSummary(providerId, windows, now, group);
+}
+
+function quotaSummary(providerId, windows, now, selectedGroup, details = {}) {
+  const relevant = windows.filter(({ group, resetAt }) => group === selectedGroup && (!resetAt || Date.parse(resetAt) > +now));
+  const remainingPercent = relevant.length ? Math.min(...relevant.map((window) => window.remainingPercent)) : null;
+  return { providerId, status: remainingPercent !== null ? 'known' : 'unknown', remainingPercent,
+    windows, checkedAt: now.toISOString(), limitReached: remainingPercent === 0, ...details };
+}
+
+const quotaCache = new Map();
+export async function readProviderQuota(providerId, { refresh = false, model = '' } = {}) {
+  const cacheKey = `${providerId}:${/^(claude-|gpt-oss)/.test(model)}`;
+  const cached = quotaCache.get(cacheKey);
+  if (!refresh && cached && Date.now() - cached.at < 30000) return cached.result;
+  const read = async () => {
+    const now = new Date();
+    if (providerId === 'gemini') {
+      const command = findProviderBinary(providerId);
+      if (command) {
+        const result = await launch(command, ['--print', '/usage', '--output-format', 'json']);
+        if (result.code === 0) return decodeGeminiQuota(providerId, parseJson(result.stdout), now, model);
+      }
+    } else if (providerId === 'codex') {
+      const command = findProviderBinary(providerId);
+      if (command) {
+        const data = await codexRead(command, [
+          ['account/rateLimits/read', {}], ['account/usage/read', {}],
+        ]);
+        return decodeCodexQuota(providerId, data['account/rateLimits/read'], data['account/usage/read'], now);
+      }
+    }
+    return quotaSummary(providerId, [], now, providerId);
+  };
+  const result = read();
+  quotaCache.set(cacheKey, { at: Date.now(), result });
+  return result;
+}
+
+export function providerInvocation({ providerId, prompt, model, effort, sessionId, access = 'read-only' }) {
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 128 * 1024) {
+    throw new Error('A provider prompt between 1 and 131072 characters is required');
+  }
+  if ((model && !selectedId.test(model)) || (sessionId && !selectedId.test(sessionId)) ||
+      (effort && !efforts.has(effort)) || !['read-only', 'workspace-write'].includes(access)) {
+    throw new Error('Invalid provider model, effort, session ID, or access scope');
+  }
+  if (providerId === 'codex') {
+    const args = ['exec', '--ignore-user-config', '--disable', 'plugins', '--disable', 'hooks', '--disable',
+      'apps', '-c', 'model_provider="openai"', '--sandbox', access, '--skip-git-repo-check', '--json'];
+    if (model) args.push('--model', model);
+    if (effort) args.push('-c', `model_reasoning_effort="${effort}"`);
+    if (sessionId) args.push('resume', sessionId);
+    return { args: [...args, '-'], input: prompt };
+  }
+  if (providerId === 'gemini') {
+    const deny = ['command(*)', 'mcp(*)', 'execute_url(*)'];
+    if (access === 'read-only') deny.push('write_file(*)');
+    else deny.push('write_file(.git)', 'write_file(.jackalope)', 'write_file(.env)');
+    const settings = JSON.stringify({ allowNonWorkspaceAccess: false, toolPermission: 'request-review',
+      permissions: { deny } });
+    const args = ['--mode', access === 'read-only' ? 'default' : 'accept-edits', '--sandbox', '--settings', settings,
+      '--input-format', 'stream-json', '--output-format', 'stream-json', '--print-timeout', '10m'];
+    if (model) args.push('--model', model);
+    if (effort && !efforts.has(model?.split('-').at(-1)) && ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) {
+      args.push('--effort', effort);
+    }
+    if (sessionId) args.push('--conversation', sessionId);
+    return { args, input: `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n` };
+  }
+  throw new Error('This provider uses a manual browser handoff');
+}
+
+function truncate(value, limit = outputLimit) {
+  return typeof value === 'string' ? value.slice(0, limit) : '';
+}
+
+function usageCounts(value) {
+  if (!value || typeof value !== 'object') return null;
+  const matches = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'thinking_tokens',
+    'cache_read_tokens', 'total_tokens'].filter((key) => Number.isSafeInteger(value[key]) && value[key] >= 0);
+  return matches.length ? Object.fromEntries(matches.map((key) => [key, value[key]])) : null;
+}
+
+const quotaError = /\b(?:rate[_ -]?limit(?:ed|[_ -]exceeded)?|quota[_ -]?(?:limit|exceeded|exhausted)|usage[_ -]limit|resource[_ -]exhausted|http(?: status)?[: ]+429)\b/i;
+const loginError = /\b(?:not logged in|not signed in|please sign in|authentication required|unauthori[sz]ed|re-?authenticate)\b/i;
+const approvalError = /\b(?:approval (?:required|needed)|needs? approval|permission denied|approval request|waiting on input)\b/i;
+
+export function createProviderDecoder(providerId, onEvent = () => {}) {
+  let text = '';
+  let sessionId = null;
+  let usage = null;
+  let error = null;
+  let completed = false;
+  let quotaLimited = false;
+  let needsInput = false;
+  function emit(event) {
+    onEvent(event);
+  }
+  function thread(value) {
+    if (typeof value === 'string' && selectedId.test(value) && value !== sessionId) {
+      sessionId = value;
+      emit({ type: 'session', sessionId });
+    }
+  }
+  function failure(value) {
+    const message = truncate(value, 500);
+    if (!message) return;
+    quotaLimited ||= quotaError.test(message);
+    needsInput ||= loginError.test(message) || approvalError.test(message);
+    error = message;
+  }
+  function codex(event) {
+    if (event.type === 'thread.started') thread(event.thread_id);
+    if (event.type === 'item.completed' && event.item?.type === 'agent_message') {
+      text = truncate(event.item.text);
+      if (text) emit({ type: 'message', text });
+    }
+    if (event.type === 'turn.completed') {
+      completed = true;
+      usage = usageCounts(event.usage);
+      error = null;
+      quotaLimited = false;
+      needsInput = false;
+    } else if (event.type === 'turn.failed' || event.type === 'error') {
+      failure(event.error?.message ?? event.message);
+    }
+    if (['item.started', 'item.completed'].includes(event.type) &&
+        ['command_execution', 'file_change', 'web_search'].includes(event.item?.type)) {
+      emit({ type: 'tool', tool: event.item.type, state: truncate(event.item.status, 50) || event.type });
+    }
+  }
+  function gemini(event) {
+    thread(event.conversation_id ?? event.result?.conversation_id);
+    if (event.event === 'step_update') {
+      const update = event.step_update ?? {};
+      if (update.step_type === 'agent_response' && typeof update.text_delta === 'string') {
+        const delta = truncate(update.text_delta, Math.max(0, outputLimit - text.length));
+        if (delta) {
+          text += delta;
+          emit({ type: 'delta', text: delta });
+        }
+      }
+      const tool = update.tool_name ?? update.tool_info?.name;
+      if (typeof tool === 'string' && selectedId.test(tool)) {
+        emit({ type: 'tool', tool, state: truncate(update.state, 50) });
+      }
+    } else if (event.event === 'result') {
+      const result = event.result ?? {};
+      text = typeof result.response === 'string' ? truncate(result.response) : text;
+      usage = usageCounts(result.usage);
+      completed = result.status === 'SUCCESS';
+      needsInput = result.status === 'WAITING';
+      if (!completed) failure(result.error);
+      if (text && completed) emit({ type: 'message', text });
+    }
+  }
+  return {
+    accept(line) {
+      const event = parseJson(line);
+      if (!event || typeof event !== 'object') return;
+      if (providerId === 'codex') codex(event);
+      else gemini(event);
+    },
+    finish(exitCode, diagnostics = '', reason = null) {
+      const ok = completed && exitCode === 0 && !reason;
+      if (!ok && !reason) {
+        quotaLimited ||= quotaError.test(diagnostics);
+        needsInput ||= !quotaLimited && (loginError.test(diagnostics) || approvalError.test(diagnostics));
+      }
+      const reasonFromState = quotaLimited ? 'The provider reported a usage limit'
+        : needsInput ? 'The provider requires sign-in, input, or approval in its CLI'
+          : 'The provider ended without reporting a completed turn';
+      return { text, sessionId, usage, quotaLimited, needsInput, ok, exitCode,
+        error: ok ? null : reason ?? error ?? reasonFromState };
+    },
+  };
+}
+
+export async function runProvider(options, onEvent = () => {}) {
+  const { providerId, cwd, signal } = options;
+  const decoder = createProviderDecoder(providerId, onEvent);
+  if (signal?.aborted) return decoder.finish(null, '', 'Provider run was canceled');
+  let invocation;
+  try {
+    invocation = providerInvocation(options);
+    if (typeof cwd !== 'string' || !isAbsolute(cwd) || !statSync(cwd).isDirectory()) throw new Error('A valid workspace is required');
+  } catch (error) {
+    return decoder.finish(null, '', error.message);
+  }
+  const command = findProviderBinary(providerId);
+  if (!command) return decoder.finish(null, '', 'The provider CLI is not installed on PATH');
+  const catalog = await discoverProviders();
+  const provider = catalog.find(({ id }) => id === providerId);
+  if (!provider?.available) {
+    return { ...decoder.finish(null, '', 'Sign in to the provider CLI with the existing subscription account'), needsInput: true };
+  }
+  if (options.model && provider.models.length && !provider.models.includes(options.model)) {
+    return decoder.finish(null, '', 'The selected model was not advertised by the installed provider');
+  }
+  const result = await launch(command, invocation.args, {
+    cwd, signal, input: invocation.input, timeout: 10 * 60 * 1000 + 5000, onLine: decoder.accept,
+  });
+  return decoder.finish(result.code, result.stderr, result.reason);
+}

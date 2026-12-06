@@ -1,0 +1,138 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parseRoutingToml, readAccountsSafe } from './router.mjs';
+
+export { readAccountsSafe as listAccounts };
+
+const fileLocks = new Map();
+
+function withFileLock(file, fn) {
+  const key = path.resolve(file).toLowerCase();
+  const prev = fileLocks.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.then(() => { if (fileLocks.get(key) === tail) fileLocks.delete(key); }, () => { if (fileLocks.get(key) === tail) fileLocks.delete(key); });
+  fileLocks.set(key, tail);
+  return next;
+}
+
+async function writeAccountsAtomic(file, content) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  try { await fs.copyFile(file, file + '.bak'); } catch {}
+  const temp = file + '.tmp';
+  const fh = await fs.open(temp, 'w');
+  try {
+    await fh.writeFile(content, 'utf8');
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  await fs.rename(temp, file);
+}
+
+export function addAccount(file, account) {
+  return withFileLock(file, async () => {
+  const { id, provider, label, role, tier, surface, browser_profile, browser, color } = account;
+  if (!/^[\w-]+$/.test(id ?? '') || !label ||
+      !['claude', 'grok', 'gemini', 'chatgpt', 'codex', 'agy'].includes(provider) ||
+      !['reviewer', 'scout', 'researcher', 'writer'].includes(role) ||
+      !['free', 'paid'].includes(tier) ||
+      (browser !== undefined && !['brave', 'chrome', 'edge', 'embedded'].includes(browser)) ||
+      (color !== undefined && !['', 'amber', 'blue', 'green', 'pink', 'violet'].includes(color)) ||
+      !['chat-manual', 'agent', 'api'].includes(surface) ||
+      (surface === 'chat-manual' && !browser_profile)) {
+    throw new Error('Provide a valid id, provider, label, role, tier, surface, and browser profile for chat accounts');
+  }
+  if ((await readAccountsSafe(file)).some((entry) => entry.id === id)) {
+    throw new Error(`Account already exists: ${id}`);
+  }
+  const fields = { id, provider, label, role, tier, surface, browser_profile, browser, color, capped_until: '' };
+  const lines = Object.entries(fields).filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
+  let prior = '';
+  try { prior = await fs.readFile(file, 'utf8'); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+  await writeAccountsAtomic(file, prior + `\n[[account]]\n${lines.join('\n')}\n`);
+  });
+}
+
+export function setAccountFields(file, id, fields) {
+  return withFileLock(file, async () => {
+  if ((fields.color !== undefined && !['', 'amber', 'blue', 'green', 'pink', 'violet'].includes(fields.color)) ||
+      (fields.tier !== undefined && !['free', 'paid'].includes(fields.tier))) throw new Error('Invalid account settings');
+  const content = await fs.readFile(file, 'utf8');
+  const blocks = content.split(/(?=^[ \t]*\[\[account\]\])/m);
+  const index = blocks.findIndex((block) => {
+    const account = parseRoutingToml(block).account?.[0];
+    return account?.id === id && account.surface === 'chat-manual';
+  });
+  if (index < 0) return false;
+  for (const key of ['color', 'tier']) {
+    if (fields[key] === undefined) continue;
+    const assignment = `${key} = ${JSON.stringify(fields[key])}`;
+    const line = new RegExp(`^([ \\t]*)${key}[ \\t]*=[ \\t]*(?:"(?:\\\\.|[^"\\\\])*"|'[^']*')`, 'm');
+    blocks[index] = line.test(blocks[index])
+      ? blocks[index].replace(line, (_, indent) => indent + assignment)
+      : blocks[index].replace(/^(\s*\[\[account\]\][^\r\n]*)(\r?\n)/, (_, heading, newline) => heading + newline + assignment + newline);
+  }
+  await writeAccountsAtomic(file, blocks.join(''));
+  return true;
+  });
+}
+
+export function capAccount(file, id, until) {
+  return withFileLock(file, async () => {
+  if (!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(until ?? '') ||
+      !Number.isFinite(Date.parse(until))) {
+    throw new Error('Provide an ISO timestamp with a time zone');
+  }
+  const content = await fs.readFile(file, 'utf8');
+  const blocks = content.split(/(?=^[ \t]*\[\[account\]\])/m);
+  const index = blocks.findIndex((block) => parseRoutingToml(block).account?.[0]?.id === id);
+  if (index < 0) throw new Error(`Unknown account: ${id}`);
+  const assignment = `capped_until = ${JSON.stringify(until)}`;
+  const capLine = /^([ \t]*)capped_until[ \t]*=[ \t]*"[^"]*"/m;
+  const block = blocks[index];
+  blocks[index] = capLine.test(block)
+    ? block.replace(capLine, (_, indent) => indent + assignment)
+    : block.replace(/^(\s*\[\[account\]\][^\r\n]*)(\r?\n)/, (_, heading, newline) =>
+      heading + newline + assignment + newline);
+  await writeAccountsAtomic(file, blocks.join(''));
+  });
+}
+
+export function removeAccount(file, id) {
+  return withFileLock(file, async () => {
+  const content = await fs.readFile(file, 'utf8');
+  const blocks = content.split(/(?=^[ \t]*\[\[account\]\])/m);
+  const index = blocks.findIndex((block) => {
+    const account = parseRoutingToml(block).account?.[0];
+    return account?.id === id && account.surface === 'chat-manual';
+  });
+  if (index < 0) return false;
+  blocks.splice(index, 1);
+  await writeAccountsAtomic(file, blocks.join(''));
+  return true;
+  });
+}
+
+export function renameAccount(file, id, name) {
+  return withFileLock(file, async () => {
+  const label = typeof name === 'string' ? name.trim() : '';
+  if (!label || label.length > 80 || /[\r\n\x00-\x1f]/.test(label)) throw new Error('Enter a name of 1 to 80 characters.');
+  const content = await fs.readFile(file, 'utf8');
+  const blocks = content.split(/(?=^[ \t]*\[\[account\]\])/m);
+  const index = blocks.findIndex((block) => {
+    const account = parseRoutingToml(block).account?.[0];
+    return account?.id === id && account.surface === 'chat-manual';
+  });
+  if (index < 0) return false;
+  const assignment = `label = ${JSON.stringify(label)}`;
+  const labelLine = /^([ \t]*)label[ \t]*=[ \t]*(?:"(?:\\.|[^"\\])*"|'[^']*')/m;
+  const block = blocks[index];
+  blocks[index] = labelLine.test(block)
+    ? block.replace(labelLine, (_, indent) => indent + assignment)
+    : block.replace(/^(\s*\[\[account\]\][^\r\n]*)(\r?\n)/, (_, heading, newline) =>
+      heading + newline + assignment + newline);
+  await writeAccountsAtomic(file, blocks.join(''));
+  return true;
+  });
+}

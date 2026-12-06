@@ -1,0 +1,611 @@
+import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { lstat, readdir, readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { createControl } from './control.mjs';
+import { addAccount, capAccount, listAccounts, removeAccount, renameAccount, setAccountFields } from './mux/accounts.mjs';
+import { importReply } from './mux/handoff.mjs';
+import { defaultAccountsFile } from './mux/router.mjs';
+import * as providerAdapters from './providers.mjs';
+import { openStore } from './store.mjs';
+import { createWorkbench } from './workbench.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const chatSkin = fileURLToPath(new URL('../browser-skin/', import.meta.url));
+const checkFile = fileURLToPath(new URL('./check-baseline.mjs', import.meta.url));
+const chatUrls = new Map([
+  ['claude', 'https://claude.ai/new'], ['grok', 'https://grok.com/'],
+  ['gemini', 'https://gemini.google.com/app'], ['chatgpt', 'https://chatgpt.com/'],
+]);
+const browserPaths = new Map([
+  ['edge', 'Microsoft/Edge/Application/msedge.exe'],
+  ['chrome', 'Google/Chrome/Application/chrome.exe'],
+  ['brave', 'BraveSoftware/Brave-Browser/Application/brave.exe'],
+  ['chromium', 'Chromium/Application/chrome.exe'],
+]);
+const browserLabels = { brave: 'Brave', chrome: 'Chrome', edge: 'Edge', chromium: 'Chromium' };
+const extensionPages = { chrome: 'chrome://extensions', edge: 'edge://extensions' };
+const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+const providerRoles = new Map([['claude', 'reviewer'], ['grok', 'scout'], ['gemini', 'researcher'], ['chatgpt', 'reviewer']]);
+const execFileAsync = promisify(execFile);
+const capHours = new Map([['1h', 1], ['5h', 5], ['tomorrow', 24]]);
+const assets = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
+  ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/ui-tools.mjs', ['ui-tools.mjs', 'text/javascript; charset=utf-8']],
+  ['/pane-tree.mjs', ['pane-tree.mjs', 'text/javascript; charset=utf-8']],
+  ['/terminal-theme.mjs', ['terminal-theme.mjs', 'text/javascript; charset=utf-8']],
+  ['/terminal-media.mjs', ['terminal-media.mjs', 'text/javascript; charset=utf-8']],
+  ['/keybindings.mjs', ['keybindings.mjs', 'text/javascript; charset=utf-8']],
+  ['/pane-finder.mjs', ['pane-finder.mjs', 'text/javascript; charset=utf-8']],
+  ['/pane-changes.mjs', ['pane-changes.mjs', 'text/javascript; charset=utf-8']],
+  ['/pane-files.mjs', ['pane-files.mjs', 'text/javascript; charset=utf-8']],
+  ['/pane-terminal.mjs', ['pane-terminal.mjs', 'text/javascript; charset=utf-8']],
+  ['/pane-chat.mjs', ['pane-chat.mjs', 'text/javascript; charset=utf-8']],
+  ['/theme-editor.mjs', ['theme-editor.mjs', 'text/javascript; charset=utf-8']],
+  ['/jackalope.webp', ['jackalope.webp', 'image/webp']],
+  ['/assets/jackalope-leap.png', ['assets/jackalope-leap.png', 'image/png']],
+  ['/assets/jackalope-mono-idle.png', ['assets/jackalope-mono-idle.png', 'image/png']],
+  ['/assets/jackalope-mono-leap.png', ['assets/jackalope-mono-leap.png', 'image/png']],
+  ['/assets/jackalope-run-sheet.png', ['assets/jackalope-run-sheet.png', 'image/png']],
+  ['/assets/agents/codex.svg', ['assets/agents/codex.svg', 'image/svg+xml']],
+  ['/assets/agents/claude.svg', ['assets/agents/claude.svg', 'image/svg+xml']],
+  ['/assets/agents/gemini.svg', ['assets/agents/gemini.svg', 'image/svg+xml']],
+  ['/assets/agents/agy.svg', ['assets/agents/agy.svg', 'image/svg+xml']],
+  ['/assets/agents/grok.svg', ['assets/agents/grok.svg', 'image/svg+xml']],
+  ['/vendor/xterm.mjs', ['vendor/xterm.mjs', 'text/javascript; charset=utf-8']],
+  ['/vendor/xterm.css', ['vendor/xterm.css', 'text/css; charset=utf-8']],
+]);
+
+const terminalImageTypes = new Map([
+  ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'],
+  ['.gif', 'image/gif'], ['.webp', 'image/webp'], ['.svg', 'image/svg+xml'],
+  ['.bmp', 'image/bmp'], ['.ico', 'image/x-icon'],
+]);
+
+function resolveTerminalImage(rawPath, rangeRoot, allowedRoots) {
+  if (typeof rawPath !== 'string' || !rawPath.trim() || rawPath.length > 1024) return null;
+  let candidate = rawPath.trim().replace(/^["'`(<[]+|["'`>),.;:\]]+$/g, '');
+  if (/^file:\/\//i.test(candidate)) {
+    try { candidate = fileURLToPath(candidate); } catch { return null; }
+  }
+  const ext = extname(candidate).toLowerCase();
+  const contentType = terminalImageTypes.get(ext);
+  if (!contentType) return null;
+  const target = isAbsolute(candidate) ? resolve(candidate) : resolve(rangeRoot, candidate);
+  if (!existsSync(target)) return null;
+  let real;
+  try { real = realpathSync(target); } catch { return null; }
+  const norm = (value) => (process.platform === 'win32' ? value.toLowerCase() : value);
+  const realNorm = norm(real);
+  const allowed = allowedRoots.some((dir) => {
+    if (!dir || !existsSync(dir)) return false;
+    try {
+      const rootReal = norm(realpathSync(dir));
+      return realNorm === rootReal || realNorm.startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep);
+    } catch { return false; }
+  });
+  if (!allowed) return null;
+  const info = statSync(real);
+  if (!info.isFile() || info.size > 25_000_000) return null;
+  return { path: real, contentType, name: basename(real) };
+}
+
+function chatError(message, statusCode = 400) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+async function defaultBrowser() {
+  const key = 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice';
+  const { stdout } = await execFileAsync(join(system32, 'reg.exe'),
+    ['query', key, '/v', 'ProgId'], { windowsHide: true }).catch(() => ({ stdout: '' }));
+  const progId = stdout.match(/ProgId\s+REG_SZ\s+(\S+)/i)?.[1] ?? '';
+  if (/^Brave/i.test(progId)) return 'brave';
+  if (/^Chrome/i.test(progId)) return 'chrome';
+  if (/^MSEdge/i.test(progId)) return 'edge';
+  if (/^Chromium/i.test(progId)) return 'chromium';
+  throw chatError('Your default browser cannot open isolated chat sessions here. Select an installed Chromium-based browser in Settings.');
+}
+
+function browserExecutable(browser) {
+  return [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA]
+    .filter(Boolean).map((directory) => join(directory, browserPaths.get(browser))).find(existsSync);
+}
+
+async function closeProfileProcesses(profile) {
+  const powershell = join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = String.raw`
+    $ErrorActionPreference = 'Stop'
+    $profile = $env:JACKALOPE_CHAT_PROFILE.Replace('/', '\').TrimEnd('\')
+    function Test-Profile($commandLine) {
+      $arguments = [regex]::Matches($commandLine, '(?:[^\s"]|"[^"]*")+')
+      for ($i = 1; $i -lt $arguments.Count; $i++) {
+        $argument = $arguments[$i].Value.Replace('"', '')
+        if ($argument.StartsWith('--user-data-dir=', [StringComparison]::OrdinalIgnoreCase) -and
+            [string]::Equals($argument.Substring(16).Replace('/', '\').TrimEnd('\'), $profile, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ($argument -ieq '--user-data-dir' -and $i + 1 -lt $arguments.Count -and
+            [string]::Equals($arguments[$i + 1].Value.Replace('"', '').Replace('/', '\').TrimEnd('\'), $profile, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+      }
+      return $false
+    }
+    function Test-ProfileProcess($entry) {
+      return $entry.ProcessId -ne $PID -and $entry.ProcessId -ne $env:JACKALOPE_SERVER_PID -and
+        $entry.Name -notin 'Jackalope.Desktop.exe', 'node.exe' -and $entry.CommandLine -and (Test-Profile $entry.CommandLine)
+    }
+    function Get-ProfileProcesses {
+      Get-CimInstance Win32_Process | Where-Object { Test-ProfileProcess $_ }
+    }
+    function Wait-ProfileExit($processes, $milliseconds) {
+      $timer = [Diagnostics.Stopwatch]::StartNew()
+      foreach ($process in $processes) {
+        $remaining = $milliseconds - [int]$timer.ElapsedMilliseconds
+        if ($remaining -le 0) { break }
+        try { [void]$process.WaitForExit($remaining) } catch {}
+      }
+    }
+    $processes = @(Get-ProfileProcesses)
+    if ($processes.Count -eq 0) { return }
+    try {
+      Add-Type -TypeDefinition @"
+    using System;
+    using System.Collections.Generic;
+    using System.Runtime.InteropServices;
+    public static class ChatWindows {
+      delegate bool WindowCallback(IntPtr window, IntPtr state);
+      [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr state);
+      [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+      [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
+      public static void Close(uint[] pids) {
+        var processes = new HashSet<uint>(pids);
+        EnumWindows(delegate(IntPtr window, IntPtr state) {
+          uint pid;
+          GetWindowThreadProcessId(window, out pid);
+          if (processes.Contains(pid)) PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+          return true;
+        }, IntPtr.Zero);
+      }
+    }
+"@
+      [ChatWindows]::Close([uint[]]$processes.ProcessId)
+    } catch {}
+    $running = @(Get-Process -Id $processes.ProcessId -ErrorAction SilentlyContinue)
+    Wait-ProfileExit $running 3000
+    $remainingProcesses = @(Get-ProfileProcesses | Sort-Object { $_.CommandLine -match ' --type=' })
+    if ($remainingProcesses.Count) {
+      $running = @(Get-Process -Id $remainingProcesses.ProcessId -ErrorAction SilentlyContinue)
+      foreach ($entry in $remainingProcesses) {
+        try {
+          $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($entry.ProcessId)"
+          if ($current -and $current.CreationDate -eq $entry.CreationDate -and (Test-ProfileProcess $current)) {
+            Start-Process -FilePath "$env:SystemRoot\System32\taskkill.exe" -ArgumentList '/F', '/T', '/PID', $current.ProcessId -WindowStyle Hidden
+          }
+        } catch {}
+      }
+      Wait-ProfileExit $running 2000
+    }
+  `;
+  await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    env: { ...process.env, JACKALOPE_CHAT_PROFILE: profile, JACKALOPE_SERVER_PID: String(process.pid) },
+    windowsHide: true,
+    timeout: 10_000,
+  }).catch(() => {});
+}
+
+function logBrowserLaunchFailure(account, message) {
+  const directory = join(root, '.jackalope');
+  const path = join(directory, 'chat-dock.log');
+  try {
+    mkdirSync(directory, { recursive: true });
+    const lines = existsSync(path) ? readFileSync(path, 'utf8').trimEnd().split(/\r?\n/).filter(Boolean) : [];
+    lines.push(`${new Date().toISOString()} ${account} launch fail ${message}`);
+    writeFileSync(path, lines.slice(-200).join('\n') + '\n');
+  } catch {}
+}
+
+async function openBrowserProfile(browser, profile, url, profileStore, compact = false, dock = false) {
+  const executable = browserExecutable(browser);
+  if (!executable) throw chatError('Browser version is incompatible or the browser is unavailable. Please update your browser or select another supported browser.', 404);
+  const args = profileStore ? [`--user-data-dir=${profileStore}`] : [`--profile-directory=${profile}`];
+  if (profileStore) {
+    await closeProfileProcesses(profileStore);
+    args.push('--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-background-mode');
+    if (!extensionPages[browser]) args.push(`--load-extension=${resolve(chatSkin)}`);
+  }
+  if (dock) args.push('--window-position=-25000,-25000');
+  else if (!compact && url.startsWith('https://')) args.push('--new-window');
+  return new Promise((done, fail) => {
+    const child = spawn(executable, [...args, dock || compact ? `--app=${url}` : url], {
+      detached: true, stdio: 'ignore',
+    });
+    child.once('error', fail);
+    child.once('spawn', () => {
+      child.unref();
+      done(child.pid);
+    });
+  });
+}
+
+async function chatPackets(workspace) {
+  const root = join(workspace, '.agent', 'handoffs');
+  const folders = await readdir(root, { withFileTypes: true }).catch((error) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const packets = [];
+  for (const folder of folders) {
+    if (!folder.isDirectory() || !/^[\w-]+$/.test(folder.name)) continue;
+    const dir = join(root, folder.name);
+    const entries = await readdir(dir, { withFileTypes: true });
+    const byName = new Map(entries.map((entry) => [entry.name, entry]));
+    for (const entry of entries) {
+      const name = entry.name.match(/^(\d+-([\w-]+))\.packet\.md$/);
+      if (!entry.isFile() || !name) continue;
+      const statusFile = `${name[1]}.status`;
+      if (!byName.get(statusFile)?.isFile()) continue;
+      const status = (await readFile(join(dir, statusFile), 'utf8')).trim();
+      packets.push({ id: `${folder.name}/${entry.name}`, accountId: name[2], status });
+    }
+  }
+  return packets;
+}
+
+function send(response, status, body, contentType = 'application/json; charset=utf-8') {
+  response.writeHead(status, {
+    'Content-Type': contentType,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; frame-src http://127.0.0.1:*",
+  });
+  response.end(contentType.startsWith('application/json') ? JSON.stringify(body) : body);
+}
+
+async function readInput(request, limit) {
+  if (Number(request.headers['content-length']) > limit) {
+    request.resume();
+    throw Object.assign(new Error('Request body is too large'), { statusCode: 413 });
+  }
+  let body = '';
+  request.setEncoding('utf8');
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > limit) throw Object.assign(new Error('Request body is too large'), { statusCode: 413 });
+  }
+  try {
+    const value = JSON.parse(body);
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+    return value;
+  } catch {
+    throw Object.assign(new Error('A JSON object is required'), { statusCode: 400 });
+  }
+}
+
+function runBaselineCheck() {
+  const child = spawn(process.execPath, [checkFile], { cwd: root, windowsHide: true });
+  let output = '';
+  let timedOut = false;
+  const capture = (chunk) => { output = (output + chunk).slice(-16000); };
+  child.stdout.setEncoding('utf8').on('data', capture);
+  child.stderr.setEncoding('utf8').on('data', capture);
+  child.once('error', (error) => capture(`\nCould not start the baseline check: ${error.message}`));
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    child.kill();
+  }, 12000);
+  const result = new Promise((resolveResult) => {
+    child.once('close', (code) => {
+      clearTimeout(timeout);
+      if (timedOut) capture('\nBaseline check timed out');
+      resolveResult({ exitCode: timedOut ? null : code, output });
+    });
+  });
+  return { child, result };
+}
+
+export async function startWorkspace({
+  port = 4177, stateDirectory = join(root, '.jackalope'), workspaceRoot = root, adapters = providerAdapters,
+  muxAccountsFile = defaultAccountsFile(), openChatProfile = openBrowserProfile,
+} = {}) {
+  mkdirSync(stateDirectory, { recursive: true });
+  const store = openStore(join(stateDirectory, 'workspace.db'));
+  const control = createControl({ root: workspaceRoot, stateDirectory, base: store, adapters, terminalHandoff: (input) => workbench.terminalHandoff(input) });
+  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, getJobs: () => control.snapshot().jobs });
+  const running = new Map();
+  const openingProfiles = new Set();
+  let closePromise;
+  let exitScheduled = false;
+  let origin;
+  const apiToken = process.env.JACKALOPE_API_TOKEN || randomUUID();
+  let bootstrapNonce = randomUUID();
+  const readCookie = (request, name) => {
+    const raw = request.headers.cookie;
+    if (!raw) return null;
+    for (const part of raw.split(';')) {
+      const eq = part.indexOf('=');
+      if (eq < 0) continue;
+      if (part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+    }
+    return null;
+  };
+  const server = createServer(async (request, response) => {
+    try {
+      if (!origin || request.headers.host !== new URL(origin).host) {
+        return send(response, 403, { error: 'Use the local workspace address' });
+      }
+      const url = new URL(request.url, origin);
+      const { pathname } = url;
+      if (request.method === 'GET' && pathname === '/auth') {
+        const nonce = url.searchParams.get('n');
+        if (!bootstrapNonce || !nonce || nonce !== bootstrapNonce) {
+          return send(response, 403, { error: 'Invalid or expired bootstrap link' });
+        }
+        bootstrapNonce = null;
+        response.writeHead(302, {
+          location: '/',
+          'set-cookie': `jackalope_session=${apiToken}; HttpOnly; SameSite=Strict; Path=/`,
+          'cache-control': 'no-store',
+        });
+        response.end();
+        return;
+      }
+      if (request.method === 'GET' && assets.has(pathname)) {
+        const [file, contentType] = assets.get(pathname);
+        const raw = readFileSync(new URL(`../public/${file}`, import.meta.url));
+        return send(response, 200, raw, contentType);
+      }
+      if (pathname.startsWith('/api/')) {
+        const headerToken = request.headers['x-jackalope-token'];
+        const cookieToken = readCookie(request, 'jackalope_session');
+        if (headerToken !== apiToken && cookieToken !== apiToken) {
+          return send(response, 403, { error: 'Missing or invalid workspace token' });
+        }
+      }
+      if (request.method === 'GET' && pathname === '/api/terminal-image') {
+        const rawPath = url.searchParams.get('path') ?? '';
+        const rangeId = url.searchParams.get('rangeId') ?? '';
+        const ranges = control.snapshot().ranges ?? [];
+        const matchedRange = ranges.find((r) => r.id === rangeId);
+        const rangeRoot = matchedRange?.path || workspaceRoot;
+        const home = homedir();
+        const allowedRoots = [
+          workspaceRoot,
+          ...ranges.map((r) => r.path),
+          join(home, '.gemini'),
+          join(home, '.codex'),
+          join(home, '.claude'),
+          join(home, '.grok'),
+        ];
+        const resolved = resolveTerminalImage(rawPath, rangeRoot, allowedRoots);
+        if (!resolved) return send(response, 404, { error: 'Image not found' });
+        const headers = {
+          'content-type': resolved.contentType,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': "default-src 'none'; sandbox",
+        };
+        if (url.searchParams.get('download') === '1' || resolved.contentType === 'image/svg+xml') {
+          headers['content-disposition'] = `attachment; filename="${resolved.name.replace(/["\\\r\n]/g, '_')}"`;
+        }
+        response.writeHead(200, headers);
+        response.end(readFileSync(resolved.path));
+        return;
+      }
+      if (request.method === 'GET' && pathname === '/api/workspace') {
+        return send(response, 200, store.snapshot());
+      }
+      if (request.method === 'GET' && pathname === '/api/control') {
+        const chatBrowsers = [...browserPaths.keys()].filter(browserExecutable)
+          .map((id) => ({ id, label: browserLabels[id] }));
+        return send(response, 200, { ...control.snapshot(), chatBrowsers });
+      }
+      if (request.method === 'GET' && pathname === '/api/mux-chat') {
+        const accounts = (await listAccounts(muxAccountsFile))
+          .filter((account) => account.surface === 'chat-manual' && chatUrls.has(account.provider))
+          .map(({ id, label, role, provider, browser_profile, capped_until, browser, tier, color }) =>
+            ({ id, label, role, provider, browser_profile, capped_until, browser, tier, color }));
+        return send(response, 200, { accounts, packets: await chatPackets(workspaceRoot) });
+      }
+      if (request.method === 'POST') {
+        if (closePromise) return send(response, 503, { error: 'Workspace is closing' });
+        if (request.headers.origin !== origin || request.headers['content-type'] !== 'application/json') {
+          return send(response, 403, { error: 'Use the workspace to submit changes' });
+        }
+        const input = await readInput(request, pathname === '/api/control' ? 7_000_000 : 30_000);
+        if (closePromise) return send(response, 503, { error: 'Workspace is closing' });
+        if (pathname === '/api/mux-chat') {
+          if (input.action === 'add') {
+            if (!chatUrls.has(input.provider)) throw chatError('Select a supported chat provider.');
+            if (!['free', 'paid'].includes(input.tier ?? 'free')) throw chatError('Choose a valid plan.');
+            const accounts = await listAccounts(muxAccountsFile);
+            let number = accounts.filter((account) => account.provider === input.provider && account.surface === 'chat-manual').length + 1;
+            while (accounts.some((account) => account.label === `${input.provider} ${number}`)) number += 1;
+            const id = `${input.provider}-${randomUUID()}`;
+            await addAccount(muxAccountsFile, {
+              id, provider: input.provider, role: providerRoles.get(input.provider), label: `${input.provider} ${number}`,
+              tier: input.tier ?? 'free', color: '', surface: 'chat-manual', browser_profile: `mux-managed-${id}`,
+            });
+            return send(response, 201, { id });
+          }
+          if (input.action === 'set') {
+            if (typeof input.account !== 'string' || !await setAccountFields(muxAccountsFile, input.account, { color: input.color, tier: input.tier })) {
+              throw chatError('Chat account was not found.', 404);
+            }
+            return send(response, 200, { ok: true });
+          }
+          if (input.action === 'remove') {
+            if (typeof input.account !== 'string' || !await removeAccount(muxAccountsFile, input.account)) {
+              throw chatError('Chat account was not found.', 404);
+            }
+            return send(response, 200, { ok: true });
+          }
+          if (input.action === 'rename') {
+            if (typeof input.label !== 'string' || !input.label.trim() || input.label.trim().length > 80 || /[\x00-\x1f]/.test(input.label.trim())) {
+              throw chatError('Enter a name of 1 to 80 characters.');
+            }
+            if (typeof input.account !== 'string' || !await renameAccount(muxAccountsFile, input.account, input.label)) {
+              throw chatError('Chat account was not found.', 404);
+            }
+            return send(response, 200, { ok: true });
+          }
+          if (input.action === 'open' || input.action === 'cap') {
+            const accounts = (await listAccounts(muxAccountsFile)).filter((entry) => entry.surface === 'chat-manual');
+            const account = accounts.find((entry) => entry.id === input.account);
+            if (!account || !chatUrls.has(account.provider)) throw chatError('Chat account was not found.', 404);
+            if (input.action === 'cap') {
+              const hours = capHours.get(input.duration);
+              if (!hours) throw chatError('Select a cap duration.');
+              await capAccount(muxAccountsFile, account.id, new Date(Date.now() + hours * 3_600_000).toISOString());
+            } else {
+              const profile = account.browser_profile;
+              if (typeof profile !== 'string' || !/^[a-z\d][a-z\d _-]*$/i.test(profile)) {
+                throw chatError('Select a supported browser and configure an account profile directory.');
+              }
+              if (accounts.some((entry) => entry !== account && entry.provider === account.provider
+                && typeof entry.browser_profile === 'string' && entry.browser_profile.toLowerCase() === profile.toLowerCase())) {
+                throw chatError('Accounts for the same provider need distinct browser profile directories.');
+              }
+              const managed = profile === `mux-managed-${account.id}` && /^[\w-]+$/.test(account.id);
+              if (input.dock === true && !managed) throw chatError('This account needs a JACKALOPE-managed browser profile to dock safely.');
+              const preference = control.snapshot().preferences.chatBrowser;
+              const browser = browserPaths.has(preference) ? preference : await defaultBrowser();
+              const profileStore = managed ? resolve(stateDirectory, 'chat-profiles', browser, account.id) : undefined;
+              const extensions = extensionPages[browser];
+              const install = input.skin === true;
+              if (install && !extensions) throw chatError('This browser loads the skin when the chat opens.');
+              if (openingProfiles.has(profileStore ?? profile)) throw chatError('Wait for this chat browser to open.', 409);
+              const key = profileStore ?? profile;
+              openingProfiles.add(key);
+              try {
+                const pid = await openChatProfile(browser, profile, install ? extensions : chatUrls.get(account.provider),
+                  profileStore, !install && input.compact === true, input.dock === true);
+                return send(response, 200, { ok: true, pid, profileStore, skinPath: extensions ? resolve(chatSkin) : undefined });
+              } catch (error) {
+                const message = error.message.replace(/[\r\n]+/g, ' ').trim();
+                if (!input.dock && !install && input.compact !== true) {
+                  logBrowserLaunchFailure(account.id.replace(/[\r\n]+/g, ' '), message);
+                }
+                throw chatError(message, error.statusCode ?? 500);
+              } finally {
+                openingProfiles.delete(key);
+              }
+            }
+            return send(response, 200, { ok: true });
+          }
+          if (input.action !== 'read' && input.action !== 'import') throw chatError('Unknown chat action.');
+          const packet = (await chatPackets(workspaceRoot)).find((entry) => entry.id === input.packet);
+          if (!packet) throw chatError('Packet was not found.', 404);
+          const file = join(workspaceRoot, '.agent', 'handoffs', packet.id);
+          if (input.action === 'read') {
+            let reply = '';
+            if (['replied', 'applied'].includes(packet.status)) {
+              const replyFile = file.replace(/\.packet\.md$/, '.reply.md');
+              const entry = await lstat(replyFile).catch((error) => {
+                if (error.code === 'ENOENT') return null;
+                throw error;
+              });
+              if (entry?.isFile()) reply = await readFile(replyFile, 'utf8');
+            }
+            return send(response, 200, { text: await readFile(file, 'utf8'), reply });
+          }
+          if (typeof input.reply !== 'string' || !input.reply.trim() || !['composed', 'sent'].includes(packet.status)) {
+            throw chatError('Select a packet awaiting a reply and paste the reply.');
+          }
+          const result = await importReply(workspaceRoot, file, input.reply);
+          return send(response, 200, { offer: result.offer, needsHuman: result.needsHuman });
+        }
+        if (pathname === '/api/control') {
+          if (typeof input.action !== 'string') return send(response, 400, { error: 'Action is required' });
+          const chatBrowser = input.preferences?.chatBrowser;
+          if (input.action === 'preference.save' && chatBrowser !== undefined && chatBrowser !== control.snapshot().preferences.chatBrowser &&
+            chatBrowser !== 'default' && (!browserPaths.has(chatBrowser) || !browserExecutable(chatBrowser))) {
+            return send(response, 400, { error: 'Choose an installed chat browser.' });
+          }
+          const inWorkbench = input.action.startsWith('tool.') || input.action === 'state.save' ||
+            input.action === 'state.load' || input.action === 'app.shutdown';
+          const result = inWorkbench
+            ? await workbench.handle(input.action, input)
+            : await control.handle(input.action, input);
+          send(response, 200, { result });
+          if (input.action === 'app.shutdown' && !exitScheduled) {
+            exitScheduled = true;
+            setTimeout(() => process.exit(0), 300);
+          }
+          return;
+        }
+        if (pathname === '/api/notes') return send(response, 201, store.addNote(input.text));
+        if (pathname === '/api/jobs') return send(response, 201, store.createJob(input.noteId));
+        const runRoute = pathname.match(/^\/api\/jobs\/([a-f0-9-]+)\/baseline-check$/i);
+        if (runRoute) {
+          if (running.size) return send(response, 409, { error: 'A baseline check is already running' });
+          const job = store.startJob(runRoute[1]);
+          const check = runBaselineCheck();
+          const finished = check.result.then((result) => {
+            if (!closePromise) store.finishJob(job.id, result);
+          }).catch((error) => {
+            console.error(`Unable to save job result ${job.id}:`, error);
+          }).finally(() => running.delete(job.id));
+          running.set(job.id, { child: check.child, finished });
+          return send(response, 202, job);
+        }
+      }
+      return send(response, 404, { error: 'Route not found' });
+    } catch (error) {
+      if (!error.statusCode) console.error(error);
+      if (!response.headersSent) send(response, error.statusCode ?? 500, { error: error.statusCode ? error.message : 'Workspace request failed' });
+    }
+  });
+
+  try {
+    await new Promise((resolveListen, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', resolveListen);
+    });
+    store.recoverInterrupted();
+    control.recover();
+    origin = `http://127.0.0.1:${server.address().port}`;
+  } catch (error) {
+    if (server.listening) server.close();
+    await Promise.allSettled([control.close(), workbench.close()]);
+    store.close();
+    throw error;
+  }
+
+  return {
+    origin,
+    token: apiToken,
+    bootstrapUrl: `${origin}/auth?n=${bootstrapNonce}`,
+    close() {
+      closePromise ??= (async () => {
+        const closed = new Promise((resolveClose) => server.close(resolveClose));
+        const checks = [...running.values()];
+        for (const { child } of checks) child.kill();
+        await Promise.all(checks.map(({ finished }) => finished));
+        await Promise.allSettled([control.close(), workbench.close()]);
+        await closed;
+        store.close();
+      })();
+      return closePromise;
+    },
+  };
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  try {
+    const workspace = await startWorkspace();
+    console.log(`J.A.C.K.A.L.O.P.E. is running at ${workspace.bootstrapUrl}`);
+    const close = () => workspace.close().catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+    process.once('SIGINT', close);
+    process.once('SIGTERM', close);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

@@ -1,0 +1,147 @@
+export const taskRoutes = {
+  requirements: ['codex', 'gemini'],
+  research: ['gemini-deep-research', 'gemini', 'codex', 'chatgpt-web'],
+  trends: ['grok', 'gemini'],
+  analysis: ['gemini', 'codex', 'claude'],
+  architecture: ['gemini', 'codex', 'claude'],
+  strategy: ['codex', 'gemini', 'claude'],
+  ux: ['gemini', 'codex', 'claude'],
+  design: ['nano-banana', 'gemini', 'claude', 'chatgpt-images'],
+  logo: ['chatgpt-images', 'nano-banana'],
+  media: ['nano-banana', 'chatgpt-images'],
+  video: ['flow'],
+  scaffold: ['codex', 'gemini'],
+  implementation: ['codex', 'gemini'],
+  frontend: ['gemini', 'codex', 'claude'],
+  testing: ['codex', 'gemini'],
+  review: ['claude', 'codex', 'gemini'],
+  defensive: ['gemini', 'codex', 'claude'],
+  writing: ['claude', 'codex', 'notebooklm', 'gemini'],
+  launch: ['claude', 'codex', 'gemini'],
+  conversation: ['codex', 'gemini'],
+};
+
+const step = (id, task, label, requires = [], access = 'read-only') => ({ id, task, label, requires, access });
+
+export const workflows = [
+  { id: 'fix', label: 'Fix and verify', description: 'Clarify, implement and verify a fix.', steps: [
+    step('clarify', 'requirements', 'Clarify the issue'),
+    step('fix', 'implementation', 'Implement the fix', ['clarify'], 'workspace'),
+    step('test', 'testing', 'Verify the fix', ['fix']),
+  ] },
+  { id: 'product', label: 'Research to launch', description: 'Develop a product from research through launch.', steps: [
+    step('requirements', 'requirements', 'Requirements interview'),
+    step('market', 'research', 'Market and competitor research', ['requirements']),
+    step('trends', 'trends', 'Live trends and sentiment', ['requirements']),
+    step('ux', 'ux', 'UX research', ['requirements']),
+    step('architecture', 'architecture', 'System architecture', ['market', 'ux']),
+    step('critique', 'review', 'Architecture critique', ['architecture']),
+    step('design', 'design', 'Interface concepts and prototype', ['ux', 'critique']),
+    step('scaffold', 'scaffold', 'Scaffold the project', ['critique'], 'workspace'),
+    step('implementation', 'implementation', 'Implement the project', ['scaffold', 'design'], 'workspace'),
+    step('test', 'testing', 'Functional and visual testing', ['implementation']),
+    step('review', 'review', 'Independent code evaluation', ['implementation']),
+    step('defensive', 'defensive', 'Defensive code review and patch verification', ['implementation']),
+    step('copy', 'writing', 'Draft launch content', ['market', 'trends', 'design']),
+    step('logo', 'logo', 'Create launch artwork', ['design']),
+    step('video', 'video', 'Create launch video', ['design']),
+    step('launch', 'launch', 'Review the launch package', ['test', 'review', 'defensive', 'copy', 'logo', 'video']),
+  ] },
+];
+
+export const taskLabels = Object.fromEntries(Object.entries({
+  requirements: 'Requirements', research: 'Market research', trends: 'Trends and sentiment',
+  analysis: 'Repository or document analysis', architecture: 'Architecture', strategy: 'Strategy',
+  ux: 'UX research', design: 'Interface design', logo: 'Logo and text imagery', media: 'Concept art',
+  video: 'Video', scaffold: 'Scaffolding', implementation: 'Implementation', frontend: 'Frontend',
+  testing: 'Testing', review: 'Code evaluation', defensive: 'Defensive review', writing: 'Writing',
+  launch: 'Launch preparation', conversation: 'Project chat',
+}));
+
+export const initialPreferences = {
+  audible: false,
+  autoSwitch: true,
+  requireSignoff: false,
+  defaultPriority: 'normal',
+  routes: {},
+  blankTaskRoutes: {},
+  agentFallbacks: {},
+};
+
+export function resolveTaskRoute(task, preferences, providerId) {
+  const knownTask = Object.hasOwn(taskRoutes, task);
+  const specific = knownTask ? preferences.routes?.[task] : undefined;
+  if (specific?.length) {
+    return { order: specific, source: 'task' };
+  }
+  const first = providerId || (knownTask ? taskRoutes[task][0] : undefined);
+  if (!first) return null;
+  if (Object.hasOwn(preferences.blankTaskRoutes ?? {}, first)) {
+    return { order: [first, preferences.blankTaskRoutes[first]].filter(Boolean), source: 'blank task' };
+  }
+  const routine = preferences.agentFallbacks?.[first];
+  if (routine?.fallback) {
+    return { order: [first, routine.fallback], source: 'per-agent routine', promptForApproval: routine.promptForApproval };
+  }
+  return null;
+}
+
+export function currentUsage(observation, now) {
+  if (!observation) return false;
+  const observed = Date.parse(observation.observedAt);
+  const expires = observation.resetsAt ? Date.parse(observation.resetsAt) : observed + 5 * 60 * 60 * 1000;
+  return observed <= now && expires > now;
+}
+
+export function usageBlocked(observation, thresholds, now) {
+  return currentUsage(observation, now) && (observation.limited ||
+    [observation.remaining, ...(observation.windows ?? []).map((window) => window.remainingPercent)]
+      .some((remaining) => Number.isFinite(remaining) && thresholds.some((threshold) => remaining <= threshold)));
+}
+
+export function providerUsageBlocked(id, observation, preferences, now) {
+  const thresholds = preferences.usageSettings?.[id]?.thresholds;
+  return usageBlocked(observation, thresholds?.length ? [0, ...thresholds] : [5], now);
+}
+
+export function routeJob(job, providers, quotas, preferences, now = Date.now()) {
+  const candidates = job.providerPinned && job.providerId
+    ? [job.providerId]
+    : resolveTaskRoute(job.task, preferences, job.providerId)?.order ?? taskRoutes[job.task] ?? [];
+  const order = [...new Set([job.providerId, ...candidates])].filter(Boolean);
+  const eligible = order.flatMap((id) => {
+    const provider = providers.find((entry) => entry.id === id);
+    if (!provider?.available || job.excludedProviders?.includes(id)) return [];
+    if (job.access === 'workspace' && (provider.mode !== 'cli' || provider.supportsWorkspaceWrite !== true)) return [];
+    const quota = quotas[id];
+    if (providerUsageBlocked(id, quota, preferences, now)) return [];
+    if (job.modelPinned && !provider.models.includes(job.model)) return [];
+    return [provider];
+  });
+  const provider = eligible[0];
+  if (!provider) return null;
+  let model = job.modelPinned ? job.model : null;
+  let effort = job.effort;
+  if (!model && provider.mode === 'cli') {
+    const matches = (pattern) => provider.models.find((choice) => pattern.test(choice));
+    if (provider.id === 'gemini') {
+      model = job.priority === 'urgent' || ['architecture', 'analysis', 'defensive', 'design'].includes(job.task)
+        ? matches(/neon-(high|medium)$/i)
+        : matches(/hydrogen-(low|medium)$/i) ?? matches(/carbon-(low|medium)$/i);
+    } else if (provider.id === 'codex') {
+      model = job.priority === 'urgent' ? matches(/astra/i) : matches(/sol/i);
+      effort ??= job.priority === 'urgent' ? 'high' : job.priority === 'low' ? 'low' : 'medium';
+    }
+  }
+  return {
+    providerId: provider.id,
+    model: model ?? null,
+    effort: effort ?? null,
+    mode: provider.mode,
+    routeReason: job.providerPinned
+      ? 'Pinned provider within current access and quota'
+      : job.sessionId && job.providerId === provider.id
+        ? 'Continued existing provider session'
+        : `First eligible provider in the ${job.task} preference order${provider.mode === 'manual' ? ' (manual handoff)' : ''}`,
+  };
+}

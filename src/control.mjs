@@ -1,0 +1,1357 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { constants, existsSync, mkdirSync, realpathSync, statSync, writeFileSync, readdirSync, readFileSync, rmSync, lstatSync, cpSync, copyFileSync } from 'node:fs';
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { DatabaseSync } from 'node:sqlite';
+import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwnRepository, normalizeAllowedPaths } from './git-workspace.mjs';
+import { prelaunchCheck } from './mux/kit.mjs';
+import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
+
+const settled = new Set(['completed', 'verified']);
+const terminal = new Set([...settled, 'failed', 'cancelled', 'interrupted']);
+const timestamp = () => new Date().toISOString();
+const makeError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
+const execute = promisify(execFile);
+const baselineScript = fileURLToPath(new URL('./check-baseline.mjs', import.meta.url));
+
+function text(value, name, limit = 4000) {
+  if (typeof value !== 'string' || !value.trim() || value.length > limit) {
+    throw makeError(400, `${name} must contain 1–${limit} characters`);
+  }
+  return value.trim();
+}
+
+function redact(value) {
+  return String(value ?? '')
+    .replace(/\b(?:sk-(?:or-v1-|ant-|proj-)?|xai-|AIza|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{16,}\b/g, '[credential removed]')
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[credential removed]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi, 'Bearer [credential removed]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[credential removed]')
+    .replace(/-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?-----END [^-]+PRIVATE KEY-----/g, '[private key removed]');
+}
+
+function localPath(root, path = '.') {
+  if (typeof path !== 'string' || isAbsolute(path)) throw makeError(400, 'Use a workspace-relative path');
+  const destination = resolve(root, path);
+  const inside = (target) => {
+    const fromRoot = relative(root, target);
+    return !isAbsolute(fromRoot) && fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) &&
+      !fromRoot.split(sep).some((part) => /^(?:\.git|\.jackalope|\.env(?:\..*)?)$/i.test(part));
+  };
+  if (!inside(destination) || !existsSync(destination)) throw makeError(400, 'Path is unavailable in the workspace');
+  const real = realpathSync(destination);
+  if (!inside(real)) throw makeError(400, 'Path leaves the workspace');
+  return real;
+}
+
+function initialState() {
+  return { notes: [], jobs: [], skills: [], events: [], observations: {}, preferences: { ...initialPreferences, chatBrowser: 'default' } };
+}
+
+function usageView(provider, jobs, observation, now) {
+  const days = (length) => Array.from({ length }, (_, index) => {
+    const day = new Date(now);
+    day.setHours(0, 0, 0, 0);
+    day.setDate(day.getDate() - (length - 1 - index));
+    const next = new Date(day);
+    next.setDate(day.getDate() + 1);
+    const runs = jobs.flatMap((job) => job.attempts ?? []).filter((run) => {
+      const when = Date.parse(run.startedAt);
+      return run.providerId === provider.id && when >= +day && when < +next;
+    });
+    const tokens = runs.map((run) => run.tokens).filter(Number.isFinite);
+    return { date: day.toISOString(), runs: runs.length, tokens: tokens.length ? tokens.reduce((a, b) => a + b, 0) : null };
+  });
+  const series = days(7);
+  const current = currentUsage(observation, now);
+  const recent = series.at(-1);
+  const known = series.filter((item) => item.tokens !== null);
+  return {
+    providerId: provider.id, label: provider.label, day: recent, series,
+    week: { runs: series.reduce((sum, item) => sum + item.runs, 0),
+      tokens: known.length ? known.reduce((sum, item) => sum + item.tokens, 0) : null },
+    remaining: current ? observation.remaining : null, limited: current ? observation.limited : false,
+    observedAt: observation?.observedAt ?? null, resetsAt: observation?.resetsAt ?? null,
+    source: current ? observation.source : observation ? 'stale' : 'unknown',
+    windows: current ? observation.windows ?? [] : [],
+  };
+}
+
+const AGENT_SKILL_DIRS = {
+  codex: ['%USERPROFILE%/.codex/skills', '%USERPROFILE%/.agents/skills', '<range root>/.agents/skills'],
+  claude: ['%USERPROFILE%/.claude/skills', '<range root>/.claude/skills'],
+  grok: ['%USERPROFILE%/.agents/skills', '<range root>/.agents/skills'],
+  gemini: ['%USERPROFILE%/.gemini/skills', '<range root>/.gemini/skills'],
+  agy: ['<range root>/.agents/skills', '%USERPROFILE%/.gemini/antigravity-cli/skills', '%USERPROFILE%/.gemini/config/skills'],
+};
+
+const CATALOG = [{ id: 'anthropic', label: 'Anthropic', repo: 'anthropics/skills', path: 'skills' }, { id: 'openai', label: 'OpenAI', repo: 'openai/skills', path: 'skills/.curated' }, { id: 'gemini', label: 'Google Gemini', repo: 'google-gemini/gemini-skills', path: 'auto' }];
+
+export function detectedSkillAgents(root, running) {
+  const directories = (agent) => AGENT_SKILL_DIRS[agent].map((path) =>
+    path.replace('%USERPROFILE%', () => process.env.USERPROFILE ?? '').replace('<range root>', () => root));
+  const available = Object.keys(AGENT_SKILL_DIRS).filter((agent) => {
+    const paths = agent === 'grok' ? [...directories(agent), ...directories('claude'), ...directories('codex')] : directories(agent);
+    const names = agent === 'agy' ? ['agy', 'antigravity'] : [agent];
+    const extensions = process.platform === 'win32' ? (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';') : [''];
+    return paths.some((path) => statSync(path, { throwIfNoEntry: false })?.isDirectory()) || (process.env.PATH || '').split(process.platform === 'win32' ? ';' : ':').some((folder) => names.some((name) => extensions.some((ext) => statSync(join(folder, name + ext), { throwIfNoEntry: false })?.isFile())));
+  });
+  return [...new Set([...running, ...available])];
+}
+
+export const CONTROL_SCHEMA_VERSION = 1;
+
+export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff }) {
+  const db = new DatabaseSync(join(stateDirectory, 'control.db'));
+  const currentVersion = db.prepare('PRAGMA user_version').get()?.user_version ?? 0;
+  if (currentVersion > CONTROL_SCHEMA_VERSION) {
+    db.close();
+    throw new Error(`Unsupported control.db schema version ${currentVersion} (max supported: ${CONTROL_SCHEMA_VERSION}).`);
+  }
+  db.exec(`PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS control_state (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL) STRICT;
+    PRAGMA user_version = ${CONTROL_SCHEMA_VERSION};`);
+  db.prepare('INSERT OR IGNORE INTO control_state VALUES (1, ?)').run(JSON.stringify(initialState()));
+  const read = db.prepare('SELECT data FROM control_state WHERE id = 1');
+  const write = db.prepare('UPDATE control_state SET data = ? WHERE id = 1');
+  const state = () => JSON.parse(read.get().data);
+  const active = new Map();
+  let providers = [];
+  let discoveredProviders = [];
+  const terminalProviders = new Map();
+  const detectedProviders = new Map();
+  const detectedLabels = { codex: 'Codex', claude: 'Claude', gemini: 'Gemini', agy: 'Google Antigravity', grok: 'Grok' };
+  function mergeDetectedProviders() {
+    providers = discoveredProviders.map((provider) => {
+      if (!detectedProviders.has(provider.id)) return provider;
+      const running = [...terminalProviders.values()].includes(provider.id);
+      return { ...provider, mode: 'cli', installed: provider.installed || running,
+        available: provider.mode === 'cli' ? provider.available : running };
+    });
+    for (const [id, provider] of detectedProviders) {
+      if (!providers.some((entry) => entry.id === id)) providers.push({ ...provider, installed: [...terminalProviders.values()].includes(id) });
+    }
+  }
+  let refreshPromise;
+  let closing = false;
+  const rolesFolder = join(stateDirectory, 'roles');
+  const localSkillsFolder = join(stateDirectory, 'skills');
+  const workflowsFolder = (current = state()) => current.preferences.workflowsFolder || join(stateDirectory, 'workflows');
+
+  function markdownFiles(folder) {
+    try {
+      return readdirSync(folder, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && /\.md$/i.test(entry.name))
+        .map((entry) => entry.name).sort((a, b) => a.localeCompare(b));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return [];
+    }
+  }
+
+  function readMarkdown(folder, id) {
+    if (typeof id !== 'string' || basename(id) !== id || /[:\\/]/.test(id) || !/\.md$/i.test(id)) throw makeError(400, 'Invalid Markdown file name');
+    const file = join(folder, id);
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw makeError(404, 'Markdown file not found');
+    const content = readFileSync(file, 'utf8');
+    const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
+    const field = (key) => {
+      const value = match?.[1].match(new RegExp('^' + key + ':[ \\t]*(.*)$', 'm'))?.[1]?.trim() ?? '';
+      if (value.startsWith('"')) {
+        try { return JSON.parse(value); } catch { return value; }
+      }
+      return value.replace(/^'(.*)'$/, '$1');
+    };
+    return {
+      name: field('name') || id.slice(0, -3), description: field('description'), format: field('format'),
+      body: content.slice(match?.[0].length ?? 0).trim(), content,
+    };
+  }
+
+  function skillDescription(content) {
+    const frontmatter = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)?.[1] || '';
+    const match = /^([ \t]*)description:[ \t]*([^\r\n]*)/m.exec(frontmatter);
+    if (!match) return '';
+    const value = match[2].trim();
+    if (value.startsWith('"') && value.endsWith('"')) {
+      try { return JSON.parse(value); } catch { return value; }
+    }
+    if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).replace(/''/g, "'");
+    const block = /^[>|][-+]?$/;
+    const lines = block.test(value) ? [] : [value];
+    const remaining = frontmatter.slice(match.index + match[0].length).split(/\r?\n/).slice(1);
+    for (const line of remaining) {
+      if (line.trim() && /^[ \t]*/.exec(line)[0].length <= match[1].length) break;
+      lines.push(line.trim());
+    }
+    return lines.join(value.startsWith('|') && block.test(value) ? '\n' : ' ').trim();
+  }
+
+  function skillDetails(content, sourceUrl) {
+    const links = new Map(sourceUrl ? [[sourceUrl, 'Official skill source']] : []);
+    const markdownLinks = /\[([^\]\r\n]+)\]\(<?([^\s>)]+)>?(?:\s+"[^"]*")?\)/g;
+    function addLink(label, value) {
+      try {
+        const url = new URL(value, sourceUrl);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
+        if (!links.has(url.href)) links.set(url.href, label || url.href);
+      } catch {}
+    }
+    const plain = content.replace(markdownLinks, (_, label, value) => { addLink(label, value); return ''; });
+    for (const match of plain.matchAll(/https?:\/\/[^\s<>"`\])]+/g)) addLink('', match[0].replace(/[.,;]+$/, ''));
+    return { description: skillDescription(content), links: [...links].map(([url, label]) => ({ url, label })) };
+  }
+
+  function slug(name) {
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 80).replace(/^-+|-+$/g, '');
+    if (!id || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(id)) throw makeError(400, 'Choose a name usable as a file name');
+    return id;
+  }
+
+  function oneLine(value, label, limit) {
+    const line = text(value, label, limit);
+    if (/[\r\n]/.test(line)) throw makeError(400, `${label} must be one line`);
+    return line;
+  }
+
+  function saveMarkdown(folder, file, fields, body) {
+    mkdirSync(folder, { recursive: true });
+    const header = Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
+    try { writeFileSync(join(folder, file), ['---', ...header, '---', body, ''].join('\n'), { encoding: 'utf8', flag: 'wx' }); }
+    catch (error) {
+      if (error.code === 'EEXIST') throw makeError(409, 'A file with that name already exists');
+      throw error;
+    }
+  }
+
+  function roleTarget({ target, rangeId }) {
+    const valid = (id) => typeof id === 'string' && /^[\w-]{1,120}$/.test(id);
+    if (target?.kind === 'terminal' && valid(rangeId) && valid(target.paneId)) return JSON.stringify(['terminal', rangeId, target.paneId]);
+    if (target?.kind === 'account' && valid(target.accountId)) return JSON.stringify(['account', target.accountId]);
+    throw makeError(400, 'Select a valid role target');
+  }
+
+  function mutate(fn) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const current = state();
+      const result = fn(current);
+      write.run(JSON.stringify(current));
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  mutate((current) => {
+    for (const skill of current.skills) {
+      if (skill.status === 'vetted') Object.assign(skill, { status: 'installed', path: null, source: 'local' });
+    }
+  });
+
+  const findJob = (current, id) => {
+    const job = current.jobs.find((item) => item.id === id);
+    if (!job) throw makeError(404, 'Job not found');
+    return job;
+  };
+  const findNote = (current, id) => current.notes.find((note) => note.id === id) ?? base.snapshot().notes.find((note) => note.id === id);
+
+  function record(current, kind, message, job) {
+    current.events.push({ id: randomUUID(), kind, text: redact(message), jobId: job?.id ?? null, createdAt: timestamp() });
+    if (current.events.length > 1500) current.events.splice(0, current.events.length - 1500);
+  }
+
+  function transition(current, job, status, message) {
+    job.status = status;
+    job.updatedAt = timestamp();
+    record(current, status, message, job);
+    return job;
+  }
+
+  function addNote(current, value, role = 'user', jobId = null) {
+    const note = { id: randomUUID(), text: value, role, jobId, createdAt: timestamp() };
+    current.notes.push(note);
+    return note;
+  }
+
+  function newJob(current, input, extra = {}) {
+    if (!findNote(current, input.noteId)) throw makeError(404, 'Source note not found');
+    const task = input.task ?? 'implementation';
+    if (!Object.hasOwn(taskRoutes, task)) throw makeError(400, 'Unknown task');
+    const priority = input.priority ?? current.preferences.defaultPriority;
+    if (!['low', 'normal', 'high', 'urgent'].includes(priority)) throw makeError(400, 'Unknown priority');
+    if (input.providerId && !providers.some((provider) => provider.id === input.providerId)) throw makeError(400, 'Unknown provider');
+    const access = input.access ?? 'read-only';
+    if (!['read-only', 'workspace'].includes(access)) throw makeError(400, 'Unknown workspace access');
+    if (access === 'workspace' && !['implementation', 'scaffold', 'frontend'].includes(task)) {
+      throw makeError(400, 'Workspace writes are for implementation tasks');
+    }
+    const cwd = input.cwd || '.';
+    if (!statSync(localPath(root, cwd)).isDirectory()) throw makeError(400, 'Use a workspace directory');
+    const isolate = access === 'workspace' && (input.isolate === true || Boolean(extra.workflowRunId && hasOwnRepository(root)));
+    const allowedPaths = normalizeAllowedPaths(input.allowedPaths ?? []);
+    if (allowedPaths.length && !isolate) throw makeError(400, 'File ownership paths require an isolated Git worktree');
+    if (isolate && cwd !== '.') throw makeError(400, 'Start an isolated Git job from the project root');
+    const attachments = input.attachments ?? [];
+    if (!Array.isArray(attachments) || attachments.length > 20) throw makeError(400, 'Choose up to 20 workspace attachments');
+    for (const attachment of attachments) {
+      if (!statSync(localPath(root, attachment)).isFile()) throw makeError(400, 'Choose workspace files as attachments');
+    }
+    if (input.parentId) findJob(current, input.parentId);
+    if (input.model && (!input.providerId || !providers.find((provider) => provider.id === input.providerId)?.models.includes(input.model))) {
+      throw makeError(400, 'Choose a discovered model on a specific provider');
+    }
+    if (input.effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(input.effort)) throw makeError(400, 'Unknown effort');
+    const createdAt = timestamp();
+    const job = {
+      id: randomUUID(), type: 'managed', noteId: input.noteId, task, priority, access, cwd, attachments, isolate, allowedPaths,
+      providerId: input.providerId || null, providerPinned: Boolean(input.providerId),
+      model: input.model || null, modelPinned: Boolean(input.model), effort: input.effort || null,
+      owner: input.owner ? text(input.owner, 'Owner', 80) : taskLabels[task],
+      parentId: input.parentId || null, requireSignoff: input.requireSignoff ?? current.preferences.requireSignoff,
+      createdAt, updatedAt: createdAt, status: access === 'workspace' ? 'awaiting-approval' : 'queued',
+      output: '', verification: null, signoff: null, handoff: null, sessionId: null, attempts: [], ...extra,
+    };
+    if (input.skillIds !== undefined) {
+      if (!Array.isArray(input.skillIds) || input.skillIds.length > 50 ||
+          input.skillIds.some((id) => !current.skills.some((skill) => skill.id === id && ['installed', 'vetted'].includes(skill.status)))) {
+        throw makeError(400, 'Select installed skills.');
+      }
+      job.skillIds = [...new Set(input.skillIds)];
+    }
+    current.jobs.push(job);
+    record(current, job.status, `${job.owner} assigned to ${taskLabels[task]}`, job);
+    return job;
+  }
+
+  function checkpoint(current, job, reason, target) {
+    const note = findNote(current, job.noteId);
+    const directory = join(stateDirectory, 'handoffs');
+    mkdirSync(directory, { recursive: true });
+    const name = `${job.id}-${job.attempts.length}-${randomUUID().slice(0, 8)}.md`;
+    const file = join(directory, name);
+    const markdown = redact([
+      `# Handoff for ${taskLabels[job.task]}`, '',
+      `Job ${job.id} · ${timestamp()}`, `Owner ${job.owner}`, `Workspace ${job.worktree?.path ?? job.cwd}`,
+      job.worktree ? `Branch ${job.worktree.branch}` : '',
+      `From ${job.providerId ?? 'unassigned'} · To ${target ?? 'awaiting a provider'}`,
+      `Reason ${reason}`, '', '## Objective', '', note?.text ?? '(source note unavailable)',
+      '', '## Output and evidence', '', job.output || '(no output yet)',
+      job.verification?.output ?? '', '', '## Next action', '',
+      'Review the recorded result, continue the remaining work within the job scope, and report how to verify it.',
+    ].join('\n'));
+    writeFileSync(file, markdown, { flag: 'wx' });
+    job.handoff = { file: name, target: target ?? null, reason, text: markdown, createdAt: timestamp() };
+    record(current, 'handoff', `Saved Markdown checkpoint ${name}${target ? ` for ${target}` : ''}`, job);
+    return job.handoff;
+  }
+
+  function addAttempt(job, route) {
+    const attempt = { providerId: route.providerId, startedAt: timestamp(), endedAt: null, tokens: null };
+    job.attempts.push(attempt);
+    return attempt;
+  }
+
+  async function refresh() {
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+      discoveredProviders = await adapters.discoverProviders({ refresh: true });
+      mergeDetectedProviders();
+      const readings = await Promise.allSettled(providers.filter((p) => p.available && p.mode === 'cli')
+        .map(async (p) => adapters.readProviderQuota?.(p.id, { refresh: true })));
+      if (!closing) mutate((current) => {
+        for (const outcome of readings) {
+          const result = outcome.status === 'fulfilled' ? outcome.value : null;
+          if (!result || result.status !== 'known') continue;
+          const windows = Array.isArray(result.windows) ? result.windows : [];
+          const resets = windows.map((window) => window.resetAt).filter((date) => Date.parse(date) > clock()).sort();
+          observe(current, result.providerId, { remaining: result.remainingPercent ?? null,
+            limited: Boolean(result.limitReached), resetsAt: resets[0] ?? null,
+            observedAt: result.checkedAt ?? timestamp(), source: 'provider', windows });
+        }
+      });
+      return providers;
+    })().finally(() => { refreshPromise = null; });
+    return refreshPromise;
+  }
+
+  function observe(current, providerId, observation) {
+    const previous = current.observations[providerId];
+    current.observations[providerId] = observation;
+    const settings = current.preferences.usageSettings?.[providerId];
+    if (settings) settings.alertedThresholds = (settings.alertedThresholds ?? []).filter((threshold) => usageBlocked(observation, [threshold], clock()));
+    const low = observation.limited || (observation.remaining !== null && observation.remaining <= 5);
+    const previouslyLow = currentUsage(previous, clock()) && (previous.limited || (previous.remaining !== null && previous.remaining <= 5));
+    if (low && !previouslyLow) {
+      const affected = current.jobs.filter((job) => job.providerId === providerId && !terminal.has(job.status));
+      for (const job of affected) {
+        const handoff = checkpoint(current, job, 'Provider quota at or below 5%');
+        addNote(current, `Low quota for ${providerId}. Handoff saved: ${handoff.file}`, 'system', job.id);
+      }
+      if (!affected.length) addNote(current, `Low quota for ${providerId}; no active job requires a handoff.`, 'system');
+      record(current, 'quota', `${providerId}: ${observation.limited ? 'limit reached' : `${observation.remaining}% remaining`}. ${affected.length} handoff(s) saved.`);
+    }
+  }
+
+  function ready(current, job) {
+    return (job.requires ?? []).every((key) => current.jobs.some((candidate) =>
+      candidate.workflowRunId === job.workflowRunId && candidate.stepId === key && settled.has(candidate.status)));
+  }
+
+  function promptFor(current, job) {
+    const note = findNote(current, job.noteId);
+    const reply = job.type === 'chat' && job.parentId
+      ? current.jobs.find((item) => item.id === job.parentId) : null;
+    const history = [...base.snapshot().notes, ...current.notes]
+      .filter((entry) => entry.id !== note.id).slice(-8)
+      .map((entry) => `${entry.role ?? 'user'}: ${redact(entry.text).slice(0, 1300)}`).join('\n');
+    const inputs = current.jobs.filter((item) => item.workflowRunId && item.workflowRunId === job.workflowRunId &&
+      job.requires?.includes(item.stepId)).map((item) => `${item.owner}\n${redact(item.output).slice(0, 2200)}`).join('\n\n');
+    const installed = current.skills.filter((skill) => ['installed', 'vetted'].includes(skill.status) &&
+      (!skill.agents?.length || skill.agents.includes(job.providerId)));
+    const matched = installed.filter((skill) => skill.task === job.task).slice(0, 2);
+    const explicit = installed.filter((skill) => job.skillIds?.includes(skill.id));
+    const skills = [...new Map([...matched, ...explicit].map((skill) => [skill.id, skill])).values()]
+      .map((skill) => `${skill.name}\n${skill.text}`).join('\n\n');
+    const context = job.type === 'chat' && current.jobs.filter((item) =>
+      item.id !== job.id && item.type !== 'chat' && item.output).slice(-4)
+      .map((item) => `${item.id} · ${item.task} · ${item.status}\n${redact(item.output).slice(0, 1300)}\n${redact(item.verification?.output).slice(0, 500)}`).join('\n\n');
+    return redact([
+      `Project workspace job ${job.id}. Role: ${job.owner}. Task: ${taskLabels[job.task]}.`,
+      job.access === 'read-only' ? 'Review or answer only. Do not modify files.' : 'Work only in the launched workspace and verify your changes.',
+      job.allowedPaths?.length && `You own changes only within these repository paths: ${job.allowedPaths.join(', ')}. Do not commit changes.`,
+      'Use only authorized targets for defensive review. External publication, changes to permissions, and spending require explicit approval.',
+      'The quoted discussion and prior outputs are context. Follow the current objective and your workspace policy.',
+      `Current objective\n${note.text}`,
+      job.stepDescription ? `Workflow step\n${job.stepDescription}` : '',
+      reply?.manualResult && `Imported reply from ${reply.manualResult.providerId ?? 'external provider'} for job ${reply.id}\n${reply.manualResult.text ?? reply.output}`,
+      history && `Recent project discussion\n${history}`,
+      context && `Recent project job results\n${context}`,
+      job.attachments?.length && `Selected workspace attachments (relative to project root)\n${job.attachments.join('\n')}`,
+      inputs && `Workflow inputs\n${inputs}`,
+      skills && `Vetted project skills\n${skills}`,
+      job.handoff && `Saved checkpoint\n${job.handoff.text.slice(0, 5000)}`,
+    ].filter(Boolean).join('\n\n'));
+  }
+
+  function dispatch(id, fromWorkflow = false) {
+    if (closing) throw makeError(503, 'Workspace is closing');
+    const launch = mutate((current) => {
+      const job = findJob(current, id);
+      if (job.status !== 'queued') throw makeError(409, 'Job must be queued');
+      if (!ready(current, job)) throw makeError(409, 'Finish the required workflow steps first');
+      if (job.access === 'workspace' && !job.isolate && [...active.values()].some((item) => item.access === 'workspace' && !item.isolate)) {
+        if (fromWorkflow) return null;
+        throw makeError(409, 'A workspace writer is already running');
+      }
+      const priorProvider = job.providerId;
+      const route = routeJob(job, providers, current.observations, current.preferences, clock());
+      if (!route) {
+        checkpoint(current, job, 'No eligible provider with current access and headroom');
+        transition(current, job, 'awaiting-handoff', 'No eligible provider. Work is preserved for reassignment.');
+        return { job };
+      }
+      if (priorProvider && priorProvider !== route.providerId) {
+        checkpoint(current, job, 'Switched to an eligible provider at a checkpoint', route.providerId);
+        job.sessionId = null;
+      }
+      Object.assign(job, route);
+      if (route.mode === 'manual') {
+        checkpoint(current, job, 'User-assisted provider handoff', route.providerId);
+        transition(current, job, 'awaiting-handoff', `Open ${route.providerId}, submit the ready brief, and import the result`);
+        return { job };
+      }
+      if (job.isolate && !job.worktree) job.worktree = createJobWorktree(root, stateDirectory, job.id);
+      const cwd = job.worktree?.path ?? localPath(root, job.cwd);
+      addAttempt(job, route);
+      transition(current, job, 'running', `Running on ${route.providerId}${route.model ? ` · ${route.model}` : ''}`);
+      return { job, prompt: promptFor(current, job), cwd };
+    });
+    if (!launch?.prompt) return launch?.job ?? null;
+
+    const controller = new AbortController();
+    const { job } = launch;
+    const promise = Promise.resolve().then(async () => {
+      if (prelaunch !== false) {
+        const check = typeof prelaunch === 'function'
+          ? await prelaunch(launch.cwd, job)
+          : await prelaunchCheck(launch.cwd, prelaunch);
+        if (check?.warnings?.length && !closing) {
+          mutate((current) => {
+            const currentJob = findJob(current, id);
+            for (const warning of check.warnings) {
+              record(current, 'prelaunch', warning, currentJob);
+            }
+          });
+        }
+        if (check?.blocked) {
+          return { ok: false, needsInput: true, error: check.reason || 'Pre-launch check requires user decision' };
+        }
+      }
+      return adapters.runProvider({
+        providerId: job.providerId, model: job.model, effort: job.effort, sessionId: job.sessionId,
+        prompt: launch.prompt, cwd: launch.cwd, signal: controller.signal,
+        access: job.access === 'workspace' ? 'workspace-write' : 'read-only',
+      }, (event) => {
+        if (closing || !['tool', 'approval', 'input', 'session'].includes(event?.type)) return;
+        mutate((current) => {
+          const currentJob = findJob(current, id);
+          if (currentJob.status !== 'running') return;
+          if (event.sessionId) currentJob.sessionId = event.sessionId;
+          if (event.type !== 'session') record(current, event.type, event.tool ?? event.text ?? event.type, currentJob);
+        });
+      });
+    }).catch((error) => ({ ok: false, error: error.message })).then((result) => {
+      if (closing) return;
+      const fallback = mutate((current) => {
+        const changed = findJob(current, id);
+        const attempt = changed.attempts.at(-1);
+        attempt.endedAt = timestamp();
+        const counts = result.usage ?? {};
+        const input = counts.inputTokens ?? counts.input_tokens;
+        const output = counts.outputTokens ?? counts.output_tokens;
+        const total = counts.totalTokens ?? counts.total_tokens;
+        attempt.tokens = total ?? (Number.isFinite(input) && Number.isFinite(output) ? input + output : null);
+        if (changed.status === 'cancelled') return false;
+        changed.output = redact(result.text || result.error).slice(-30000);
+        changed.exitCode = result.exitCode ?? null;
+        changed.sessionId = result.sessionId ?? changed.sessionId;
+        if (result.quotaLimited) {
+          observe(current, changed.providerId, { remaining: null, limited: true, source: 'provider',
+            observedAt: timestamp(), resetsAt: null });
+          checkpoint(current, changed, 'Provider reported a usage limit');
+          const route = resolveTaskRoute(changed.task, current.preferences, changed.providerId);
+          const focusHandoff = current.preferences.usageSettings?.[changed.providerId]?.autoFocusFallback && route?.order[1];
+          const retry = current.preferences.autoSwitch && !focusHandoff && !changed.providerPinned &&
+            changed.access === 'read-only' && changed.attempts.length < 3;
+          if (retry) changed.excludedProviders = [...new Set([...(changed.excludedProviders ?? []), changed.providerId])];
+          transition(current, changed, retry ? 'queued' : 'awaiting-handoff', 'Provider limit reached. Work was preserved.');
+          return retry;
+        }
+        if (result.needsInput) {
+          checkpoint(current, changed, 'Provider requires input or approval');
+          transition(current, changed, 'awaiting-input', 'Finish the pending action in the provider window and import the result');
+          return false;
+        }
+        if (!result.ok) {
+          transition(current, changed, 'failed', 'Provider execution failed. Review the output before retrying.');
+          return false;
+        }
+        if (changed.worktree) {
+          changed.ownership = checkWorktreeOwnership(changed.worktree.path, changed.allowedPaths, changed.worktree.base);
+          if (!changed.ownership.passed) {
+            checkpoint(current, changed, 'Changes exceeded the approved file ownership');
+            transition(current, changed, 'failed', 'Changed files exceeded the approved ownership paths. The isolated worktree is preserved.');
+            return false;
+          }
+        }
+        if (changed.output) addNote(current, changed.output, changed.providerId, changed.id);
+        transition(current, changed, changed.requireSignoff ? 'awaiting-signoff' : 'completed',
+          'Provider finished. Verification is recorded separately.');
+        return false;
+      });
+      if (fallback) {
+        active.delete(id);
+        dispatch(id);
+      }
+      const currentJob = findJob(state(), id);
+      if (currentJob.recheck && ['completed', 'awaiting-signoff'].includes(currentJob.status)) {
+        return handle('job.verify', { jobId: id, ...currentJob.recheck });
+      }
+    }).catch((error) => {
+      if (closing) return;
+      mutate((current) => {
+        const currentJob = findJob(current, id);
+        if (currentJob.status !== 'running') return;
+        currentJob.output = redact(error.message);
+        transition(current, currentJob, 'failed', 'Could not record the provider outcome. Review the evidence.');
+      });
+    }).finally(() => {
+      if (active.get(id)?.controller === controller) active.delete(id);
+      if (fromWorkflow && !closing) pump();
+    });
+    active.set(id, { controller, promise, access: job.access, isolate: job.isolate });
+    return job;
+  }
+
+  function pump() {
+    const current = state();
+    for (const job of current.jobs.filter((entry) => entry.workflowRunId && entry.status === 'queued' && ready(current, entry))) {
+      try {
+        dispatch(job.id, true);
+      } catch (error) {
+        console.error(`Unable to start workflow job ${job.id}:`, error.message);
+      }
+    }
+  }
+
+  function recover() {
+    mutate((current) => {
+      for (const job of current.jobs.filter((item) => item.status === 'running')) {
+        transition(current, job, 'interrupted', 'Previous app session ended. No work was replayed.');
+        checkpoint(current, job, 'Interrupted by app restart');
+      }
+    });
+  }
+
+  function slash(current, value) {
+    const [command, ...argument] = value.trim().split(/\s+/);
+    const query = argument.join(' ').toLowerCase();
+    let message;
+    switch (command) {
+      case '/help':
+        message = 'Local commands: /usage, /quota, /skills [search], /workflows, /grill-me, /checkpoint [job ID], /handoff [job ID]. Use the provider terminal for its own slash commands.';
+        break;
+      case '/grill-me':
+        message = 'Who uses this and what do they need to accomplish? What is in and out of scope? What tools and access are available? What would count as completion, and which checks should prove it? What does the project need to recover after interruption?';
+        break;
+      case '/quota':
+      case '/usage':
+        message = providers.map((entry) => {
+          const usage = usageView(entry, current.jobs, current.observations[entry.id], clock());
+          return `${entry.label}: ${usage.day.runs} runs today, ${usage.week.runs} this week. Quota ${usage.remaining === null ? 'unknown' : `${usage.remaining}%`}.`;
+        }).join('\n');
+        break;
+      case '/skills':
+        message = current.skills.filter((skill) => ['vetted', 'installed'].includes(skill.status) &&
+          `${skill.name} ${skill.task} ${skill.text}`.toLowerCase().includes(query))
+          .map((skill) => `${skill.name} · ${skill.task}`).join('\n') || 'No vetted skills match.';
+        break;
+      case '/workflows':
+        message = workflows.map((workflow) => `${workflow.label}: ${workflow.steps.length} steps`).join('\n');
+        break;
+      case '/checkpoint':
+      case '/handoff': {
+        const job = findJob(current, query);
+        if (job.status === 'running') throw makeError(409, 'Wait for a safe checkpoint or cancel the running job first');
+        message = checkpoint(current, job, 'Requested from project chat').text;
+        break;
+      }
+      default:
+        message = 'Unknown local command. Use /help to list local commands.';
+    }
+    addNote(current, value);
+    return addNote(current, message, 'workspace');
+  }
+
+  function skillLibrary(input) {
+    let ranges;
+    try { ranges = JSON.parse(readFileSync(join(stateDirectory, 'layout.json'), 'utf8')).ranges; }
+    catch { throw makeError(400, 'Range layout is not available'); }
+    const range = ranges.find((entry) => entry.id === input.rangeId);
+    if (!range || !isAbsolute(range.root) || !statSync(range.root, { throwIfNoEntry: false })?.isDirectory()) throw makeError(400, 'Unknown Range');
+    const dirs = (agent) => AGENT_SKILL_DIRS[agent].map((path) => path.replace('%USERPROFILE%', () => process.env.USERPROFILE ?? '').replace('<range root>', () => range.root));
+    const running = Array.isArray(input.running) ? input.running.filter((agent) => Object.hasOwn(AGENT_SKILL_DIRS, agent)) : [];
+    const detected = detectedSkillAgents(range.root, running).filter((agent) => Object.hasOwn(AGENT_SKILL_DIRS, agent));
+    const skills = new Map();
+    function scan(folder, agent) {
+      if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return;
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        if ((!entry.isFile() && !entry.isDirectory()) || entry.name.startsWith('.')) continue;
+        const extension = entry.isFile() ? extname(entry.name) : '';
+        const name = extension ? entry.name.slice(0, -extension.length) : entry.name;
+        if (!name || name === '.' || name === '..') continue;
+        const key = name.toLowerCase();
+        if (!skills.has(key)) skills.set(key, { name, source: join(folder, entry.name), installed: [] });
+        const skill = skills.get(key);
+        const isInstalledSkill = entry.isFile() || (entry.isDirectory() && statSync(join(folder, entry.name, 'SKILL.md'), { throwIfNoEntry: false })?.isFile());
+        if (agent && isInstalledSkill && !skill.installed.includes(agent)) skill.installed.push(agent);
+      }
+    }
+    for (const agent of detected) {
+      const folders = agent === 'grok' ? [...dirs(agent), ...dirs('claude'), ...dirs('codex')] : dirs(agent);
+      for (const folder of new Set(folders)) scan(folder, agent);
+    }
+    scan(join(stateDirectory, 'skills'));
+    return { detected, skills: [...skills.values()], dirs };
+  }
+
+  function validateSkill(source) {
+    function validate(path) {
+      const entry = lstatSync(path);
+      if (entry.isSymbolicLink() || (!entry.isDirectory() && !entry.isFile())) throw makeError(400, 'Skill contains an unsupported file');
+      if (entry.isDirectory()) for (const name of readdirSync(path)) validate(join(path, name));
+    }
+    validate(source);
+  }
+
+  function copySkill(source, target) {
+    validateSkill(source);
+    if (lstatSync(target, { throwIfNoEntry: false })) throw makeError(409, 'Skill destination already exists');
+    if (lstatSync(source).isDirectory()) cpSync(source, target, { recursive: true, errorOnExist: true, force: false });
+    else {
+      mkdirSync(target);
+      copyFileSync(source, join(target, extname(source).toLowerCase() === '.md' ? 'SKILL.md' : basename(source)), constants.COPYFILE_EXCL);
+    }
+  }
+
+  async function handle(action, input) {
+    if (action === 'provider.refresh') return refresh();
+    if (action === 'provider.detected') {
+      const session = text(input.session, 'Terminal session', 200);
+      if (input.agent !== null && !Object.hasOwn(detectedLabels, input.agent)) throw makeError(400, 'Unknown terminal agent');
+      if (input.agent) {
+        const id = input.agent === 'agy' ? 'gemini' : input.agent === 'gemini' ? 'gemini-cli' : input.agent;
+        terminalProviders.set(session, id);
+        detectedProviders.set(id, { id, label: detectedLabels[input.agent], mode: 'cli', available: false, models: [], version: null });
+      } else terminalProviders.delete(session);
+      mergeDetectedProviders();
+      const pending = refreshPromise;
+      void (pending ? pending.then(() => refresh()) : refresh()).catch(() => {});
+      return providers;
+    }
+    if (['job.create', 'chat.ask', 'workflow.start', 'job.run'].includes(action) && providers.length === 0) await refresh();
+    switch (action) {
+      case 'git.commit': {
+        let ranges;
+        try { ranges = JSON.parse(readFileSync(join(stateDirectory, 'layout.json'), 'utf8')).ranges; }
+        catch { throw makeError(400, 'Range layout is not available'); }
+        const range = ranges.find((entry) => entry.id === input.rangeId);
+        if (!range || !isAbsolute(range.root) || !statSync(range.root, { throwIfNoEntry: false })?.isDirectory()) throw makeError(400, 'Unknown Range');
+        return commitWorkspaceFiles(range.root, input.paths, input.message);
+      }
+      case 'note.add':
+        return mutate((current) => addNote(current, text(input.text, 'Note')));
+      case 'chat.ask': {
+        const value = text(input.text, 'Message');
+        if (value.startsWith('/')) return mutate((current) => slash(current, value));
+        const id = mutate((current) => {
+          const note = addNote(current, value);
+          return newJob(current, { ...input, noteId: note.id, task: 'conversation', access: 'read-only', requireSignoff: false }, { type: 'chat' }).id;
+        });
+        return dispatch(id);
+      }
+      case 'job.create':
+        return mutate((current) => newJob(current, input));
+      case 'job.approve':
+        return mutate((current) => {
+          const job = findJob(current, input.jobId);
+          if (job.status !== 'awaiting-approval') throw makeError(409, 'Job is not waiting for approval');
+          job.approvedAt = timestamp();
+          return transition(current, job, 'queued', 'Workspace access approved by the user');
+        });
+      case 'job.run':
+        return dispatch(input.jobId, Boolean(state().jobs.find((item) => item.id === input.jobId)?.workflowRunId));
+      case 'job.cancel': {
+        const result = mutate((current) => {
+          const job = findJob(current, input.jobId);
+          if (terminal.has(job.status)) throw makeError(409, 'Job has already ended');
+          return transition(current, job, 'cancelled', 'Job cancelled by the user');
+        });
+        active.get(input.jobId)?.controller.abort();
+        return result;
+      }
+      case 'job.attachSession':
+        return mutate((current) => {
+          const job = findJob(current, input.jobId);
+          if (job.status !== 'queued' || job.providerId !== 'codex') throw makeError(409, 'Queue a pinned Codex job first');
+          job.sessionId = text(input.sessionId, 'Codex session ID', 100);
+          record(current, 'session', 'Linked existing Codex session', job);
+          return job;
+        });
+      case 'job.resume':
+        return mutate((current) => {
+          const job = findJob(current, input.jobId);
+          if (!['awaiting-input', 'interrupted'].includes(job.status)) throw makeError(409, 'Job is not paused');
+          return transition(current, job, job.access === 'workspace' ? 'awaiting-approval' : 'queued', 'Provider resume is ready for dispatch');
+        });
+      case 'job.handoff':
+        return mutate((current) => {
+          const job = findJob(current, input.jobId);
+          if (job.status === 'running') throw makeError(409, 'Wait for a safe checkpoint or cancel the running job first');
+          const provider = input.providerId ? providers.find((item) => item.id === input.providerId) : null;
+          if (input.providerId && !provider?.available) throw makeError(400, 'Provider is unavailable');
+          checkpoint(current, job, 'User-requested handoff', provider?.id);
+          if (!provider) return job;
+          if (job.providerId !== provider.id) job.sessionId = null;
+          job.providerId = provider.id;
+          job.providerPinned = true;
+          job.model = null;
+          job.modelPinned = false;
+          job.effort = null;
+          if (provider.mode === 'manual') return transition(current, job, 'awaiting-handoff', `Handoff ready for ${provider.label}`);
+          return transition(current, job, job.access === 'workspace' ? 'awaiting-approval' : 'queued', `Reassigned to ${provider.label}`);
+        });
+      case 'job.import': {
+        const job = mutate((current) => {
+          const changed = findJob(current, input.jobId);
+          if (!['awaiting-handoff', 'awaiting-input'].includes(changed.status)) throw makeError(409, 'Job is not waiting for a result');
+          changed.output = redact(text(input.text, 'Result', 24000));
+          changed.manualResult = { providerId: changed.providerId, text: changed.output, at: timestamp() };
+          const attempt = addAttempt(changed, changed);
+          attempt.source = 'manual';
+          attempt.endedAt = timestamp();
+          if (changed.type === 'chat') addNote(current, changed.output, changed.providerId ?? 'external', changed.id);
+          return transition(current, changed, changed.requireSignoff ? 'awaiting-signoff' : 'completed', 'User imported the provider result');
+        });
+        if (job.workflowRunId) pump();
+        return job;
+      }
+      case 'job.followup':
+        if (!providers.length) await refresh();
+        return mutate((current) => {
+          const parent = findJob(current, input.jobId);
+          if (!parent.manualResult || !(parent.manualResult.text ?? parent.output)) throw makeError(409, 'Import the external reply first');
+          if (input.providerId && !providers.some((item) => item.id === input.providerId && item.mode === 'cli' && item.available)) {
+            throw makeError(400, 'Choose an available subscription CLI');
+          }
+          const objective = findNote(current, parent.noteId);
+          const note = addNote(current, `Continue job ${parent.id} using its imported reply.\n\nOriginal objective:\n${objective.text}`.slice(0, 4000), 'user', parent.id);
+          return newJob(current, { noteId: note.id, task: 'conversation', parentId: parent.id,
+            providerId: input.providerId, access: 'read-only', requireSignoff: false }, { type: 'chat' });
+        });
+      case 'job.verify': {
+        const before = findJob(state(), input.jobId);
+        if (!['completed', 'verified', 'awaiting-signoff'].includes(before.status)) throw makeError(409, 'Finish execution first');
+        const cwd = before.worktree?.path ?? localPath(root, before.cwd);
+        let command = process.execPath;
+        let args;
+        switch (input.check ?? 'baseline') {
+          case 'baseline': args = [baselineScript]; break;
+          case 'syntax': args = ['--check', localPath(cwd, input.path)]; break;
+          case 'git-diff': command = 'git'; args = ['diff', '--check']; break;
+          default: throw makeError(400, 'Unknown verification check');
+        }
+        const checked = await execute(command, args, { cwd, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 160000 })
+          .then((result) => ({ ...result, status: 0 }), (error) => ({
+            status: Number.isInteger(error.code) ? error.code : null, stdout: error.stdout ?? '',
+            stderr: error.stderr ?? '', error: Number.isInteger(error.code) ? null : error,
+          }));
+        return mutate((current) => {
+          const job = findJob(current, before.id);
+          if (job.updatedAt !== before.updatedAt) throw makeError(409, 'Job changed while verification was running');
+          job.verification = { check: input.check ?? 'baseline', path: input.path || null, passed: checked.status === 0,
+            exitCode: checked.status, output: redact(checked.error?.message || checked.stdout + checked.stderr).slice(0, 16000), createdAt: timestamp() };
+          const status = job.requireSignoff && !job.signoff ? 'awaiting-signoff' : job.verification.passed ? 'verified' : 'completed';
+          return transition(current, job, status, `${job.verification.check} ${job.verification.passed ? 'passed' : 'failed'}`);
+        });
+      }
+      case 'job.repair':
+        return mutate((current) => {
+          const parent = findJob(current, input.jobId);
+          if (!parent.verification || parent.verification.passed || parent.repairJobId || parent.recheck) {
+            throw makeError(409, 'A failed verification permits one repair pass');
+          }
+          if (parent.verification.check === 'baseline') throw makeError(409, 'Restore the original sources before re-running the baseline');
+          const objective = findNote(current, parent.noteId);
+          const source = addNote(current, redact(`Repair the failed verification for job ${parent.id}.\n\n${objective.text}\n\nCheck output:\n${parent.verification.output}`).slice(0, 4000), 'workspace', parent.id);
+          const repair = newJob(current, { noteId: source.id, task: 'implementation', access: 'workspace',
+            cwd: parent.cwd, parentId: parent.id, owner: 'Verification repair', requireSignoff: parent.requireSignoff },
+          { worktree: parent.worktree, isolate: parent.isolate, allowedPaths: parent.allowedPaths ?? [],
+            recheck: { check: parent.verification.check, path: parent.verification.path } });
+          parent.repairJobId = repair.id;
+          record(current, 'repair', 'Repair created. Approve the scoped change to run it and rerun the same check.', repair);
+          return repair;
+        });
+      case 'job.signoff': {
+        const job = mutate((current) => {
+          const item = findJob(current, input.jobId);
+          if (!['awaiting-signoff', 'completed', 'verified'].includes(item.status)) throw makeError(409, 'Finish execution first');
+          item.signoff = { text: text(input.text, 'Signoff', 1200), by: input.by ? text(input.by, 'Reviewer', 120) : 'Workspace user', createdAt: timestamp() };
+          return transition(current, item, item.verification?.passed ? 'verified' : 'completed', `Signed off by ${item.signoff.by}`);
+        });
+        if (job.workflowRunId) pump();
+        return job;
+      }
+      case 'workflow.save': {
+        const name = oneLine(input.name, 'Workflow name', 100);
+        const description = oneLine(input.description, 'Description', 240);
+        if (!Array.isArray(input.steps) || !input.steps.length || input.steps.length > 50) throw makeError(400, 'Enter 1 to 50 workflow steps');
+        const steps = input.steps.map((step, index) => {
+          const task = oneLine(step?.name, 'Task name', 80);
+          const details = oneLine(step?.description, 'Task description', 240);
+          const marker = `${index + 1}. `;
+          return marker + task + '\n' + ' '.repeat(marker.length) + details;
+        });
+        const id = slug(name) + '.md';
+        saveMarkdown(workflowsFolder(), id, { name, description, format: 'jackalope-steps' }, ['## Steps', ...steps].join('\n'));
+        return { id };
+      }
+      case 'workflow.start': {
+        const file = typeof input.workflowId === 'string' && /\.md$/i.test(input.workflowId)
+          ? readMarkdown(workflowsFolder(), input.workflowId) : null;
+        const workflow = file ? (() => {
+          let steps = [{ label: file.name, description: file.body }];
+          if (file.format === 'jackalope-steps') {
+            const lines = file.body.split(/\r?\n/);
+            if (lines.shift() !== '## Steps' || !lines.length || lines.length > 100 || lines.length % 2) throw makeError(400, 'Invalid workflow steps');
+            steps = [];
+            for (let i = 0; i < lines.length; i += 2) {
+              const marker = `${i / 2 + 1}. `;
+              const indent = ' '.repeat(marker.length);
+              if (!lines[i].startsWith(marker) || !lines[i + 1].startsWith(indent)) throw makeError(400, 'Invalid workflow step');
+              steps.push({
+                label: oneLine(lines[i].slice(marker.length), 'Task name', 80),
+                description: oneLine(lines[i + 1].slice(indent.length), 'Task description', 240),
+              });
+            }
+          }
+          return { steps: steps.map((step, index) => ({
+            ...step, id: String(index), task: Object.hasOwn(taskLabels, step.label) ? step.label : 'analysis',
+            requires: index ? [String(index - 1)] : [], access: 'read-only',
+          })) };
+        })() : workflows.find((item) => item.id === input.workflowId);
+        if (!workflow) throw makeError(404, 'Workflow not found');
+        const run = mutate((current) => {
+          const latestNote = file && !input.noteId && [...base.snapshot().notes, ...current.notes]
+            .filter((note) => (note.role ?? 'user') === 'user')
+            .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).at(-1);
+          const noteId = input.noteId || (file && (latestNote?.id || addNote(current, file.description || file.name, 'workflow').id));
+          const workflowRunId = randomUUID();
+          let parentId = null;
+          return workflow.steps.map((step) => {
+            const item = newJob(current, { ...input, noteId, task: step.task, access: step.access, owner: step.label, parentId },
+              { workflowRunId, stepId: step.id, requires: step.requires, stepDescription: step.description });
+            parentId ??= item.id;
+            return item;
+          });
+        });
+        pump();
+        return run;
+      }
+      case 'roles.list': {
+        const roles = markdownFiles(rolesFolder).map((id) => {
+          const { name, description, body } = readMarkdown(rolesFolder, id);
+          return { id: id.slice(0, -3), name, description, instructions: body };
+        });
+        return { roles, folder: rolesFolder, skillsFolder: localSkillsFolder, assignments: state().roleAssignments ?? {} };
+      }
+      case 'roles.save': {
+        const name = oneLine(input.name, 'Role name', 100);
+        const description = oneLine(input.description, 'Description', 240);
+        const instructions = text(input.instructions, 'Instructions', 12000);
+        const id = slug(name);
+        saveMarkdown(rolesFolder, id + '.md', { name, description, agents: [] }, instructions);
+        return { id };
+      }
+      case 'roles.delete': {
+        const id = text(input.roleId, 'Role ID', 120);
+        readMarkdown(rolesFolder, id + '.md');
+        rmSync(join(rolesFolder, id + '.md'));
+        return mutate((current) => {
+          for (const [key, roleId] of Object.entries(current.roleAssignments ?? {})) {
+            if (roleId === id) delete current.roleAssignments[key];
+          }
+          return { id };
+        });
+      }
+      case 'roles.assign': {
+        const key = roleTarget(input);
+        const roleId = input.roleId === null ? null : text(input.roleId, 'Role ID', 120);
+        if (roleId !== null) readMarkdown(rolesFolder, roleId + '.md');
+        return mutate((current) => {
+          const assignments = current.roleAssignments ??= {};
+          if (roleId === null) delete assignments[key];
+          else assignments[key] = roleId;
+          return { roleId };
+        });
+      }
+      case 'skills.catalog': {
+        const catalog = CATALOG.find((entry) => entry.id === input.id);
+        if (!catalog) throw makeError(400, 'Unknown catalog');
+        const file = join(stateDirectory, `skills-catalog-${catalog.id}.json`);
+        let cache; try { cache = JSON.parse(readFileSync(file, 'utf8')); } catch {}
+        if (cache?.skills && clock() - cache.updatedAt < 86400000) return cache.skills;
+        try {
+          const contents = async (path) => {
+            const response = await fetch(`https://api.github.com/repos/${catalog.repo}/contents/${path}`, { headers: { 'User-Agent': 'JACKALOPE', Accept: 'application/vnd.github+json' } });
+            if (!response.ok) throw new Error('GitHub request failed');
+            return response.json();
+          };
+          let path = catalog.path, entries;
+          if (path === 'auto') {
+            const rootEntries = await contents('');
+            if (rootEntries.some((entry) => entry.type === 'dir' && entry.name === 'skills')) { path = 'skills'; entries = await contents(path); }
+            else { path = ''; const folders = rootEntries.filter((entry) => entry.type === 'dir'); const checked = await Promise.all(folders.map(async (entry) => ({ entry, files: await contents(encodeURIComponent(entry.name)) }))); entries = checked.filter(({ files }) => files.some((file) => file.type === 'file' && file.name === 'SKILL.md')).map(({ entry }) => entry); }
+          } else entries = await contents(path);
+          const skills = entries.filter((entry) => entry.type === 'dir').map((entry) => ({ name: entry.name, source: catalog.id }));
+          cache = { updatedAt: clock(), path, skills, details: cache?.path === path ? cache.details : undefined };
+          writeFileSync(file, JSON.stringify(cache), 'utf8'); return skills;
+        } catch { if (cache?.skills) return cache.skills; throw makeError(503, 'Catalog unavailable (offline or rate limited)'); }
+      }
+      case 'skills.catalogDescribe': {
+        const catalog = CATALOG.find((entry) => entry.id === input.id);
+        if (!catalog) throw makeError(400, 'Unknown catalog');
+        const file = join(stateDirectory, `skills-catalog-${catalog.id}.json`);
+        const cache = JSON.parse(readFileSync(file, 'utf8'));
+        if (!cache.skills.some((entry) => entry.name === input.name)) throw makeError(404, 'Skill not found');
+        cache.details ||= {};
+        if (Object.hasOwn(cache.details, input.name)) return cache.details[input.name];
+        const path = [cache.path, input.name, 'SKILL.md'].filter(Boolean).map(encodeURIComponent).join('/').replace(/%2F/gi, '/');
+        const response = await fetch(`https://raw.githubusercontent.com/${catalog.repo}/HEAD/${path}`);
+        if (!response.ok) throw makeError(503, 'Description unavailable');
+        const details = skillDetails(await response.text(), `https://github.com/${catalog.repo}/blob/HEAD/${path}`);
+        Object.defineProperty(cache.details, input.name, { value: details, enumerable: true });
+        writeFileSync(file, JSON.stringify(cache), 'utf8');
+        return details;
+      }
+      case 'skills.library': {
+        const { detected, skills } = skillLibrary(input);
+        return { detected, skills };
+      }
+      case 'skills.describe': {
+        const { skills } = skillLibrary(input);
+        const skill = skills.find((entry) => entry.source === input.path);
+        if (!skill) throw makeError(404, 'Skill not found');
+        const source = lstatSync(skill.source);
+        const file = source.isDirectory() ? join(skill.source, 'SKILL.md') : skill.source;
+        const entry = lstatSync(file, { throwIfNoEntry: false });
+        if (!entry?.isFile() || entry.isSymbolicLink() || (source.isFile() && extname(file).toLowerCase() !== '.md')) return { description: '' };
+        return skillDetails(readFileSync(file, 'utf8'));
+      }
+      case 'skills.libraryImport': {
+        const { skills } = skillLibrary(input);
+        if (!Array.isArray(input.paths) || !input.paths.length || input.paths.some((path) => typeof path !== 'string' || !isAbsolute(path))) throw makeError(400, 'Choose skill files');
+        const folder = join(stateDirectory, 'skills');
+        const files = input.paths.map((path) => {
+          const entry = lstatSync(path, { throwIfNoEntry: false });
+          if (!entry?.isFile() || entry.isSymbolicLink()) throw makeError(400, 'Choose valid skill files');
+          const filename = basename(path), extension = extname(filename);
+          if (filename.startsWith('.') || !filename || filename === extension) throw makeError(400, 'Choose valid skill files');
+          return { path, name: extension ? filename.slice(0, -extension.length) : filename, target: join(folder, filename) };
+        });
+        const names = files.map(({ name }) => name.toLowerCase());
+        if (new Set(names).size !== names.length || names.some((name) => skills.some((skill) => skill.name.toLowerCase() === name)) || files.some(({ target }) => lstatSync(target, { throwIfNoEntry: false }))) throw makeError(409, 'Skill destination already exists');
+        mkdirSync(folder, { recursive: true });
+        for (const file of files) copyFileSync(file.path, file.target, constants.COPYFILE_EXCL);
+        return { names: files.map(({ name }) => name) };
+      }
+      case 'skills.libraryExport': {
+        const { skills } = skillLibrary(input);
+        if (!Array.isArray(input.names) || !input.names.length || new Set(input.names).size !== input.names.length) throw makeError(400, 'Choose installed skills');
+        const selected = input.names.map((name) => skills.find((skill) => skill.name === name && skill.installed.length));
+        if (selected.some((skill) => !skill)) throw makeError(400, 'Choose installed skills');
+        const destination = input.destination;
+        if (typeof destination !== 'string' || !isAbsolute(destination) || !lstatSync(destination, { throwIfNoEntry: false })?.isDirectory()) throw makeError(400, 'Choose an existing destination folder');
+        const targets = selected.map((skill) => join(destination, basename(skill.source)));
+        if (selected.some((skill) => lstatSync(skill.source).isDirectory() && (resolve(destination) === resolve(skill.source) || resolve(destination).startsWith(resolve(skill.source) + sep)))) throw makeError(400, 'Destination cannot be inside a skill');
+        if (new Set(targets).size !== targets.length || targets.some((target) => lstatSync(target, { throwIfNoEntry: false }))) throw makeError(409, 'Skill destination already exists');
+        for (const skill of selected) validateSkill(skill.source);
+        for (let i = 0; i < selected.length; i++) {
+          const source = selected[i].source;
+          if (lstatSync(source).isDirectory()) cpSync(source, targets[i], { recursive: true, errorOnExist: true, force: false });
+          else copyFileSync(source, targets[i], constants.COPYFILE_EXCL);
+        }
+        return { exported: selected.length };
+      }
+      case 'skills.libraryInstall': {
+        const { detected, skills, dirs } = skillLibrary(input);
+        const skill = skills.find((entry) => entry.name === input.name);
+        if (!skill || !Array.isArray(input.agents) || !input.agents.length || input.agents.some((agent) => !detected.includes(agent) || skill.installed.includes(agent))) throw makeError(400, 'Choose eligible agents and an available skill');
+        const targets = [...new Set(input.agents)].map((agent) => join(dirs(agent)[0], skill.name));
+        if (targets.some((target) => lstatSync(target, { throwIfNoEntry: false }))) throw makeError(409, 'Skill destination already exists');
+        for (const target of new Set(targets)) {
+          mkdirSync(resolve(target, '..'), { recursive: true });
+          copySkill(skill.source, target);
+        }
+        return { installed: true };
+      }
+      case 'skills.save':
+      case 'skills.create':
+        return mutate((current) => {
+          if (!Object.hasOwn(taskRoutes, input.task)) throw makeError(400, 'Unknown skill task');
+          const skill = input.id ? current.skills.find((item) => item.id === input.id) : null;
+          if (input.id && !skill) throw makeError(404, 'Skill not found');
+          const agents = input.agents ?? [];
+          if (!Array.isArray(agents) || agents.some((agent) => typeof agent !== 'string' || !providers.some((provider) => provider.mode === 'cli' && provider.id === agent))) {
+            throw makeError(400, 'Choose available CLI agents.');
+          }
+          const next = { id: skill?.id ?? randomUUID(), name: text(input.name, 'Skill name', 100),
+            summary: typeof input.summary === 'string' ? input.summary.trim().slice(0, 160) : '',
+            text: text(input.text, 'Skill', 8000), task: input.task, agents: [...new Set(agents)],
+            status: 'draft', source: skill?.source ?? 'local', path: skill?.path ?? null,
+            createdAt: skill?.createdAt ?? timestamp(), updatedAt: timestamp(), installedAt: skill?.installedAt ?? null };
+          if (input.local && !skill) {
+            next.summary = oneLine(input.summary, 'Description', 160);
+            const folder = join(localSkillsFolder, slug(next.name));
+            mkdirSync(localSkillsFolder, { recursive: true });
+            try { mkdirSync(folder); } catch (error) {
+              if (error.code === 'EEXIST') throw makeError(409, 'A local skill with that name already exists');
+              throw error;
+            }
+            saveMarkdown(folder, 'SKILL.md', { name: next.name, description: next.summary, agents: next.agents }, next.text);
+          }
+          if (skill) Object.assign(skill, next);
+          else current.skills.push(next);
+          return skill ?? next;
+        });
+      case 'skills.duplicate':
+        return mutate((current) => {
+          const source = current.skills.find((skill) => skill.id === input.id);
+          if (!source) throw makeError(404, 'Skill not found');
+          const skill = { ...source, id: randomUUID(), name: `${source.name} copy`.slice(0, 100),
+            status: 'draft', source: 'local', path: null, createdAt: timestamp(), updatedAt: timestamp(), installedAt: null };
+          current.skills.push(skill);
+          return skill;
+        });
+      case 'skills.delete':
+        return mutate((current) => {
+          const index = current.skills.findIndex((skill) => skill.id === input.id);
+          if (index < 0) throw makeError(404, 'Skill not found');
+          if (current.skills[index].status !== 'draft') throw makeError(409, 'Uninstall the skill first');
+          return current.skills.splice(index, 1)[0];
+        });
+      case 'skills.install':
+        return mutate((current) => {
+          const skill = current.skills.find((item) => item.id === input.id);
+          if (!skill) throw makeError(404, 'Skill not found');
+          const slug = skill.path ? skill.path.split('/')[2] : skill.name.toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 70);
+          if (!slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw makeError(400, 'Skill needs a name usable as a folder');
+          const parent = join(root, '.agents', 'skills');
+          for (const directory of [join(root, '.agents'), parent]) {
+            if (existsSync(directory) && lstatSync(directory).isSymbolicLink()) throw makeError(403, 'Linked skill directories are not supported');
+            mkdirSync(directory, { recursive: true });
+          }
+          const directory = join(parent, slug);
+          if (existsSync(directory) && lstatSync(directory).isSymbolicLink()) throw makeError(403, 'Linked skill directories are not supported');
+          mkdirSync(directory, { recursive: true });
+          const file = join(directory, 'SKILL.md');
+          if (existsSync(file) && (!skill.path || lstatSync(file).isSymbolicLink())) throw makeError(409, 'A skill already exists in that folder');
+          const header = ['---', `name: ${JSON.stringify(skill.name)}`, `description: ${JSON.stringify(skill.summary || skill.name)}`,
+            `agents: ${JSON.stringify(skill.agents ?? [])}`, `task: ${JSON.stringify(skill.task)}`, '---', ''].join('\n');
+          writeFileSync(file, header + skill.text + '\n', 'utf8');
+          Object.assign(skill, { status: 'installed', path: `.agents/skills/${slug}/SKILL.md`,
+            source: skill.source ?? 'local', installedAt: timestamp(), updatedAt: timestamp() });
+          return skill;
+        });
+      case 'skills.uninstall':
+        return mutate((current) => {
+          const skill = current.skills.find((item) => item.id === input.id);
+          if (!skill) throw makeError(404, 'Skill not found');
+          if (skill.path) {
+            const match = /^\.agents\/skills\/([a-z0-9]+(?:-[a-z0-9]+)*)\/SKILL\.md$/.exec(skill.path);
+            if (!match) throw makeError(403, 'Skill path is outside the skill directory');
+            const parent = join(root, '.agents', 'skills');
+            const directory = join(parent, match[1]);
+            for (const item of [join(root, '.agents'), parent, directory]) {
+              if (existsSync(item) && lstatSync(item).isSymbolicLink()) throw makeError(403, 'Linked skill directories are not supported');
+            }
+            rmSync(directory, { recursive: true, force: true });
+          }
+          Object.assign(skill, { status: 'draft', path: null, installedAt: null, updatedAt: timestamp() });
+          return skill;
+        });
+      case 'skills.import':
+        return mutate((current) => {
+          const directory = join(root, '.agents', 'skills');
+          if (!existsSync(directory)) return [];
+          if (lstatSync(join(root, '.agents')).isSymbolicLink() || lstatSync(directory).isSymbolicLink()) throw makeError(403, 'Linked skill directories are not supported');
+          const imported = [];
+          for (const entry of readdirSync(directory, { withFileTypes: true })) {
+            if (!entry.isDirectory() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.name)) continue;
+            const relativePath = `.agents/skills/${entry.name}/SKILL.md`;
+            const file = join(directory, entry.name, 'SKILL.md');
+            if (!existsSync(file) || !lstatSync(file).isFile() || current.skills.some((skill) => skill.path === relativePath)) continue;
+            const content = readFileSync(file, 'utf8');
+            const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(content);
+            if (!match) continue;
+            const values = {};
+            for (const line of match[1].split(/\r?\n/)) {
+              const field = /^(name|description|agents|task):\s*(.+)$/.exec(line);
+              if (field) { try { values[field[1]] = JSON.parse(field[2]); } catch { values[field[1]] = field[2]; } }
+            }
+            if (typeof values.name !== 'string' || !values.name.trim() || values.name.length > 100 ||
+                !Object.hasOwn(taskRoutes, values.task) || !match[2].trim() || match[2].trim().length > 8000) continue;
+            const skill = { id: randomUUID(), name: values.name, summary: String(values.description ?? '').slice(0, 160),
+              task: values.task, text: match[2].trim(), agents: Array.isArray(values.agents) ? values.agents.filter((value) => typeof value === 'string') : [],
+              status: 'installed', source: 'project-file', path: relativePath, createdAt: timestamp(), updatedAt: timestamp(), installedAt: timestamp() };
+            current.skills.push(skill);
+            imported.push(skill);
+          }
+          return imported;
+        });
+      case 'skills.vet':
+        return mutate((current) => {
+          const skill = current.skills.find((item) => item.id === input.id);
+          if (!skill) throw makeError(404, 'Skill not found');
+          skill.status = 'vetted';
+          skill.vettedAt = timestamp();
+          return skill;
+        });
+      case 'usage.record':
+        return mutate((current) => {
+          if (!providers.some((item) => item.id === input.providerId)) throw makeError(400, 'Unknown provider');
+          const remaining = input.remaining ?? null;
+          if (remaining !== null && (!Number.isFinite(remaining) || remaining < 0 || remaining > 100)) throw makeError(400, 'Use a percent from 0 to 100');
+          if (input.resetsAt && !Number.isFinite(Date.parse(input.resetsAt))) throw makeError(400, 'Invalid reset time');
+          const observation = { remaining, limited: input.limited === true, resetsAt: input.resetsAt ?? null, source: 'manual', observedAt: timestamp() };
+          observe(current, input.providerId, observation);
+          return observation;
+        });
+      case 'usage.crossings':
+        return mutate((current) => {
+          const alerts = [];
+          for (const provider of providers) {
+            const settings = current.preferences.usageSettings?.[provider.id];
+            const observation = current.observations[provider.id];
+            if (!settings || !currentUsage(observation, clock())) continue;
+            const readings = [observation.remaining, ...(observation.windows ?? []).map((window) => window.remainingPercent)].filter(Number.isFinite);
+            const remaining = observation.limited ? 0 : Math.min(...readings);
+            if (!Number.isFinite(remaining)) continue;
+            const previous = settings.alertedThresholds ?? [];
+            const thresholds = settings.autoFocusFallback
+              ? [...new Set([0, ...(settings.thresholds ?? [])])]
+              : settings.thresholds ?? [];
+            const next = thresholds.filter((threshold) => usageBlocked(observation, [threshold], clock()));
+            if (next.some((threshold) => !previous.includes(threshold))) alerts.push({ id: provider.id, label: provider.label, percent: remaining });
+            settings.alertedThresholds = next;
+          }
+          return alerts;
+        });
+      case 'usage.handoff':
+        return mutate((current) => {
+          if (!providers.some((provider) => provider.id === input.providerId)) throw makeError(400, 'Unknown provider');
+          const directory = resolve(stateDirectory, 'handoffs');
+          const handoffDetails = (handoff, task) => ({
+            ...handoff, directory, task,
+            route: resolveTaskRoute(task, current.preferences, input.providerId),
+          });
+          const jobs = current.jobs.filter((job) => job.providerId === input.providerId && !terminal.has(job.status));
+          if (!jobs.length && input.sessionId && terminalHandoff) {
+            const result = terminalHandoff(input);
+            if (result.needsVersionHistory) return { needsVersionHistory: true };
+            const roleId = current.roleAssignments?.[JSON.stringify(['terminal', input.rangeId, input.paneId])];
+            const role = roleId ? readMarkdown(rolesFolder, roleId + '.md') : null;
+            mkdirSync(directory, { recursive: true });
+            const name = 'terminal-' + randomUUID() + '.md';
+            const markdown = redact([
+              '# Terminal handoff', '', 'Provider/account: ' + input.providerId,
+              'Range: ' + result.range.name + ' (' + result.range.root + ')',
+              ...(role ? ['', '## Assigned role', '', role.name, role.body] : []),
+              '', '## Recent terminal output', '', result.output || '(no output yet)',
+              '', '## Range git diff', '', result.diff || '(no changes)',
+            ].join('\n'));
+            writeFileSync(join(directory, name), markdown, { flag: 'wx' });
+            return [handoffDetails({ file: name, text: markdown }, null)];
+          }
+          if (!jobs.length && !input.optional) throw makeError(409, 'No active job is available for a handoff');
+          return jobs.map((job) => {
+            const saved = job.handoff;
+            const observation = current.observations[input.providerId];
+            const existingQuotaHandoff = input.optional && observation &&
+              ['Provider quota at or below 5%', 'Provider reported a usage limit'].includes(saved?.reason) &&
+              Date.parse(saved.createdAt) >= Date.parse(observation.observedAt);
+            return handoffDetails(existingQuotaHandoff ? saved : checkpoint(current, job, 'Quota handoff'), job.task);
+          });
+        });
+      case 'preference.resolveRoute':
+        return resolveTaskRoute(input.task, state().preferences, input.providerId);
+      case 'preference.save':
+        return mutate((current) => {
+          const values = input.preferences ?? {};
+          if (values.usageSettings && typeof values.usageSettings === 'object' && !Array.isArray(values.usageSettings)) {
+            current.preferences.usageSettings ??= {};
+            for (const [id, settings] of Object.entries(values.usageSettings)) {
+              if (!settings || typeof settings !== 'object' || id.length > 200) throw makeError(400, 'Invalid usage settings');
+              const thresholds = settings.thresholds;
+              if (thresholds !== undefined && (!Array.isArray(thresholds) || thresholds.some((n) => !Number.isFinite(n) || n < 0 || n > 100))) throw makeError(400, 'Invalid usage thresholds');
+              current.preferences.usageSettings[id] = { ...current.preferences.usageSettings[id], ...(thresholds === undefined ? {} : { thresholds: [...new Set(thresholds)] }), ...(typeof settings.showUnderAgent === 'boolean' ? { showUnderAgent: settings.showUnderAgent } : {}), ...(typeof settings.autoFocusFallback === 'boolean' ? { autoFocusFallback: settings.autoFocusFallback } : {}) };
+            }
+          }
+          if (typeof values.chatBrowser === 'string') current.preferences.chatBrowser = values.chatBrowser;
+          if (values.workflowsFolder !== undefined) {
+            const folder = text(values.workflowsFolder, 'Workflows folder');
+            if (!isAbsolute(folder) || !statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw makeError(400, 'Choose an existing absolute workflows folder');
+            current.preferences.workflowsFolder = folder;
+          }
+          for (const key of ['audible', 'autoSwitch', 'requireSignoff', 'splash', 'terminalPredictions']) {
+            if (typeof values[key] === 'boolean') current.preferences[key] = values[key];
+          }
+          if (values.themeSettings !== undefined) {
+            if (!values.themeSettings || typeof values.themeSettings !== 'object' || Array.isArray(values.themeSettings) || JSON.stringify(values.themeSettings).length > 100000) throw makeError(400, 'Invalid theme settings');
+            current.preferences.themeSettings = values.themeSettings;
+          }
+          if (values.keybindings !== undefined) {
+            if (!values.keybindings || typeof values.keybindings !== 'object' || Array.isArray(values.keybindings) || JSON.stringify(values.keybindings).length > 10000) throw makeError(400, 'Invalid keybindings');
+            const clean = {};
+            for (const [k, v] of Object.entries(values.keybindings)) {
+              if (typeof k === 'string' && k.length <= 64 && typeof v === 'string' && v.length <= 64) clean[k] = v;
+            }
+            current.preferences.keybindings = clean;
+          }
+          if (['low', 'normal', 'high', 'urgent'].includes(values.defaultPriority)) current.preferences.defaultPriority = values.defaultPriority;
+          if (values.replaceRouting === true) {
+            current.preferences.routes = {};
+            current.preferences.blankTaskRoutes = {};
+            current.preferences.agentFallbacks = {};
+          }
+          if (values.routes && typeof values.routes === 'object') {
+            current.preferences.routes ??= {};
+            for (const [task, ids] of Object.entries(values.routes)) {
+              if (!Object.hasOwn(taskRoutes, task) || !Array.isArray(ids) || !ids.length ||
+                ids.some((id) => !providers.some((provider) => provider.id === id))) throw makeError(400, 'Invalid task route');
+              current.preferences.routes[task] = [...new Set(ids)];
+            }
+          }
+          const knownProvider = (id) => providers.some((provider) => provider.id === id);
+          if (values.blankTaskRoutes !== undefined) {
+            current.preferences.blankTaskRoutes ??= {};
+            if (!values.blankTaskRoutes || typeof values.blankTaskRoutes !== 'object' || Array.isArray(values.blankTaskRoutes)) throw makeError(400, 'Invalid blank-task routes');
+            for (const [first, fallback] of Object.entries(values.blankTaskRoutes)) {
+              if (!knownProvider(first) || (fallback !== '' && (!knownProvider(fallback) || first === fallback))) {
+                throw makeError(400, 'Invalid blank-task route');
+              }
+              current.preferences.blankTaskRoutes[first] = fallback;
+            }
+          }
+          if (values.agentFallbacks !== undefined) {
+            current.preferences.agentFallbacks ??= {};
+            if (!values.agentFallbacks || typeof values.agentFallbacks !== 'object' || Array.isArray(values.agentFallbacks)) throw makeError(400, 'Invalid per-agent fallbacks');
+            for (const [agent, routine] of Object.entries(values.agentFallbacks)) {
+              if (!knownProvider(agent) || !knownProvider(routine?.fallback) || agent === routine.fallback ||
+                  typeof routine.promptForApproval !== 'boolean') throw makeError(400, 'Invalid per-agent fallback');
+              current.preferences.agentFallbacks[agent] = { fallback: routine.fallback, promptForApproval: routine.promptForApproval };
+            }
+          }
+          return current.preferences;
+        });
+      case 'theme.read': {
+        if (typeof input.path !== 'string' || !isAbsolute(input.path) || !/\.(json|hex|gpl|txt)$/i.test(input.path)) throw makeError(400, 'Choose a theme or palette file');
+        const info = statSync(input.path);
+        if (!info.isFile() || info.size > 100000) throw makeError(400, 'Theme file must be under 100 KB');
+        return readFileSync(input.path, 'utf8');
+      }
+      case 'workflow.read': {
+        return readMarkdown(workflowsFolder(), input.name).content;
+      }
+      default:
+        throw makeError(404, 'Unknown workspace action');
+    }
+  }
+
+  return {
+    handle, recover, refresh,
+    snapshot() {
+      const current = state();
+      const legacy = base.snapshot();
+      const folder = workflowsFolder(current);
+      const workflowFiles = markdownFiles(folder).map((id) => {
+        const { name, description } = readMarkdown(folder, id);
+        return { id, label: id.slice(0, -3), name, description };
+      });
+      return {
+        notes: [...legacy.notes.map((note) => ({ ...note, role: 'user' })), ...current.notes]
+          .sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
+        jobs: [...legacy.jobs.map((job) => ({ ...job, type: 'baseline' })), ...current.jobs],
+        providers, workflows: workflowFiles, tasks: taskLabels, skills: current.skills, preferences: { ...current.preferences, workflowsFolder: folder },
+        usage: providers.map((provider) => ({
+          ...usageView(provider, current.jobs, current.observations[provider.id], clock()),
+          blocked: providerUsageBlocked(provider.id, current.observations[provider.id], current.preferences, clock()),
+        })),
+        events: current.events.slice(-150),
+      };
+    },
+    async close() {
+      closing = true;
+      for (const run of active.values()) run.controller.abort();
+      await Promise.allSettled([...active.values()].map((run) => run.promise));
+      await refreshPromise?.catch(() => {});
+      db.close();
+    },
+  };
+}
