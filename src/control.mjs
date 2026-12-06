@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwnRepository, normalizeAllowedPaths } from './git-workspace.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
+import { createRaceManager } from './race.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
 
@@ -125,6 +126,22 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   const detectedProviders = new Map();
   const agentRegistry = loadAgentRegistry({ userDir: join(stateDirectory, 'agents') });
   const detectedLabels = agentRegistry.labels;
+  const raceManager = createRaceManager({
+    root,
+    stateDirectory,
+    runContender: async ({ contender, worktree, prompt }) => {
+      if (!adapters?.runProvider) {
+        return { ok: false, error: 'Provider execution adapter is unavailable.' };
+      }
+      return adapters.runProvider({
+        providerId: agentRegistry.providerIdFor(contender.providerId),
+        prompt,
+        cwd: worktree,
+        access: 'workspace-write',
+        root: worktree,
+      });
+    },
+  });
   function mergeDetectedProviders() {
     providers = discoveredProviders.map((provider) => {
       if (!detectedProviders.has(provider.id)) return provider;
@@ -1243,6 +1260,14 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         });
       case 'agents.list':
         return { agents: agentRegistry.listPublic() };
+      case 'race.list':
+        return { races: raceManager.list() };
+      case 'race.start':
+        return raceManager.start(input);
+      case 'race.keep':
+        return raceManager.keep(input);
+      case 'race.discard':
+        return raceManager.discard(input);
       case 'preference.resolveRoute':
         return resolveTaskRoute(input.task, state().preferences, input.providerId);
       case 'preference.save':

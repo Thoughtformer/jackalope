@@ -501,6 +501,18 @@ label.icon-button:focus-within { outline: 2px solid var(--phosphor); outline-off
 .workbench-pane[data-kind="changes"] .log-editor-content { flex: 1 1 30%; min-height: 60px; resize: none; border-top: 1px solid var(--line); }
 .workbench-pane[data-kind="changes"] .log-editor-content[hidden] { display: none; }
 .log-editor-toggle[aria-pressed="true"] { color: var(--phosphor); background: color-mix(in srgb, var(--phosphor) 24%, transparent); }
+.race-pane-body { flex: 1 1 0; min-height: 0; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.race-form { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 6px; align-items: center; }
+.race-results { display: flex; flex-direction: column; gap: 10px; }
+.race-card { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.race-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.race-card-head > strong { flex: 1; min-width: 140px; }
+.race-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
+.race-col { border: 1px solid var(--line); border-radius: 5px; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.race-col-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.race-col-head > b { flex: 1; }
+.race-stat { margin: 0; padding: 6px 8px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.race-diff { margin: 0; max-height: 280px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
 .pane-split[data-linked] .workbench-pane[data-kind="changes"] .log-editor-content { min-height: 0; }
 
 .masthead { height: 36px; min-height: 36px; }

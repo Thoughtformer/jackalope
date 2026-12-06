@@ -16,7 +16,7 @@ import { detectedSkillAgents } from './control.mjs';
 
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
-const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview']);
+const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview', 'compare']);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fileLimit = 1024 * 1024;
 const outputLimit = 320000;
