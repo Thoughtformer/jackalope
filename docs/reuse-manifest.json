@@ -1,0 +1,27 @@
+{
+  "project": "J.A.C.K.A.L.O.P.E.",
+  "updatedAt": "2026-12-06",
+  "components": [
+    {
+      "name": "Helm Control Plane (reference)",
+      "source": "docs/DECISIONS.md",
+      "license": "Project-internal reference",
+      "decision": "patterns-only",
+      "notes": "Architectural patterns for SQLite WAL persistence, startup interruption recovery, and approval gating informed src/store.mjs and src/control.mjs without copying Helm UI or branding."
+    },
+    {
+      "name": "Neon Rain CRT CoreStream & Headless Browser Helper",
+      "source": "src/core-stream.mjs, src/test-browser.mjs",
+      "license": "Project-internal reference",
+      "decision": "embedded-locally",
+      "notes": "Used by src/workbench.mjs for Herdr ConPTY framing (with automatic pipe fallback) and loopback headless Edge CDP verification. No Neon Rain visual chrome or theme assets were copied."
+    },
+    {
+      "name": "xterm.js",
+      "source": "public/vendor/xterm.mjs, public/vendor/xterm.css",
+      "license": "MIT (public/vendor/xterm-LICENSE.txt)",
+      "decision": "vendored",
+      "notes": "Vendored offline browser terminal renderer with zero runtime CDN calls."
+    }
+  ]
+}

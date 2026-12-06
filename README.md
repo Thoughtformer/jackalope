@@ -1,0 +1,77 @@
+# J.A.C.K.A.L.O.P.E.
+
+A local, Windows-first control room for running and coordinating AI coding agents side by side — built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2 desktop host**.
+
+## What It Does
+- **Unified Tiling Workbench**: Arrange Terminals, docked Web Chat accounts, Files, Editor, Changes, Log Editor, and Live Preview in one draggable, linkable, savable pane tree.
+- **Range & Dogie Model**:
+  - **Range**: A project workspace root with its own saved pane layout and scoped file/git boundaries.
+  - **Dogie**: A live CLI agent (`codex`, `claude`, `gemini`, `agy`, `grok`) or docked chat account row in the sidebar with activity age, quota bars, and attention indicators.
+- **Bring Your Own Subscriptions**: Coordinate CLI agents and dedicated managed Chrome/Edge chat profiles in one cockpit with quota-aware routing and fallback.
+- **Built-in Power-User Tools**:
+  - Per-theme Terminal ANSI color palettes + full Theme Editor (10 presets, palette import/export, live Logo Chroma tinting).
+  - `Alt + F` deep pane finder (recursive whole-project file search, full xterm scrollback, Changes, Editor, and Log Editor diffs).
+  - Inline terminal image/GIF preview strip with zoom lightbox and one-click download.
+  - Save / Load / Reset named layouts (`.jackalope/saved-layouts.json`) and 20-step layout undo/redo.
+  - Customizable Keybindings in Settings with conflict detection.
+
+## Prerequisites
+- **Windows 10/11 (x64)**
+- **Node.js >= 24** (`node -v`)
+- **PowerShell 7 (`pwsh`)** (`pwsh -v`) — used for terminal process identity, desktop launcher, and build/release scripts
+- **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11)
+- *(Optional)* **`herdr-core` (`hc.exe`)** — an external ConPTY bridge binary for full interactive terminal emulation (automatically falls back to a pipe shell if absent)
+
+## Quick Start
+```powershell
+# Desktop app (builds Jackalope.Desktop.exe automatically if needed)
+pwsh -NoProfile -File "desktop\Open JACKALOPE.ps1"
+
+# Or run the loopback web server directly in a browser
+npm start
+```
+
+## Default Keybindings
+All shortcuts can be rebound in **Settings → Keybindings**:
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl + T` | Open a new terminal pane |
+| `Ctrl + P` | Open a new empty pane |
+| `Ctrl + Z` / `Ctrl + Y` | Undo / Redo layout action (up to 20 steps) |
+| `Alt + F` | Deep find in focused pane |
+| `Alt + S` | Open Settings |
+| `Alt + Space` | Return to active Project workbench |
+| `Shift + Tab` | Toggle through Projects (outside terminals) |
+| `Tab` / `Shift + Tab` | Cycle active terminals (inside terminals) |
+| `Shift + A` | Cycle active agents |
+| `Shift + C` | Focus Chat pane and text field |
+
+## Verification & Packaging
+```powershell
+npm test                                         # Unit & integration suite (node:test)
+npm run test:ui                                  # Headless Edge live UI feature proof
+pwsh -NoProfile -File desktop\build.ps1          # Compile Jackalope.Desktop.exe
+pwsh -NoProfile -File desktop\package-release.ps1 # Build clean release ZIP in output/release/
+```
+
+## Architecture
+```mermaid
+flowchart LR
+  Host["Jackalope.Desktop.exe\n(WinForms + WebView2)"] -->|"Loopback HTTP + HttpOnly Cookie / Token"| Server["src/server.mjs\n(127.0.0.1, Host/Origin/CSP)"]
+  Host -->|"Win32 SetParent docking"| Chats["Managed Browser\nChat Profiles"]
+  Server --> Workbench["src/workbench.mjs\n(Files, Git, ConPTY, Preview)"]
+  Server --> Control["src/control.mjs + src/mux/*\n(Providers, Quotas, Routing)"]
+  Server --> UI["public/*.mjs\n(10 Typed ESM Workbench Modules)"]
+```
+
+- `src/server.mjs` — Loopback HTTP server (`127.0.0.1`), single-use `/auth` bootstrap → `HttpOnly; SameSite=Strict` session cookie (plus `X-Jackalope-Token` header), Host/Origin checks, CSP.
+- `src/workbench.mjs` — Scoped filesystem/editor/git-diff/changes, PTY terminals, local preview server, atomic JSON storage (`schemaVersion: 1` + `.bak` recovery).
+- `src/control.mjs` — Provider discovery, routing, preferences, skills/workflows.
+- `public/` — Zero-build ESM frontend (`app.mjs`, `ui-tools.mjs`, `pane-tree.mjs`, `pane-finder.mjs`, `pane-changes.mjs`, `pane-files.mjs`, `pane-terminal.mjs`, `pane-chat.mjs`, `keybindings.mjs`, `theme-editor.mjs`, `terminal-theme.mjs`, `terminal-media.mjs`, `style.css`).
+- `desktop/WorkbenchHost.cs` — WinForms + WebView2 desktop shell with docked browser profiles and foreground Explorer integration.
+
+## Provider Terms of Service
+J.A.C.K.A.L.O.P.E. launches official provider CLIs and docks your own local browser sessions using manual handoffs — it does not scrape APIs, automate web logins, or pool credentials. You are responsible for ensuring your account count, usage, and workflows comply with each AI provider's Terms of Service.
+
+See [docs/STATUS.md](docs/STATUS.md), [docs/DECISIONS.md](docs/DECISIONS.md), and [docs/STORAGE.md](docs/STORAGE.md) for current feature status, design decisions, and storage layout.

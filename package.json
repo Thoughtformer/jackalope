@@ -1,0 +1,17 @@
+{
+  "name": "jackalope",
+  "version": "0.1.0",
+  "description": "Local, Windows-first zero-dependency control room for coordinating AI coding agents and docked web chats.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "check:baseline": "node src/check-baseline.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:ui": "node test/ui-features-proof.mjs"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "D.U.C.K.A.L.O.P.E",
+  "version": "2.1.0",
+  "description": "Compact theme skin for docked chat panes in J.A.C.K.A.L.O.P.E.",
+  "icons": {
+    "48": "icon-yellow.png",
+    "128": "icon-yellow.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://chatgpt.com/*", "https://openai.com/*"],
+      "css": ["styles.css"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "sprite-yellow.png",
+        "sprite-green.png",
+        "motion-yellow.png",
+        "motion-green.png",
+        "flap-closed-yellow.png",
+        "flap-closed-green.png",
+        "icon-yellow.png",
+        "icon-green.png",
+        "jackalope-pixel.ttf"
+      ],
+      "matches": ["https://chatgpt.com/*", "https://openai.com/*"]
+    }
+  ]
+}

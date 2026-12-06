@@ -1,0 +1,11 @@
+# Runtime state & secrets
+/.jackalope/
+.env
+.env.*
+
+# Dependencies & build outputs
+/node_modules/
+/output/
+
+# Local agent scratchpads
+/.agent/
