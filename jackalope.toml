@@ -1,0 +1,7 @@
+# J.A.C.K.A.L.O.P.E. Project Profile
+# Declares verification, preferred agents, and merge-guard boundaries for this repository.
+
+verify_command = ["node", "--test", "test/pane-tree.test.mjs", "test/keybindings.test.mjs", "test/theme-editor.test.mjs"]
+agents = ["codex", "claude", "gemini", "agy"]
+protected_paths = [".github/", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "public/vendor/"]
+require_verify_before_merge = true

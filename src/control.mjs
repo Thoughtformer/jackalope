@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwnRepository, normalizeAllowedPaths } from './git-workspace.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { createRaceManager } from './race.mjs';
+import { loadProjectProfile } from './project-profile.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
 
@@ -1260,6 +1261,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         });
       case 'agents.list':
         return { agents: agentRegistry.listPublic() };
+      case 'profile.load':
+        return loadProjectProfile(root);
       case 'race.list':
         return { races: raceManager.list() };
       case 'race.start':
