@@ -7,7 +7,7 @@
   "binary": "claude",
   "launchArgs": [],
   "exitCommand": "/exit",
-  "resumePattern": "^claude (?:--resume|-r) [^\\s\\x00-\\x1f\\x7f]+$",
+  "resumePattern": "^claude (?:--resume|-r) [A-Za-z0-9._:-]+$",
   "bannerPattern": "Claude Code",
   "url": "https://claude.ai/new"
 }

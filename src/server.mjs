@@ -223,9 +223,11 @@ async function openBrowserProfile(browser, profile, url, profileStore, compact =
   }
   if (dock) args.push('--window-position=-25000,-25000');
   else if (!compact && url.startsWith('https://')) args.push('--new-window');
+  const env = { ...process.env };
+  delete env.JACKALOPE_API_TOKEN;
   return new Promise((done, fail) => {
     const child = spawn(executable, [...args, dock || compact ? `--app=${url}` : url], {
-      detached: true, stdio: 'ignore',
+      detached: true, stdio: 'ignore', env,
     });
     child.once('error', fail);
     child.once('spawn', () => {

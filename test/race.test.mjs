@@ -107,11 +107,23 @@ test('parallel race enforces ownership/verify guards on keep and prunes orphaned
   // Ownership / protected-path guard must block keeping the rogue contender
   assert.throws(
     () => manager1.keep({ raceId: race.id, contenderId: 'rogue' }),
-    /Merge guard blocked/i,
+    /Protected path blocked/i,
   );
   assert.match(readFileSync(join(repo, '.github', 'ci.yml'), 'utf8'), /name: ci/);
 
-  // Simulate process crash mid-race (manager1 never calls discard/close; fresh manager2 starts up)
+  // Clean contender under owned_paths = ["src/**"] must be allowed to merge
+  const kept = manager1.keep({ raceId: race.id, contenderId: 'clean' });
+  assert.equal(kept.status, 'applied');
+  assert.match(readFileSync(join(repo, 'src', 'app.mjs'), 'utf8'), /x = 2/);
+
+  // Simulate process crash mid-race (start a second race; manager1 never calls discard/close)
+  await manager1.start({
+    prompt: 'Crashed run',
+    contenders: [
+      { id: 'c1', providerId: 'codex', label: 'C1' },
+      { id: 'c2', providerId: 'gemini', label: 'C2' },
+    ],
+  });
   const manager2 = createRaceManager({ root: repo, stateDirectory: stateDir, runContender: async () => ({ ok: true }) });
   const pruned = manager2.pruneOrphans();
   assert.equal(pruned.removedDirs, 2);

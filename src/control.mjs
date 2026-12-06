@@ -827,8 +827,11 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         const before = findJob(state(), input.jobId);
         if (!['completed', 'verified', 'awaiting-signoff'].includes(before.status)) throw makeError(409, 'Finish execution first');
         const cwd = before.worktree?.path ?? localPath(root, before.cwd);
-        const profile = loadProjectProfile(cwd);
-        const requestedCheck = input.check ?? (profile.verifyCommand ? 'project' : 'baseline');
+        const profile = loadProjectProfile(root);
+        const requestedCheck = input.check ?? (profile.verifyCommand ? 'project' : null);
+        if (!requestedCheck) {
+          throw makeError(400, 'Declare verify_command in jackalope.toml or specify an explicit verification check.');
+        }
         let checked;
         if (requestedCheck === 'project') {
           if (!profile.verifyCommand) throw makeError(400, 'Declare verify_command in jackalope.toml to run project verification.');
@@ -852,7 +855,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         return mutate((current) => {
           const job = findJob(current, before.id);
           if (job.updatedAt !== before.updatedAt) throw makeError(409, 'Job changed while verification was running');
-          job.verification = { check: input.check ?? 'baseline', path: input.path || null, passed: checked.status === 0,
+          job.verification = { check: requestedCheck, path: input.path || null, passed: checked.status === 0,
             exitCode: checked.status, output: redact(checked.error?.message || checked.stdout + checked.stderr).slice(0, 16000), createdAt: timestamp() };
           const status = job.requireSignoff && !job.signoff ? 'awaiting-signoff' : job.verification.passed ? 'verified' : 'completed';
           return transition(current, job, status, `${job.verification.check} ${job.verification.passed ? 'passed' : 'failed'}`);

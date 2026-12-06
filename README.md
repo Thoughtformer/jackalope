@@ -6,8 +6,9 @@ A local, Windows-first control room for running and coordinating AI coding agent
 
 ## What It Does
 - **Unified Tiling Workbench**: Arrange Terminals, docked Web Chat accounts, Files, Editor, Changes, Log Editor (with expandable inline editor toggle), Parallel Compare, and Live Preview in one draggable, linkable, savable pane tree.
-- **Config-Driven Agent Registry (`agents/*.json`)**: Declarative JSON manifests for `codex`, `claude`, `gemini`, `agy`, `grok`, and `aider` — drop custom JSON files into `.jackalope/agents/` to add any CLI or ACP-capable agent without editing source code.
-- **Parallel Multi-Agent Compare**: Dispatch one task to 2–4 agents in isolated Git worktrees, run your project's verify/test command per worktree, inspect side-by-side diffs, and apply the winning worktree in one click.
+- **Config-Driven Agent Registry (`agents/*.json`)**: Declarative JSON manifests for `codex`, `claude`, `gemini`, `agy`, `grok`, and `aider` — drop custom JSON files into `.jackalope/agents/` to add CLI agents (with `protocol` metadata and an `acpRequest` JSON-RPC helper) without editing source code.
+- **Parallel Multi-Agent Compare & Merge Guards**: Dispatch one task to 2–4 agents in isolated Git worktrees, run your project's declared `jackalope.toml` `verify_command` per worktree, enforce glob-aware `protected_paths` / `owned_paths` / secret scanning / verify-before-merge, and apply the winning worktree in one click.
+- **Session Ledger, Headless CLI & Read-Only Status**: Searchable per-Range timeline (`Ledger` pane), headless `jackalope` CLI (`status`, `agents`, `verify`, `handoff`, `serve`), and a loopback-only read-only `/status` view (reachable remotely via SSH port forwarding, e.g. `ssh -L 4177:127.0.0.1:4177 <host>`).
 - **Range & Dogie Model**:
   - **Range**: A project workspace root with its own saved pane layout and scoped file/git boundaries.
   - **Dogie**: A live CLI agent or docked chat account row in the sidebar with activity age, quota bars, attention indicators, and native Windows toast notifications when backgrounded.
@@ -20,9 +21,9 @@ A local, Windows-first control room for running and coordinating AI coding agent
   - Customizable Keybindings in Settings with conflict detection.
 
 ## Prerequisites
-- **Windows 10/11 (x64)**
+- **Windows 10/11 (x64)** for the full native desktop shell (Linux / macOS are supported in browser-only loopback + headless `jackalope` CLI mode on Node >= 24, verified by the `linux-core` CI job on `ubuntu-latest`)
 - **Node.js >= 24** (`node -v`)
-- **PowerShell 7 (`pwsh`)** (`pwsh -v`) — used for terminal process identity, desktop launcher, and build/release scripts
+- **PowerShell 7 (`pwsh`)** (`pwsh -v`) — Windows only; used for terminal process identity, desktop launcher, and build/release scripts
 - **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11)
 - *(Optional)* **`herdr-core` (`hc.exe`)** — an external ConPTY bridge binary for full interactive terminal emulation (automatically falls back to a pipe shell if absent)
 
@@ -66,14 +67,15 @@ flowchart LR
   Host -->|"Win32 SetParent docking"| Chats["Managed Browser\nChat Profiles"]
   Server --> Workbench["src/workbench.mjs\n(Files, Git, ConPTY, Preview)"]
   Server --> Control["src/control.mjs + src/mux/*\n(Providers, Quotas, Routing)"]
-  Server --> UI["public/*.mjs\n(10 Typed ESM Workbench Modules)"]
+  Server --> UI["public/*.mjs\n(13 Typed ESM Workbench Modules)"]
 ```
 
 - `agents/` — Declarative agent manifests (`codex.json`, `claude.json`, `gemini.json`, `agy.json`, `grok.json`, `aider.json`); user overrides in `.jackalope/agents/*.json`.
 - `src/server.mjs` — Loopback HTTP server (`127.0.0.1`), single-use `/auth` bootstrap → `HttpOnly; SameSite=Strict` session cookie (plus `X-Jackalope-Token` header), Host/Origin checks, CSP.
-- `src/workbench.mjs` — Scoped filesystem/editor/git-diff/changes, PTY terminals, local preview server, atomic `fsync` JSON storage (`schemaVersion: 1` + `.bak` recovery).
-- `src/control.mjs`, `src/agent-registry.mjs`, `src/race.mjs` — Config-driven agent registry (with ACP JSON-RPC framing), parallel Git worktree compare, quota routing, preferences, skills/workflows.
-- `public/` — Zero-build ESM frontend (`app.mjs`, `ui-tools.mjs`, `pane-tree.mjs`, `pane-finder.mjs`, `pane-changes.mjs`, `pane-files.mjs`, `pane-terminal.mjs`, `pane-chat.mjs`, `pane-race.mjs`, `keybindings.mjs`, `theme-editor.mjs`, `terminal-theme.mjs`, `terminal-media.mjs`, `style.css`).
+- `src/workbench.mjs` — Scoped filesystem/editor/git-diff/changes, PTY/POSIX terminals, local preview server, atomic `fsync` JSON storage (`schemaVersion: 1` + `.bak` recovery).
+- `src/control.mjs`, `src/agent-registry.mjs`, `src/race.mjs`, `src/project-profile.mjs`, `src/verify.mjs`, `src/guards.mjs`, `src/ledger-timeline.mjs` — Config-driven agent registry (manifest metadata + `acpRequest` helper), parallel Git worktree compare, `jackalope.toml` profiles, real project verify with process-tree timeout kill, glob-aware merge/commit guards + secret scanning, searchable session ledger, quota routing, skills/workflows.
+- `bin/jackalope.mjs` — Headless CLI (`status`, `agents`, `verify`, `handoff`, `serve`).
+- `public/` — Zero-build ESM frontend (13 `// @ts-check` modules: `pane-tree.mjs`, `pane-finder.mjs`, `pane-changes.mjs`, `pane-files.mjs`, `pane-terminal.mjs`, `pane-chat.mjs`, `pane-race.mjs`, `pane-ledger.mjs`, `status.mjs`, `keybindings.mjs`, `theme-editor.mjs`, `terminal-theme.mjs`, `terminal-media.mjs`, plus `app.mjs`, `ui-tools.mjs`, `style.css`).
 - `desktop/WorkbenchHost.cs` — WinForms + WebView2 desktop shell with docked browser profiles and foreground Explorer integration.
 
 ## Provider Terms of Service

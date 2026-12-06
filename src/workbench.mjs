@@ -170,6 +170,7 @@ function herdrExecutable() {
 function callHerdr(argv) {
   const env = { ...process.env };
   delete env.HC_TERMINAL_ID;
+  delete env.JACKALOPE_API_TOKEN;
   return execute(herdrExecutable(), argv, { env, timeout: 6000, maxBuffer: 512000, windowsHide: true })
     .then(({ stdout }) => JSON.parse(stdout));
 }

@@ -12,9 +12,9 @@ export function isPrivateSegment(segment) {
   return privateSegmentNames.has(lower) || lower === '.env' || lower.startsWith('.env.');
 }
 
-export function git(cwd, args) {
+export function git(cwd, args, { maxBuffer = 256000 } = {}) {
   return spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${nullHooks}`, ...args], {
-    cwd, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 256000,
+    cwd, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer,
   });
 }
 
@@ -62,16 +62,33 @@ export function commitWorkspaceFiles(root, paths, message) {
     throw failure('Choose repository-relative files');
   }
   if (typeof message !== 'string' || !message.trim()) throw failure('Enter a commit message');
-  const files = [...new Set(paths)].map((path) => `:(literal)${path}`);
+  const uniquePaths = [...new Set(paths)];
+  const files = uniquePaths.map((path) => `:(literal)${path}`);
   const profile = loadProjectProfile(root);
-  const diffPreview = git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', ...files]).stdout || '';
+  const statusRes = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...files]);
+  const untracked = [];
+  if (statusRes.status === 0 && statusRes.stdout) {
+    for (const row of statusRes.stdout.split('\0').filter(Boolean)) {
+      if (row.startsWith('?? ')) untracked.push(`:(literal)${row.slice(3)}`);
+    }
+  }
+  if (untracked.length) git(root, ['add', '-N', '--', ...untracked]);
+  const diffRes = git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', ...files], { maxBuffer: 10 * 1024 * 1024 });
+  if (diffRes.error?.code === 'ENOBUFS') {
+    if (untracked.length) git(root, ['reset', '--', ...untracked]);
+    throw failure('Commit guard blocked: diff exceeds secret-scan buffer limit');
+  }
+  const diffPreview = diffRes.stdout || '';
   const guard = checkMergeGuards({
-    changedPaths: [...new Set(paths)],
+    changedPaths: uniquePaths,
     diffText: diffPreview,
     profile,
     requireVerify: false,
   });
-  if (!guard.ok) throw failure(`Commit guard blocked: ${guard.violations.join('; ')}`);
+  if (!guard.ok) {
+    if (untracked.length) git(root, ['reset', '--', ...untracked]);
+    throw failure(`Commit guard blocked: ${guard.violations.join('; ')}`);
+  }
   const staged = git(root, ['add', '--all', '--', ...files]);
   if (staged.status !== 0) throw gitFailure('Could not stage files', staged);
   const committed = git(root, ['commit', '--only', '-m', message.trim(), '--', ...files]);

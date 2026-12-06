@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { initVersionHistory } from '../src/git-workspace.mjs';
-import { checkMergeGuards, redactSecrets, scanSecrets } from '../src/guards.mjs';
+import { commitWorkspaceFiles, initVersionHistory } from '../src/git-workspace.mjs';
+import { checkMergeGuards, matchesPathPattern, redactSecrets, scanSecrets } from '../src/guards.mjs';
 import { createRaceManager } from '../src/race.mjs';
 
 test('scanSecrets and redactSecrets detect and scrub major provider keys, AWS, JWT, Bearer, and assignments', () => {
@@ -97,4 +97,45 @@ test('race.keep enforces jackalope.toml protected_paths, secret scanning, and re
   assert.throws(() => manager.keep({ raceId: race.id, contenderId: 'secret-leaker' }), /Potential secret detected/);
   assert.throws(() => manager.keep({ raceId: race.id, contenderId: 'ci-tamperer' }), /Protected path blocked/);
   manager.discard({ raceId: race.id });
+});
+
+test('matchesPathPattern supports globs, case-insensitive protected dirs, nested lockfiles, and jackalope.toml', () => {
+  assert.equal(matchesPathPattern('.github/workflows/ci.yml', '.github/**'), true);
+  assert.equal(matchesPathPattern('.GitHub/workflows/ci.yml', '.github/**'), true);
+  assert.equal(matchesPathPattern('src/a.js', 'src/**'), true);
+  assert.equal(matchesPathPattern('src/nested/b.mjs', 'src/**'), true);
+  assert.equal(matchesPathPattern('docs/a.js', 'src/**'), false);
+  assert.equal(matchesPathPattern('packages/web/package-lock.json', 'package-lock.json'), true);
+  assert.equal(matchesPathPattern('jackalope.toml', 'jackalope.toml'), true);
+
+  const globProfile = {
+    protectedPaths: ['.github/**', 'package-lock.json', 'jackalope.toml'],
+    ownedPaths: ['src/**'],
+    requireVerifyBeforeMerge: false,
+  };
+  const allowed = checkMergeGuards({ changedPaths: ['src/feature.mjs'], diffText: '+export const ok = 1;\n', profile: globProfile });
+  assert.equal(allowed.ok, true);
+  const blockedCase = checkMergeGuards({ changedPaths: ['.GitHub/workflows/ci.yml'], diffText: '+name: x\n', profile: globProfile });
+  assert.equal(blockedCase.ok, false);
+  assert.ok(blockedCase.violations.some((v) => v.includes('Protected path blocked')));
+  const blockedLock = checkMergeGuards({ changedPaths: ['packages/web/package-lock.json'], diffText: '+{}\n', profile: globProfile });
+  assert.equal(blockedLock.ok, false);
+  assert.ok(blockedLock.violations.some((v) => v.includes('Protected path blocked')));
+});
+
+test('commitWorkspaceFiles scans newly created untracked files for secrets before committing', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'jackalope-commit-guard-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  writeFileSync(join(dir, 'README.md'), '# demo\n', 'utf8');
+  initVersionHistory(dir);
+
+  writeFileSync(join(dir, 'new-config.json'), '{"key":"sk-ant-1234567890abcdefghijklmnop"}\n', 'utf8');
+  assert.throws(
+    () => commitWorkspaceFiles(dir, ['new-config.json'], 'add config'),
+    /Potential secret detected/,
+  );
+
+  writeFileSync(join(dir, 'clean-new.mjs'), 'export const safe = true;\n', 'utf8');
+  const res = commitWorkspaceFiles(dir, ['clean-new.mjs'], 'add clean file');
+  assert.equal(res.committed, true);
 });

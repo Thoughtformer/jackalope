@@ -7,7 +7,7 @@
   "binary": "codex",
   "launchArgs": [],
   "exitCommand": "/exit",
-  "resumePattern": "^codex resume [^\\s\\x00-\\x1f\\x7f]+$",
+  "resumePattern": "^codex resume [A-Za-z0-9._:-]+$",
   "bannerPattern": "OpenAI Codex",
   "url": "https://chatgpt.com/codex"
 }

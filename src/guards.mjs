@@ -39,14 +39,48 @@ function addedDiffLines(diffText) {
     .join('\n');
 }
 
+function globToRegExp(pattern) {
+  let regex = '^';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '*') {
+      if (pattern[i + 1] === '*') {
+        if (pattern[i + 2] === '/') {
+          regex += '(?:.*/)?';
+          i += 2;
+        } else {
+          regex += '.*';
+          i += 1;
+        }
+      } else {
+        regex += '[^/]*';
+      }
+    } else if (ch === '?') {
+      regex += '[^/]';
+    } else {
+      regex += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  regex += '$';
+  return new RegExp(regex, 'i');
+}
+
 export function matchesPathPattern(filePath, pattern) {
   const cleanFile = String(filePath ?? '').replaceAll('\\', '/').replace(/^\.\//, '');
   const cleanPat = String(pattern ?? '').replaceAll('\\', '/').replace(/^\.\//, '');
   if (!cleanFile || !cleanPat) return false;
-  if (cleanPat.endsWith('/')) {
-    return cleanFile.startsWith(cleanPat) || cleanFile === cleanPat.slice(0, -1);
+  if (/[*?]/.test(cleanPat)) {
+    return globToRegExp(cleanPat).test(cleanFile);
   }
-  return cleanFile === cleanPat || cleanFile.startsWith(`${cleanPat}/`);
+  const lowerFile = cleanFile.toLowerCase();
+  const lowerPat = cleanPat.toLowerCase();
+  if (lowerPat.endsWith('/')) {
+    return lowerFile.startsWith(lowerPat) || lowerFile === lowerPat.slice(0, -1);
+  }
+  if (!lowerPat.includes('/')) {
+    return lowerFile === lowerPat || lowerFile.startsWith(`${lowerPat}/`) || lowerFile.endsWith(`/${lowerPat}`);
+  }
+  return lowerFile === lowerPat || lowerFile.startsWith(`${lowerPat}/`);
 }
 
 export function checkMergeGuards({

@@ -11,7 +11,7 @@ export function frame(channel,type,payload=Buffer.alloc(0)){
 export class CoreStream extends EventEmitter {
   constructor(executable){
     super();this.pending=new Map();this.nextId=1;this.buffer=Buffer.alloc(0);this.framed=false;this.stash=[];this.stopped=false;
-    const env={...process.env};delete env.HC_TERMINAL_ID;
+    const env={...process.env};delete env.HC_TERMINAL_ID;delete env.JACKALOPE_API_TOKEN;
     this.child=spawn(executable,['connect'],{stdio:['pipe','pipe','pipe'],windowsHide:true,env});
     this.ready=new Promise((resolve,reject)=>{this.helloResolve=resolve;this.helloReject=reject;});
     this.child.stdout.on('data',data=>this.consume(data));

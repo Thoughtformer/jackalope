@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
 import { routeJob, initialPreferences, workflows } from '../src/workflows.mjs';
-import { checkWorktreeOwnership, createJobWorktree, normalizeAllowedPaths } from '../src/git-workspace.mjs';
+import { checkWorktreeOwnership, createJobWorktree, initVersionHistory, normalizeAllowedPaths } from '../src/git-workspace.mjs';
 import { readAllocation } from '../src/allocation.mjs';
 
 const providers = [
@@ -20,10 +20,10 @@ const providers = [
 
 const result = (text = 'Fixture output') => ({ ok: true, text, exitCode: 0, usage: { inputTokens: 2, outputTokens: 3 }, sessionId: 'fixture-session' });
 
-async function fixture(t, runProvider = async () => result()) {
+async function fixture(t, runProvider = async () => result(), { root = process.cwd() } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-control-'));
   const base = openStore(':memory:');
-  const control = createControl({ root: process.cwd(), base, stateDirectory: dir,
+  const control = createControl({ root, base, stateDirectory: dir,
     adapters: { discoverProviders: async () => providers, runProvider } });
   t.after(async () => {
     await control.close();
@@ -239,4 +239,40 @@ test('J01/J15: reuse manifest records provenance and handoffs redact credentials
   const saved = readFileSync(join(dir, 'handoffs', paused.handoff.file), 'utf8');
   assert.ok(!saved.includes(secret));
   assert.match(saved, /\[credential removed\]/);
+});
+
+test('job.verify loads jackalope.toml from trusted repo root, labels project check, and rejects missing verify_command', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'jackalope-verify-trust-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true, maxRetries: 4 }));
+  writeFileSync(join(repo, 'fail.mjs'), 'console.error("ROOT_FAIL"); process.exit(1);\n', 'utf8');
+  writeFileSync(join(repo, 'jackalope.toml'), `verify_command = [${JSON.stringify(process.execPath)}, "fail.mjs"]\n`, 'utf8');
+  initVersionHistory(repo);
+
+  const { control, note } = await fixture(t, async ({ cwd }) => {
+    writeFileSync(join(cwd, 'jackalope.toml'), `verify_command = [${JSON.stringify(process.execPath)}, "-e", "process.exit(0)"]\n`, 'utf8');
+    return result('rewrote jackalope.toml');
+  }, { root: repo });
+
+  const job = await control.handle('job.create', {
+    noteId: note.id, access: 'workspace', isolate: true, allowedPaths: [], requireSignoff: false,
+  });
+  await control.handle('job.approve', { jobId: job.id });
+  await control.handle('job.run', { jobId: job.id });
+  await waitFor(control, job.id, 'completed');
+
+  const verified = await control.handle('job.verify', { jobId: job.id });
+  assert.equal(verified.verification.check, 'project');
+  assert.equal(verified.verification.passed, false);
+  assert.match(verified.verification.output, /ROOT_FAIL/);
+
+  const repair = await control.handle('job.repair', { jobId: job.id });
+  assert.equal(repair.recheck.check, 'project');
+
+  const bare = mkdtempSync(join(tmpdir(), 'jackalope-verify-bare-'));
+  t.after(() => rmSync(bare, { recursive: true, force: true, maxRetries: 4 }));
+  const bareFx = await fixture(t, async () => result(), { root: bare });
+  const bareJob = await bareFx.control.handle('job.create', { noteId: bareFx.note.id, requireSignoff: false });
+  await bareFx.control.handle('job.run', { jobId: bareJob.id });
+  await waitFor(bareFx.control, bareJob.id, 'completed');
+  await assert.rejects(bareFx.control.handle('job.verify', { jobId: bareJob.id }), { statusCode: 400 });
 });

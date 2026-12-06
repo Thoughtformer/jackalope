@@ -4,6 +4,7 @@ import { parseRoutingToml } from './mux/router.mjs';
 
 export const DEFAULT_PROTECTED_PATHS = [
   '.github/',
+  'jackalope.toml',
   'package-lock.json',
   'yarn.lock',
   'pnpm-lock.yaml',

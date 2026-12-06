@@ -165,11 +165,12 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
       throw makeError(409, 'Winner worktree is no longer available.');
     }
 
-    git(winner.worktree.path, ['add', '-N', '--all']);
-    const patchRes = git(winner.worktree.path, ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD']);
+    const fresh = captureWorktreeDiff(winner.worktree.path);
+    const patchRes = git(winner.worktree.path, ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD'], { maxBuffer: 10 * 1024 * 1024 });
+    if (patchRes.error?.code === 'ENOBUFS') throw makeError(409, 'Merge guard blocked: winning diff exceeds scan buffer limit.');
     if (patchRes.status !== 0) throw makeError(409, 'Could not generate patch from winning worktree.');
     const guard = checkMergeGuards({
-      changedPaths: winner.changedPaths ?? [],
+      changedPaths: fresh.changedPaths,
       diffText: patchRes.stdout,
       profile: loadProjectProfile(root),
       verifyResult: winner.verify,

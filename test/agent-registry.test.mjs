@@ -17,6 +17,9 @@ test('default agent registry loads built-in manifests and resolves binaries, exi
   assert.equal(defaultAgentRegistry.matchesResume('codex resume abc-123'), true);
   assert.equal(defaultAgentRegistry.matchesResume('claude --resume sess_9'), true);
   assert.equal(defaultAgentRegistry.matchesResume('codex resume abc\nrm -rf /'), false);
+  assert.equal(defaultAgentRegistry.matchesResume('claude --resume a;whoami'), false);
+  assert.equal(defaultAgentRegistry.matchesResume('claude --resume `id`'), false);
+  assert.equal(defaultAgentRegistry.matchesResume('codex resume a&calc'), false);
   assert.equal(defaultAgentRegistry.matchesResume('rm -rf /'), false);
 });
 
