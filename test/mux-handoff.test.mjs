@@ -103,3 +103,12 @@ test('quarantines corrupt accounts.toml and recovers from .bak', async (t) => {
   const entries = await fs.readdir(dir);
   assert.ok(entries.some((name) => name.startsWith('accounts.toml.corrupt-')));
 });
+
+test('readAccountsSafe does not quarantine non-parse I/O errors such as EISDIR', async (t) => {
+  const dir = await projectFixture(t);
+  const badPath = path.join(dir, 'accounts.toml');
+  await fs.mkdir(badPath);
+  await assert.rejects(() => listAccounts(badPath));
+  const entries = await fs.readdir(dir);
+  assert.deepEqual(entries, ['accounts.toml']);
+});

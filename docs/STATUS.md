@@ -6,16 +6,22 @@ Snapshot: 2026-12-06. For chronological change history, see git log (`git log --
 | Feature | Implementation | Verification |
 |---|---|---|
 | Loopback server + session auth | `src/server.mjs` (`127.0.0.1`, Host/Origin checks, `HttpOnly; SameSite=Strict` cookie + `X-Jackalope-Token`, single-use `/auth` bootstrap) | `test/workspace.test.mjs`, `npm run test:ui` |
-| Desktop host (`Jackalope.Desktop.exe`) | `desktop/WorkbenchHost.cs`, `desktop/build.ps1`, `desktop/package-release.ps1` | `test/desktop-host.test.mjs`, builds & auto-prunes cleanly |
+| Desktop host (`Jackalope.Desktop.exe`) | `desktop/WorkbenchHost.cs` (WebView2, `NotifyIcon` toast alerts, authenticated `OpenChat`), `desktop/build.ps1`, `desktop/package-release.ps1` | `test/desktop-host.test.mjs`, builds & auto-prunes cleanly |
 | Tiling workbench, pane tree, undo/redo (20 steps) | `public/pane-tree.mjs`, `public/ui-tools.mjs` | `test/pane-tree.test.mjs`, `npm run test:ui` |
-| Named layouts (Save / Load / Delete / Reset) & crash-safe storage | `src/workbench.mjs`, `src/control.mjs`, `src/store.mjs`, `src/mux/router.mjs` (`schemaVersion: 1`, `PRAGMA user_version = 1`, `.bak` + `.corrupt`) | `test/workbench.test.mjs`, `test/store.test.mjs`, `test/mux-handoff.test.mjs` |
-| Terminals (`herdr-core` ConPTY + pipe fallback) | `src/workbench.mjs`, `src/core-stream.mjs`, `public/pane-terminal.mjs`, `public/terminal-theme.mjs` | `test/workbench.test.mjs` |
-| Scoped Files, Editor, Changes, Log Editor, Explorer/Clipboard | `src/workbench.mjs`, `public/pane-files.mjs`, `public/pane-changes.mjs`, `public/terminal-media.mjs` | `test/workbench.test.mjs`, `test/pane-changes.test.mjs`, `npm run test:ui` |
+| Named layouts (Save / Load / Delete / Reset) & crash-safe storage | `src/workbench.mjs` (`fsyncSync`), `src/control.mjs`, `src/store.mjs`, `src/mux/accounts.mjs` (`withFileLock` + `fh.sync()`), `src/mux/router.mjs` (`EACCOUNT_PARSE`-only quarantine) | `test/workbench.test.mjs`, `test/store.test.mjs`, `test/mux-handoff.test.mjs` |
+| Config-driven Agent Registry + ACP support | `agents/*.json` (6 built-in agents + `.jackalope/agents/*.json` overrides), `src/agent-registry.mjs` | `test/agent-registry.test.mjs` |
+| Parallel Multi-Agent Compare (isolated worktrees) | `src/race.mjs` (isolated worktrees, startup `pruneOrphans()`), `public/pane-race.mjs` | `test/race.test.mjs` |
+| Declarative Project Profiles (`jackalope.toml`) | `src/project-profile.mjs`, `jackalope.toml` (`verify_command`, `owned_paths`, `protected_paths`, `agents`, `layout`) | `test/project-profile.test.mjs` |
+| Real Verify Step & Merge Guards | `src/verify.mjs` (runs `verify_command`), `src/guards.mjs` (secret scanning, protected paths, ownership, verify-before-merge), `src/git-workspace.mjs` (unified `isPrivateSegment`) | `test/verify.test.mjs`, `test/guards.test.mjs`, `test/control.test.mjs` |
+| Session Ledger Timeline with Replay | `src/ledger-timeline.mjs`, `public/pane-ledger.mjs` (searchable per-Range timeline, diffs, verify, quota) | `test/ledger-timeline.test.mjs` |
+| Headless CLI & Read-Only Mobile Status | `bin/jackalope.mjs` (`status`, `agents`, `verify`, `handoff`, `serve`), `public/status.html`, `public/status.mjs` (`/api/status` behind session auth) | `test/cli.test.mjs`, `test/workspace.test.mjs` |
+| Terminals (`herdr-core` ConPTY + cross-platform pipe fallback) | `src/workbench.mjs` (PowerShell on Windows, POSIX `$SHELL`/`sh` on Linux/macOS), `src/core-stream.mjs`, `public/pane-terminal.mjs`, `public/terminal-theme.mjs` | `test/workbench.test.mjs` |
+| Scoped Files, Editor, Changes, expandable Log Editor, Explorer/Clipboard | `src/workbench.mjs`, `public/pane-files.mjs`, `public/pane-changes.mjs`, `public/terminal-media.mjs` | `test/workbench.test.mjs`, `test/pane-changes.test.mjs`, `npm run test:ui` |
 | `Alt + F` deep pane finder | `src/workbench.mjs` (`tool.findFiles`), `public/pane-finder.mjs` | `npm run test:ui` |
 | Theme Editor (10 presets), Logo Chroma, Terminal ANSI mapping | `public/theme-editor.mjs`, `public/terminal-theme.mjs`, `public/style.css` | `test/theme-editor.test.mjs`, `npm run test:ui` |
 | Customizable Keybindings + conflict prompt | `public/keybindings.mjs`, `src/control.mjs` | `test/keybindings.test.mjs`, `npm run test:ui` |
 | Inline terminal image/GIF strip + lightbox | `src/server.mjs` (`/api/terminal-image`), `public/terminal-media.mjs` | `test/workspace.test.mjs` (token, `nosniff`, CSP, SVG attachment, `tmpdir` escape) |
-| Windows CI workflow | `.github/workflows/ci.yml` (`windows-latest`, Node 24) | Local steps verified (`tsc` 10 modules, `build.ps1`, `npm test` 67/67, `test:ui`) |
+| Cross-platform CI workflow | `.github/workflows/ci.yml` (`windows-latest` full suite + `ubuntu-latest` `linux-core` headless/CLI suite, Node 24) | Local steps verified (`tsc` 13 modules, `build.ps1`, `npm test` 81/81, `test:ui`) |
 
 ## 2. Power-User / Experimental
 - **Docked Web Chat Accounts & Compact Skins**: `desktop/WorkbenchHost.cs` + `browser-skin/` — docks managed Chrome/Edge profiles into chat panes. Provider DOM selectors in `browser-skin/` are subject to upstream web-UI changes; Original (unskinned) toggle is provided as fail-closed fallback.

@@ -614,6 +614,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         checkpoint(current, job, 'Interrupted by app restart');
       }
     });
+    raceManager.pruneOrphans();
   }
 
   function slash(current, value) {

@@ -109,8 +109,14 @@ test('/api/terminal-image enforces token, nosniff+CSP headers, SVG attachment, a
   });
 
   const { origin, token, bootstrapUrl } = workspace;
-  const rootHtml = await (await fetch(`${origin}/`)).text();
+  const rootResponse = await fetch(`${origin}/`);
+  assert.equal(rootResponse.headers.get('set-cookie'), null, 'GET / must not set session cookies');
+  const rootHtml = await rootResponse.text();
   assert.ok(!rootHtml.includes(token), 'GET / must never expose the API token in unauthenticated HTML');
+  const statusPageResponse = await fetch(`${origin}/status`);
+  assert.equal(statusPageResponse.headers.get('set-cookie'), null, 'GET /status must not set session cookies');
+  const statusPageHtml = await statusPageResponse.text();
+  assert.ok(!statusPageHtml.includes(token), 'GET /status must never expose the API token in unauthenticated HTML');
 
   const boot = await fetch(bootstrapUrl, { redirect: 'manual' });
   assert.equal(boot.status, 302);

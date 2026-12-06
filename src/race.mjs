@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { createJobWorktree, git, hasOwnRepository } from './git-workspace.mjs';
 import { checkMergeGuards } from './guards.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
@@ -216,6 +217,47 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
     return [...races.values()].map(snapshotRace);
   }
 
+  function pruneOrphans() {
+    const activePaths = new Set();
+    const activeBranches = new Set();
+    for (const race of races.values()) {
+      for (const c of race.contenders) {
+        if (c.worktree?.path) activePaths.add(resolve(c.worktree.path));
+        if (c.worktree?.branch) activeBranches.add(c.worktree.branch);
+      }
+    }
+    let removedDirs = 0;
+    let removedBranches = 0;
+    const worktreesDir = join(stateDirectory, 'worktrees');
+    if (existsSync(worktreesDir)) {
+      for (const entry of readdirSync(worktreesDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.startsWith('race-')) continue;
+        const fullPath = resolve(worktreesDir, entry.name);
+        if (activePaths.has(fullPath)) continue;
+        removeWorktree(root, { path: fullPath, branch: '' });
+        removedDirs += 1;
+      }
+    }
+    if (hasOwnRepository(root, { requireGit: true })) {
+      try {
+        git(root, ['worktree', 'prune']);
+      } catch {}
+      try {
+        const listRes = git(root, ['branch', '--list', 'jackalope/race-*']);
+        const branches = (listRes.stdout || '')
+          .split(/\r?\n/)
+          .map((line) => line.replace(/^[*+\s]+/, '').trim())
+          .filter(Boolean);
+        for (const branch of branches) {
+          if (activeBranches.has(branch)) continue;
+          const del = git(root, ['branch', '-D', branch]);
+          if (del.status === 0) removedBranches += 1;
+        }
+      } catch {}
+    }
+    return { removedDirs, removedBranches };
+  }
+
   function close() {
     for (const race of races.values()) {
       for (const c of race.contenders) removeWorktree(root, c.worktree);
@@ -223,5 +265,5 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
     races.clear();
   }
 
-  return { start, keep, discard, list, close };
+  return { start, keep, discard, list, pruneOrphans, close };
 }

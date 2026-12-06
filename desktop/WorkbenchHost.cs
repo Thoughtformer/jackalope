@@ -408,15 +408,21 @@ sealed class WorkbenchHost : Form
         }
     }
 
+    static WebClient CreateApiClient(Uri apiOrigin)
+    {
+        var client = new WebClient { Encoding = Encoding.UTF8 };
+        client.Headers[HttpRequestHeader.ContentType] = "application/json";
+        client.Headers["Origin"] = apiOrigin.GetLeftPart(UriPartial.Authority);
+        var token = Environment.GetEnvironmentVariable("JACKALOPE_API_TOKEN");
+        if (!String.IsNullOrEmpty(token)) client.Headers["X-Jackalope-Token"] = token;
+        return client;
+    }
+
     async Task<DockedChat> OpenChat(string id, Action<string> startStage, Func<bool> isCurrent)
     {
         var existing = new HashSet<IntPtr>(BrowserWindows(false));
         Dictionary<string, object> launch;
-        using (var client = new WebClient { Encoding = Encoding.UTF8 }) {
-            client.Headers[HttpRequestHeader.ContentType] = "application/json";
-            client.Headers["Origin"] = origin.GetLeftPart(UriPartial.Authority);
-            var token = Environment.GetEnvironmentVariable("JACKALOPE_API_TOKEN");
-            if (!String.IsNullOrEmpty(token)) client.Headers["X-Jackalope-Token"] = token;
+        using (var client = CreateApiClient(origin)) {
             try {
                 var reply = await client.UploadStringTaskAsync(new Uri(origin, "api/mux-chat"),
                     json.Serialize(new { action = "open", account = id, compact = true, dock = true }));

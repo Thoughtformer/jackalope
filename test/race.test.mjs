@@ -67,3 +67,54 @@ test('parallel race runs contenders in isolated worktrees, verifies each, applie
   const branches = git(repo, ['branch', '--list', 'jackalope/race-*']).stdout.trim();
   assert.equal(branches, '');
 });
+
+test('parallel race enforces ownership/verify guards on keep and prunes orphaned worktrees after a crash', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'jackalope-race-crash-'));
+  const repo = join(dir, 'repo');
+  const stateDir = join(dir, 'state');
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(join(repo, 'src'), { recursive: true });
+  mkdirSync(join(repo, '.github'), { recursive: true });
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(repo, 'src', 'app.mjs'), 'export const x = 1;\n', 'utf8');
+  writeFileSync(join(repo, '.github', 'ci.yml'), 'name: ci\n', 'utf8');
+  writeFileSync(join(repo, 'jackalope.toml'), 'owned_paths = ["src/**"]\nprotected_paths = [".github/**"]\n', 'utf8');
+  initVersionHistory(repo);
+
+  const manager1 = createRaceManager({
+    root: repo,
+    stateDirectory: stateDir,
+    runContender: async ({ contender, worktree }) => {
+      if (contender.id === 'rogue') {
+        writeFileSync(join(worktree, '.github', 'ci.yml'), 'name: pwned\n', 'utf8');
+      } else {
+        writeFileSync(join(worktree, 'src', 'app.mjs'), 'export const x = 2;\n', 'utf8');
+      }
+      return { ok: true };
+    },
+  });
+
+  const race = await manager1.start({
+    prompt: 'Update app',
+    contenders: [
+      { id: 'rogue', providerId: 'codex', label: 'Rogue' },
+      { id: 'clean', providerId: 'gemini', label: 'Clean' },
+    ],
+  });
+
+  // Ownership / protected-path guard must block keeping the rogue contender
+  assert.throws(
+    () => manager1.keep({ raceId: race.id, contenderId: 'rogue' }),
+    /Merge guard blocked/i,
+  );
+  assert.match(readFileSync(join(repo, '.github', 'ci.yml'), 'utf8'), /name: ci/);
+
+  // Simulate process crash mid-race (manager1 never calls discard/close; fresh manager2 starts up)
+  const manager2 = createRaceManager({ root: repo, stateDirectory: stateDir, runContender: async () => ({ ok: true }) });
+  const pruned = manager2.pruneOrphans();
+  assert.equal(pruned.removedDirs, 2);
+  assert.equal(pruned.removedBranches, 2);
+  assert.equal(git(repo, ['branch', '--list', 'jackalope/race-*']).stdout.trim(), '');
+});

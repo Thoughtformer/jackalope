@@ -67,3 +67,37 @@ test('desktop host IsApiUri and IsAllowedExplorerPath enforce navigation and Ran
   assert.equal(result.traversalBlocked, false);
   assert.equal(result.quoteRoot, '"C:\\\\"');
 });
+
+test('desktop host CreateApiClient (used by OpenChat) attaches X-Jackalope-Token, Origin, and JSON Content-Type', (t) => {
+  if (process.platform !== 'win32') return t.skip('Desktop host is Windows-only.');
+  const exe = desktopExePath();
+  if (!exe) return t.skip('Jackalope.Desktop.exe not built yet.');
+
+  const testToken = 'tok-openchat-regression-123';
+  const script = `
+    $asm = [System.Reflection.Assembly]::LoadFrom($env:HOST_EXE)
+    $t = $asm.GetType('WorkbenchHost')
+    $flags = [System.Reflection.BindingFlags]'NonPublic,Static'
+    $createClient = $t.GetMethod('CreateApiClient', $flags)
+    $uri = [System.Uri]::new('http://127.0.0.1:4177/index.html')
+    $client = $createClient.Invoke($null, [object[]]@($uri))
+    try {
+      @{
+        token = $client.Headers['X-Jackalope-Token']
+        origin = $client.Headers['Origin']
+        contentType = $client.Headers['Content-Type']
+      } | ConvertTo-Json -Compress
+    } finally {
+      $client.Dispose()
+    }
+  `;
+
+  const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', script], {
+    encoding: 'utf8',
+    env: { ...process.env, HOST_EXE: exe, JACKALOPE_API_TOKEN: testToken },
+  }).trim();
+  const res = JSON.parse(out);
+  assert.equal(res.token, testToken);
+  assert.equal(res.origin, 'http://127.0.0.1:4177');
+  assert.equal(res.contentType, 'application/json');
+});
