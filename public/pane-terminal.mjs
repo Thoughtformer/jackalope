@@ -24,6 +24,7 @@ import { extractImagePaths, showTerminalImageLightbox } from './terminal-media.m
  *   isResizingDivider: () => boolean,
  *   leaves: Map<string, any>,
  *   terminalAgents: Map<string, any>,
+ *   agentLabels: Record<string, string>,
  *   agentBanners: Record<string, RegExp>,
  *   attentionPattern: RegExp,
  *   processingPattern: RegExp,
@@ -32,6 +33,7 @@ import { extractImagePaths, showTerminalImageLightbox } from './terminal-media.m
  *   shellPlaceholder: (onStart: () => Promise<void>) => HTMLElement,
  *   renderAgent: (leaf: any) => void,
  *   renderDogies: () => void,
+ *   notifyDesktop: (title: string, body: string, level?: string) => void,
  *   store: () => void,
  * }} deps
  */
@@ -53,6 +55,7 @@ export function mountTerminalPane({
   isResizingDivider,
   leaves,
   terminalAgents,
+  agentLabels,
   agentBanners,
   attentionPattern,
   processingPattern,
@@ -61,6 +64,7 @@ export function mountTerminalPane({
   shellPlaceholder,
   renderAgent,
   renderDogies,
+  notifyDesktop,
   store,
 }) {
   /** @type {any} */
@@ -266,7 +270,11 @@ export function mountTerminalPane({
   }
   function end() {
     clearTimeout(timer);
-    if (terminalAgents.get(pane.session)?.agent) onAgentChange(pane.session, null);
+    const endingAgent = terminalAgents.get(pane.session)?.agent;
+    if (endingAgent) {
+      onAgentChange(pane.session, null);
+      notifyDesktop(`${agentLabels[endingAgent] ?? endingAgent} finished`, 'Agent terminal session completed.', 'info');
+    }
     terminalAgents.delete(pane.session);
     pane.session = null;
     firstOutput = false;
@@ -347,7 +355,15 @@ export function mountTerminalPane({
     queueResize();
     terminal.onBell(() => {
       const state = terminalAgents.get(pane.session);
-      if (state) { state.attention = true; renderAgent(leaf); renderDogies(); }
+      if (state) {
+        const wasAttention = state.attention;
+        state.attention = true;
+        renderAgent(leaf);
+        renderDogies();
+        if (!wasAttention && state.agent) {
+          notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
+        }
+      }
     });
     terminal.onData((/** @type {string} */ text) => {
       const id = pane.session;
@@ -419,7 +435,11 @@ export function mountTerminalPane({
     const prompt = promptText(rows);
     const state = terminalAgents.get(pane.session);
     if (state?.agent && state.activity && Date.now() - state.activity >= 2000 && prompt !== clearedPrompt && attentionPattern.test(prompt)) {
+      const wasAttention = state.attention;
       state.attention = true;
+      if (!wasAttention) {
+        notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
+      }
     }
     if (state) state.processing = Boolean(state.agent && !state.attention && processingPattern.test(prompt));
   };

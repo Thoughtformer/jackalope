@@ -857,6 +857,7 @@ function renderPreferences() {
   if (!preferencesDirty) {
   updateSelect(form.elements.namedItem('chatBrowser'), choices, { current: chatBrowser });
   form.elements.namedItem('audible').checked = Boolean(prefs.audible);
+  form.elements.namedItem('desktopNotifications').checked = prefs.desktopNotifications ?? (localStorage.getItem('jackalope-desktop-notifications') !== 'false');
   form.elements.namedItem('autoSwitch').checked = prefs.autoSwitch !== false;
   form.elements.namedItem('splash').checked = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
   form.elements.namedItem('terminalPredictions').checked = prefs.terminalPredictions ?? (localStorage.getItem('jackalope-terminal-predictions') === 'true');
@@ -1354,7 +1355,7 @@ $('skill-form').addEventListener('submit', async (event) => {
 const preferencesForm = $('preferences-form');
 for (const [heading, names] of [
   ['Display Settings', ['splash', 'terminalPredictions']],
-  ['Notification Settings', ['audible', 'autoSwitch']],
+  ['Notification Settings', ['audible', 'desktopNotifications', 'autoSwitch']],
   ['Chat Settings', ['chatBrowser']],
 ]) {
   const section = item('section', null, heading === 'Chat Settings' ? 'preferences-section chat-settings' : 'preferences-section');
@@ -1367,6 +1368,7 @@ const themeEditor = createThemeEditor({ item, button, pick, post, tell, defaultL
 function loadAppearance(prefs) {
   appearanceLoaded = true;
   localStorage.setItem('jackalope-terminal-predictions', String(prefs.terminalPredictions ?? (localStorage.getItem('jackalope-terminal-predictions') === 'true')));
+  localStorage.setItem('jackalope-desktop-notifications', String(prefs.desktopNotifications ?? (localStorage.getItem('jackalope-desktop-notifications') !== 'false')));
   const splash = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
   localStorage.setItem('jackalope-splash', String(splash));
   keybindingsController.load(prefs.keybindings);
@@ -1408,14 +1410,17 @@ testToolsToggle.addEventListener('change', () => {
   testToolsProviders.hidden = !testToolsEnabled;
 });
 $('preferences-form').append(testToolsSection);
-$('preferences-form').addEventListener('input', (event) => { if (['audible', 'autoSwitch', 'splash', 'terminalPredictions', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
+$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
 $('preferences-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const checked = (name) => form.elements.namedItem(name).checked;
   if (checked('audible')) armAudio();
+  if (checked('desktopNotifications') && !window.chrome?.webview && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+    Notification.requestPermission().catch(() => {});
+  }
   const preferences = {
-    audible: checked('audible'), autoSwitch: checked('autoSwitch'), splash: checked('splash'), terminalPredictions: checked('terminalPredictions'),
+    audible: checked('audible'), desktopNotifications: checked('desktopNotifications'), autoSwitch: checked('autoSwitch'), splash: checked('splash'), terminalPredictions: checked('terminalPredictions'),
     chatBrowser: form.elements.namedItem('chatBrowser').value,
   };
   const changedBrowser = preferences.chatBrowser !== (state.preferences.chatBrowser ?? 'default');
@@ -1424,6 +1429,7 @@ $('preferences-form').addEventListener('submit', async (event) => {
     preferencesDirty = false;
     localStorage.setItem('jackalope-splash', String(preferences.splash));
     localStorage.setItem('jackalope-terminal-predictions', String(preferences.terminalPredictions));
+    localStorage.setItem('jackalope-desktop-notifications', String(preferences.desktopNotifications));
     if (changedBrowser) workbenchPanes.changeChatBrowser();
   }
 });

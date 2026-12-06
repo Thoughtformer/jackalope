@@ -29,6 +29,7 @@ sealed class WorkbenchHost : Form
     bool closingForm;
     bool shutdownFinished;
     Rectangle updatePill;
+    NotifyIcon trayIcon;
 
     sealed class DockedChat
     {
@@ -125,6 +126,7 @@ sealed class WorkbenchHost : Form
             finally { shutdownFinished = true; Close(); }
         };
         FormClosed += (sender, args) => {
+            if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
             foreach (var chat in chats.Values) CloseChat(chat);
         };
     }
@@ -254,6 +256,16 @@ sealed class WorkbenchHost : Form
                         UseShellExecute = true,
                     });
                 }
+            }
+        } else if (action == "notify.toast") {
+            var title = TextValue(message, "title");
+            var body = TextValue(message, "body");
+            var level = TextValue(message, "level");
+            var force = message.ContainsKey("force") && Boolean.Equals(message["force"], true);
+            if (!String.IsNullOrEmpty(title) && (force || Form.ActiveForm == null || WindowState == FormWindowState.Minimized)) {
+                ShowToast(title.Length > 64 ? title.Substring(0, 64) : title,
+                    String.IsNullOrEmpty(body) ? title : (body.Length > 200 ? body.Substring(0, 200) : body),
+                    String.Equals(level, "warning", StringComparison.OrdinalIgnoreCase) ? ToolTipIcon.Warning : ToolTipIcon.Info);
             }
         } else if (action == "chat.skinInstructions") {
             var path = Path.Combine(workspace, "browser-skin");
@@ -509,6 +521,22 @@ sealed class WorkbenchHost : Form
     {
         if (!IsDisposed && workbench.CoreWebView2 != null)
             workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { type = "chat.status", ok, message, pane, account, skinPath, stage }));
+    }
+
+    void ShowToast(string title, string body, ToolTipIcon icon)
+    {
+        if (trayIcon == null) {
+            trayIcon = new NotifyIcon {
+                Icon = Icon ?? SystemIcons.Application,
+                Text = "J.A.C.K.A.L.O.P.E.",
+                Visible = true,
+            };
+            trayIcon.BalloonTipClicked += (s, e) => {
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Activate();
+            };
+        }
+        trayIcon.ShowBalloonTip(5000, title, body, icon);
     }
 
     static bool IsAllowedExplorerPath(string workspaceRoot, string candidate)

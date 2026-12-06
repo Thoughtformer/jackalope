@@ -1477,6 +1477,16 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     return placeholder;
   }
 
+  function notifyDesktop(title, body, level = 'info') {
+    if (localStorage.getItem('jackalope-desktop-notifications') === 'false') return;
+    if (document.hasFocus()) return;
+    if (native) {
+      native.postMessage({ action: 'notify.toast', title, body, level });
+    } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try { new Notification(title, { body }); } catch {}
+    }
+  }
+
   function terminalPane(section, pane, leaf, rangeId) {
     return mountTerminalPane({
       section,
@@ -1496,6 +1506,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       isResizingDivider: () => resizingDivider,
       leaves,
       terminalAgents,
+      agentLabels,
       agentBanners,
       attentionPattern,
       processingPattern,
@@ -1504,6 +1515,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       shellPlaceholder,
       renderAgent,
       renderDogies,
+      notifyDesktop,
       store,
     });
   }

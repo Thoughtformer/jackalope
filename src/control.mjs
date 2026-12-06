@@ -1259,7 +1259,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             if (!isAbsolute(folder) || !statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw makeError(400, 'Choose an existing absolute workflows folder');
             current.preferences.workflowsFolder = folder;
           }
-          for (const key of ['audible', 'autoSwitch', 'requireSignoff', 'splash', 'terminalPredictions']) {
+          for (const key of ['audible', 'autoSwitch', 'desktopNotifications', 'requireSignoff', 'splash', 'terminalPredictions']) {
             if (typeof values[key] === 'boolean') current.preferences[key] = values[key];
           }
           if (values.themeSettings !== undefined) {
