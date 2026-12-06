@@ -52,6 +52,7 @@ import { commitIcon, createWorkbenchUi } from './pane-files.mjs';
 import { mountTerminalPane } from './pane-terminal.mjs';
 import { mountChatPane } from './pane-chat.mjs';
 import { mountRacePane } from './pane-race.mjs';
+import { mountLedgerPane } from './pane-ledger.mjs';
 export { createWorkbenchUi };
 
 export const defaultLogoChroma = '#46ff7c';
@@ -927,7 +928,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const target = group ?? pane;
     const types = element('div', 'Set pane to', 'pane-menu-label');
     menu.append(types);
-    for (const kind of ['Terminal', 'Chat', 'Files', 'Editor', 'Preview', 'Changes', 'Log Editor', 'Compare']) {
+    for (const kind of ['Terminal', 'Chat', 'Files', 'Editor', 'Preview', 'Changes', 'Log Editor', 'Compare', 'Ledger']) {
       const type = kind === 'Log Editor' ? 'log-editor' : kind.toLowerCase();
       menu.append(button(kind, () => setPane(pane, type)));
     }
@@ -1879,6 +1880,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       Object.assign(leaf, logEditorPane(section, rangeId));
     } else if (node.kind === 'compare') {
       Object.assign(leaf, mountRacePane({ section, element, button, safe, post, tell }));
+    } else if (node.kind === 'ledger') {
+      Object.assign(leaf, mountLedgerPane({ section, element, button, safe, post }));
     } else if (contents[node.kind]) {
       section.append(contents[node.kind]);
       if (node.kind === 'editor') {

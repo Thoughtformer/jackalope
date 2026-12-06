@@ -49,6 +49,7 @@ const assets = new Map([
   ['/pane-terminal.mjs', ['pane-terminal.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-chat.mjs', ['pane-chat.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-race.mjs', ['pane-race.mjs', 'text/javascript; charset=utf-8']],
+  ['/pane-ledger.mjs', ['pane-ledger.mjs', 'text/javascript; charset=utf-8']],
   ['/theme-editor.mjs', ['theme-editor.mjs', 'text/javascript; charset=utf-8']],
   ['/jackalope.webp', ['jackalope.webp', 'image/webp']],
   ['/assets/jackalope-leap.png', ['assets/jackalope-leap.png', 'image/png']],

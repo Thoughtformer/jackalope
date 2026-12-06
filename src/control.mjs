@@ -10,6 +10,7 @@ import { loadAgentRegistry } from './agent-registry.mjs';
 import { createRaceManager } from './race.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 import { redactSecrets } from './guards.mjs';
+import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
@@ -1277,6 +1278,20 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         return raceManager.keep(input);
       case 'race.discard':
         return raceManager.discard(input);
+      case 'ledger.timeline': {
+        const current = state();
+        const days = Number(input.days) || 0;
+        const sinceMs = days > 0 ? clock() - days * 86_400_000 : 0;
+        const entries = buildTimeline({
+          jobs: current.jobs,
+          notes: current.notes,
+          races: raceManager.list(),
+          query: input.query ?? '',
+          agent: input.agent ?? '',
+          sinceMs,
+        });
+        return { entries, summary: summarizeTimeline(entries) };
+      }
       case 'preference.resolveRoute':
         return resolveTaskRoute(input.task, state().preferences, input.providerId);
       case 'preference.save':

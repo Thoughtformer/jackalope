@@ -513,6 +513,17 @@ label.icon-button:focus-within { outline: 2px solid var(--phosphor); outline-off
 .race-col-head > b { flex: 1; }
 .race-stat { margin: 0; padding: 6px 8px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line); overflow-x: auto; }
 .race-diff { margin: 0; max-height: 280px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+.ledger-pane-body { flex: 1 1 0; min-height: 0; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.ledger-controls { display: flex; gap: 6px; }
+.ledger-controls input { flex: 1; min-width: 0; }
+.ledger-summary { display: flex; flex-wrap: wrap; gap: 6px; }
+.ledger-list { display: flex; flex-direction: column; gap: 6px; }
+.ledger-card { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.ledger-card-summary { display: flex; align-items: center; gap: 8px; cursor: pointer; flex-wrap: wrap; }
+.ledger-title { flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ledger-time { font-size: 11px; color: var(--muted); }
+.ledger-replay { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ledger-output { margin: 0; max-height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
 .pane-split[data-linked] .workbench-pane[data-kind="changes"] .log-editor-content { min-height: 0; }
 
 .masthead { height: 36px; min-height: 36px; }
