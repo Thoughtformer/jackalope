@@ -9,6 +9,7 @@ import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwn
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { createRaceManager } from './race.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
+import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
 
@@ -828,19 +829,28 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         const before = findJob(state(), input.jobId);
         if (!['completed', 'verified', 'awaiting-signoff'].includes(before.status)) throw makeError(409, 'Finish execution first');
         const cwd = before.worktree?.path ?? localPath(root, before.cwd);
-        let command = process.execPath;
-        let args;
-        switch (input.check ?? 'baseline') {
-          case 'baseline': args = [baselineScript]; break;
-          case 'syntax': args = ['--check', localPath(cwd, input.path)]; break;
-          case 'git-diff': command = 'git'; args = ['diff', '--check']; break;
-          default: throw makeError(400, 'Unknown verification check');
+        const profile = loadProjectProfile(cwd);
+        const requestedCheck = input.check ?? (profile.verifyCommand ? 'project' : 'baseline');
+        let checked;
+        if (requestedCheck === 'project') {
+          if (!profile.verifyCommand) throw makeError(400, 'Declare verify_command in jackalope.toml to run project verification.');
+          const res = await runVerifyCommand(cwd, profile.verifyCommand, { timeoutMs: 60_000 });
+          checked = { status: res.exitCode, stdout: res.output, stderr: '', error: null };
+        } else {
+          let command = process.execPath;
+          let args;
+          switch (requestedCheck) {
+            case 'baseline': args = [baselineScript]; break;
+            case 'syntax': args = ['--check', localPath(cwd, input.path)]; break;
+            case 'git-diff': command = 'git'; args = ['diff', '--check']; break;
+            default: throw makeError(400, 'Unknown verification check');
+          }
+          checked = await execute(command, args, { cwd, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 160000 })
+            .then((result) => ({ ...result, status: 0 }), (error) => ({
+              status: Number.isInteger(error.code) ? error.code : null, stdout: error.stdout ?? '',
+              stderr: error.stderr ?? '', error: Number.isInteger(error.code) ? null : error,
+            }));
         }
-        const checked = await execute(command, args, { cwd, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 160000 })
-          .then((result) => ({ ...result, status: 0 }), (error) => ({
-            status: Number.isInteger(error.code) ? error.code : null, stdout: error.stdout ?? '',
-            stderr: error.stderr ?? '', error: Number.isInteger(error.code) ? null : error,
-          }));
         return mutate((current) => {
           const job = findJob(current, before.id);
           if (job.updatedAt !== before.updatedAt) throw makeError(409, 'Job changed while verification was running');

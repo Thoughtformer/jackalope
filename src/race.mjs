@@ -1,40 +1,13 @@
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, rmSync } from 'node:fs';
 import { createJobWorktree, git, hasOwnRepository } from './git-workspace.mjs';
+import { loadProjectProfile } from './project-profile.mjs';
+import { runVerifyCommand } from './verify.mjs';
 
 const DIFF_LIMIT = 200 * 1024;
-const VERIFY_OUTPUT_LIMIT = 16 * 1024;
 
 function makeError(statusCode, message) {
   return Object.assign(new Error(message), { statusCode });
-}
-
-function runCommandIn(cwd, argv, timeoutMs = 60_000) {
-  return new Promise((resolve) => {
-    const [bin, ...args] = argv;
-    const env = { ...process.env };
-    delete env.JACKALOPE_API_TOKEN;
-    const child = spawn(bin, args, { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    let output = '';
-    const collect = (chunk) => {
-      if (output.length < VERIFY_OUTPUT_LIMIT) {
-        output += chunk.toString('utf8').slice(0, VERIFY_OUTPUT_LIMIT - output.length);
-      }
-    };
-    child.stdout.on('data', collect);
-    child.stderr.on('data', collect);
-    const timer = setTimeout(() => { try { child.kill(); } catch {} }, timeoutMs);
-    child.on('error', (error) => {
-      clearTimeout(timer);
-      resolve({ exitCode: 1, passed: false, output: error.message });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      const exitCode = typeof code === 'number' ? code : 1;
-      resolve({ exitCode, passed: exitCode === 0, output: output.trim() });
-    });
-  });
 }
 
 function removeWorktree(root, worktree) {
@@ -98,6 +71,8 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
     if (verifyArgs !== undefined && (!Array.isArray(verifyArgs) || !verifyArgs.length || !verifyArgs.every((a) => typeof a === 'string' && a.length > 0 && a.length <= 200))) {
       throw makeError(400, 'Verify command must be a non-empty array of argument strings.');
     }
+    const profile = loadProjectProfile(root);
+    const effectiveVerify = verifyArgs ?? profile.verifyCommand ?? undefined;
     if (!hasOwnRepository(root, { requireGit: true })) {
       throw makeError(409, 'Initialize Git version history before running parallel comparisons.');
     }
@@ -154,8 +129,8 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
         }
         const captured = captureWorktreeDiff(contender.worktree.path);
         Object.assign(contender, captured);
-        if (verifyArgs) {
-          contender.verify = await runCommandIn(contender.worktree.path, verifyArgs);
+        if (effectiveVerify) {
+          contender.verify = await runVerifyCommand(contender.worktree.path, effectiveVerify);
         }
       } catch (error) {
         contender.status = 'failed';

@@ -71,7 +71,7 @@ test('J08/J13: writes require approval while independent review proceeds, with r
   assert.equal(signed.signoff.by, 'Operator');
   const verified = await control.handle('job.verify', { jobId: reviewer.id });
   assert.equal(verified.status, 'verified');
-  assert.match(verified.verification.output, /PASS/);
+  assert.match(verified.verification.output, /pass/i);
   await control.handle('job.approve', { jobId: writer.id });
   assert.equal(control.snapshot().jobs.find((item) => item.id === writer.id).status, 'queued');
 });
