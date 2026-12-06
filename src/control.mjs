@@ -9,6 +9,7 @@ import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwn
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { createRaceManager } from './race.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
+import { redactSecrets } from './guards.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
@@ -28,12 +29,7 @@ function text(value, name, limit = 4000) {
 }
 
 function redact(value) {
-  return String(value ?? '')
-    .replace(/\b(?:sk-(?:or-v1-|ant-|proj-)?|xai-|AIza|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{16,}\b/g, '[credential removed]')
-    .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[credential removed]')
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi, 'Bearer [credential removed]')
-    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[credential removed]')
-    .replace(/-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?-----END [^-]+PRIVATE KEY-----/g, '[private key removed]');
+  return redactSecrets(value);
 }
 
 function localPath(root, path = '.') {

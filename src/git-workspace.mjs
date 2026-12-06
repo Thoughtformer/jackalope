@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { checkMergeGuards } from './guards.mjs';
+import { loadProjectProfile } from './project-profile.mjs';
 
 const nullHooks = process.platform === 'win32' ? 'NUL' : '/dev/null';
 const privateSegmentNames = new Set(['.git', '.jackalope', '.npmrc', '.ssh', '.codex', '.gemini', '.agents', '.aws', 'node_modules']);
@@ -61,6 +63,15 @@ export function commitWorkspaceFiles(root, paths, message) {
   }
   if (typeof message !== 'string' || !message.trim()) throw failure('Enter a commit message');
   const files = [...new Set(paths)].map((path) => `:(literal)${path}`);
+  const profile = loadProjectProfile(root);
+  const diffPreview = git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', ...files]).stdout || '';
+  const guard = checkMergeGuards({
+    changedPaths: [...new Set(paths)],
+    diffText: diffPreview,
+    profile,
+    requireVerify: false,
+  });
+  if (!guard.ok) throw failure(`Commit guard blocked: ${guard.violations.join('; ')}`);
   const staged = git(root, ['add', '--all', '--', ...files]);
   if (staged.status !== 0) throw gitFailure('Could not stage files', staged);
   const committed = git(root, ['commit', '--only', '-m', message.trim(), '--', ...files]);

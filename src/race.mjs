@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, rmSync } from 'node:fs';
 import { createJobWorktree, git, hasOwnRepository } from './git-workspace.mjs';
+import { checkMergeGuards } from './guards.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 import { runVerifyCommand } from './verify.mjs';
 
@@ -27,10 +28,21 @@ function removeWorktree(root, worktree) {
 
 function captureWorktreeDiff(worktreePath) {
   git(worktreePath, ['add', '-N', '--all']);
+  const statusRes = git(worktreePath, ['status', '--porcelain=v1', '-z']);
+  const changedPaths = [];
+  const rows = (statusRes.stdout || '').split('\0').filter(Boolean);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const status = row.slice(0, 2);
+    const filePath = row.slice(3).replaceAll('\\', '/');
+    if (/^[RC]|^.[RC]/.test(status)) i += 1;
+    if (filePath) changedPaths.push(filePath);
+  }
   const statRes = git(worktreePath, ['diff', '--stat', '--no-ext-diff', '--no-textconv', 'HEAD']);
   const diffRes = git(worktreePath, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD']);
   const fullDiff = diffRes.stdout || '';
   return {
+    changedPaths,
     stat: (statRes.stdout || '').trim(),
     diff: fullDiff.slice(0, DIFF_LIMIT),
     truncated: fullDiff.length > DIFF_LIMIT,
@@ -155,6 +167,16 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
     git(winner.worktree.path, ['add', '-N', '--all']);
     const patchRes = git(winner.worktree.path, ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD']);
     if (patchRes.status !== 0) throw makeError(409, 'Could not generate patch from winning worktree.');
+    const guard = checkMergeGuards({
+      changedPaths: winner.changedPaths ?? [],
+      diffText: patchRes.stdout,
+      profile: loadProjectProfile(root),
+      verifyResult: winner.verify,
+    });
+    if (!guard.ok) {
+      throw makeError(409, `Merge guard blocked: ${guard.violations.join('; ')}`);
+    }
+
     const patch = patchRes.stdout;
     if (patch.trim()) {
       const commitRes = git(winner.worktree.path, [
