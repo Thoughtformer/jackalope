@@ -1,0 +1,1514 @@
+import { createWorkbenchPanes, createWorkbenchUi, defaultLogoChroma, logoChromaValue, noticeLifetime, setLogoChroma, startVersionHistory, syncTerminalTheme, versionHistoryMessage } from './ui-tools.mjs';
+import { createKeybindingsController } from './keybindings.mjs';
+import { createThemeEditor } from './theme-editor.mjs';
+
+const $ = (id) => document.getElementById(id);
+const list = (value) => Array.isArray(value) ? value : [];
+const state = { providers: [], workflows: [], skills: [], usage: [], preferences: {}, tasks: {}, chatBrowsers: [] };
+let selectedView = 'workbench';
+let refreshSequence = 0;
+let audio;
+let previousAlert;
+let snapshotKey;
+let requestCount = 0;
+let legacy = false;
+let selectedSkillKey = null;
+let selectedSkillDetails;
+let exportingSkill = false;
+let workflowFolderDirty = false;
+let roleLibrary = { roles: [], assignments: {} };
+let roleTarget;
+let pendingRole;
+let libraryRolesRequest = 0;
+let skillLibrary = { detected: [], skills: [] };
+let skillAscending = true;
+let skillRange;
+let skillRequest = 0;
+const skillDetails = new Map();
+let skillTipShow, skillTipHide;
+let skillHoverKey = null;
+let skillTipKey = null;
+let skillListSnapshot;
+let skillRenderPending = false;
+const skillRows = new Map();
+const skillList = $('skills');
+const skillTooltip = item('div');
+skillTooltip.id = 'skill-tooltip';
+skillTooltip.hidden = true;
+document.body.append(skillTooltip);
+const skillCatalogs = new Map();
+const skillCatalogByAgent = { claude: 'anthropic', codex: 'openai', gemini: 'gemini', agy: 'gemini' };
+let catalogDescriptionQueue = Promise.resolve();
+
+function selectedSkillCatalogs(agent = $('skill-agent-filter').value) {
+  const source = $('skill-source').value;
+  const ids = source === 'all' ? ['anthropic', 'openai', 'gemini'] : source === 'google' ? ['gemini'] : source === 'local' ? [] : [source];
+  return agent ? ids.filter((id) => id === skillCatalogByAgent[agent]) : ids;
+}
+
+async function loadSkillCatalogs() {
+  const ids = selectedSkillCatalogs();
+  await Promise.all(ids.map(async (id) => {
+    if (skillCatalogs.has(id)) return;
+    skillCatalogs.set(id, null);
+    try { skillCatalogs.set(id, await post('skills.catalog', { id })); } catch { skillCatalogs.set(id, false); }
+    renderRefreshedSkills();
+  }));
+}
+
+async function refreshSkillLibrary() {
+  const rangeId = workbenchPanes.activeRangeId();
+  if (!rangeId) return;
+  const request = ++skillRequest;
+  try {
+    const { detected } = await post('tool.terminalAgents', { rangeId });
+    const result = await post('skills.library', { rangeId, running: detected });
+    if (request !== skillRequest || rangeId !== workbenchPanes.activeRangeId()) return;
+    skillRange = rangeId;
+    skillLibrary = result;
+    renderRefreshedSkills();
+    loadSkillCatalogs();
+  } catch (error) { if (request === skillRequest) tell(error.message, true); }
+}
+
+function item(tag, value, className) {
+  const result = document.createElement(tag);
+  if (value !== undefined && value !== null) result.textContent = value;
+  if (className) result.className = className;
+  return result;
+}
+
+function button(label, handle, { variant, key, disabled = false } = {}) {
+  const result = item('button', label, variant);
+  result.type = 'button';
+  result.disabled = disabled;
+  if (key) result.dataset.focusKey = key;
+  result.addEventListener('click', handle);
+  return result;
+}
+
+function setContent(element, nodes, emptyMessage) {
+  const focusKey = document.activeElement?.dataset.focusKey;
+  const fallback = emptyMessage instanceof Node ? emptyMessage : item('p', emptyMessage, 'empty');
+  element.replaceChildren(...(nodes.length ? nodes : [fallback]));
+  if (focusKey) {
+    element.querySelector(`[data-focus-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+  }
+}
+
+const feedbackLifetime = noticeLifetime($('feedback'));
+
+function alertAttention(element) {
+  element.classList.remove('alert-pulse');
+  void element.offsetWidth;
+  element.classList.add('alert-pulse');
+  try {
+    const audio = new AudioContext();
+    const tone = audio.createOscillator(), gain = audio.createGain();
+    tone.frequency.value = 660;
+    gain.gain.setValueAtTime(0.06, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.2);
+    tone.connect(gain).connect(audio.destination);
+    tone.start(); tone.stop(audio.currentTime + 0.2);
+    tone.onended = () => audio.close();
+  } catch {}
+}
+
+function tell(message, error = false) {
+  $('feedback-text').textContent = message;
+  $('feedback').dataset.error = error;
+  $('feedback').hidden = !message;
+  if (message) feedbackLifetime.start(() => tell(''));
+  else feedbackLifetime.stop();
+}
+
+function when(value) {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.getTime()) ? date.toLocaleString() : '';
+}
+
+function allowedUrl(value) {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.href : null;
+  } catch { return null; }
+}
+
+function externalLink(label, url) {
+  const href = allowedUrl(url);
+  if (!href) return null;
+  const link = item('a', label);
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
+async function getJson(url, options = {}) {
+  const response = await fetch(url, options);
+  const value = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(value.error || `Request failed (${response.status})`), { status: response.status });
+  return value;
+}
+
+function send(url, payload) {
+  return getJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+}
+
+async function post(action, fields = {}) {
+  if (!legacy) return (await send('/api/control', { action, ...fields })).result;
+  throw new Error('Restart the workspace server to use this feature.');
+}
+
+function getProviders() {
+  return list(state.providers);
+}
+
+function updateSelect(select, rows, { placeholder, current = select.value } = {}) {
+  const desired = placeholder === undefined ? [] : [new Option(placeholder, '')];
+  for (const row of rows) {
+    const option = new Option(row.label, row.id);
+    option.disabled = row.disabled === true;
+    desired.push(option);
+  }
+  const previousOptions = [...select.options].map((option) => [option.value, option.label, option.disabled]);
+  if (JSON.stringify(previousOptions) !== JSON.stringify(desired.map((option) => [option.value, option.label, option.disabled]))) {
+    select.replaceChildren(...desired);
+  }
+  if ([...select.options].some((option) => option.value === current && !option.disabled)) select.value = current;
+}
+
+function providerOptions(onlyInteractive = false) {
+  return getProviders()
+    .filter((provider) => !onlyInteractive || provider.mode === 'cli')
+    .map((provider) => ({ ...provider, disabled: provider.mode === 'cli' && provider.available === false }));
+}
+
+function renderSelections() {
+  const tasks = Object.entries(state.tasks).map(([id, label]) => ({ id, label }));
+  updateSelect($('skill-task'), tasks, { placeholder: 'Select a task' });
+  updateSelect(routingTask, tasks, { placeholder: '(Any task)' });
+  updateSelect($('route-first'), getProviders(), { placeholder: 'First choice' });
+  updateSelect($('route-fallback'), getProviders(), { placeholder: 'Fallback' });
+  updateSelect(routineAgent, getProviders(), { placeholder: 'Select agent' });
+  updateSelect(routineFallback, getProviders(), { placeholder: 'Select fallback' });
+  renderRoutingChips();
+}
+
+async function muxChatAction(action, fields) {
+  const result = await send('/api/mux-chat', { action, ...fields });
+  if (['add', 'rename', 'set', 'cap', 'remove'].includes(action)) await refreshMuxChat();
+  return result;
+}
+
+let chatRefresh = Promise.resolve();
+let chatAccountSignature;
+function refreshMuxChat() {
+  const refresh = chatRefresh.then(async () => {
+    const { accounts } = await getJson('/api/mux-chat');
+    const signature = JSON.stringify(accounts);
+    if (signature === chatAccountSignature) return;
+    chatAccountSignature = signature;
+    workbenchPanes.setChatAccounts(accounts);
+    setContent($('mux-accounts'), accounts.map((account) => {
+      const row = item('div', null, 'chat-account-row');
+      const color = item('span', '', 'chat-account-color');
+      color.dataset.color = account.color || 'default';
+      color.title = account.color || 'No color';
+      const plan = item('span', account.tier === 'paid' ? 'Paid' : 'Free', 'badge');
+      const openMenu = (event) => workbenchPanes.accountMenu(event, account, () => workbenchPanes.openChatAccount(account.id));
+      const more = button('...', openMenu, { variant: 'quiet' });
+      more.setAttribute('aria-label', `Actions for ${account.label}`);
+      row.append(workbenchPanes.paneMark(account.provider), item('span', account.label, 'chat-account-name'), color, plan,
+        workbenchPanes.roleButton(workbenchPanes.accountTarget(account)), more);
+      row.addEventListener('contextmenu', openMenu);
+      return row;
+    }), 'Select a provider and add an account.');
+  });
+  chatRefresh = refresh.catch(() => {});
+  return refresh;
+}
+
+let currentAlert = null, openProvider = null;
+const pendingUsageAlerts = [];
+let testToolsEnabled = localStorage.getItem('jackalope-test-tools') === 'true';
+function usageSettings(id) { return state.preferences.usageSettings?.[id] ?? {}; }
+function saveUsageSettings(id, settings) { return perform('preference.save', { preferences: { usageSettings: { [id]: settings } } }); }
+function measurable(entry) { return Number.isFinite(entry?.remaining) || entry?.limited || list(entry?.windows).some((window) => Number.isFinite(window.remainingPercent)); }
+function percentFor(entry, period) {
+  const windows = list(entry?.windows).filter((w) => Number.isFinite(w.remainingPercent) && (period === 'day' ? w.durationMinutes <= 1440 : w.durationMinutes > 1440));
+  return windows.length ? Math.min(...windows.map((w) => w.remainingPercent)) : Number.isFinite(entry?.remaining) ? entry.remaining : entry?.limited ? 0 : null;
+}
+function usageBar(percent) {
+  if (!Number.isFinite(percent)) return item('span', '—');
+  const bar = item('span', null, 'usage-bar'); const n = Math.max(0, Math.min(100, percent));
+  bar.style.setProperty('--usage-color', `hsl(${Math.round(n * 1.2)} 70% ${30 + n * .18}%)`); bar.style.setProperty('--usage-width', `${n}%`);
+  bar.dataset.tip = `${percent}% remaining`; bar.setAttribute('aria-label', bar.dataset.tip); return bar;
+}
+function renderProviders() {
+  setContent($('providers'), getProviders().filter((p) => p.mode === 'cli').map((provider) => {
+    const wrap = item('div'), row = item('div', null, 'provider-row');
+    const usage = state.usage.find((entry) => entry.providerId === provider.id);
+    const status = provider.installed || provider.available ? `Installed${provider.version ? ' ' + provider.version : ''}` : 'Not installed';
+    const bell = button('🔔', () => { openProvider = openProvider === provider.id ? null : provider.id; renderProviders(); }, { variant: 'icon-button' });
+    bell.dataset.tip = 'Set usage alert'; bell.setAttribute('aria-label', bell.dataset.tip);
+    const show = item('input'); show.type = 'checkbox'; show.checked = Boolean(usageSettings(provider.id).showUnderAgent); show.addEventListener('change', () => saveUsageSettings(provider.id, { showUnderAgent: show.checked })); const showLabel = item('label', null, 'check provider-usage-toggle'); showLabel.append(show, ' Show usage under agent');
+    const focus = item('input'); focus.type = 'checkbox'; focus.checked = Boolean(usageSettings(provider.id).autoFocusFallback); focus.addEventListener('change', () => saveUsageSettings(provider.id, { autoFocusFallback: focus.checked })); const focusLabel = item('label', null, 'check provider-usage-toggle'); focusLabel.append(focus, ' Auto-focus fallback on handoff');
+    const details = item('div', null, 'provider-details');
+    const info = item('div', null, 'provider-info');
+    info.append(item('span', status), item('span', provider.auth || provider.signIn || provider.authMode || ''));
+    details.append(workbenchPanes.paneMark(provider.id), item('span', provider.label, 'provider-name'), info);
+    row.append(details); if (measurable(usage)) row.append(showLabel, bell); row.append(focusLabel); wrap.append(row);
+    if (measurable(usage) && openProvider === provider.id) {
+      const form = item('form', null, 'usage-popover'), selected = new Set(usageSettings(provider.id).thresholds || []), chips = item('div', null, 'usage-chips');
+      for (const value of [25, 10, 5]) { const label = item('label', null, 'usage-chip'), check = item('input'); check.type = 'checkbox'; check.checked = selected.has(value); check.addEventListener('change', () => { check.checked ? selected.add(value) : selected.delete(value); saveUsageSettings(provider.id, { thresholds: [...selected] }); }); label.append(check, document.createTextNode(`${value}%`)); chips.append(label); }
+      const custom = item('input'); custom.type = 'number'; custom.min = '0'; custom.max = '100'; custom.step = 'any'; custom.placeholder = 'Custom %'; custom.setAttribute('aria-label', 'Custom threshold percent');
+      const customAdd = button('Add', () => { if (custom.value !== '' && custom.checkValidity()) { selected.add(Number(custom.value)); saveUsageSettings(provider.id, { thresholds: [...selected] }); } });
+      const customList = item('div', null, 'usage-chips'); for (const value of selected) if (![25,10,5].includes(value)) customList.append(button(`${value}% ×`, () => { selected.delete(value); saveUsageSettings(provider.id, { thresholds: [...selected] }); }));
+      form.append(item('span', 'Alert thresholds'), chips, custom, customAdd, customList);
+      if (usage?.source !== 'provider') { const manual = item('input'); manual.type = 'number'; manual.min = '0'; manual.max = '100'; manual.step = 'any'; manual.placeholder = 'Update remaining %'; manual.setAttribute('aria-label', 'Update remaining %'); const limit = item('input'); limit.type = 'checkbox'; const label = item('label', null, 'check'); label.append(limit, ' Limit reached'); const submit = item('button', 'Save observation'); submit.type = 'submit'; form.append(item('span', `Manual entry for ${provider.label}`), manual, label, submit); form.addEventListener('submit', (event) => { event.preventDefault(); perform('usage.record', { providerId: provider.id, remaining: manual.value === '' ? undefined : Number(manual.value), limited: limit.checked }, { form, success: 'Quota observation saved.' }); }); } else form.addEventListener('submit', (event) => event.preventDefault());
+      wrap.append(form);
+    } return wrap;
+  }), 'No providers detected. Click Discover.');
+}
+function renderUsage() {
+  const table = item('table', null, 'usage-table'), head = item('tr'); for (const label of ['Provider', 'Today', 'This week']) head.append(item('th', label)); table.append(head);
+  for (const entry of state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && p.mode === 'cli'))) { const row = item('tr'); row.append(item('th', entry.label || entry.providerId)); for (const period of ['day','week']) { const cell = item('td'); cell.append(usageBar(percentFor(entry, period))); row.append(cell); } table.append(row); } $('usage').replaceChildren(table);
+  updateDogieUsage();
+  checkUsageAlerts();
+}
+
+let checkingUsageAlerts = false;
+let handoffQueue = Promise.resolve();
+const routingPrompt = item('dialog', null, 'routing-prompt');
+routingPrompt.id = 'routing-prompt';
+routingPrompt.setAttribute('aria-labelledby', 'routing-prompt-message');
+document.body.append(routingPrompt);
+
+function askRouting(message, targets, yes = 'Yes', no = 'No') {
+  const title = item('p', message);
+  title.id = 'routing-prompt-message';
+  const controls = item('div', null, 'routing-row');
+  let select;
+  if (targets) {
+    select = item('select');
+    select.setAttribute('aria-label', 'Select an available agent');
+    const options = targets.map(({ label }, i) => ({ id: String(i), label }));
+    updateSelect(select, options, { placeholder: targets.length ? 'Select an agent' : 'No other agents available' });
+    const switchFocus = button('Switch focus', () => routingPrompt.close(select.value));
+    switchFocus.disabled = true;
+    select.addEventListener('change', () => { switchFocus.disabled = select.value === ''; });
+    controls.append(select, switchFocus, button('Cancel', () => routingPrompt.close('')));
+  } else {
+    controls.append(button(yes, () => routingPrompt.close('yes')), button(no, () => routingPrompt.close('')));
+  }
+  return new Promise((resolve) => {
+    routingPrompt.replaceChildren(title, controls);
+    routingPrompt.returnValue = '';
+    routingPrompt.addEventListener('close', () => {
+      workbenchPanes.syncNativeLayout();
+      resolve(routingPrompt.returnValue);
+    }, { once: true });
+    routingPrompt.showModal();
+    workbenchPanes.syncNativeLayout();
+  });
+}
+
+function hasUsageFor(id) {
+  return !state.usage.find((entry) => entry.providerId === id)?.blocked;
+}
+
+async function focusAfterHandoff(handoff, source, rangeId) {
+  const fallback = handoff.route?.order[1];
+  if (!fallback || workbenchPanes.activeRangeId() !== rangeId) return;
+  const available = (exclude) => workbenchPanes.availableProviders({ exclude, rangeId });
+  const provider = getProviders().find(({ id }) => id === fallback);
+  const findFallback = () => {
+    if (!hasUsageFor(fallback)) return undefined;
+    const matching = available([source]).filter(({ providerIds }) => providerIds.includes(fallback));
+    return matching.find(({ kind }) => kind === (provider?.mode === 'cli' ? 'terminal' : 'account')) ?? matching[0];
+  };
+  const label = provider?.label ?? fallback;
+  const target = findFallback();
+  if (target) {
+    if (handoff.route.promptForApproval && !await askRouting(`Switch focus to ${label}?`)) return;
+    const confirmed = findFallback();
+    if (confirmed) {
+      workbenchPanes.focusFallback(confirmed, rangeId);
+      return;
+    }
+  }
+  if (!await askRouting('The configured fallback for this task cannot be used right now (insufficient usage or unavailable). Would you like to hand off to another agent instead?')) {
+    tell(`Handoff file "${handoff.file}" saved in "${handoff.directory}" for reference. No automatic handoff was issued per user request.`);
+    return;
+  }
+  const alternatives = () => available([source, fallback]).filter(({ providerIds }) => providerIds.some(hasUsageFor));
+  const targets = alternatives();
+  const choice = await askRouting('Choose an agent to receive the handoff.', targets);
+  const selected = targets[choice];
+  if (selected && alternatives().some(({ id, kind }) => id === selected.id && kind === selected.kind)) {
+    workbenchPanes.focusFallback(selected, rangeId);
+  } else if (selected) {
+    tell(`${selected.label} is no longer available in this Range. Handoff saved in "${handoff.directory}".`, true);
+  }
+}
+
+function createUsageHandoff(alert, optional = false) {
+  const rangeId = workbenchPanes.activeRangeId();
+  const terminal = workbenchPanes.handoffTerminal(alert.id);
+  alert.handoffStarted = true;
+  handoffQueue = handoffQueue.then(async () => {
+    try {
+      const fields = { providerId: alert.id, ...terminal, optional };
+      let handoffs = await post('usage.handoff', fields);
+      if (handoffs.needsVersionHistory) {
+        if (await askRouting(versionHistoryMessage, null, 'Start version history', 'Continue without version history')) {
+          try {
+            await startVersionHistory(post, terminal.rangeId);
+          } catch (error) {
+            tell(error.message, true);
+          }
+        }
+        handoffs = await post('usage.handoff', { ...fields, skipVersionHistory: true });
+      }
+      if (!handoffs.length) return;
+      alert.handoffSaved = true;
+      tell(`Handoff created for ${alert.label}.`);
+      alertAttention($('feedback'));
+      await refresh();
+      if (usageSettings(alert.id).autoFocusFallback) {
+        for (const handoff of handoffs) await focusAfterHandoff(handoff, alert.id, rangeId);
+      }
+    } catch (error) {
+      tell(error.message, true);
+    } finally {
+      if (!alert.handoffSaved) {
+        alert.handoffStarted = false;
+        if (currentAlert === alert) queueUsageAlerts([]);
+      }
+    }
+  });
+}
+
+function queueUsageAlerts(alerts) {
+  for (const alert of alerts) {
+    createUsageHandoff(alert, true);
+    pendingUsageAlerts.push(alert);
+  }
+  const previousAlert = currentAlert;
+  currentAlert ??= pendingUsageAlerts.shift() ?? null;
+  const banner = $('usage-alert');
+  const alert = currentAlert;
+  banner.hidden = !alert;
+  if (!alert) return;
+  if (alert !== previousAlert) alertAttention(banner);
+  const handoff = button('Create handoff', () => {
+    createUsageHandoff(alert);
+    queueUsageAlerts([]);
+  });
+  handoff.disabled = Boolean(alert.handoffStarted);
+  banner.replaceChildren(item('span', `${alert.label} is at ${alert.percent}% remaining`), handoff,
+    button('Dismiss', () => { currentAlert = null; queueUsageAlerts([]); }));
+}
+async function checkUsageAlerts() {
+  if (checkingUsageAlerts || legacy) return;
+  checkingUsageAlerts = true;
+  try {
+    const alerts = await post('usage.crossings');
+    queueUsageAlerts(alerts);
+  } catch (error) { tell(error.message, true); }
+  finally { checkingUsageAlerts = false; }
+}
+
+function updateDogieUsage() {
+  for (const row of $('dogie-list').querySelectorAll('.dogie-row')) {
+    const isAgent = Boolean(row.closest('.dogie-actions'));
+    const agent = row.dataset.agentId;
+    const key = isAgent ? agent === 'agy' ? 'gemini' : agent === 'gemini' ? 'gemini-cli' : agent : null;
+    const entry = key ? state.usage.find((u) => u.providerId === key) : null;
+    const signature = key && measurable(entry) && usageSettings(key).showUnderAgent ? JSON.stringify([key, percentFor(entry, 'day'), percentFor(entry, 'week')]) : '';
+    const existing = row.querySelector('.dogie-usage');
+    if (existing?.dataset.signature === signature) continue;
+    existing?.remove(); row.classList.toggle('dogie-has-usage', Boolean(signature));
+    if (!signature) continue;
+    const bars = item('span', null, 'dogie-usage'); bars.dataset.signature = signature;
+    for (const [label, period] of [['D', 'day'], ['W', 'week']]) { const line = item('span', null, 'dogie-usage-line'); line.append(label, usageBar(percentFor(entry, period))); bars.append(line); }
+    row.append(bars);
+  }
+}
+
+function renderWorkflows() {
+  updateSelect($('workflows'), list(state.workflows), { placeholder: 'Select a workflow' });
+  $('workflow-location').textContent = state.preferences.workflowsFolder ? `Save to ${state.preferences.workflowsFolder}` : '';
+  setContent($('workflow-library-list'), list(state.workflows).map(({ id, name, label, description }) =>
+    libraryRow(name || label, description, [button('Start', () => startWorkflow(id), { key: `workflow-${id}` })])), 'No workflows.');
+}
+
+function startWorkflow(id) {
+  return perform('workflow.start', { workflowId: id }, { success: 'Workflow started.' });
+}
+
+function libraryRow(name, description, controls) {
+  const row = item('div', '', 'skill-row');
+  const label = item('span', name, 'skill-name');
+  row.title = description || '';
+  const actions = item('div', '', 'skill-install library-row-actions');
+  actions.append(...controls);
+  row.append(label, actions);
+  return row;
+}
+
+function assignedRole({ target, rangeId }) {
+  const key = target.kind === 'terminal' ? ['terminal', rangeId, target.paneId] : ['account', target.accountId];
+  return roleLibrary.roles.find(({ id }) => id === roleLibrary.assignments[JSON.stringify(key)]);
+}
+
+async function copyRole(contents) {
+  try { await navigator.clipboard.writeText(contents); tell('Role copied.'); }
+  catch (error) { tell(error.message, true); }
+}
+
+function openRoleTarget(target) {
+  roleTarget = target;
+  pendingRole = undefined;
+  showView('library');
+  $('library-roles').scrollIntoView({ block: 'nearest' });
+}
+
+async function refreshRoles() {
+  const request = ++libraryRolesRequest;
+  try {
+    const data = await post('roles.list');
+    if (request !== libraryRolesRequest) return;
+    roleLibrary = data;
+    $('role-location').textContent = `Save to ${data.folder}`;
+    $('skill-create-location').textContent = `Save to ${data.skillsFolder}`;
+    workbenchPanes.refreshRoles();
+    if (selectedView === 'library') renderRoles();
+  } catch (error) { tell(error.message, true); }
+}
+
+function renderRoles() {
+  const banner = $('role-target');
+  banner.replaceChildren();
+  banner.hidden = !roleTarget && !pendingRole;
+  const cancel = () => { roleTarget = pendingRole = undefined; renderRoles(); };
+  async function assign(target, roleId) {
+    try {
+      await post('roles.assign', { target: target.target, rangeId: target.rangeId, roleId });
+      pendingRole = undefined;
+      await refreshRoles();
+    } catch (error) { tell(error.message, true); }
+  }
+  if (roleTarget) {
+    const { name, project } = roleTarget;
+    banner.append(item('span', `Assigning role for: ${name}${project ? ` (${project})` : ''}`));
+    if (assignedRole(roleTarget)) banner.append(button('Clear role', () => assign(roleTarget, null)));
+  } else if (pendingRole) {
+    const picker = item('select');
+    const targets = workbenchPanes.roleTargets();
+    picker.setAttribute('aria-label', 'Role target');
+    updateSelect(picker, targets.map(({ name, project }, index) => ({
+      id: String(index), label: project ? `${name} (${project})` : name,
+    })), { placeholder: targets.length ? 'Select an agent or account' : 'No agents or accounts' });
+    picker.addEventListener('change', () => {
+      if (picker.value !== '') assign(targets[Number(picker.value)], pendingRole);
+    });
+    banner.append(picker);
+  }
+  if (!banner.hidden) banner.append(button('Cancel', cancel));
+  const current = roleTarget && assignedRole(roleTarget);
+  setContent($('role-library-list'), roleLibrary.roles.map(({ id, name, description }) =>
+    libraryRow(name, description, [button(current?.id === id ? 'Assigned' : 'Assign', () => {
+      if (roleTarget) assign(roleTarget, id);
+      else { pendingRole = id; renderRoles(); $('role-target').querySelector('select')?.focus(); }
+    }, { disabled: current?.id === id, key: `role-${id}` })])), 'No roles.');
+}
+
+function renderRefreshedSkills() {
+  if (skillTipShow !== undefined || skillTipKey !== null) skillRenderPending = true;
+  else renderSkills();
+}
+
+function renderSkills() {
+  skillRenderPending = false;
+  const query = $('skill-search').value.trim().toLowerCase();
+  const filter = $('skill-filter').value;
+  updateSelect($('skill-agent-filter'), skillLibrary.detected.map((id) => ({ id, label: id })), { placeholder: 'All agents' });
+  const agent = $('skill-agent-filter').value;
+  const selectedAgents = [...$('skill-agents').selectedOptions].map((option) => option.value);
+  updateSelect($('skill-agents'), providerOptions(true));
+  for (const option of $('skill-agents').options) option.selected = selectedAgents.includes(option.value);
+  const source = $('skill-source').value;
+  const ids = selectedSkillCatalogs(agent);
+  const installed = (skill) => skill.installed.some((id) => {
+    if (agent) return agent === id;
+    return source === 'all' || source === 'local' || ids.includes(skillCatalogByAgent[id]);
+  });
+  const localByName = new Map(skillLibrary.skills.map((skill) => [skill.name.toLowerCase(), skill]));
+  const all = new Map();
+  if (source === 'all' || source === 'local') {
+    for (const [key, skill] of localByName) {
+      if (!agent || skill.installed.includes(agent)) all.set(key, { ...skill, catalog: null });
+    }
+  }
+  for (const id of ids) for (const skill of skillCatalogs.get(id) || []) {
+    const key = skill.name.toLowerCase();
+    const local = localByName.get(key);
+    if (all.has(key)) continue;
+    if (source === 'all' && local) all.set(key, { ...local, catalog: null });
+    else all.set(key, { ...skill, catalog: id, installed: local?.installed || [] });
+  }
+  const matched = [...all.values()].filter((skill) => skill.name.toLowerCase().includes(query) && (filter === 'all' || (filter === 'installed' ? installed(skill) : !installed(skill))))
+    .sort((a, b) => (skillAscending ? 1 : -1) * a.name.localeCompare(b.name));
+  const message = ids.some((id) => skillCatalogs.get(id) === false) ? 'Catalog unavailable (offline or rate limited)'
+    : matched.length ? '' : ids.some((id) => skillCatalogs.get(id) == null) ? 'Loading...' : 'No skills found.';
+  const rows = matched.map((skill) => ({
+    key: JSON.stringify([skill.name.toLowerCase(), skill.catalog, skill.source]),
+    skill,
+    installed: installed(skill),
+    chip: source === 'all' ? ({ anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini' })[skill.catalog] || 'On this PC' : '',
+    eligible: skillLibrary.detected.filter((id) => !skill.installed.includes(id)),
+  }));
+  const snapshot = JSON.stringify([rows, message]);
+  if (snapshot === skillListSnapshot) return;
+  skillListSnapshot = snapshot;
+
+  const keys = new Set(rows.map(({ key }) => key));
+  for (const [key, record] of skillRows) {
+    if (keys.has(key)) continue;
+    record.row.remove();
+    skillRows.delete(key);
+  }
+  let next = skillList.firstElementChild;
+  for (const { key, skill, installed, chip, eligible } of rows) {
+    let record = skillRows.get(key);
+    if (!record) {
+      const row = item('div', '', 'skill-row');
+      row.dataset.skillKey = key;
+      const name = button(skill.name, () => selectSkill(key), { variant: 'skill-name' });
+      row.addEventListener('click', (event) => {
+        if (!event.target.closest('button')) selectSkill(key);
+      });
+      const marker = item('span', '(installed)', 'skill-installed');
+      const sourceChip = item('span', chip, 'skill-source-chip');
+      const column = item('span', '', 'skill-install');
+      const install = button('Install', () => {
+        if (!record.skill.catalog && record.eligible.length) {
+          selectSkill(key);
+          showSkillInstall(record.skill, record.eligible);
+        }
+      });
+      column.append(install);
+      row.append(name, marker, sourceChip, column);
+      record = { row, name, marker, sourceChip, install };
+      skillRows.set(key, record);
+    }
+    record.skill = skill;
+    record.eligible = eligible;
+    if (record.name.textContent !== skill.name) record.name.textContent = skill.name;
+    if (record.sourceChip.textContent !== chip) record.sourceChip.textContent = chip;
+    if (record.marker.hidden !== !installed) record.marker.hidden = !installed;
+    if (record.sourceChip.hidden !== !chip) record.sourceChip.hidden = !chip;
+    if (record.install.hidden !== installed) record.install.hidden = installed;
+    if (record.row !== next) skillList.insertBefore(record.row, next);
+    next = record.row.nextElementSibling;
+  }
+  if (message && !next) skillList.append(item('div', message, 'empty'));
+  else if (message && next.textContent !== message) next.textContent = message;
+  else if (!message) next?.remove();
+  if (selectedSkillKey !== null && !skillRows.has(selectedSkillKey)) selectSkill(null);
+  else renderSelectedSkill();
+  if (skillHoverKey !== null && !skillRows.has(skillHoverKey)) setSkillHover(null);
+}
+
+function selectSkill(key) {
+  if (key === selectedSkillKey) return;
+  skillRows.get(selectedSkillKey)?.row.removeAttribute('aria-current');
+  selectedSkillKey = key;
+  skillRows.get(key)?.row.setAttribute('aria-current', 'true');
+  $('skill-actions').replaceChildren();
+  $('skill-detail').scrollTop = 0;
+  setSkillHover(null, true);
+  renderSelectedSkill();
+}
+
+function fetchSkillDetails(skill) {
+  const key = skill.catalog ? `${skill.catalog}:${skill.name}` : `${skillRange}:${skill.source}`;
+  if (!skillDetails.has(key)) {
+    const details = skill.catalog
+      ? catalogDescriptionQueue.then(() => post('skills.catalogDescribe', { id: skill.catalog, name: skill.name }))
+      : post('skills.describe', { path: skill.source, rangeId: skillRange, running: skillLibrary.detected });
+    const request = details.catch(() => {
+      skillDetails.delete(key);
+      return { description: 'Skill details are unavailable.' };
+    });
+    if (skill.catalog) catalogDescriptionQueue = request;
+    skillDetails.set(key, request);
+  }
+  return skillDetails.get(key);
+}
+
+function renderSelectedSkill() {
+  const skill = skillRows.get(selectedSkillKey)?.skill;
+  $('skill-export').disabled = exportingSkill || !skill?.installed.length;
+  const info = $('skill-info');
+  if (!skill) {
+    selectedSkillDetails = undefined;
+    info.replaceChildren(item('p', 'Select a skill to view its details.', 'empty'));
+    return;
+  }
+  const request = fetchSkillDetails(skill);
+  if (request === selectedSkillDetails) return;
+  selectedSkillDetails = request;
+  const title = item('h3', skill.name);
+  const description = item('p', 'Loading…');
+  info.replaceChildren(title, description);
+  request.then(({ description: contents, links }) => {
+    if (selectedSkillDetails !== request) return;
+    description.textContent = contents || 'No description available.';
+    if (!links?.length) return;
+    const resources = item('ul');
+    for (const { url, label } of links) {
+      if (!/^https?:\/\//i.test(url)) continue;
+      const link = item('a', label);
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const entry = item('li');
+      entry.append(link);
+      resources.append(entry);
+    }
+    if (resources.children.length) info.append(item('h4', 'Resources'), resources);
+  });
+}
+
+function hideSkillTip() {
+  skillTooltip.hidden = true;
+  skillTipKey = null;
+  if (skillRenderPending) renderSkills();
+}
+
+function positionSkillTip() {
+  const row = skillRows.get(skillTipKey)?.row;
+  if (!row || skillTooltip.hidden) return;
+  const rect = row.getBoundingClientRect();
+  const gap = 4;
+  skillTooltip.style.maxHeight = '';
+  const box = skillTooltip.getBoundingClientRect();
+  const right = rect.right + gap;
+  const left = rect.left - box.width - gap;
+  if (right + box.width <= innerWidth || left >= 0) {
+    skillTooltip.style.left = (right + box.width <= innerWidth ? right : left) + 'px';
+    skillTooltip.style.top = Math.max(0, Math.min(rect.top, innerHeight - box.height)) + 'px';
+    return;
+  }
+  const below = innerHeight - rect.bottom - gap;
+  const above = rect.top - gap;
+  const openBelow = box.height <= below || below >= above;
+  skillTooltip.style.maxHeight = Math.max(0, openBelow ? below : above) + 'px';
+  skillTooltip.style.left = Math.max(0, Math.min(rect.left, innerWidth - box.width)) + 'px';
+  skillTooltip.style.top = (openBelow ? rect.bottom + gap : above - skillTooltip.offsetHeight) + 'px';
+}
+
+function setSkillHover(key, hideImmediately = false) {
+  if (!hideImmediately && key === skillHoverKey) return;
+  clearTimeout(skillTipShow);
+  clearTimeout(skillTipHide);
+  skillTipShow = undefined;
+  skillHoverKey = key;
+  if (hideImmediately) {
+    hideSkillTip();
+    return;
+  }
+  if (key === null) {
+    skillTipHide = setTimeout(hideSkillTip, 500);
+    return;
+  }
+  if (skillTipKey === key) return;
+
+  const { skill } = skillRows.get(key);
+  let text = 'Loading...';
+  fetchSkillDetails(skill).then(({ description }) => {
+    text = description || 'No description.';
+    if (skillTipKey === key) {
+      skillTooltip.textContent = text;
+      positionSkillTip();
+    }
+  });
+  skillTipShow = setTimeout(() => {
+    skillTipShow = undefined;
+    skillTipKey = key;
+    skillTooltip.textContent = text;
+    skillTooltip.scrollTop = 0;
+    skillTooltip.hidden = false;
+    positionSkillTip();
+  }, 500);
+}
+
+function updateSkillHover(target) {
+  if (skillTooltip.contains(target)) {
+    setSkillHover(skillTipKey);
+    return;
+  }
+  const row = target instanceof Element && skillList.contains(target) ? target.closest('.skill-row') : null;
+  const overInstall = !!row && !!target.closest('.skill-install')?.querySelector('button:not([hidden])');
+  const key = row?.dataset.skillKey ?? null;
+  setSkillHover(overInstall || key === selectedSkillKey ? null : key, overInstall);
+}
+
+function showSkillInstall(skill, eligible, afterInstall) {
+      const detail = $('skill-actions');
+      detail.replaceChildren(item('h3', 'Install ' + skill.name));
+      const form = item('form');
+      const allLabel = item('label');
+      const all = item('input');
+      all.type = 'checkbox';
+      allLabel.append(all, document.createTextNode(' All agents'));
+      form.append(allLabel);
+      const selectedAgent = $('skill-agent-filter').value;
+      const defaultAgent = selectedAgent || ['codex', 'agy', 'gemini', 'grok', 'claude'].find((id) => skillLibrary.detected.includes(id));
+      const checkboxes = [];
+      for (const id of skillLibrary.detected) {
+        const label = item('label');
+        const checkbox = item('input');
+        checkbox.type = 'checkbox'; checkbox.value = id;
+        checkbox.disabled = skill.installed.includes(id);
+        checkbox.checked = !checkbox.disabled && id === defaultAgent;
+        label.append(checkbox, document.createTextNode(' ' + id + (checkbox.disabled ? ' (installed)' : '')));
+        checkboxes.push(checkbox);
+        form.append(label);
+      }
+      const submit = item('button', 'Install');
+      submit.type = 'submit';
+      const sync = () => {
+        const available = checkboxes.filter((checkbox) => !checkbox.disabled);
+        const count = available.filter((checkbox) => checkbox.checked).length;
+        all.checked = available.length > 0 && count === available.length;
+        all.indeterminate = count > 0 && count < available.length;
+        all.disabled = !available.length;
+        submit.disabled = !count;
+      };
+      all.addEventListener('change', () => { for (const checkbox of checkboxes) if (!checkbox.disabled) checkbox.checked = all.checked; sync(); });
+      for (const checkbox of checkboxes) checkbox.addEventListener('change', sync);
+      form.append(item('p', 'Skills that use tools only one agent has may not work on the others. Restart an agent to load a new skill.', 'meta'), submit);
+      const results = item('div');
+      form.append(results);
+      sync();
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const agents = checkboxes.filter((checkbox) => checkbox.checked && !checkbox.disabled).map((checkbox) => checkbox.value);
+        if (!agents.length) return;
+        submit.disabled = true; all.disabled = true;
+        for (const checkbox of checkboxes) checkbox.disabled = true;
+        results.replaceChildren();
+        for (const id of skill.installed) results.append(item('div', id + ': Already installed'));
+        let succeeded = true;
+        for (const id of agents) {
+          try {
+            const current = await post('skills.library', { rangeId: skillRange, running: skillLibrary.detected });
+            const existing = current.skills.find((entry) => entry.name === skill.name);
+            if (existing?.installed.includes(id)) results.append(item('div', id + ': Already installed'));
+            else {
+              await post('skills.libraryInstall', { rangeId: skillRange, running: skillLibrary.detected, name: skill.name, agents: [id] });
+              results.append(item('div', id + ': Installed'));
+            }
+            if (!skill.installed.includes(id)) skill.installed.push(id);
+          } catch (error) { succeeded = false; results.append(item('div', id + ': ' + error.message)); }
+        }
+        await refreshSkillLibrary();
+        if (succeeded) setTimeout(() => { if (detail.contains(form)) { detail.replaceChildren(); if (afterInstall) afterInstall(); } }, 2000);
+        else {
+          for (const checkbox of checkboxes) { checkbox.disabled = skill.installed.includes(checkbox.value); checkbox.checked = !checkbox.disabled && agents.includes(checkbox.value); }
+          sync();
+        }
+      });
+      detail.append(form);
+}
+
+function editSkill(skill = null) {
+  const form = $('skill-form');
+  form.reset();
+  form.elements.namedItem('id').value = skill?.id || '';
+  form.elements.namedItem('name').value = skill?.name || '';
+  form.elements.namedItem('summary').value = skill?.summary || '';
+  form.elements.namedItem('summary').required = !skill;
+  form.elements.namedItem('text').value = skill?.text || '';
+  if (skill) form.elements.namedItem('task').value = skill.task;
+  else form.elements.namedItem('task').value = 'implementation';
+  for (const option of $('skill-agents').options) option.selected = list(skill?.agents).includes(option.value);
+  $('skill-create-slot').append(form);
+  $('skill-create-location').hidden = false;
+  form.hidden = false;
+  validateCreate(form);
+  form.elements.namedItem('name').focus();
+}
+
+let preferencesDirty = false;
+function renderPreferences() {
+  const form = $('preferences-form');
+  if (!form) return;
+  const prefs = state.preferences || {};
+  const folder = $('workflow-folder-form').elements.namedItem('folder');
+  if (!workflowFolderDirty) folder.value = prefs.workflowsFolder || '';
+  const chatBrowser = prefs.chatBrowser ?? 'default';
+  const choices = [{ id: 'default', label: 'System default' }, ...state.chatBrowsers];
+  if (!choices.some(({ id }) => id === chatBrowser)) choices.push({ id: chatBrowser, label: `${chatBrowser} (unavailable)` });
+  if (!preferencesDirty) {
+  updateSelect(form.elements.namedItem('chatBrowser'), choices, { current: chatBrowser });
+  form.elements.namedItem('audible').checked = Boolean(prefs.audible);
+  form.elements.namedItem('autoSwitch').checked = prefs.autoSwitch !== false;
+  form.elements.namedItem('splash').checked = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
+  form.elements.namedItem('terminalPredictions').checked = prefs.terminalPredictions ?? (localStorage.getItem('jackalope-terminal-predictions') === 'true');
+  }
+  setContent(testToolsProviders, getProviders().filter((provider) => provider.mode === 'cli').map((provider) => {
+    const row = item('div', null, 'test-tools-provider');
+    const simulate = button('Simulate threshold crossing', () => {
+      const thresholds = usageSettings(provider.id).thresholds ?? [];
+      const percent = thresholds.length ? Math.min(...thresholds) : 25;
+      queueUsageAlerts([{ id: provider.id, label: `${provider.label} (test)`, percent }]);
+      showView('providers');
+    }, { key: `simulate-threshold-${provider.id}`, variant: 'test-threshold-button' });
+    simulate.setAttribute('aria-label', `Simulate threshold crossing for ${provider.label}`);
+    row.append(item('span', provider.label), simulate);
+    return row;
+  }), 'No CLI providers detected.');
+}
+
+function armAudio() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx && !audio) audio = new AudioCtx();
+    if (audio?.state === 'suspended') audio.resume().catch(() => {});
+  } catch { /* ignore */ }
+}
+
+function chime() {
+  if (!state.preferences?.audible || !audio) return;
+  try {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = 'square';
+    osc.frequency.value = 660;
+    gain.gain.value = 0.04;
+    osc.connect(gain).connect(audio.destination);
+    osc.start();
+    osc.stop(audio.currentTime + 0.09);
+  } catch { /* ignore */ }
+}
+
+function renderStatus() {
+  const lowQuota = state.usage.filter((entry) => entry.limited || (typeof entry.remaining === 'number' && entry.remaining <= 15)).length;
+  if (lowQuota && previousAlert !== undefined && lowQuota !== previousAlert) chime();
+  previousAlert = lowQuota;
+}
+
+function render() {
+  renderSelections();
+  renderProviders();
+  renderUsage();
+  renderWorkflows();
+  renderRefreshedSkills();
+  renderPreferences();
+  renderStatus();
+}
+
+async function refresh() {
+  const id = ++refreshSequence;
+  try {
+    let data;
+    try {
+      data = await getJson('/api/control');
+      legacy = false;
+    } catch (error) {
+      if (error.status !== 404) throw error;
+      data = await getJson('/api/workspace');
+      legacy = true;
+    }
+    if (id !== refreshSequence) return;
+    const key = JSON.stringify(data);
+    if (key !== snapshotKey) {
+      snapshotKey = key;
+      for (const name of Object.keys(state)) {
+        state[name] = ['preferences', 'tasks'].includes(name) ? data[name] || {} : list(data[name]);
+      }
+      if (!appearanceLoaded) loadAppearance(state.preferences);
+      render();
+    }
+  } catch (error) {
+    if (id === refreshSequence) {
+      if (!appearanceLoaded) $('splash').hidden = true;
+      tell(error.message, true);
+    }
+  }
+}
+
+async function perform(action, fields, { success, form } = {}) {
+  const submitButtons = form ? [...form.querySelectorAll('[type="submit"]')] : [];
+  for (const submit of submitButtons) submit.disabled = true;
+  requestCount += 1;
+  try {
+    const result = await post(action, fields);
+    if (success) tell(success);
+    else tell('');
+    await refresh();
+    return result ?? true;
+  } catch (error) {
+    tell(error.message, true);
+    return undefined;
+  } finally {
+    requestCount -= 1;
+    for (const submit of submitButtons) submit.disabled = false;
+  }
+}
+
+function showView(name) {
+  if (!$('view-' + name)) return;
+  if (selectedView === 'library' && name !== 'library') setSkillHover(null, true);
+  selectedView = name;
+  for (const view of document.querySelectorAll('.view')) view.hidden = view.id !== `view-${name}`;
+  for (const control of document.querySelectorAll('[data-view]')) {
+    if (control.dataset.view === name) control.setAttribute('aria-current', 'page');
+    else control.removeAttribute('aria-current');
+  }
+  if (name === 'library') { renderRoles(); refreshRoles(); refreshSkillLibrary(); }
+  if (name === 'workbench') {
+    workbenchPanes.open();
+  }
+}
+
+const workbenchTools = createWorkbenchUi({ $, button, item, post, tell, showEditor: () => workbenchPanes.showEditor() });
+const workbenchPanes = createWorkbenchPanes({
+  root: $('workbench-panes'), bindDrop: workbenchTools.bindDrop, chatAction: muxChatAction, post, tell,
+  openRoleTarget, assignedRole, copyRole,
+  onFiles: workbenchTools.open, openFile: workbenchTools.openFile, onRange: workbenchTools.setRange, showWorkbench: () => showView('workbench'),
+  pickFolder: () => pick('pickFolder', { description: 'Choose a Range folder' }),
+  onAgentChange: (session, agent) => { post('provider.detected', { session, agent }).then(refresh).catch((error) => tell(error.message, true)); },
+});
+new MutationObserver((records) => {
+  if (records.some((record) => !record.target.closest?.('.dogie-usage'))) updateDogieUsage();
+}).observe($('dogie-list'), { childList: true, subtree: true });
+const updatePill = $('core-update');
+const native = window.chrome?.webview;
+function pick(kind, options = {}) {
+  if (!native) { tell('Available in the desktop app'); return Promise.resolve([]); }
+  const id = crypto.randomUUID();
+  return new Promise((resolve) => {
+    const receive = (event) => {
+      if (event.data?.id !== id) return;
+      native.removeEventListener('message', receive);
+      resolve(event.data.paths);
+    };
+    native.addEventListener('message', receive);
+    native.postMessage({ type: `dialog.${kind}`, id, ...options });
+  });
+}
+const workflowFolderForm = $('workflow-folder-form');
+$('workflows').closest('.skills-workflow').after(workflowFolderForm);
+workflowFolderForm.classList.add('workflow-folder-row');
+$('workflow-folder-choose').addEventListener('click', async () => {
+  const paths = await pick('pickFolder', { description: 'Choose the workflows folder' });
+  if (paths.length) { $('workflow-folder-form').elements.namedItem('folder').value = paths[0]; workflowFolderDirty = true; }
+});
+$('workflow-folder-form').elements.namedItem('folder').addEventListener('input', () => { workflowFolderDirty = true; });
+$('workflow-folder-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const saved = await perform('preference.save', { preferences: { workflowsFolder: event.currentTarget.elements.namedItem('folder').value } }, { form: event.currentTarget, success: 'Workflows folder saved.' });
+  if (saved) { workflowFolderDirty = false; $('workflows').value = ''; $('workflow-preview').hidden = true; }
+});
+$('workflows').addEventListener('change', async (event) => {
+  const select = event.currentTarget;
+  const name = select.value;
+  const preview = $('workflow-preview');
+  preview.hidden = true;
+  if (!name) return;
+  try {
+    const content = await post('workflow.read', { name });
+    if (select.value === name) { preview.textContent = content; preview.hidden = false; }
+  } catch (error) { tell(error.message, true); }
+});
+if (native) updatePill.querySelector('a').addEventListener('click', (event) => {
+  event.preventDefault();
+  native.postMessage({ action: 'core.openUpdates' });
+});
+async function checkCoreUpdate() {
+  try {
+    const { version } = await post('tool.coreUpdate');
+    updatePill.querySelector('span').textContent = version ? `herdr-core ${version} is ready` : '';
+    updatePill.hidden = !version;
+  } catch {}
+}
+checkCoreUpdate();
+setInterval(checkCoreUpdate, 60 * 60 * 1000);
+$('open-changes').addEventListener('click', () => workbenchPanes.add('changes'));
+
+document.querySelectorAll('[data-view]').forEach((control) => control.addEventListener('click', () => showView(selectedView === control.dataset.view ? 'workbench' : control.dataset.view)));
+$('dismiss-feedback').addEventListener('click', () => tell(''));
+$('refresh-providers').addEventListener('click', () => perform('provider.refresh', {}, { success: 'Provider discovery completed.' }));
+$('toggle-providers').addEventListener('click', (event) => {
+  const providers = $('providers');
+  providers.hidden = !providers.hidden;
+  const control = event.currentTarget;
+  const label = providers.hidden ? 'Show providers' : 'Hide providers';
+  control.dataset.tip = label;
+  control.setAttribute('aria-label', label);
+  control.setAttribute('aria-expanded', String(!providers.hidden));
+  control.querySelector('use').setAttribute('href', providers.hidden ? '#icon-eye' : '#icon-eye-off');
+});
+const routingForm = $('routing-form');
+const routingTask = $('routing-task');
+const routeFirst = $('route-first');
+const routeFallback = $('route-fallback');
+routingTask.required = false;
+routeFirst.required = true;
+const routeChips = item('div', null, 'usage-chips routing-chips');
+routeChips.setAttribute('role', 'group');
+routeChips.setAttribute('aria-label', 'Saved task routes');
+const routineChips = item('div', null, 'usage-chips routing-chips');
+routineChips.setAttribute('role', 'group');
+routineChips.setAttribute('aria-label', 'Saved per-agent fallback routines');
+const routineToggle = item('input');
+routineToggle.type = 'checkbox';
+const routineLabel = item('label', null, 'check');
+routineLabel.append(routineToggle, 'Set per-agent fallback routines');
+const routineSection = item('div');
+routineSection.hidden = true;
+const routineForm = item('form', null, 'routing-routine');
+routineToggle.addEventListener('change', () => { routineSection.hidden = !routineToggle.checked; });
+const routineAgent = item('select');
+const routineFallback = item('select');
+routineAgent.name = 'agent';
+routineFallback.name = 'fallback';
+routineAgent.setAttribute('aria-label', 'Select agent');
+routineFallback.setAttribute('aria-label', 'Select fallback');
+routineAgent.required = routineFallback.required = true;
+const routineApproval = item('input');
+routineApproval.type = 'checkbox';
+const approvalLabel = item('label', null, 'check');
+approvalLabel.append(routineApproval, 'Prompt for approval before routing');
+const routineSave = item('button', 'Save');
+routineSave.type = 'submit';
+routineForm.append(routineAgent, routineFallback, approvalLabel, routineSave);
+routineSection.append(routineForm, routineChips);
+routingForm.after(routeChips, routineLabel, routineSection);
+
+const routingEditor = item('dialog', null, 'routing-editor');
+document.body.append(routingEditor);
+const showRoutes = button('Show all', () => {
+  const entries = item('div', null, 'routing-editor-entries');
+  const select = (rows, value, placeholder, label) => {
+    const control = item('select');
+    control.setAttribute('aria-label', label);
+    updateSelect(control, rows, { placeholder, current: value });
+    return control;
+  };
+  const providers = getProviders();
+  const tasks = Object.entries(state.tasks).map(([id, label]) => ({ id, label }));
+  const addRow = (kind, key, first, fallback, approval = false) => {
+    const row = item('div', null, 'routing-editor-row');
+    row.dataset.kind = kind;
+    const keySelect = select(kind === 'task' ? tasks : providers, key, undefined, kind === 'task' ? 'Task' : 'Agent');
+    const fallbackSelect = select(providers, fallback, kind === 'routine' ? 'Select fallback' : 'No fallback', 'Fallback');
+    row.append(item('span', kind === 'task' ? 'Task' : kind === 'blank' ? 'Any task' : 'Routine'), keySelect);
+    if (kind === 'task') row.append(select(providers, first, 'Select first choice', 'First choice'));
+    row.append(fallbackSelect);
+    if (kind === 'routine') {
+      const check = item('input'); check.type = 'checkbox'; check.checked = approval;
+      const label = item('label', null, 'check'); label.append(check, 'Prompt for approval before routing'); row.append(label);
+    }
+    row.append(button('Delete', () => row.remove()));
+    entries.append(row);
+  };
+  for (const [task, order] of Object.entries(state.preferences.routes ?? {})) addRow('task', task, order[0], order[1] ?? '');
+  for (const [first, fallback] of Object.entries(state.preferences.blankTaskRoutes ?? {})) addRow('blank', first, first, fallback);
+  for (const [agent, routine] of Object.entries(state.preferences.agentFallbacks ?? {})) addRow('routine', agent, agent, routine.fallback, routine.promptForApproval);
+  const save = button('Save', async () => {
+    const preferences = { replaceRouting: true, routes: {}, blankTaskRoutes: {}, agentFallbacks: {} };
+    for (const row of entries.children) {
+      const selects = [...row.querySelectorAll('select')].map((control) => control.value);
+      const [key, first, fallback] = row.dataset.kind === 'task' ? selects : [selects[0], selects[0], selects[1]];
+      const collection = row.dataset.kind === 'task' ? preferences.routes : row.dataset.kind === 'blank' ? preferences.blankTaskRoutes : preferences.agentFallbacks;
+      if (!key || !first || (row.dataset.kind === 'routine' && !fallback) || (fallback && first === fallback) || Object.hasOwn(collection, key)) {
+        tell('Choose valid, unique routes and different fallback providers.', true); return;
+      }
+      collection[key] = row.dataset.kind === 'task' ? [first, fallback].filter(Boolean) : row.dataset.kind === 'blank' ? fallback : { fallback, promptForApproval: row.querySelector('input').checked };
+    }
+    try { await post('preference.save', { preferences }); routingEditor.close(); await refresh(); }
+    catch (error) { tell(error.message, true); }
+  });
+  const restore = button('Restore defaults', async () => {
+    if (!await askRouting('This option will reset all advanced task routing to defaults and your current settings will be lost. Are you sure you want to proceed?', null, 'Yes', 'Cancel')) return;
+    try { await post('preference.save', { preferences: { replaceRouting: true } }); routingEditor.close(); await refresh(); }
+    catch (error) { tell(error.message, true); }
+  });
+  const controls = item('div', null, 'routing-row');
+  controls.append(restore, save, button('Cancel', () => routingEditor.close()));
+  routingEditor.replaceChildren(item('h2', 'Saved task routing'), entries, controls);
+  routingEditor.showModal();
+});
+routingForm.append(showRoutes);
+
+function renderRoutingChips() {
+  const { routes = {}, blankTaskRoutes = {} } = state.preferences;
+  const names = new Map(getProviders().map(({ id, label }) => [id, label]));
+  const label = (id) => names.get(id) ?? id;
+  const chip = (text, title) => {
+    const node = item('span', text, 'usage-chip');
+    node.title = title;
+    return node;
+  };
+  const task = routingTask.value;
+  const order = task ? routes[task] : Object.hasOwn(blankTaskRoutes, routeFirst.value) ? [routeFirst.value, blankTaskRoutes[routeFirst.value]].filter(Boolean) : null;
+  const taskLabel = task ? state.tasks[task] ?? task : '(Any task)';
+  routeChips.replaceChildren(...(order?.length ? [chip(`${taskLabel} · ${order.map(label).join(' → ')}`, `${taskLabel} · ${order.map(label).join(' → ')}`)] : []));
+}
+
+routingTask.addEventListener('change', () => {
+  if (routingTask.value) {
+    const route = state.preferences.routes?.[routingTask.value] ?? [];
+    routeFirst.value = route[0] ?? '';
+    routeFallback.value = route[1] ?? '';
+  } else {
+    routeFallback.value = state.preferences.blankTaskRoutes?.[routeFirst.value] ?? '';
+  }
+  renderRoutingChips();
+});
+routeFirst.addEventListener('change', () => {
+  if (!routingTask.value) routeFallback.value = state.preferences.blankTaskRoutes?.[routeFirst.value] ?? '';
+  renderRoutingChips();
+});
+routingForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const { task, first, fallback } = Object.fromEntries(new FormData(form));
+  const preferences = task ? { routes: { [task]: [first, fallback].filter(Boolean) } }
+    : { blankTaskRoutes: { [first]: fallback } };
+  perform('preference.save', { preferences }, { form, success: 'Routing preference saved.' });
+});
+routineAgent.addEventListener('change', () => {
+  const routine = state.preferences.agentFallbacks?.[routineAgent.value];
+  routineFallback.value = routine?.fallback ?? '';
+  routineApproval.checked = Boolean(routine?.promptForApproval);
+});
+routineForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const agentFallbacks = { [routineAgent.value]: { fallback: routineFallback.value, promptForApproval: routineApproval.checked } };
+  perform('preference.save', { preferences: { agentFallbacks } }, { form: routineForm, success: 'Fallback routine saved.' });
+});
+skillList.addEventListener('pointerover', (event) => updateSkillHover(event.target));
+skillList.addEventListener('pointerout', (event) => updateSkillHover(event.relatedTarget));
+skillTooltip.addEventListener('pointerenter', () => setSkillHover(skillTipKey));
+skillTooltip.addEventListener('pointerleave', (event) => updateSkillHover(event.relatedTarget));
+addEventListener('resize', positionSkillTip);
+$('skill-search').addEventListener('input', renderSkills);
+$('skill-filter').addEventListener('change', renderSkills);
+$('skill-source').addEventListener('change', () => { renderSkills(); loadSkillCatalogs(); });
+$('skill-agent-filter').addEventListener('change', () => { renderSkills(); loadSkillCatalogs(); });
+$('skill-sort').addEventListener('click', () => { skillAscending = !skillAscending; $('skill-sort').dataset.tip = skillAscending ? 'Sort Z-A' : 'Sort A-Z'; $('skill-sort').setAttribute('aria-label', $('skill-sort').dataset.tip); renderSkills(); });
+$('skill-new').addEventListener('click', () => editSkill());
+
+function validateCreate(form) {
+  const filled = [...form.querySelectorAll('[required]')].every((field) => field.value.trim());
+  const steps = form.id !== 'workflow-create' || $('workflow-steps').children.length > 0;
+  form.querySelector('[type="submit"]').disabled = !filled || !steps || !form.checkValidity();
+}
+
+function addWorkflowStep() {
+  const steps = $('workflow-steps');
+  const row = item('li');
+  const fields = item('div', '', 'workflow-step');
+  for (const [name, max] of [['Task name', 80], ['Task description', 240]]) {
+    const label = item('label', name);
+    const input = item('input');
+    input.required = true;
+    input.maxLength = max;
+    label.append(input);
+    fields.append(label);
+  }
+  const controls = item('div', '', 'row');
+  const move = (direction) => {
+    const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+    if (!sibling) return;
+    if (direction < 0) sibling.before(row);
+    else sibling.after(row);
+  };
+  controls.append(button('Move up', () => move(-1)), button('Move down', () => move(1)), button('Remove', () => {
+    row.remove();
+    $('workflow-add-step').disabled = false;
+    validateCreate($('workflow-create'));
+  }));
+  fields.append(controls);
+  row.append(fields);
+  steps.append(row);
+  $('workflow-add-step').disabled = steps.children.length >= 50;
+  validateCreate($('workflow-create'));
+}
+
+for (const type of ['role', 'workflow']) {
+  const form = $(`${type}-create`);
+  $(`${type}-new`).addEventListener('click', () => {
+    if (type === 'workflow' && !$('workflow-steps').children.length) addWorkflowStep();
+    form.hidden = false;
+    form.elements.namedItem('name').focus();
+  });
+  function close() {
+    form.reset();
+    if (type === 'workflow') { $('workflow-steps').replaceChildren(); $('workflow-add-step').disabled = false; }
+    form.hidden = true;
+    validateCreate(form);
+  }
+  form.querySelector('[data-cancel-create]').addEventListener('click', close);
+  form.addEventListener('input', () => validateCreate(form));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    validateCreate(form);
+    if (form.querySelector('[type="submit"]').disabled) return;
+    const fields = Object.fromEntries(new FormData(form));
+    if (type === 'workflow') fields.steps = [...$('workflow-steps').children].map((row) => {
+      const [name, description] = [...row.querySelectorAll('input')].map(({ value }) => value);
+      return { name, description };
+    });
+    const saved = await perform(type === 'role' ? 'roles.save' : 'workflow.save', fields, { form });
+    if (saved) {
+      close();
+      if (type === 'role') await refreshRoles();
+    } else validateCreate(form);
+  });
+}
+
+$('workflow-add-step').addEventListener('click', addWorkflowStep);
+$('role-upload').addEventListener('click', () => $('role-file').click());
+$('role-file').addEventListener('change', async (event) => {
+  const input = event.currentTarget;
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    if (!/\.(md|txt)$/i.test(file.name) || file.size > 48000) throw new Error('Choose a Markdown or text file up to 12,000 characters.');
+    const contents = await file.text();
+    if (contents.length > 12000) throw new Error('Instructions must contain at most 12,000 characters.');
+    const form = $('role-create');
+    if (form.hidden) return;
+    form.elements.namedItem('instructions').value = contents;
+    validateCreate(form);
+  } catch (error) { tell(error.message, true); }
+});
+$('skill-form').addEventListener('input', () => validateCreate($('skill-form')));
+$('skill-import').addEventListener('click', async () => {
+  const paths = await pick('pickFiles');
+  if (!paths?.length) { tell('Import cancelled.'); return; }
+  const result = await perform('skills.libraryImport', { rangeId: skillRange, running: skillLibrary.detected, paths }, { success: 'Skills imported.' });
+  if (!result) return;
+  await refreshSkillLibrary();
+  function showImported() {
+    const detail = $('skill-actions');
+    detail.replaceChildren(item('h3', 'Install imported skills'));
+    for (const name of result.names) {
+      const skill = skillLibrary.skills.find((entry) => entry.name === name);
+      if (!skill) continue;
+      const eligible = skillLibrary.detected.filter((id) => !skill.installed.includes(id));
+      if (eligible.length) detail.append(button('Install ' + name, () => showSkillInstall(skill, eligible, showImported)));
+      else detail.append(item('p', name + ': no eligible agents detected.'));
+    }
+  }
+  showImported();
+});
+$('skill-export').disabled = true;
+$('skill-export').addEventListener('click', async () => {
+  const skill = skillRows.get(selectedSkillKey)?.skill;
+  if (!skill?.installed.length || exportingSkill) return;
+  const rangeId = skillRange;
+  const running = skillLibrary.detected;
+  const name = skillLibrary.skills.find((entry) => entry.name.toLowerCase() === skill.name.toLowerCase())?.name;
+  if (!name) return;
+  exportingSkill = true;
+  renderSelectedSkill();
+  try {
+    const paths = await pick('pickFolder', { description: 'Please select a location to save your exported skills' });
+    if (!paths?.length) { tell('Export cancelled.'); return; }
+    await perform('skills.libraryExport', { rangeId, running, names: [name], destination: paths[0] }, { success: 'Skill exported.' });
+  } finally {
+    exportingSkill = false;
+    renderSelectedSkill();
+  }
+});
+$('skill-cancel').addEventListener('click', () => {
+  $('skill-form').reset();
+  $('skill-form').hidden = $('skill-create-location').hidden = true;
+});
+
+$('skill-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const fields = Object.fromEntries(new FormData(form));
+  fields.agents = [...$('skill-agents').selectedOptions].map((option) => option.value);
+  if (!fields.id) { delete fields.id; fields.local = true; }
+  const saved = await perform('skills.save', fields, { form, success: 'Draft skill saved.' });
+  if (saved && saved.id) {
+    form.hidden = $('skill-create-location').hidden = true;
+    form.reset();
+    await refreshSkillLibrary();
+  } else validateCreate(form);
+});
+
+const preferencesForm = $('preferences-form');
+for (const [heading, names] of [
+  ['Display Settings', ['splash', 'terminalPredictions']],
+  ['Notification Settings', ['audible', 'autoSwitch']],
+  ['Chat Settings', ['chatBrowser']],
+]) {
+  const section = item('section', null, heading === 'Chat Settings' ? 'preferences-section chat-settings' : 'preferences-section');
+  section.append(item('h3', heading));
+  for (const name of names) section.append(preferencesForm.elements.namedItem(name).closest('label'));
+  preferencesForm.append(section);
+}
+let appearanceLoaded = false;
+const themeEditor = createThemeEditor({ item, button, pick, post, tell, defaultLogoChroma, setLogoChroma, syncTerminalTheme });
+function loadAppearance(prefs) {
+  appearanceLoaded = true;
+  localStorage.setItem('jackalope-terminal-predictions', String(prefs.terminalPredictions ?? (localStorage.getItem('jackalope-terminal-predictions') === 'true')));
+  const splash = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
+  localStorage.setItem('jackalope-splash', String(splash));
+  keybindingsController.load(prefs.keybindings);
+  const logoReady = themeEditor.load(prefs.themeSettings);
+  if (splash && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const overlay = $('splash');
+    const wordmark = overlay.querySelector('.splash-wordmark');
+    const typing = item('div', null, 'splash-typing');
+    const cursor = item('span', null, 'splash-cursor'); cursor.setAttribute('aria-hidden', 'true');
+    const typedWordmark = wordmark.cloneNode(true);
+    const typedPath = typedWordmark.querySelector('path');
+    typedPath.removeAttribute('id');
+    typedPath.setAttribute('d', typedPath.getAttribute('d').replace(/M(\d+)(?=\s)/g, (_, value) => {
+      const x = Number(value), cell = Math.floor(x / 8) * 2 + (x % 8 >= 6 ? 1 : 0);
+      return `M${cell * 6 + (cell % 2 ? 2 : x % 8)}`;
+    }));
+    typedWordmark.setAttribute('viewBox', '0 0 120 7');
+    wordmark.classList.add('splash-wordmark-source');
+    wordmark.after(typing); typing.append(typedWordmark, cursor);
+    const cursorFrames = Array.from({ length: 19 }, (_, index) => ({ left: `${(index === 18 ? 19 : index) * 5}%`, offset: index / 18, easing: 'steps(1, end)' }));
+    overlay.addEventListener('animationend', (event) => { if (event.target === overlay) overlay.hidden = true; });
+    logoReady.catch(() => {}).then(() => overlay.querySelector('.splash-art')?.decode?.().catch(() => {})).finally(() => {
+      cursor.animate(cursorFrames, { duration: 1500, delay: 1100, fill: 'forwards' });
+      overlay.classList.add('playing');
+    });
+  } else $('splash').hidden = true;
+}
+$('preferences-form').append(themeEditor.element);
+
+const testToolsToggle = item('input'); testToolsToggle.type = 'checkbox'; testToolsToggle.checked = testToolsEnabled;
+const testToolsLabel = item('label', null, 'check'); testToolsLabel.append(testToolsToggle, ' Enable test tools');
+const testToolsSection = item('section', null, 'test-tools-section');
+const testToolsProviders = item('div', null, 'test-tools-providers');
+testToolsSection.append(item('h3', 'Developer/testing'), item('p', 'Simulate a provider usage threshold crossing and view the alert in Accounts.'), testToolsLabel, testToolsProviders);
+testToolsProviders.hidden = !testToolsEnabled;
+testToolsToggle.addEventListener('change', () => {
+  testToolsEnabled = testToolsToggle.checked;
+  localStorage.setItem('jackalope-test-tools', String(testToolsEnabled));
+  testToolsProviders.hidden = !testToolsEnabled;
+});
+$('preferences-form').append(testToolsSection);
+$('preferences-form').addEventListener('input', (event) => { if (['audible', 'autoSwitch', 'splash', 'terminalPredictions', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
+$('preferences-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const checked = (name) => form.elements.namedItem(name).checked;
+  if (checked('audible')) armAudio();
+  const preferences = {
+    audible: checked('audible'), autoSwitch: checked('autoSwitch'), splash: checked('splash'), terminalPredictions: checked('terminalPredictions'),
+    chatBrowser: form.elements.namedItem('chatBrowser').value,
+  };
+  const changedBrowser = preferences.chatBrowser !== (state.preferences.chatBrowser ?? 'default');
+  const saved = await perform('preference.save', { preferences }, { form, success: 'Preferences saved.' });
+  if (saved) {
+    preferencesDirty = false;
+    localStorage.setItem('jackalope-splash', String(preferences.splash));
+    localStorage.setItem('jackalope-terminal-predictions', String(preferences.terminalPredictions));
+    if (changedBrowser) workbenchPanes.changeChatBrowser();
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') $('splash').hidden = true;
+});
+
+const keybindingsController = createKeybindingsController({
+  $, item, button, post, tell,
+  onAction(id, target) {
+    if (id === 'newTerminal') { showView('workbench'); workbenchPanes.newTerminal(); }
+    else if (id === 'newPane') { showView('workbench'); workbenchPanes.newPane(); }
+    else if (id === 'undo') { showView('workbench'); workbenchPanes.undo(); }
+    else if (id === 'redo') { showView('workbench'); workbenchPanes.redo(); }
+    else if (id === 'openSettings') { showView('activity'); }
+    else if (id === 'openProject') { showView('workbench'); }
+    else if (id === 'cycleProject') { showView('workbench'); workbenchPanes.cycleProject(); }
+    else if (id === 'cycleAgent') { showView('workbench'); workbenchPanes.cycleActiveAgent(); }
+    else if (id === 'focusChat') { showView('workbench'); workbenchPanes.focusChat(); }
+    else if (id === 'findInPane') { workbenchPanes.openFinder(target); }
+  },
+});
+
+const zoomNotice = item('div', '', 'zoom-notice');
+zoomNotice.hidden = true;
+zoomNotice.setAttribute('aria-live', 'polite');
+document.body.append(zoomNotice);
+let appZoom = 100;
+let zoomNoticeTimer;
+let zoomFrame;
+let pendingZoomDelta = 0;
+function setAppZoom(percent) {
+  appZoom = Math.max(50, Math.min(200, percent));
+  document.documentElement.style.zoom = `${appZoom.toFixed(2)}%`;
+  zoomNotice.textContent = `${Math.round(appZoom)}%`;
+  zoomNotice.hidden = false;
+  clearTimeout(zoomNoticeTimer);
+  zoomNoticeTimer = setTimeout(() => { zoomNotice.hidden = true; }, 1000);
+}
+document.addEventListener('wheel', (event) => {
+  if (!event.ctrlKey || !event.deltaY) return;
+  event.preventDefault();
+  const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1);
+  pendingZoomDelta -= pixels * 0.08;
+  if (zoomFrame) return;
+  zoomFrame = requestAnimationFrame(() => {
+    zoomFrame = undefined;
+    setAppZoom(appZoom + pendingZoomDelta);
+    pendingZoomDelta = 0;
+  });
+}, { passive: false, capture: true });
+document.addEventListener('mousedown', (event) => {
+  if (!event.ctrlKey || event.button !== 1) return;
+  event.preventDefault();
+  if (zoomFrame) cancelAnimationFrame(zoomFrame);
+  zoomFrame = undefined;
+  pendingZoomDelta = 0;
+  setAppZoom(100);
+});
+document.addEventListener('auxclick', (event) => {
+  if (event.ctrlKey && event.button === 1) event.preventDefault();
+});
+
+
+
+const chatAccounts = $('view-mux-chat').firstElementChild;
+const accountsView = $('view-providers');
+const alertBanner = $('usage-alert');
+const providerSections = [...accountsView.children].filter((node) => node !== alertBanner);
+const providersGroup = item('div', null, 'accounts-provider-group');
+providersGroup.append(...providerSections);
+accountsView.append(chatAccounts, providersGroup);
+document.body.append(alertBanner);
+showView('workbench');
+refresh();
+post('provider.refresh').then(() => refresh()).catch((error) => tell(error.message, true));
+setInterval(() => {
+  if (requestCount > 0 || document.hidden) return;
+  refresh();
+  if (selectedView === 'library') refreshSkillLibrary();
+}, 1600);
+
+$('mux-add').addEventListener('click', (event) => workbenchPanes.addChatAccount(event));
+const refreshChatAccounts = () => refreshMuxChat().catch((error) => tell(error.message, true));
+refreshChatAccounts();
+refreshRoles();
+setInterval(refreshChatAccounts, 30_000);

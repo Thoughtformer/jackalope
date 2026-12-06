@@ -1,0 +1,459 @@
+// @ts-check
+// @ts-ignore vendored xterm bundle
+import { Terminal } from './vendor/xterm.mjs';
+import { visitPanes } from './pane-tree.mjs';
+import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
+import { extractImagePaths, showTerminalImageLightbox } from './terminal-media.mjs';
+
+/**
+ * @param {{
+ *   section: HTMLElement,
+ *   pane: any,
+ *   leaf: any,
+ *   rangeId: string,
+ *   element: (tag: string, text?: string, className?: string) => HTMLElement,
+ *   button: (label: string, onClick: (event: MouseEvent) => any) => HTMLButtonElement,
+ *   safe: <T extends (...args: any[]) => any>(fn: T) => (...args: Parameters<T>) => Promise<void>,
+ *   post: (action: string, payload?: any) => Promise<any>,
+ *   tell: (message: string, isError?: boolean) => void,
+ *   bindDrop: (zone: HTMLElement, insertTerminalPath?: (path: string) => void) => void,
+ *   assignedRole: (target: any) => any,
+ *   copyRole: (text: string) => any,
+ *   onAgentChange: (sessionId: string, agent: string | null) => void,
+ *   getLayout: () => any,
+ *   isResizingDivider: () => boolean,
+ *   leaves: Map<string, any>,
+ *   terminalAgents: Map<string, any>,
+ *   agentBanners: Record<string, RegExp>,
+ *   attentionPattern: RegExp,
+ *   processingPattern: RegExp,
+ *   focusTab: (pane: any, focusInput?: boolean) => void,
+ *   startShell: (rangeId: string, resume: any, size: any) => Promise<any>,
+ *   shellPlaceholder: (onStart: () => Promise<void>) => HTMLElement,
+ *   renderAgent: (leaf: any) => void,
+ *   renderDogies: () => void,
+ *   store: () => void,
+ * }} deps
+ */
+export function mountTerminalPane({
+  section,
+  pane,
+  leaf,
+  rangeId,
+  element,
+  button,
+  safe,
+  post,
+  tell,
+  bindDrop,
+  assignedRole,
+  copyRole,
+  onAgentChange,
+  getLayout,
+  isResizingDivider,
+  leaves,
+  terminalAgents,
+  agentBanners,
+  attentionPattern,
+  processingPattern,
+  focusTab,
+  startShell,
+  shellPlaceholder,
+  renderAgent,
+  renderDogies,
+  store,
+}) {
+  /** @type {any} */
+  let terminal;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  let polling = false;
+  let command = '';
+  /** @type {string | undefined} */
+  let agentHint;
+  let clearedPrompt = '';
+  let interactiveUntil = 0;
+  let offset = 0;
+  let inputQueue = Promise.resolve();
+  /** @type {string | undefined} */
+  let shellSize;
+  let firstOutput = false;
+  const output = element('div', '', 'pane-output');
+  output.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
+    /** @type {any[]} */
+    const terminals = [];
+    visitPanes(getLayout(), (candidate) => {
+      if (candidate.kind === 'terminal' && /** @type {any} */ (candidate).session && candidate.id && leaves.has(candidate.id)) terminals.push(candidate);
+    });
+    if (terminals.length < 2) return;
+    const index = terminals.indexOf(pane);
+    if (index < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    focusTab(terminals[(index + (event.shiftKey ? -1 : 1) + terminals.length) % terminals.length], true);
+  }, true);
+  /** @type {number | undefined} */
+  let fitFrame;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let resizeTimer;
+  let disposed = false;
+  const queueResize = () => {
+    if (fitFrame || isResizingDivider()) return;
+    fitFrame = requestAnimationFrame(() => { fitFrame = undefined; safe(fit)(); });
+  };
+  const observer = new ResizeObserver(queueResize);
+  observer.observe(output);
+  const limited = element('p', 'Limited shell: install Herdr core (hc.exe) for a full terminal.', 'pane-chat-connection');
+  limited.hidden = true;
+  const target = { target: { kind: 'terminal', paneId: pane.id }, rangeId };
+  const roleNotice = element('div', '', 'terminal-role');
+  const roleLabel = element('span');
+  roleNotice.append(roleLabel, button('Copy role', () => {
+    const role = assignedRole(target);
+    if (role) return copyRole('Use this role for this session:\n' + role.instructions);
+  }));
+  leaf.updateRole = () => {
+    const role = assignedRole(target);
+    roleNotice.hidden = !pane.session || !firstOutput || !role;
+    roleLabel.textContent = role ? `Role: ${role.name}` : '';
+  };
+  roleNotice.hidden = true;
+  section.dataset.drop = 'terminal';
+  bindDrop(section, (path) => {
+    if (!pane.session) return;
+    const quoted = `'${path.replaceAll("'", "''")}'`;
+    terminal.focus();
+    terminal.paste(quoted);
+  });
+  let starting = false;
+  /** @param {any} [resume] */
+  async function start(resume) {
+    if (starting || pane.session) return;
+    starting = true;
+    let session;
+    empty.hidden = true;
+    output.hidden = false;
+    attach();
+    try {
+      const size = fit() ?? {};
+      if (disposed) return;
+      session = await startShell(rangeId, resume, size);
+    } catch (error) { end(); throw error; }
+    finally { starting = false; }
+    if (leaves.get(pane.id) !== leaf) {
+      await post('tool.terminalStop', { id: session.id, rangeId });
+      return;
+    }
+    pane.session = session.id;
+    terminalAgents.set(session.id, { agent: undefined, attention: false, activity: 0, working: false });
+    pane.transport = session.transport;
+    terminal.options.convertEol = pane.transport === 'pipe';
+    limited.hidden = pane.transport !== 'pipe';
+    queueResize();
+    scheduleRead(0);
+    if (resume && pane.transport === 'pipe') terminal.write(resume);
+  }
+  const empty = shellPlaceholder(() => start());
+  output.hidden = true;
+  const mediaStrip = element('div', '', 'terminal-media-strip');
+  const mediaItems = element('div', '', 'terminal-media-items');
+  const clearMedia = button('×', () => {
+    seenMedia.clear();
+    mediaItems.replaceChildren();
+    mediaStrip.hidden = true;
+    queueResize();
+  });
+  clearMedia.className = 'icon-button terminal-media-clear';
+  clearMedia.dataset.tip = 'Clear images';
+  clearMedia.setAttribute('aria-label', 'Clear images');
+  mediaStrip.append(mediaItems, clearMedia);
+  mediaStrip.hidden = true;
+  /** @type {Map<string, HTMLElement>} */
+  const seenMedia = new Map();
+  let mediaTail = '';
+  /** @param {string} chunk */
+  function scanTerminalImages(chunk) {
+    mediaTail = (mediaTail + chunk).slice(-800);
+    for (const rawPath of extractImagePaths(mediaTail)) {
+      const key = rawPath.toLowerCase();
+      if (seenMedia.has(key)) continue;
+      const url = `/api/terminal-image?path=${encodeURIComponent(rawPath)}&rangeId=${encodeURIComponent(rangeId ?? '')}`;
+      const name = decodeURIComponent(rawPath.replace(/^file:\/\/\//i, '')).split(/[\\/]/).pop() || rawPath;
+      const card = element('div', '', 'terminal-media-card');
+      card.dataset.tip = rawPath;
+      const openBtn = /** @type {HTMLButtonElement} */ (element('button', '', 'terminal-media-open'));
+      openBtn.type = 'button';
+      const img = document.createElement('img');
+      img.alt = name;
+      const caption = element('span', name, 'terminal-media-name');
+      openBtn.append(img, caption);
+      openBtn.addEventListener('click', () => showTerminalImageLightbox(url, rawPath, name));
+      const remove = button('×', (event) => {
+        event.stopPropagation();
+        card.remove();
+        seenMedia.delete(key);
+        if (!mediaItems.childElementCount) { mediaStrip.hidden = true; queueResize(); }
+      });
+      remove.className = 'terminal-media-remove';
+      remove.setAttribute('aria-label', `Dismiss ${name}`);
+      card.append(openBtn, remove);
+      seenMedia.set(key, card);
+      img.addEventListener('load', () => {
+        if (disposed || !seenMedia.has(key)) return;
+        while (mediaItems.childElementCount >= 12) {
+          const oldest = mediaItems.firstElementChild;
+          if (!oldest) break;
+          for (const [k, v] of seenMedia) if (v === oldest) { seenMedia.delete(k); break; }
+          oldest.remove();
+        }
+        const wasHidden = mediaStrip.hidden;
+        mediaItems.append(card);
+        mediaStrip.hidden = false;
+        mediaItems.scrollLeft = mediaItems.scrollWidth;
+        if (wasHidden) queueResize();
+      }, { once: true });
+      img.addEventListener('error', () => { seenMedia.delete(key); }, { once: true });
+      img.src = url;
+    }
+  }
+  section.append(limited, roleNotice, empty, output, mediaStrip);
+  async function poll() {
+    if (polling || !pane.session) return;
+    const visible = !document.hidden && section.getClientRects().length;
+    polling = true;
+    const id = pane.session;
+    try {
+      const result = await post('tool.terminalRead', { id, offset });
+      if (pane.session !== id) return;
+      offset = result.nextOffset;
+      if (result.output) {
+        scanTerminalImages(result.output);
+        terminal.write(result.output, () => {
+          if (!firstOutput && pane.session === id) { firstOutput = true; leaf.updateRole(); queueResize(); }
+        });
+      }
+      if (result.resume && pane.resume !== result.resume) {
+        pane.resume = result.resume;
+        store();
+      }
+      const state = terminalAgents.get(id);
+      if (!state) return;
+      state.activity = result.lastOutputAt;
+      const typingEcho = Boolean(state.lastTypingAt && result.lastOutputAt - state.lastTypingAt <= 400);
+      const working = !typingEcho && result.lastOutputAt > Date.now() - 900;
+      const processing = Boolean(state.agent && !state.attention && processingPattern.test(promptText()));
+      if (state.working !== working || state.processing !== processing) {
+        state.working = working;
+        state.processing = processing;
+        if (state.agent) { renderAgent(leaf); renderDogies(); }
+      }
+      if (!result.active) end();
+    } catch { }
+    finally {
+      polling = false;
+      if (pane.session) scheduleRead(!visible ? 500 : performance.now() < interactiveUntil ? 16 : 150);
+    }
+  }
+  /** @param {number} delay */
+  function scheduleRead(delay) {
+    clearTimeout(timer);
+    timer = setTimeout(poll, delay);
+  }
+  function readAfterInput() {
+    interactiveUntil = performance.now() + 160;
+    if (!polling) scheduleRead(0);
+  }
+  function end() {
+    clearTimeout(timer);
+    if (terminalAgents.get(pane.session)?.agent) onAgentChange(pane.session, null);
+    terminalAgents.delete(pane.session);
+    pane.session = null;
+    firstOutput = false;
+    leaf.updateRole();
+    terminal?.dispose();
+    terminal = undefined;
+    empty.hidden = false;
+    output.hidden = true;
+    limited.hidden = true;
+    agentHint = undefined;
+    renderAgent(leaf);
+    renderDogies();
+    store();
+  }
+  function fit() {
+    if (isResizingDivider() && pane.session) return null;
+    const width = output.clientWidth, height = output.clientHeight;
+    if (!terminal || !section.isConnected || !output.getClientRects().length) return null;
+    if (!width || !height) { queueResize(); return null; }
+    const cell = terminal._core?._renderService?.dimensions?.css?.cell;
+    let cellWidth = cell?.width, cellHeight = cell?.height;
+    if (!cellWidth || !cellHeight) {
+      const measure = element('span', 'W');
+      measure.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;';
+      measure.style.fontFamily = terminal.options.fontFamily;
+      measure.style.fontSize = terminal.options.fontSize + 'px';
+      measure.style.lineHeight = String(terminal.options.lineHeight);
+      output.append(measure);
+      const rect = measure.getBoundingClientRect();
+      cellWidth = rect.width;
+      cellHeight = rect.height;
+      measure.remove();
+    }
+    if (!cellWidth || !cellHeight) { queueResize(); return null; }
+    let cols = Math.floor(width / cellWidth), rows = Math.floor(height / cellHeight);
+    if (pane.session && (cols < 10 || rows < 2)) return null;
+    cols = Math.max(2, Math.min(300, cols));
+    rows = Math.max(2, Math.min(300, rows));
+    if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows);
+    const signature = cols + 'x' + rows;
+    if (pane.session && pane.transport === 'herdr' && shellSize !== signature) {
+      clearTimeout(resizeTimer);
+      const sessionId = pane.session;
+      resizeTimer = setTimeout(() => {
+        resizeTimer = undefined;
+        if (disposed || pane.session !== sessionId || isResizingDivider()) return;
+        shellSize = signature;
+        post('tool.terminalResize', { id: sessionId, cols, rows }).catch((error) => {
+          if (shellSize === signature) shellSize = undefined;
+          tell(error.message, true);
+        });
+      }, 120);
+    }
+    return { cols, rows };
+  }
+  function attach() {
+    terminal?.dispose();
+    command = '';
+    clearedPrompt = '';
+    renderAgent(leaf);
+    renderDogies();
+    offset = 0;
+    firstOutput = false;
+    shellSize = undefined;
+    empty.hidden = true;
+    output.hidden = false;
+    const piped = pane.transport === 'pipe';
+    limited.hidden = !piped;
+    terminal = new Terminal({
+      cursorStyle: 'block', cursorBlink: false, cursorInactiveStyle: 'block',
+      fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 14,
+      convertEol: piped,
+      theme: buildTerminalTheme(),
+    });
+    const untrackTerminal = openTerminal(terminal, output);
+    const origDispose = terminal.dispose.bind(terminal);
+    terminal.dispose = () => { untrackTerminal(); origDispose(); };
+    queueResize();
+    terminal.onBell(() => {
+      const state = terminalAgents.get(pane.session);
+      if (state) { state.attention = true; renderAgent(leaf); renderDogies(); }
+    });
+    terminal.onData((/** @type {string} */ text) => {
+      const id = pane.session;
+      if (!id) return;
+      clearedPrompt = promptText();
+      const state = terminalAgents.get(id);
+      if (state) {
+        state.attention = false;
+        state.lastInputAt = Date.now();
+        state.lastTypingAt = /[\r\n]/.test(text) ? 0 : state.lastInputAt;
+      }
+      trackCommand(text);
+      renderAgent(leaf);
+      renderDogies();
+      inputQueue = inputQueue.then(async () => {
+        await post('tool.terminalInput', { id, text });
+        if (pane.session === id) readAfterInput();
+      })
+        .catch((error) => tell(error.message, true));
+    });
+    if (section.getClientRects().length) terminal.focus();
+    scheduleRead(0);
+  }
+  function visibleRows() {
+    const buffer = terminal.buffer.active;
+    const count = Math.min(40, terminal.rows);
+    return Array.from({ length: count }, (_, row) =>
+      buffer.getLine(buffer.viewportY + terminal.rows - count + row)?.translateToString(true) ?? '');
+  }
+  function promptText(rows = visibleRows()) {
+    return rows.join('\n').trimEnd().split('\n').slice(-5).join('\n');
+  }
+  /** @param {string | undefined} agent */
+  function setAgent(agent) {
+    const state = terminalAgents.get(pane.session);
+    if (!state || state.agent === agent) return;
+    state.agent = agent;
+    onAgentChange(pane.session, agent ?? null);
+    if (pane.session) safe(() => post('tool.terminalAgent', { id: pane.session, agent: agent ?? null }))();
+    renderAgent(leaf);
+    renderDogies();
+  }
+  /** @param {string} text */
+  function trackCommand(text) {
+    for (const character of text.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|O.)/g, '')) {
+      if (character === '\r' || character === '\n') {
+        const hint = command.trimStart().match(/^(codex|claude|gemini|agy|grok)(?:\.exe)?(?=\s|$)/i)?.[1]?.toLowerCase();
+        if (hint) { agentHint = hint; setAgent(hint); }
+        command = '';
+      } else if (character === '\x7f' || character === '\b') {
+        command = command.slice(0, -1);
+      } else if (character === '\x03' || character === '\x15') {
+        command = '';
+      } else if (character >= ' ') {
+        command = (command + character).slice(0, 4096);
+      }
+    }
+  }
+  leaf.detectAgent = () => {
+    if (!terminal || !pane.session) return;
+    const rows = visibleRows();
+    const last = [...rows].reverse().find((row) => row.trim()) ?? '';
+    const shellPrompt = /^PS .*?>\s*$/i.test(last) || /^[A-Z]:\\.*>\s*$/i.test(last);
+    let detected;
+    if (!shellPrompt) for (const row of rows) for (const [agent, pattern] of Object.entries(agentBanners)) if (pattern.test(row)) detected = agent;
+    if (shellPrompt || detected) agentHint = undefined;
+    if (shellPrompt) setAgent(undefined);
+    else if (detected ?? agentHint) setAgent(detected ?? agentHint);
+    const prompt = promptText(rows);
+    const state = terminalAgents.get(pane.session);
+    if (state?.agent && state.activity && Date.now() - state.activity >= 2000 && prompt !== clearedPrompt && attentionPattern.test(prompt)) {
+      state.attention = true;
+    }
+    if (state) state.processing = Boolean(state.agent && !state.attention && processingPattern.test(prompt));
+  };
+  leaf.find = {
+    /** @param {string} query */
+    search(query) {
+      if (!terminal) return [];
+      const needle = query.toLowerCase();
+      const buf = terminal.buffer.active;
+      const hits = [];
+      for (let row = 0; row < buf.length; row++) {
+        const line = buf.getLine(row)?.translateToString(true) ?? '';
+        const lower = line.toLowerCase();
+        let pos = 0;
+        while (pos < lower.length) {
+          const col = lower.indexOf(needle, pos);
+          if (col === -1) break;
+          hits.push({ row, col, len: needle.length });
+          pos = col + needle.length;
+        }
+      }
+      return hits;
+    },
+    /** @param {{ row: number, col: number, len: number } | undefined} match */
+    go(match) {
+      if (!terminal || !match) return;
+      terminal.scrollToLine(Math.max(0, match.row - 2));
+      terminal.select(match.col, match.row, match.len);
+    },
+    clear() { terminal?.clearSelection(); },
+  };
+  leaf.focus = () => terminal ? terminal.focus() : section.focus();
+  leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;
+  leaf.resize = queueResize;
+  document.fonts.ready.then(() => { if (!disposed) queueResize(); });
+  return () => { disposed = true; observer.disconnect(); clearTimeout(timer); clearTimeout(resizeTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
+}

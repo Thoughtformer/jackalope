@@ -1,0 +1,382 @@
+// @ts-check
+
+/** @typedef {{ name: string, colors: Record<string, string>, logo: string }} ThemeEntry */
+
+export const DEFAULT_LOGO_CHROMA = '#46ff7c';
+
+export const tokenNames = [
+  'background',
+  'surface',
+  'surface-raised',
+  'well',
+  'line',
+  'line-strong',
+  'ink',
+  'muted',
+  'olive',
+  'phosphor',
+  'phosphor-bright',
+  'phosphor-dim',
+  'phosphor-ink',
+  'attention',
+  'problem',
+];
+
+/** @param {string[]} values */
+const palette = (values) => Object.fromEntries(tokenNames.map((key, i) => [key, values[i]]));
+
+/** @type {Record<string, ThemeEntry>} */
+export const presets = {
+  'green-crt': { name: 'Green CRT Theme', colors: palette(['#050806','#0a100c','#101913','#040705','#1f3b27','#2d593a','#d4f7dc','#7eb58c','#5de084','#46ff7c','#7aff9e','#102e1a','#041208','#b6ff2e','#ff8e80']), logo: DEFAULT_LOGO_CHROMA },
+  'default-dark': { name: 'Default Dark', colors: palette(['#111318','#1a1d24','#252a34','#0c0e12','#384150','#536176','#e7edf5','#a6b3c5','#7fafd9','#68b8ff','#a5d6ff','#173047','#071521','#ffd166','#ff928a']), logo: '#68b8ff' },
+  'high-contrast': { name: 'High Contrast', colors: palette(['#000000','#090909','#1c1c1c','#000000','#a0a0a0','#ffffff','#ffffff','#d0d0d0','#ffff00','#ffff00','#ffffff','#3d3d00','#000000','#ffff00','#ff8080']), logo: '#ffff00' },
+  midnight: { name: 'Midnight', colors: palette(['#090b1a','#11152b','#1c2240','#060818','#303a61','#4c5b91','#e1e7ff','#a2afd7','#9bafff','#8ea9ff','#c1cdff','#202b52','#090d20','#ffd080','#ff91a4']), logo: '#8ea9ff' },
+  'herdr-inspired': { name: 'Herdr-inspired', colors: palette(['#111821','#1b2530','#263442','#0b1118','#3b4c5e','#60758b','#eef2f5','#aab8c6','#8ab9df','#69b5f5','#a8d5ff','#183951','#071827','#ff7777','#ff9292']), logo: '#69b5f5' },
+  synthwave: { name: 'Synthwave', colors: palette(['#100b1d','#1b102c','#2a183e','#090611','#523665','#805099','#f7eafa','#bda7ce','#ff80d5','#ff4fd8','#ff9aeb','#4a1948','#16071a','#56e8f4','#ff8ca9']), logo: '#ff4fd8' },
+  'cyberpunk-neon': { name: 'Cyberpunk Neon', colors: palette(['#10110d','#1b1c17','#282920','#090a08','#51533b','#85855a','#f5f5e8','#bcbda2','#65e6e7','#f5e642','#fff38a','#484317','#171500','#ff65ce','#ff818f']), logo: '#f5e642' },
+  nord: { name: 'Nord', colors: palette(['#2e3440','#3b4252','#434c5e','#242933','#4c566a','#78869d','#eceff4','#b7c4d5','#88c0d0','#88c0d0','#8fbcbb','#354f5a','#182329','#ebcb8b','#bf616a']), logo: '#88c0d0' },
+  dracula: { name: 'Dracula', colors: palette(['#282a36','#343746','#44475a','#1e1f29','#627090','#8997b5','#f8f8f2','#b5bed4','#50fa7b','#bd93f9','#d6baff','#4d3b68','#21172d','#ffb86c','#ff7991']), logo: '#bd93f9' },
+  'tokyo-night': { name: 'Tokyo Night', colors: palette(['#1a1b26','#24283b','#292e42','#16161e','#414868','#565f89','#c0caf5','#9aa5ce','#73daca','#7aa2f7','#bb9af7','#283457','#101729','#e0af68','#f7768e']), logo: '#7aa2f7' },
+};
+
+/**
+ * @param {any} value
+ * @param {string} [fallbackLogo]
+ * @returns {{ colors: Record<string, string>, logo: string }}
+ */
+export function normalizeTheme(value, fallbackLogo = DEFAULT_LOGO_CHROMA) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !value.colors || typeof value.colors !== 'object' || Array.isArray(value.colors)) {
+    throw new Error('Invalid theme structure.');
+  }
+  const colors = { ...presets['green-crt'].colors };
+  for (const key of tokenNames) {
+    if (value.colors[key] !== undefined) {
+      if (typeof value.colors[key] !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.colors[key])) {
+        throw new Error('Invalid color for ' + key);
+      }
+      colors[key] = value.colors[key].toLowerCase();
+    }
+  }
+  const logo = value.logo ?? fallbackLogo;
+  if (typeof logo !== 'string' || !/^#[0-9a-f]{6}$/i.test(logo)) {
+    throw new Error('Invalid logo color.');
+  }
+  return { colors, logo: logo.toLowerCase() };
+}
+
+/**
+ * @param {string} data
+ * @param {string} extension
+ * @returns {string[]}
+ */
+export function parsePalette(data, extension) {
+  let values;
+  if (extension === 'json') {
+    const parsed = JSON.parse(data);
+    values = Array.isArray(parsed) ? parsed : parsed?.colors;
+    if (!Array.isArray(values)) throw new Error('Invalid palette');
+  } else if (extension === 'gpl') {
+    const lines = data.replace(/^\uFEFF/, '').split(/\r?\n/);
+    if (!/^GIMP Palette\s*$/i.test(lines.shift()?.trim() || '')) throw new Error('Invalid palette');
+    values = [];
+    for (const line of lines) {
+      const row = line.trim();
+      if (!row || row.startsWith('#') || /^(Name|Columns):/i.test(row)) continue;
+      const match = row.match(/^(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s+.*)?$/);
+      if (!match || match.slice(1).some((n) => Number(n) > 255)) throw new Error('Invalid palette');
+      values.push('#' + match.slice(1).map((n) => Number(n).toString(16).padStart(2, '0')).join(''));
+    }
+  } else {
+    values = data.split(/[\r\n,]+/).map((value) => value.trim()).filter(Boolean);
+  }
+  if (!values.length || values.some((value) => typeof value !== 'string' || !/^#?(?:[0-9a-f]{6}|[0-9a-f]{3})$/i.test(value.trim()))) {
+    throw new Error('Invalid palette');
+  }
+  return [...new Set(values.map((value) => {
+    const hex = value.trim().replace(/^#/, '').toLowerCase();
+    return '#' + (hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex);
+  }))];
+}
+
+/**
+ * @param {{
+ *   item: (tag: string, text?: string | null, className?: string) => HTMLElement,
+ *   button: (label: string, onClick: () => void) => HTMLButtonElement,
+ *   pick: (action: string, options?: any) => Promise<string[] | null | undefined>,
+ *   post: (action: string, payload?: any) => Promise<any>,
+ *   tell: (message: string, isError?: boolean) => void,
+ *   defaultLogoChroma?: string,
+ *   setLogoChroma: (color: string) => Promise<void>,
+ *   syncTerminalTheme: () => void,
+ * }} deps
+ */
+export function createThemeEditor({
+  item,
+  button,
+  pick,
+  post,
+  tell,
+  defaultLogoChroma = DEFAULT_LOGO_CHROMA,
+  setLogoChroma,
+  syncTerminalTheme,
+}) {
+  const appearance = item('section', null, 'theme-editor');
+  let themeId = 'green-crt';
+  /** @type {Record<string, string>} */
+  let themeColors = {};
+  let themeLogo = defaultLogoChroma;
+  /** @type {Record<string, ThemeEntry>} */
+  const customThemes = {};
+  let themeQueue = Promise.resolve();
+
+  const themeLabel = item('label', 'Theme ', 'theme-select-label');
+  const theme = /** @type {HTMLSelectElement} */ (item('select'));
+  const modified = item('span', ' * Modified');
+  const chromaLabel = item('label', 'Logo Chroma ', 'logo-chroma-label');
+  const chroma = /** @type {HTMLInputElement} */ (item('input'));
+  const chromaWheel = item('span', null, 'chroma-wheel');
+  chroma.type = 'color';
+  chromaWheel.append(chroma);
+  chromaLabel.append(chromaWheel);
+  const themeRows = item('div', null, 'theme-rows');
+  const baseline = () => presets[themeId] || customThemes[themeId] || presets['green-crt'];
+
+  function saveAppearance() {
+    const themeSettings = JSON.parse(JSON.stringify({ selected: themeId, colors: themeColors, logo: themeLogo, custom: customThemes }));
+    themeQueue = themeQueue.then(() => post('preference.save', { preferences: { themeSettings } })).catch((error) => tell(error.message, true));
+  }
+
+  function updateModified() {
+    const current = baseline();
+    const changed = themeLogo !== current.logo || tokenNames.some((key) => themeColors[key] !== current.colors[key]);
+    modified.hidden = !changed;
+    if (changed && theme.value !== '__modified') {
+      const option = /** @type {HTMLOptionElement} */ (item('option', current.name + ' * Modified'));
+      option.value = '__modified';
+      theme.prepend(option);
+      theme.value = '__modified';
+    }
+    if (!changed && theme.value === '__modified') {
+      theme.querySelector('option[value="__modified"]')?.remove();
+      theme.value = themeId;
+    }
+  }
+
+  function renderTheme() {
+    const current = baseline();
+    const changed = themeLogo !== current.logo || tokenNames.some((key) => themeColors[key] !== current.colors[key]);
+    theme.replaceChildren();
+    if (changed) {
+      const option = /** @type {HTMLOptionElement} */ (item('option', current.name + ' * Modified'));
+      option.value = '__modified';
+      theme.append(option);
+    }
+    for (const [id, entry] of [...Object.entries(presets), ...Object.entries(customThemes)]) {
+      const option = /** @type {HTMLOptionElement} */ (item('option', entry.name));
+      option.value = id;
+      theme.append(option);
+    }
+    theme.value = changed ? '__modified' : themeId;
+    modified.hidden = !changed;
+    chroma.value = themeLogo;
+    document.documentElement.dataset.theme = themeId;
+    document.documentElement.style.colorScheme = 'dark';
+    for (const key of tokenNames) document.documentElement.style.setProperty('--' + key, themeColors[key]);
+    const logoReady = setLogoChroma(themeLogo);
+    syncTerminalTheme();
+    themeRows.replaceChildren();
+    for (const [title, keys] of /** @type {Array<[string, string[]]>} */ ([['Core Shell & Chrome', tokenNames.slice(0, 6)], ['Text, Icons & Controls', tokenNames.slice(6)]])) {
+      const section = item('details');
+      const summary = item('summary', title);
+      section.append(summary);
+      for (const key of keys) {
+        const row = item('label', null, 'theme-token');
+        row.append(item('span', '--' + key));
+        const reset = button('↺', () => { themeColors[key] = baseline().colors[key]; renderTheme(); saveAppearance(); });
+        reset.title = 'Reset ' + key;
+        reset.hidden = themeColors[key] === current.colors[key];
+        const input = /** @type {HTMLInputElement} */ (item('input'));
+        input.type = 'color';
+        input.value = themeColors[key];
+        input.setAttribute('aria-label', key);
+        input.addEventListener('input', () => {
+          themeColors[key] = input.value;
+          document.documentElement.style.setProperty('--' + key, input.value);
+          syncTerminalTheme();
+          reset.hidden = input.value === baseline().colors[key];
+          updateModified();
+          saveAppearance();
+        });
+        row.append(reset, input);
+        section.append(row);
+      }
+      themeRows.append(section);
+    }
+    deleteTheme.disabled = !customThemes[themeId];
+    return logoReady;
+  }
+
+  /** @param {string} id */
+  function selectTheme(id) {
+    themeId = id;
+    const entry = baseline();
+    themeColors = { ...entry.colors };
+    themeLogo = entry.logo;
+    renderTheme();
+    saveAppearance();
+  }
+
+  /** @param {any} saved */
+  function load(saved) {
+    if (saved && typeof saved === 'object') {
+      for (const [id, entry] of Object.entries(saved.custom || {})) {
+        try {
+          if (id.startsWith('custom-') && typeof entry.name === 'string') {
+            customThemes[id] = { name: entry.name, ...normalizeTheme(entry, defaultLogoChroma) };
+          }
+        } catch {}
+      }
+      themeId = presets[saved.selected] || customThemes[saved.selected] ? saved.selected : 'green-crt';
+      try {
+        const normalized = normalizeTheme(saved.selected === 'light' ? baseline() : saved, defaultLogoChroma);
+        themeColors = normalized.colors;
+        themeLogo = normalized.logo;
+      } catch {
+        themeColors = { ...baseline().colors };
+        themeLogo = baseline().logo;
+      }
+    } else {
+      themeColors = { ...baseline().colors };
+      themeLogo = baseline().logo;
+    }
+    return renderTheme();
+  }
+
+  themeLabel.append(theme, modified);
+  theme.addEventListener('change', () => { if (theme.value !== '__modified') selectTheme(theme.value); });
+  chroma.addEventListener('input', () => { themeLogo = chroma.value; setLogoChroma(themeLogo); updateModified(); saveAppearance(); });
+
+  function saveCustomTheme(colors = themeColors, logo = themeLogo, newTheme = false) {
+    const name = prompt('Theme name', newTheme ? 'Imported Palette' : customThemes[themeId]?.name || '');
+    if (!name?.trim()) return false;
+    const id = !newTheme && customThemes[themeId] ? themeId : 'custom-' + crypto.randomUUID();
+    customThemes[id] = { name: name.trim().slice(0, 100), colors: { ...colors }, logo };
+    selectTheme(id);
+    return true;
+  }
+
+  const saveTheme = button('Save Theme', () => saveCustomTheme());
+  const deleteTheme = button('Delete Theme', () => {
+    if (!customThemes[themeId] || !confirm('Delete this theme?')) return;
+    delete customThemes[themeId];
+    selectTheme('green-crt');
+  });
+  const importTheme = button('Import', async () => {
+    const paths = await pick('pickFiles', { filter: 'JSON files (*.json)|*.json' });
+    if (!paths?.length) return;
+    try {
+      const data = await post('theme.read', { path: paths[0] });
+      const parsed = JSON.parse(data);
+      const value = normalizeTheme(parsed, defaultLogoChroma);
+      const name = typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim().slice(0, 100) : 'Imported Theme';
+      const id = 'custom-' + crypto.randomUUID();
+      customThemes[id] = { name, ...value };
+      selectTheme(id);
+    } catch (error) {
+      tell('Could not import theme: ' + (error instanceof Error ? error.message : String(error)), true);
+    }
+  });
+
+  const paletteMapping = item('div', null, 'palette-mapping');
+  paletteMapping.hidden = true;
+  const pastePalette = /** @type {HTMLTextAreaElement} */ (item('textarea'));
+  pastePalette.placeholder = 'Paste hex colors, one per line or separated by commas';
+  pastePalette.setAttribute('aria-label', 'Paste palette colors');
+
+  /** @param {string[]} colors */
+  function mapPalette(colors) {
+    /** @param {string} hex */
+    const luminance = (hex) => [1, 3, 5]
+      .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+    const sorted = [...colors].sort((a, b) => luminance(a) - luminance(b));
+    const positions = [0, 0.12, 0.22, 0, 0.32, 0.45, 1, 0.75, 0.8, 0.85, 1, 0.2, 0, 0.85, 0.8];
+    paletteMapping.replaceChildren(item('h4', 'Map palette colors'));
+    const swatches = item('div', null, 'palette-swatches');
+    for (const color of colors) {
+      const swatch = item('span');
+      swatch.style.backgroundColor = color;
+      swatch.title = color;
+      swatch.setAttribute('aria-label', color);
+      swatches.append(swatch);
+    }
+    paletteMapping.append(swatches);
+    /** @type {Record<string, HTMLSelectElement>} */
+    const selects = {};
+    for (const [i, key] of tokenNames.entries()) {
+      const label = item('label', null, 'theme-token');
+      label.append(item('span', key));
+      const select = /** @type {HTMLSelectElement} */ (item('select'));
+      for (const color of colors) {
+        const option = /** @type {HTMLOptionElement} */ (item('option', color));
+        option.value = color;
+        select.append(option);
+      }
+      select.value = sorted[Math.round(positions[i] * (sorted.length - 1))];
+      selects[key] = select;
+      label.append(select);
+      paletteMapping.append(label);
+    }
+    const actions = item('div', null, 'row');
+    actions.append(
+      button('Save mapped theme', () => {
+        const mapped = Object.fromEntries(tokenNames.map((key) => [key, selects[key].value]));
+        if (saveCustomTheme(mapped, mapped.phosphor, true)) paletteMapping.hidden = true;
+      }),
+      button('Cancel', () => { paletteMapping.hidden = true; }),
+    );
+    paletteMapping.append(actions);
+    paletteMapping.hidden = false;
+  }
+
+  const importPalette = button('Import palette', async () => {
+    try {
+      const paths = await pick('pickFiles', { filter: 'Palette files (*.hex;*.gpl;*.json;*.txt)|*.hex;*.gpl;*.json;*.txt' });
+      if (!paths?.length) return;
+      const extension = paths[0].split('.').pop()?.toLowerCase() || '';
+      if (!['hex', 'gpl', 'json', 'txt'].includes(extension)) throw new Error('Invalid palette');
+      mapPalette(parsePalette(await post('theme.read', { path: paths[0] }), extension));
+    } catch {
+      tell("Couldn't read this palette file", true);
+    }
+  });
+  const parsePaste = button('Map pasted palette', () => {
+    try {
+      mapPalette(parsePalette(pastePalette.value, 'txt'));
+    } catch {
+      tell("Couldn't read this palette file", true);
+    }
+  });
+  const exportTheme = button('Export', () => {
+    const name = baseline().name;
+    const blob = new Blob([JSON.stringify({ name, colors: themeColors, logo: themeLogo }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = /** @type {HTMLAnchorElement} */ (item('a'));
+    link.href = url;
+    link.download = name.replace(/[\\/:*?"<>|]/g, '-').trim() + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  const restoreTheme = button('Restore Defaults', () => {
+    if (confirm('This will erase all your current color customization and restore defaults. Are you sure you want to proceed?')) {
+      selectTheme('green-crt');
+    }
+  });
+
+  const themeActions = item('div', null, 'row');
+  themeActions.append(saveTheme, deleteTheme, importTheme, exportTheme, restoreTheme, importPalette);
+  appearance.append(item('h3', 'Appearance'), themeLabel, chromaLabel, themeRows, themeActions, pastePalette, parsePaste, paletteMapping);
+
+  return { element: appearance, load, render: renderTheme, selectTheme };
+}

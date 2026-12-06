@@ -1,0 +1,2151 @@
+const tooltip = document.getElementById('tooltip');
+let tipShow, tipHide, pointerX, pointerY;
+function hideTip() {
+  if (!tipHide) tipHide = setTimeout(() => { tooltip.hidden = true; tipHide = undefined; }, 500);
+}
+document.addEventListener('pointermove', (event) => {
+  pointerX = event.clientX;
+  pointerY = event.clientY;
+  clearTimeout(tipShow);
+  const current = document.elementFromPoint(pointerX, pointerY)?.closest('[data-tip]');
+  if (current) { clearTimeout(tipHide); tipHide = undefined; } else hideTip();
+  tipShow = setTimeout(() => {
+    const target = document.elementFromPoint(pointerX, pointerY)?.closest('[data-tip]');
+    if (!target) return;
+    clearTimeout(tipHide);
+    tipHide = undefined;
+    tooltip.textContent = target.dataset.tip;
+    tooltip.hidden = false;
+    const rect = target.getBoundingClientRect(), box = tooltip.getBoundingClientRect();
+    tooltip.style.setProperty('left', Math.max(0, Math.min(rect.left, innerWidth - box.width)) + 'px');
+    tooltip.style.setProperty('top', (rect.bottom + 4 + box.height > innerHeight ? Math.max(0, rect.top - box.height - 4) : rect.bottom + 4) + 'px');
+  }, 1000);
+});
+document.addEventListener('pointerout', (event) => {
+  if (!event.relatedTarget) { clearTimeout(tipShow); hideTip(); }
+});
+import {
+  activePane,
+  cloneCleanLayout,
+  collapse,
+  createLayoutHistory,
+  findNode as findNodeIn,
+  groupFor as groupForIn,
+  hasPane,
+  linkedMembers,
+  linkedSplit as linkedSplitIn,
+  migrateLayout,
+  newPane,
+  paneGroup,
+  parentSplit as parentSplitIn,
+  replace,
+  tabKinds,
+  unlinkPane as unlinkPaneIn,
+  visitPanes,
+} from './pane-tree.mjs';
+import { syncTerminalTheme } from './terminal-theme.mjs';
+import { findTextOffsets, selectTextareaMatch } from './terminal-media.mjs';
+export { syncTerminalTheme };
+import { createPaneFinder } from './pane-finder.mjs';
+import { mountChangesPane, mountLogEditorPane } from './pane-changes.mjs';
+import { commitIcon, createWorkbenchUi } from './pane-files.mjs';
+import { mountTerminalPane } from './pane-terminal.mjs';
+import { mountChatPane } from './pane-chat.mjs';
+export { createWorkbenchUi };
+
+export const defaultLogoChroma = '#46ff7c';
+const logoSources = {
+  idle: '/assets/jackalope-mono-idle.png',
+  leap: '/assets/jackalope-mono-leap.png',
+};
+const logoImages = Object.fromEntries(Object.entries(logoSources).map(([pose, src]) => {
+  const image = new Image();
+  image.src = src;
+  return [pose, image.decode().then(() => image)];
+}));
+const logoCache = new Map();
+let logoChroma = localStorage.getItem('jackalope-logo-chroma') || defaultLogoChroma;
+let logoRevision = 0;
+
+export async function setLogoChroma(color) {
+  logoChroma = color;
+  document.documentElement.style.setProperty('--logo-chroma', color);
+  document.getElementById('splash').style.color = color;
+  localStorage.setItem('jackalope-logo-chroma', color);
+  const revision = ++logoRevision;
+  if (!logoCache.has(color)) {
+    logoCache.set(color, Promise.all(Object.entries(logoImages).map(async ([pose, loaded]) => {
+      const image = await loaded;
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+      if (pose === 'idle') {
+        let bottom = 0;
+        for (let i = 3; i < pixels.data.length; i += 4) {
+          if (pixels.data[i] === 255) bottom = Math.floor((i - 3) / 4 / canvas.width) + 1;
+        }
+        document.querySelector('.brand').style.setProperty('--logo-bottom-offset', (1 - bottom / canvas.height) * 20 + 'px');
+      }
+      const rgb = [1, 3, 5].map((offset) => parseInt(color.slice(offset, offset + 2), 16));
+      const target = .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+      for (let i = 0; i < pixels.data.length; i += 4) {
+        const light = .2126 * pixels.data[i] + .7152 * pixels.data[i + 1] + .0722 * pixels.data[i + 2];
+        for (let channel = 0; channel < 3; channel++) {
+          pixels.data[i + channel] = light <= target && target > 0
+            ? rgb[channel] * light / target
+            : rgb[channel] + (255 - rgb[channel]) * (light - target) / (255 - target || 1);
+        }
+      }
+      context.putImageData(pixels, 0, 0);
+      return [pose, canvas.toDataURL()];
+    })).then(Object.fromEntries));
+  }
+  const tinted = await logoCache.get(color);
+  if (revision !== logoRevision) return;
+  for (const image of document.querySelectorAll('[data-logo-pose]')) image.src = tinted[image.dataset.logoPose];
+}
+
+export function logoChromaValue() { return logoChroma; }
+
+const brandIcon = document.querySelector('.brand-icon');
+if (brandIcon) { brandIcon.dataset.logoPose = 'idle'; brandIcon.src = logoSources.idle; }
+for (const image of document.querySelectorAll('img[src="/assets/jackalope-leap.png"]')) {
+  image.dataset.logoPose = 'leap'; image.src = logoSources.leap;
+}
+setLogoChroma(logoChroma);
+
+const predictionsEnabled = () => localStorage.getItem('jackalope-terminal-predictions') === 'true';
+
+export const versionHistoryMessage = "Version history isn't set up for this project";
+
+export function startVersionHistory(post, rangeId) {
+  return post('tool.initVersionHistory', { rangeId });
+}
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+export function noticeLifetime(notice) {
+  let timer;
+  let flash;
+  function stop() { clearTimeout(timer); }
+  notice.addEventListener('pointerenter', stop);
+  notice.addEventListener('focusin', stop);
+  notice.addEventListener('click', stop);
+  return {
+    stop,
+    start(expire) {
+      stop();
+      flash?.cancel();
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        flash = notice.animate([
+          { boxShadow: 'inset 0 0 0 2px var(--phosphor)' },
+          { boxShadow: 'inset 0 0 0 2px transparent' },
+        ], { duration: 500, iterations: 2, easing: 'ease-out' });
+      }
+      timer = setTimeout(expire, 120_000);
+    },
+  };
+}
+
+export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, onFiles, openFile, onRange, showWorkbench, pickFolder, openRoleTarget, assignedRole, copyRole, onAgentChange }) {
+  const firstRange = { id: crypto.randomUUID(), root: '', layout: null };
+  let data = { activeRange: firstRange.id, ranges: [firstRange] };
+  let savedLayout;
+  let saveTimer;
+  let revision = 0;
+  const writer = crypto.randomUUID();
+  let ready = false;
+  const chatActivity = new Map();
+  const terminalAgents = new Map();
+  const externalChats = new Set();
+  const releasingChats = new Map();
+  const openingChats = new Set();
+  let chatAccounts;
+  const agentLabels = { codex: 'Codex', claude: 'Claude', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok' };
+  const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/ };
+  const attentionPattern = /(approve|allow|confirm|\[y\/n\]|\(y\/n\)|press enter|needs? your|waiting for)/i;
+  const processingPattern = /([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|esc to interrupt|ctrl\+c to (?:cancel|interrupt)|\b(?:thinking|working|processing|searching|running|analyzing|planning)\b(?:\.{2,3}|…))/i;
+  const agentBusy = (state) => Boolean(state?.agent && !state.attention && (
+    state.processing || (state.working && state.activity > Date.now() - 900 && (!state.lastTypingAt || state.activity - state.lastTypingAt > 400))
+  ));
+  const activeRange = () => data.ranges.find((range) => range.id === data.activeRange);
+  let layout = activeRange().layout ?? newPane('empty');
+  let focused = null;
+  let zoomed = null;
+  const ranges = document.getElementById('range-list');
+  const dogies = document.getElementById('dogie-list');
+  new MutationObserver(() => {
+    for (const line of dogies.querySelectorAll('.dogie-usage-line')) {
+      if (line.firstChild?.nodeType !== Node.TEXT_NODE) continue;
+      if (line.firstChild.nodeValue === 'D') line.firstChild.nodeValue = 'Daily';
+      else if (line.firstChild.nodeValue === 'W') line.firstChild.nodeValue = 'Weekly';
+    }
+  }).observe(dogies, { childList: true, subtree: true });
+  const addRange = document.getElementById('range-add');
+  const rangeForm = document.getElementById('range-form');
+  const parking = document.createElement('div');
+  parking.hidden = true;
+  document.body.append(parking);
+  const contents = {
+    files: document.querySelector('.explorer'),
+    editor: document.querySelector('.editor-panel'),
+    preview: document.querySelector('.preview-panel'),
+  };
+  for (const content of Object.values(contents)) parking.append(content);
+  const leaves = new Map();
+  const groupViews = new WeakMap();
+  const native = window.chrome?.webview;
+  let lastNativeLayout = '';
+  let layoutFrame;
+  let paneDrag;
+  let linkOrigin;
+  let linkOverlay;
+  let resizingDivider = false;
+  const linkControls = new WeakMap();
+  let suppressDragClick = false;
+  const dragGroups = new WeakMap();
+  const menu = element('div', '', 'pane-menu');
+  menu.hidden = true;
+  const subMenu = element('div', '', 'pane-menu pane-submenu');
+  subMenu.hidden = true;
+  const deleteMenu = element('div', '', 'pane-menu pane-submenu');
+  deleteMenu.hidden = true;
+  document.body.append(menu, subMenu, deleteMenu);
+  let savedLayoutsCache = [];
+  async function refreshSavedLayouts() {
+    try {
+      const result = await post('tool.savedLayoutsList');
+      savedLayoutsCache = Array.isArray(result?.layouts) ? result.layouts : [];
+    } catch { savedLayoutsCache = []; }
+    return savedLayoutsCache;
+  }
+  let layoutConfirmDialog;
+  function confirmDeleteLayout(name) {
+    return new Promise((resolve) => {
+      if (!layoutConfirmDialog) {
+        layoutConfirmDialog = document.createElement('dialog');
+        layoutConfirmDialog.className = 'routing-prompt layout-confirm-dialog';
+        document.body.append(layoutConfirmDialog);
+      }
+      layoutConfirmDialog.replaceChildren();
+      const msg = document.createElement('p');
+      msg.textContent = 'Deleting this layout will permanently erase it, are you sure you want to continue?';
+      const actions = element('div', '', 'row');
+      const finish = (answer) => {
+        if (layoutConfirmDialog.open) layoutConfirmDialog.close();
+        resolve(answer);
+      };
+      const yesBtn = button('YES', () => finish(true));
+      yesBtn.className = 'primary';
+      const cancelBtn = button('CANCEL', () => finish(false));
+      actions.append(yesBtn, cancelBtn);
+      layoutConfirmDialog.append(msg, actions);
+      layoutConfirmDialog.oncancel = (event) => { event.preventDefault(); finish(false); };
+      layoutConfirmDialog.showModal();
+      cancelBtn.focus();
+    });
+  }
+  function applyLoadedLayout(nextLayout) {
+    zoomed = null;
+    linkOrigin = undefined;
+    clearLinkPreview();
+    layout = migrateLayout(cloneCleanLayout(nextLayout));
+    focused = activePane(layout);
+    update();
+    saveLayout();
+  }
+  function openLayoutSubmenu(anchor) {
+    subMenu.replaceChildren();
+    deleteMenu.hidden = true;
+    if (!savedLayoutsCache.length) {
+      const empty = element('div', 'No saved layouts', 'pane-menu-label');
+      subMenu.append(empty);
+    } else {
+      for (const entry of savedLayoutsCache) {
+        const itemBtn = button(entry.name, () => {
+          dismissMenu();
+          applyLoadedLayout(entry.layout);
+          tell(`Loaded layout "${entry.name}".`);
+        });
+        itemBtn.addEventListener('contextmenu', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          deleteMenu.replaceChildren();
+          const del = button('Delete', async () => {
+            dismissMenu();
+            const ok = await confirmDeleteLayout(entry.name);
+            if (!ok) return;
+            const res = await post('tool.savedLayoutDelete', { name: entry.name });
+            savedLayoutsCache = Array.isArray(res?.layouts) ? res.layouts : [];
+            tell(`Deleted layout "${entry.name}".`);
+          });
+          deleteMenu.append(del);
+          deleteMenu.hidden = false;
+          deleteMenu.style.left = `${Math.max(0, Math.min(ev.clientX, innerWidth - deleteMenu.offsetWidth))}px`;
+          deleteMenu.style.top = `${Math.max(0, Math.min(ev.clientY, innerHeight - deleteMenu.offsetHeight))}px`;
+        });
+        subMenu.append(itemBtn);
+      }
+    }
+    subMenu.hidden = false;
+    const rect = anchor.getBoundingClientRect();
+    const rightSpace = innerWidth - rect.right;
+    const left = rightSpace >= subMenu.offsetWidth + 4 ? rect.right + 2 : Math.max(0, rect.left - subMenu.offsetWidth - 2);
+    const top = Math.max(0, Math.min(rect.top, innerHeight - subMenu.offsetHeight));
+    subMenu.style.left = `${left}px`;
+    subMenu.style.top = `${top}px`;
+  }
+  const contextMenuMargin = 56;
+  const withinMenuBox = (el, x, y) => {
+    if (el.hidden) return false;
+    const r = el.getBoundingClientRect();
+    return x >= r.left - contextMenuMargin && x <= r.right + contextMenuMargin &&
+      y >= r.top - contextMenuMargin && y <= r.bottom + contextMenuMargin;
+  };
+  document.addEventListener('pointermove', (event) => {
+    if (menu.hidden || menu.dataset.contextMenu !== 'true') return;
+    if (!withinMenuBox(menu, event.clientX, event.clientY) &&
+        !withinMenuBox(subMenu, event.clientX, event.clientY) &&
+        !withinMenuBox(deleteMenu, event.clientX, event.clientY)) {
+      dismissMenu();
+    }
+  });
+  let initialized = false;
+  native?.addEventListener('message', ({ data }) => {
+    if (data?.type === 'chat.released') {
+      releasingChats.get(data.account)?.();
+      return;
+    }
+    if (data?.type !== 'chat.status') return;
+    if (!data.pane) {
+      if (!data.ok) tell(data.message, true);
+      return;
+    }
+    openingChats.delete(data.account);
+    for (const leaf of leaves.values()) {
+      if (!leaf.accounts?.().some(({ id }) => id === data.account)) continue;
+      if (data.ok) leaf.docked(data.account, data.skinPath);
+      else leaf.failed(data.account, data.stage);
+    }
+  });
+
+  function syncNativeLayout() {
+    if (!native) return;
+    const slots = [];
+    const update = document.getElementById('core-update');
+    const overlay = update.hidden ? null : update.getBoundingClientRect();
+    if (!paneDrag?.active && !linkOrigin && !document.getElementById('routing-prompt')?.open && root.closest('.view') && !root.closest('.view').hidden &&
+        document.getElementById('splash').hidden) {
+      const surfaces = [...root.querySelectorAll('[data-native-chat]')];
+      surfaces.sort((left, right) => Number(left.dataset.nativeChat === focused?.id) - Number(right.dataset.nativeChat === focused?.id));
+      for (const surface of surfaces) {
+        const rect = surface.getBoundingClientRect();
+        if (!surface.dataset.account || externalChats.has(surface.dataset.account) || !rect.width || !rect.height) continue;
+        if (!menu.hidden) {
+          const overlay = menu.getBoundingClientRect();
+          if (rect.left < overlay.right && rect.right > overlay.left &&
+              rect.top < overlay.bottom && rect.bottom > overlay.top) continue;
+        }
+        const scale = window.devicePixelRatio;
+        slots.push({
+          pane: surface.dataset.nativeChat, account: surface.dataset.account,
+          left: Math.round(rect.left * scale), top: Math.round(rect.top * scale),
+          right: Math.round(rect.right * scale), bottom: Math.round(rect.bottom * scale),
+        });
+      }
+    }
+    const scale = window.devicePixelRatio;
+    const updatePill = overlay && {
+      left: Math.round(overlay.left * scale), top: Math.round(overlay.top * scale),
+      right: Math.round(overlay.right * scale), bottom: Math.round(overlay.bottom * scale),
+    };
+    const message = { action: 'chat.layout', slots, updatePill };
+    const signature = JSON.stringify(message);
+    if (signature !== lastNativeLayout) {
+      lastNativeLayout = signature;
+      native.postMessage(message);
+    }
+  }
+
+  function scheduleNativeLayout() {
+    if (!native) return;
+    cancelAnimationFrame(layoutFrame);
+    layoutFrame = requestAnimationFrame(syncNativeLayout);
+  }
+  if (native) {
+    new ResizeObserver(scheduleNativeLayout).observe(root);
+    new ResizeObserver(scheduleNativeLayout).observe(document.body);
+    new ResizeObserver(scheduleNativeLayout).observe(document.getElementById('core-update'));
+    new MutationObserver(scheduleNativeLayout).observe(root.closest('.view'), { attributes: true, attributeFilter: ['hidden'] });
+    new MutationObserver(scheduleNativeLayout).observe(document.getElementById('splash'), { attributes: true, attributeFilter: ['hidden'] });
+    addEventListener('resize', scheduleNativeLayout);
+    addEventListener('scroll', scheduleNativeLayout, true);
+  }
+
+  function safe(action) {
+    return async (...args) => {
+      try { await action(...args); } catch (error) { tell(error.message, true); }
+    };
+  }
+  function button(label, action) {
+    const node = element('button', label);
+    node.type = 'button';
+    node.addEventListener('click', safe(action));
+    return node;
+  }
+  const layoutHistory = createLayoutHistory(20);
+  let replayingHistory = false;
+  function recordHistory() {
+    if (!ready || replayingHistory) return;
+    layoutHistory.record(activeRange()?.id, layout);
+  }
+  function applyHistoryStep(delta) {
+    if (!ready) return false;
+    const next = layoutHistory.step(activeRange()?.id, layout, delta);
+    if (!next) return false;
+    replayingHistory = true;
+    try {
+      zoomed = null;
+      linkOrigin = undefined;
+      clearLinkPreview();
+      layout = next;
+      focused = activePane(layout);
+      update();
+      saveLayout();
+    } finally { replayingHistory = false; }
+    return true;
+  }
+  function store() {
+    if (!ready) return;
+    activeRange().layout = layout;
+    recordHistory();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => saveLayout(), 500);
+  }
+
+  function saveLayout(keepalive = false) {
+    if (!ready) return;
+    clearTimeout(saveTimer);
+    const serialized = JSON.stringify(data, (key, value) =>
+      key === 'transport' || key === 'session' || key === 'agent' ? undefined : value);
+    if (serialized === savedLayout && !keepalive) return;
+    savedLayout = serialized;
+    const body = JSON.stringify({ action: 'state.save', state: JSON.parse(serialized), writer, revision: ++revision });
+    fetch('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive })
+      .then(async (response) => {
+        if (!response.ok) throw new Error((await response.json()).error);
+      }).catch((error) => {
+        if (savedLayout === serialized) savedLayout = undefined;
+        if (!keepalive) tell(error.message, true);
+      });
+  }
+  addEventListener('pagehide', () => saveLayout(true));
+
+
+  const groupFor = (pane, node = layout) => groupForIn(pane, node);
+  const parentSplit = (slot, node = layout) => parentSplitIn(slot, node);
+  const linkedSplit = (slot) => linkedSplitIn(slot, layout);
+  const unlinkPane = (pane) => unlinkPaneIn(pane, layout);
+
+  function focusTab(pane, expand = false) {
+    const group = groupFor(pane);
+    focused = pane;
+    if (group) {
+      group.active = pane.id;
+      if (expand && group.collapsed) setCollapsed(group, false);
+    }
+    if (zoomed && group) zoomed = pane.id;
+    update();
+    const leaf = leaves.get(pane.id);
+    if (!leaf.section.getClientRects().length) {
+      groupViews.get(group)?.find((tab) => tab.pane === pane)?.select.focus();
+    } else if (leaf.focus) leaf.focus();
+    else leaf.section.focus();
+  }
+
+  function age(timestamp) {
+    if (!timestamp) return '';
+    const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
+    return minutes >= 1440 ? Math.floor(minutes / 1440) + 'd'
+      : minutes >= 60 ? Math.floor(minutes / 60) + 'h'
+        : minutes ? minutes + 'm' : 'now';
+  }
+
+  let dogieSignature;
+
+  function accountTarget(account) {
+    return { target: { kind: 'account', accountId: account.id }, name: account.label };
+  }
+
+  function terminalTarget(pane, range, name) {
+    return { target: { kind: 'terminal', paneId: pane.id }, rangeId: range.id, name, project: range.name };
+  }
+
+  function roleButton(target) {
+    const control = button('R', () => openRoleTarget(target));
+    control.className = 'role-button';
+    control.title = 'Assign role';
+    control.setAttribute('aria-label', 'Assign role');
+    return control;
+  }
+
+  function dogieEntries({ includeShells = false } = {}) {
+    const entries = [];
+    visitPanes(layout, (pane) => {
+      const leaf = leaves.get(pane.id);
+      const state = terminalAgents.get(pane.session);
+      if (leaf && state && (state.agent || includeShells)) entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
+        model: state.model, attention: state.attention, working: state.working, activity: state.activity });
+      for (const account of leaf?.accounts?.() ?? []) {
+        entries.push({ pane, account: account.id, accountProvider: account.provider, agent: account.provider === 'chatgpt' ? 'codex' : account.provider, name: account.label, model: account.model, activity: chatActivity.get(account.id) });
+      }
+    });
+    return entries;
+  }
+
+  function availableTargets({ exclude = [], rangeId = data.activeRange } = {}) {
+    if (!ready || rangeId !== data.activeRange) return [];
+    const chatProviders = {
+      chatgpt: ['chatgpt-web', 'chatgpt-images'],
+      gemini: ['gemini-web', 'gemini-deep-research', 'nano-banana'],
+      claude: ['claude'],
+      grok: ['grok'],
+    };
+    return dogieEntries({ includeShells: true }).flatMap((entry) => {
+      const { pane, account, accountProvider, agent, name } = entry;
+      const id = account || pane.session;
+      const kind = account ? 'account' : 'terminal';
+      const providerIds = account ? chatProviders[accountProvider] ?? [accountProvider]
+        : [agent === 'agy' ? 'gemini' : agent === 'gemini' ? 'gemini-cli' : agent].filter(Boolean);
+      if (!id || exclude.some((value) => value === id || providerIds.includes(value))) return [];
+      return [{ id, kind, label: name, providerIds, entry }];
+    });
+  }
+
+  function focusDogie({ pane, account }) {
+    showWorkbench();
+    const leaf = leaves.get(pane.id);
+    if (account) leaf.selectAccount(account);
+    if (groupFor(pane)) {
+      if (zoomed && groupFor(pane) !== groupFor(leaves.get(zoomed)?.pane)) zoomed = null;
+      focusTab(pane, true);
+      return;
+    }
+    if (zoomed && zoomed !== pane.id) { zoomed = null; update(); }
+    if (leaf.focus) leaf.focus();
+    else leaf.section.focus();
+  }
+
+  function renderDogies() {
+    const entries = dogieEntries();
+    const group = activeRange();
+    const visible = workbenchVisible();
+    const folder = group.root.split(/[\\/]/).filter(Boolean).at(-1) ?? group.name;
+    const display = entries.map(({ pane, account, name, agent, model, attention, working, activity }) => ({
+      pane, account, name, agent, model, needs: Boolean(attention),
+      running: Boolean(working && activity > Date.now() - 3000 && visible && leaves.get(pane.id).section.isConnected),
+      age: age(activity), current: focused === pane && (!account || pane.account === account),
+    }));
+    const signature = JSON.stringify([group.id, folder, display.map(({ pane, ...entry }) => [pane.id, entry])]);
+    if (signature === dogieSignature) return;
+    dogieSignature = signature;
+    dogies.replaceChildren();
+    for (const [needs, title] of [[true, 'Needs you'], [false, 'Idle']]) {
+      const matching = display.filter((entry) => entry.needs === needs);
+      if (!matching.length) continue;
+      const heading = element('h3', '', 'dogie-group');
+      if (needs) heading.dataset.attention = '';
+      heading.append(title, element('span', String(matching.length)));
+      dogies.append(heading);
+      for (const entry of matching) {
+        const { pane, account } = entry;
+        const row = button('', () => focusDogie(entry));
+        row.className = 'sidebar-row dogie-row';
+        if (account) row.dataset.accountId = account;
+        else row.dataset.agentId = entry.agent;
+        if (entry.current) row.setAttribute('aria-current', 'true');
+        const label = element('span', '', 'dogie-label');
+        label.append(element('span', entry.name, 'dogie-name'));
+        if (entry.model) label.append(element('span', entry.model, 'dogie-folder'));
+        const state = element('span', '', 'dogie-state');
+        if (entry.needs) state.dataset.attention = '';
+        row.dataset.tip = entry.name + ' · ' + group.root;
+        row.append(paneMark(entry.agent, entry.running), label, element('span', entry.age, 'dogie-age'), state);
+        if (account) dogies.append(row);
+        else {
+          const actions = element('div', '', 'dogie-actions');
+          actions.append(row, roleButton(terminalTarget(pane, group, entry.name)));
+          dogies.append(actions);
+        }
+      }
+    }
+  }
+
+  const runTrackObserver = new ResizeObserver((entries) => {
+    for (const { target, contentRect } of entries) {
+      const distance = Math.max(0, contentRect.width - 20);
+      target.style.setProperty('--run-duration', `${Math.max(0.6, distance / 70).toFixed(2)}s`);
+    }
+  });
+  function createRunTrack(running = false) {
+    const track = element('span', '', 'terminal-run-track');
+    track.setAttribute('aria-hidden', 'true');
+    const jackalope = element('span', '', 'terminal-jackalope');
+    jackalope.dataset.running = String(running);
+    track.append(jackalope);
+    runTrackObserver.observe(track);
+    return track;
+  }
+  const workbenchVisible = () => !document.hidden && !root.closest('.view').hidden;
+  function renderAgent(leaf) {
+    const icon = leaf.section.querySelector('.pane-mark, .agent-mark');
+    const state = terminalAgents.get(leaf.pane.session);
+    const running = Boolean(agentBusy(state) && workbenchVisible() && leaf.section.isConnected);
+    if (icon.dataset.agent !== (state?.agent ?? '')) {
+      icon.replaceWith(paneMark(state?.agent, running));
+    }
+    leaf.section.querySelector('.pane-name').textContent = agentLabels[state?.agent] ?? 'Terminal';
+    leaf.section.querySelector('.pane-attention').hidden = !state?.agent || !state.attention;
+    leaf.section.querySelector('.terminal-jackalope')?.setAttribute('data-running', String(running));
+    const group = groupFor(leaf.pane);
+    const groupHeader = leaf.section.closest('.pane-group')?.querySelector(':scope > .pane-header');
+    if (groupHeader && group && activePane(group) === leaf.pane) {
+      groupHeader.querySelector('.terminal-jackalope')?.setAttribute('data-running', String(running));
+    }
+    if (group) updateTabLabels(group);
+  }
+
+  function renderAgentActivity() {
+    for (const leaf of leaves.values()) if (leaf.kind === 'terminal') renderAgent(leaf);
+    renderDogies();
+  }
+
+  function detectAgents() {
+    if (!ready) return;
+    visitPanes(layout, (pane) => leaves.get(pane.id)?.detectAgent?.());
+    renderAgentActivity();
+  }
+
+  setInterval(detectAgents, 2000);
+  document.addEventListener('visibilitychange', renderAgentActivity);
+  new MutationObserver(renderAgentActivity).observe(root.closest('.view'), { attributes: true, attributeFilter: ['hidden'] });
+
+
+  function selectRange(range) {
+    showWorkbench();
+    if (range.id === data.activeRange) return;
+    if (linkOrigin) selectLinkOrigin();
+    data.activeRange = range.id;
+    layout = range.layout ?? newPane('empty');
+    focused = null;
+    zoomed = null;
+    update();
+    detectAgents();
+  }
+
+  function renderRanges() {
+    ranges.replaceChildren(...data.ranges.map((range) => {
+      const control = button('', () => selectRange(range));
+      control.className = 'sidebar-row';
+      if (range.id === data.activeRange) control.setAttribute('aria-current', 'true');
+      control.dataset.tip = range.root;
+      control.append(element('span', '', 'state-mark'), element('span', range.name));
+      control.addEventListener('contextmenu', (event) => {
+        beginMenu(event);
+        menu.append(button('Rename', async () => {
+          const name = window.prompt('Range name', range.name)?.trim();
+          if (!name) return;
+          await post('tool.rangeSave', { id: range.id, name });
+          range.name = name;
+          store();
+          renderRanges();
+        }));
+        if (data.ranges.length > 1) menu.append(button('Remove', async () => {
+          const requests = [];
+          visitPanes(range.layout, (pane) => requests.push(disposePane(pane, range.id)));
+          await Promise.all(requests);
+          await post('tool.rangeRemove', { id: range.id });
+          data.ranges = data.ranges.filter((entry) => entry !== range);
+          if (data.activeRange === range.id) selectRange(data.ranges[0]);
+          else { store(); renderRanges(); }
+        }));
+        presentMenu(event);
+      });
+      return control;
+    }));
+  }
+
+  function toggleRangeForm(open) {
+    rangeForm.hidden = !open;
+    addRange.setAttribute('aria-expanded', String(open));
+    if (open) rangeForm.elements.root.focus();
+  }
+
+  addRange.addEventListener('click', () => toggleRangeForm(rangeForm.hidden));
+  rangeForm.addEventListener('submit', safe(async (event) => {
+    event.preventDefault();
+    if (!ready) return;
+    const path = rangeForm.elements.root.value.trim() || (await pickFolder())?.[0];
+    if (!path) return;
+    const range = await post('tool.rangeSave', { id: crypto.randomUUID(), root: path });
+    range.layout = null;
+    data.ranges.push(range);
+    rangeForm.reset();
+    toggleRangeForm(false);
+    selectRange(range);
+  }));
+
+  async function disposePane(pane, rangeId = data.activeRange) {
+    if (pane.kind === 'terminal' && pane.session) {
+      terminalAgents.delete(pane.session);
+      await post('tool.terminalStop', { id: pane.session, rangeId });
+      pane.session = null;
+    }
+    const leaf = leaves.get(pane.id);
+    leaf?.dispose?.();
+    if (leaf && parking.contains(leaf.section)) {
+      const content = contents[pane.kind];
+      if (content?.parentNode === leaf.section) moveElement(parking, content);
+      leaf.section.remove();
+    }
+    leaves.delete(pane.id);
+  }
+
+  function addPane(next, beside = focused ?? layout) {
+    if (!ready) return;
+    if (contents[next.kind] && hasPane(layout, next.kind)) return;
+    if (beside?.children) {
+      let leaf = beside;
+      while (leaf.children) leaf = leaf.children[leaf.children.length - 1];
+      beside = leaf;
+    }
+    beside = groupFor(beside) ?? beside;
+    const direction = splitDirection(beside);
+    beside = linkedSplit(beside) ?? beside;
+    const node = paneGroup(next);
+    layout = beside ? replace(layout, beside, { direction, children: [beside, node] }) : node;
+    update();
+  }
+  function showEditor() {
+    let pane;
+    visitPanes(layout, (entry) => {
+      if (entry.kind === 'editor') pane = entry;
+    });
+    if (!pane) {
+      pane = newPane('editor');
+      addPane(pane);
+    }
+    focusTab(pane, true);
+  }
+  async function openLogEditor(change) {
+    let pane = focused?.kind === 'log-editor' ? focused : null;
+    if (!pane) visitPanes(layout, (entry) => {
+      if (!pane && entry.kind === 'log-editor') pane = entry;
+    });
+    if (!pane) {
+      pane = newPane('log-editor');
+      addPane(pane);
+    }
+    focusTab(pane, true);
+    await leaves.get(pane.id).openChange(change);
+  }
+  function splitDirection(node) {
+    const panel = node && leaves.get(activePane(node).id)?.section;
+    return (panel ?? root).getBoundingClientRect().width >= 740 ? 'right' : 'below';
+  }
+
+  function removeTab(group, pane) {
+    const index = group.tabs.indexOf(pane);
+    group.tabs.splice(index, 1);
+    if (!group.tabs.length) layout = collapse(layout, group) ?? newPane('empty');
+    else if (group.active === pane.id) group.active = group.tabs[Math.min(index, group.tabs.length - 1)].id;
+  }
+
+  function closePane(pane) {
+    unlinkPane(pane);
+    const group = groupFor(pane);
+    if (group) removeTab(group, pane);
+    else layout = collapse(layout, pane) ?? newPane('empty');
+    if (zoomed === pane.id) zoomed = null;
+    if (focused === pane) focused = group?.tabs.length ? activePane(group) : null;
+    void safe(disposePane)(pane);
+    update();
+  }
+  function beginMenu(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.replaceChildren();
+  }
+  function presentMenu(event) {
+    const bounds = event.target.getBoundingClientRect();
+    menu.dataset.contextMenu = String(event.type === 'contextmenu' && event.button === 2);
+    menu.hidden = false;
+    menu.style.left = `${Math.max(0, Math.min(event.clientX || bounds?.left || 0, innerWidth - menu.offsetWidth))}px`;
+    menu.style.top = `${Math.max(0, Math.min(event.clientY || bounds?.bottom || 0, innerHeight - menu.offsetHeight))}px`;
+    menu.querySelector('select, input, button:enabled')?.focus();
+    syncNativeLayout();
+  }
+  function accountSelect(label, options, value) {
+    const select = element('select');
+    select.setAttribute('aria-label', label);
+    for (const [id, name] of options) select.add(new Option(name, id));
+    if (value !== undefined) select.value = value;
+    return select;
+  }
+
+  function accountForm(position, controls, label, submit) {
+    menu.replaceChildren();
+    const form = element('form', '', 'tool-form account-popover');
+    const save = element('button', label);
+    save.type = 'submit';
+    form.append(...controls, save);
+    form.addEventListener('submit', safe(async (event) => {
+      event.preventDefault();
+      save.disabled = true;
+      try {
+        await submit();
+        if (menu.contains(form)) {
+          menu.hidden = true;
+          scheduleNativeLayout();
+        }
+      } finally { save.disabled = false; }
+    }));
+    menu.append(form);
+    presentMenu(position);
+  }
+
+  function addChatAccount(event, onSelect, existingAccounts = []) {
+    beginMenu(event);
+    const provider = accountSelect('Provider', [
+      ['claude', 'Claude'], ['chatgpt', 'ChatGPT'], ['gemini', 'Gemini'], ['grok', 'Grok'],
+    ]);
+    const plan = accountSelect('Plan', [['free', 'Free'], ['paid', 'Paid']]);
+    const controls = [provider, plan];
+    if (existingAccounts.length) {
+      const existing = accountSelect('Existing account', [
+        ['', 'Open existing account'], ...existingAccounts.map(({ id, label }) => [id, label]),
+      ]);
+      existing.addEventListener('change', () => {
+        if (!existing.value) return;
+        menu.hidden = true;
+        onSelect(existing.value);
+      });
+      controls.unshift(existing);
+    }
+    accountForm(event, controls, 'Add', async () => {
+      const { id } = await chatAction('add', { provider: provider.value, tier: plan.value });
+      onSelect?.(id);
+    });
+  }
+
+  function accountMenu(event, account, open) {
+    beginMenu(event);
+    const anchor = event.target.getBoundingClientRect();
+    const position = { target: { getBoundingClientRect: () => anchor }, clientX: event.clientX, clientY: event.clientY };
+    const edit = (label, field, action, fields) => accountForm(position, [field], label, () =>
+      chatAction(action, { account: account.id, ...fields(field.value) }));
+    const target = accountTarget(account);
+    const role = assignedRole(target);
+    const options = [
+      ['Open', open],
+      ['R', () => openRoleTarget(target)],
+      ...(role ? [['Copy role', () => copyRole(role.instructions)]] : []),
+      ['Rename', () => {
+        const field = element('input');
+        field.setAttribute('aria-label', 'Account name');
+        field.value = account.label;
+        field.maxLength = 80;
+        field.required = true;
+        edit('Rename', field, 'rename', (label) => ({ label }));
+      }],
+      ['Color', () => edit('Save color', accountSelect('Color', [
+        ['', 'No color'], ...['amber', 'blue', 'green', 'pink', 'violet'].map((color) => [color, color]),
+      ], account.color || ''), 'set', (color) => ({ color }))],
+      ['Plan', () => edit('Save plan', accountSelect('Plan', [['free', 'Free'], ['paid', 'Paid']], account.tier || 'free'),
+        'set', (tier) => ({ tier }))],
+      ['Set cap', () => edit('Set cap', accountSelect('Cap duration', [['1h', '1 hour'], ['5h', '5 hours'], ['tomorrow', 'Tomorrow']]),
+        'cap', (duration) => ({ duration }))],
+      ['Remove account', () => chatAction('remove', { account: account.id })],
+    ];
+    for (const [label, action] of options) {
+      const control = button(label, (click) => {
+        menu.hidden = true;
+        click.stopPropagation();
+        scheduleNativeLayout();
+        return action();
+      });
+      if (label === 'Open') control.disabled = !account.browser_profile;
+      if (label === 'R') {
+        control.className = 'role-button';
+        control.title = 'Assign role';
+        control.setAttribute('aria-label', 'Assign role');
+      }
+      menu.append(control);
+    }
+    presentMenu(event);
+  }
+
+  function setPane(pane, kind) {
+    if (pane.kind === kind) return;
+    if (contents[kind]) {
+      let existing;
+      visitPanes(layout, (entry) => { if (entry.kind === kind) existing = entry; });
+      if (existing) { focusTab(existing, true); return; }
+    }
+    const next = newPane(kind);
+    const group = groupFor(pane);
+    unlinkPane(pane);
+    if (group && tabKinds.has(kind)) {
+      group.tabs[group.tabs.indexOf(pane)] = next;
+      group.active = next.id;
+    } else if (group && group.tabs.length > 1) {
+      group.tabs.splice(group.tabs.indexOf(pane), 1);
+      group.active = group.tabs[0].id;
+      const beside = linkedSplit(group) ?? group;
+      layout = replace(layout, beside, { direction: splitDirection(group), children: [beside, next] });
+    } else {
+      layout = replace(layout, group ?? pane, paneGroup(next));
+    }
+    if (zoomed === pane.id) zoomed = null;
+    if (focused === pane) focused = next;
+    void safe(disposePane)(pane);
+    update();
+    leaves.get(next.id)?.section.focus();
+  }
+
+  function showMenu(event, pane) {
+    beginMenu(event);
+    const group = groupFor(pane);
+    const target = group ?? pane;
+    const types = element('div', 'Set pane to', 'pane-menu-label');
+    menu.append(types);
+    for (const kind of ['Terminal', 'Chat', 'Files', 'Editor', 'Preview', 'Changes', 'Log Editor']) {
+      const type = kind === 'Log Editor' ? 'log-editor' : kind.toLowerCase();
+      menu.append(button(kind, () => setPane(pane, type)));
+    }
+    for (const [direction, label, before] of [
+      ['right', 'Split right', false], ['right', 'Split left', true],
+      ['below', 'Split below', false], ['below', 'Split above', true],
+    ]) {
+      menu.append(button(label, () => {
+        const next = newPane('empty');
+        const beside = linkedSplit(target) ?? target;
+        layout = replace(layout, beside, { direction, children: before ? [next, beside] : [beside, next] });
+        zoomed = null;
+        update();
+      }));
+    }
+    if (pane.kind !== 'empty') {
+      menu.append(button('New terminal pane', () => addPane(newPane('terminal'), pane)),
+        button('New chat pane', () => addPane(newPane('chat'), pane)));
+      if (pane.kind === 'files') menu.append(button('Open editor', () => addPane(newPane('editor'), pane)),
+        button('Open preview', () => addPane(newPane('preview'), pane)));
+      menu.append(button(zoomed === pane.id ? 'Restore' : 'Zoom', () => {
+        zoomed = zoomed === pane.id ? null : pane.id;
+        update();
+      }));
+      for (const [label, action] of leaves.get(pane.id)?.actions ?? []) menu.append(button(label, action));
+    }
+    if (group && !linkedSplit(group)) {
+      const groups = [];
+      function collect(node) {
+        if (node.children) node.children.forEach(collect);
+        else if (node.tabs && node !== group && !linkedSplit(node)) groups.push(node);
+      }
+      collect(layout);
+      const move = button('Move into tab group of...', (click) => {
+        beginMenu(click);
+        for (const destination of groups) {
+          menu.append(button(tabTitle(activePane(destination)), () => {
+            applyPaneDrop({ group, pane: activePane(group) }, { targetId: destination.id, index: destination.tabs.length }, true);
+          }));
+        }
+        presentMenu(event);
+        click.stopPropagation();
+      });
+      move.disabled = groups.length === 0;
+      menu.append(move);
+    }
+    menu.append(button('Close pane', () => closePane(pane)));
+    const layoutLabel = element('div', 'Layouts', 'pane-menu-label');
+    menu.append(layoutLabel);
+    menu.append(button('Save Layout', async () => {
+      dismissMenu();
+      const name = prompt('Name this layout:', '');
+      if (!name || !name.trim()) return;
+      const snapshot = cloneCleanLayout(layout);
+      const res = await post('tool.savedLayoutSave', { name: name.trim(), layout: snapshot });
+      savedLayoutsCache = Array.isArray(res?.layouts) ? res.layouts : [];
+      tell(`Saved layout "${name.trim()}".`);
+    }));
+    const loadBtn = element('button', '', 'pane-menu-submenu-trigger');
+    loadBtn.type = 'button';
+    loadBtn.append(element('span', 'Load Layout'), element('span', '›', 'pane-menu-arrow'));
+    loadBtn.addEventListener('pointerenter', () => {
+      safe(async () => {
+        await refreshSavedLayouts();
+        if (!menu.hidden) openLayoutSubmenu(loadBtn);
+      })();
+    });
+    loadBtn.addEventListener('click', (click) => {
+      click.stopPropagation();
+      safe(async () => {
+        await refreshSavedLayouts();
+        if (!menu.hidden) openLayoutSubmenu(loadBtn);
+      })();
+    });
+    menu.append(loadBtn);
+    menu.append(button('Reset Layout', () => {
+      dismissMenu();
+      applyLoadedLayout(newPane('empty'));
+      tell('Layout reset.');
+    }));
+    presentMenu(event);
+  }
+
+  const PANE_SPLIT_RATIO = 50;
+  const WORKSPACE_SPLIT_RATIO = 25;
+  const WORKSPACE_EDGE = 14;
+  const PANE_SNAP = 12;
+
+  const findNode = (id, node = layout) => findNodeIn(id, node);
+
+  function linkButton(paneAtHeader) {
+    const control = button('', (event) => {
+      event.stopPropagation();
+      const pane = linkControls.get(control)?.() ?? paneAtHeader();
+      if (!pane) return;
+      const members = linkedMembers(linkedSplit(groupFor(pane) ?? pane));
+      if (members) {
+        unlinkPane(members[0]);
+        update();
+      } else {
+        selectLinkOrigin(linkOrigin === pane ? undefined : pane);
+      }
+    });
+    control.className = 'icon-button pane-link';
+    control.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a4 4 0 0 0 6 .5l4-4a4 4 0 0 0-5.7-5.7L12 6m2 5a4 4 0 0 0-6-.5l-4 4a4 4 0 0 0 5.7 5.7L12 18"/></svg>';
+    linkControls.set(control, paneAtHeader);
+    return control;
+  }
+
+  function refreshLinkControls() {
+    for (const control of root.querySelectorAll('.pane-link')) {
+      const pane = linkControls.get(control)();
+      const state = pane === linkOrigin ? 'selecting' : linkedSplit(groupFor(pane) ?? pane) ? 'linked' : '';
+      control.dataset.linkState = state;
+      control.dataset.tip = state === 'selecting' ? 'Cancel link selection' : state === 'linked' ? 'Unlink panes' : 'Link to adjacent pane';
+      control.setAttribute('aria-label', control.dataset.tip);
+      control.setAttribute('aria-pressed', String(Boolean(state)));
+    }
+  }
+
+  function clearLinkPreview() {
+    linkOverlay?.remove();
+    linkOverlay = undefined;
+  }
+
+  function selectLinkOrigin(pane) {
+    linkOrigin = pane;
+    clearLinkPreview();
+    refreshLinkControls();
+    syncNativeLayout();
+  }
+
+  function dismissMenu() {
+    menu.hidden = true;
+    subMenu.hidden = true;
+    deleteMenu.hidden = true;
+    scheduleNativeLayout();
+  }
+
+  function linkCandidate(target) {
+    if (!linkOrigin) return;
+    const box = target.closest('.pane-group, .workbench-pane[data-pane]');
+    const groupBox = box?.closest('.pane-group');
+    const candidate = dragGroups.get(groupBox) ?? leaves.get(box?.dataset.pane)?.pane;
+    const source = groupFor(linkOrigin) ?? linkOrigin;
+    const split = parentSplit(source);
+    if (!candidate || candidate === source || !split?.children.includes(candidate) ||
+        source.collapsed || candidate.collapsed || linkedMembers(split)) return;
+    const targetSlot = groupBox ?? box;
+    const grid = targetSlot.parentElement;
+    const [firstSlot, divider, secondSlot] = grid.children;
+    const sourceSlot = split.children[0] === source ? firstSlot : secondSlot;
+    if (!divider?.classList.contains('pane-divider') || divider.hidden ||
+        targetSlot !== (sourceSlot === firstSlot ? secondSlot : firstSlot)) return;
+    const from = sourceSlot.getBoundingClientRect();
+    const rect = targetSlot.getBoundingClientRect();
+    const side = divider.getAttribute('aria-orientation') === 'vertical';
+    const across = side ? 'width' : 'height';
+    const shared = side ? 'height' : 'width';
+    const size = Math.min(from[shared], rect[shared]);
+    if (!from[across] || !rect[across] || !size ||
+        Math.abs(from[shared] - rect[shared]) > Math.min(10, size * 0.02)) return;
+    const pane = activePane(candidate);
+    const firstSize = split.children[0] === source ? from[across] : rect[across];
+    if (!pane.linkGroup) return { pane, split, rect, ratio: 100 * firstSize / (from[across] + rect[across]) };
+  }
+
+  root.addEventListener('pointermove', (event) => {
+    if (!linkOrigin) return;
+    const match = linkCandidate(event.target);
+    if (!match) { clearLinkPreview(); return; }
+    if (!linkOverlay) {
+      linkOverlay = element('div', '', 'pane-drag-overlay');
+      document.body.append(linkOverlay);
+    }
+    positionDropOverlay(linkOverlay, match.rect);
+  });
+  root.addEventListener('pointerleave', clearLinkPreview);
+  window.addEventListener('scroll', clearLinkPreview, true);
+  window.addEventListener('resize', clearLinkPreview);
+  root.addEventListener('pointerdown', (event) => {
+    if (event.button === 0 && linkCandidate(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+  root.addEventListener('click', (event) => {
+    const match = linkCandidate(event.target);
+    if (!match) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    linkOrigin.linkGroup = match.pane.linkGroup = crypto.randomUUID();
+    match.split.ratio = match.ratio;
+    focused = linkOrigin;
+    selectLinkOrigin();
+    dismissMenu();
+    update();
+    saveLayout();
+  }, true);
+
+  function applyPaneDrop(drag, { targetId, side, index, rect }, commit = false) {
+    const { group, pane } = drag;
+    const slot = findNode(group?.id ?? pane.id);
+    const hit = targetId === null ? layout : findNode(targetId);
+    if (!hit || (group ? !slot?.tabs?.includes(pane) : slot !== pane)) return null;
+    const source = linkedSplit(slot) ?? slot;
+    const target = targetId === null ? hit : linkedSplit(hit) ?? hit;
+    if (index !== undefined && (source.children || target.children)) return null;
+    if (targetId !== null && source === target && (source.children || (index === undefined && !(side && source.tabs?.length > 1)))) return null;
+    const merge = !side && !source.children && !target.children && tabKinds.has(pane.kind) && tabKinds.has(activePane(target).kind);
+    const insertTab = !side && (merge || index !== undefined);
+    if (merge && index === undefined && target.tabs?.length >= 101) return null;
+
+    const changedLeaves = new Map();
+    function withSlot(node, { collapsed, previousRatio }) {
+      if (node.children || (node.collapsed === collapsed && node.previousRatio === previousRatio)) return node;
+      const next = { ...node, collapsed, previousRatio };
+      if (!node.tabs) changedLeaves.set(next, node);
+      return next;
+    }
+    function remove(node) {
+      if (node === source && (source.children || !source.tabs)) return null;
+      if (node.children) {
+        const children = node.children.map(remove).filter(Boolean);
+        if (children.length === 1) return children[0];
+        return children.every((child, index) => child === node.children[index]) ? node : { ...node, children };
+      }
+      if (node !== source) return node;
+      const oldIndex = node.tabs.indexOf(pane);
+      const tabs = node.tabs.filter((tab) => tab !== pane);
+      if (!tabs.length) return null;
+      const active = node.active === pane.id ? tabs[Math.min(oldIndex, tabs.length - 1)].id : node.active;
+      return { ...node, tabs, active };
+    }
+    function replaceSlots(node, replacement, swapped, ratio) {
+      if (node === target || (!target.children && node.id === targetId)) return replacement;
+      if (swapped && node === source) return swapped;
+      if (!node.children) return node;
+      return { ...node, ratio: ratio !== undefined && node.children.includes(target) ? ratio : node.ratio,
+        children: node.children.map((child) => replaceSlots(child, replacement, swapped, ratio)) };
+    }
+
+    let next;
+    if (side) {
+      const rest = remove(layout);
+      if (!rest) return null;
+      const destination = targetId === null ? rest : target.children ? target : findNode(targetId, rest);
+      const beside = withSlot(destination, {});
+      const fresh = source.children ? source : tabKinds.has(pane.kind)
+        ? { id: drag.newGroupId ??= crypto.randomUUID(), tabs: [pane], active: pane.id }
+        : withSlot(pane, {});
+      const before = side === 'left' || side === 'top';
+      const amount = targetId === null ? WORKSPACE_SPLIT_RATIO : PANE_SPLIT_RATIO;
+      const split = { direction: horizontalSide(side) ? 'right' : 'below', ratio: before ? amount : 100 - amount,
+        children: before ? [fresh, beside] : [beside, fresh] };
+      next = targetId === null ? split : replaceSlots(rest, split);
+      if (!commit) {
+        const workspace = root.getBoundingClientRect();
+        const grid = getComputedStyle(root.parentElement);
+        const required = minimum(next);
+        const probe = element('div', '', 'pane-drop-measure');
+        Object.assign(probe.style, { left: `${workspace.left}px`, top: `${workspace.top}px`,
+          width: `${Math.max(parseFloat(grid.gridTemplateColumns), required.width)}px`,
+          height: `${Math.max(parseFloat(grid.gridTemplateRows), required.height)}px` });
+        const measure = { node: fresh };
+        probe.append(render(next, null, measure));
+        root.append(probe);
+        rect = measure.element.getBoundingClientRect();
+        probe.remove();
+      }
+    } else if (source.children || target.children) {
+      next = replaceSlots(layout, withSlot(source, target), withSlot(target, source));
+    } else if (insertTab) {
+      const tabs = target.tabs ? target.tabs.filter((tab) => tab !== pane) : [target];
+      tabs.splice(index ?? tabs.length, 0, pane);
+      const destination = { id: target.tabs ? target.id : (drag.newGroupId ??= crypto.randomUUID()), tabs, active: pane.id };
+      next = replaceSlots(source === target ? layout : remove(layout), destination,
+        undefined, target.collapsed ? target.previousRatio : undefined);
+    } else {
+      const targetPane = activePane(target);
+      function fillSlot(slot, outgoing, incoming) {
+        if (!slot.tabs) return withSlot(incoming, slot);
+        const tabs = slot.tabs.map((tab) => tab === outgoing ? incoming : tab);
+        return { ...slot, tabs, active: incoming.id };
+      }
+      if (source.tabs?.length > 1 || target.tabs?.length > 1) {
+        next = replaceSlots(layout, fillSlot(target, targetPane, pane), fillSlot(source, pane, targetPane));
+      } else {
+        next = replaceSlots(layout, withSlot(source, target), withSlot(target, source));
+      }
+    }
+
+    if (commit) {
+      for (const [copy, original] of changedLeaves) {
+        original.collapsed = copy.collapsed;
+        original.previousRatio = copy.previousRatio;
+        next = replace(next, copy, original);
+      }
+      layout = next;
+      zoomed = null;
+      focusTab(pane);
+    }
+    return { layout: next, rect };
+  }
+
+  function edgeDistances(rect, x, y) {
+    return { left: x - rect.left, right: rect.right - x, top: y - rect.top, bottom: rect.bottom - y };
+  }
+
+  function nearestSide(edges) {
+    return Object.keys(edges).reduce((best, side) => edges[side] < edges[best] ? side : best);
+  }
+
+  function distanceToRect(rect, x, y) {
+    return Math.hypot(Math.max(rect.left - x, 0, x - rect.right), Math.max(rect.top - y, 0, y - rect.bottom));
+  }
+
+  function horizontalSide(side) {
+    return side === 'left' || side === 'right';
+  }
+
+  function findDropTargetAt(drag, workspace, x, y) {
+    const targets = [];
+    const pairs = new Set();
+    for (const box of root.querySelectorAll('.pane-group, .workbench-pane[data-pane]')) {
+      const target = dragGroups.get(box) ?? (!box.closest('.pane-group') && leaves.get(box.dataset.pane)?.pane);
+      if (!target) continue;
+      const pair = linkedSplit(target);
+      const pairBox = pair && box.parentElement.matches('.pane-split') && box.parentElement;
+      if (pairBox && pairs.has(pair)) continue;
+      if (pairBox) pairs.add(pair);
+      const rect = (pairBox || box).getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      targets.push({ target, rect });
+      if (target.id !== drag.group?.id || pair) continue;
+      const strip = box.querySelector(':scope > .pane-header > .group-tabs');
+      const bar = strip?.getBoundingClientRect();
+      if (!bar?.width || !bar.height || distanceToRect(bar, x, y)) continue;
+      const tabs = [...strip.children]
+        .filter((_, index) => target.tabs[index] !== drag.pane)
+        .map((tab) => tab.getBoundingClientRect());
+      const index = tabs.filter((tab) => x >= tab.left + tab.width / 2).length;
+      const slot = tabs[index]?.left ?? tabs.at(-1)?.right ?? bar.left;
+      return { targetId: target.id, index, rect: { left: Math.max(bar.left, Math.min(bar.right - 2, slot)),
+        top: bar.top, width: 2, height: bar.height } };
+    }
+
+    const outer = edgeDistances(workspace, x, y);
+    const outerSide = nearestSide(outer);
+    if (outer[outerSide] <= WORKSPACE_EDGE) return { targetId: null, side: outerSide };
+
+    let hit, nearest = PANE_SNAP;
+    for (const entry of targets) {
+      const distance = distanceToRect(entry.rect, x, y);
+      if (distance <= nearest) {
+        hit = entry;
+        nearest = distance;
+        if (!distance) break;
+      }
+    }
+    if (!hit) return null;
+    const { target, rect } = hit;
+    const nx = Math.max(0, Math.min(1, (x - rect.left) / rect.width));
+    const ny = Math.max(0, Math.min(1, (y - rect.top) / rect.height));
+    const center = nx >= 0.25 && nx <= 0.75 && ny >= 0.25 && ny <= 0.75;
+    const side = center ? undefined : nearestSide({ left: nx, right: 1 - nx, top: ny, bottom: 1 - ny });
+    return { targetId: target.id, side, rect };
+  }
+
+  function updateDropPreview(drag, x, y) {
+    const workspace = root.getBoundingClientRect();
+    const inside = !distanceToRect(workspace, x, y) && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+    const destination = inside ? findDropTargetAt(drag, workspace, x, y) : null;
+    const result = destination && applyPaneDrop(drag, destination);
+    const rect = result?.rect;
+    drag.destination = rect ? destination : null;
+    drag.overlay.hidden = !rect;
+    if (!rect) return;
+    positionDropOverlay(drag.overlay, rect);
+  }
+
+  function positionDropOverlay(overlay, rect) {
+    Object.assign(overlay.style, { left: rect.left + 'px', top: rect.top + 'px',
+      width: rect.width + 'px', height: rect.height + 'px' });
+  }
+
+  function isPaneDragHeader(target) {
+    return target.closest('.pane-header, .panel-head') &&
+      !target.closest('button:not(#files-heading), input, label, select, a');
+  }
+
+  function startPaneDrag(event, group, pane) {
+    if (event.button !== 0 || paneDrag || linkOrigin) return;
+    paneDrag = { group, pane, pointerId: event.pointerId, x: event.clientX, y: event.clientY, source: event.currentTarget };
+  }
+
+  function endPaneDrag(drop = false) {
+    const drag = paneDrag;
+    if (!drag) return;
+    paneDrag = null;
+    if (drag.active) {
+      document.body.classList.remove('is-pane-dragging');
+      suppressDragClick = true;
+      setTimeout(() => { suppressDragClick = false; }, 0);
+    }
+    drag.ghost?.remove();
+    drag.overlay?.remove();
+    if (drag.source.hasPointerCapture(drag.pointerId)) drag.source.releasePointerCapture(drag.pointerId);
+    if (drop && drag.active && drag.destination && applyPaneDrop(drag, drag.destination, true)) {
+      saveLayout();
+    }
+    scheduleNativeLayout();
+  }
+
+  document.addEventListener('pointermove', (event) => {
+    const drag = paneDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag.active) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+      drag.active = true;
+      drag.source.setPointerCapture(drag.pointerId);
+      const pair = linkedMembers(linkedSplit(drag.group ?? drag.pane));
+      drag.ghost = element('div', pair ? pair.map(tabTitle).join(' + ') : tabTitle(drag.pane), 'pane-drag-ghost');
+      drag.overlay = element('div', '', 'pane-drag-overlay');
+      document.body.append(drag.overlay, drag.ghost);
+      document.body.classList.add('is-pane-dragging');
+      syncNativeLayout();
+    }
+    drag.ghost.style.left = `${event.clientX + 12}px`;
+    drag.ghost.style.top = `${event.clientY + 12}px`;
+    updateDropPreview(drag, event.clientX, event.clientY);
+  });
+  document.addEventListener('pointerup', (event) => {
+    if (paneDrag?.pointerId !== event.pointerId) return;
+    if (paneDrag.active) updateDropPreview(paneDrag, event.clientX, event.clientY);
+    endPaneDrag(true);
+  });
+  document.addEventListener('pointercancel', (event) => { if (paneDrag?.pointerId === event.pointerId) endPaneDrag(); });
+  document.addEventListener('lostpointercapture', (event) => { if (paneDrag?.pointerId === event.pointerId) endPaneDrag(); });
+  document.addEventListener('click', (event) => {
+    if (suppressDragClick) { event.preventDefault(); event.stopImmediatePropagation(); }
+  }, true);
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    endPaneDrag();
+    if (linkOrigin) selectLinkOrigin();
+  });
+  window.addEventListener('blur', () => {
+    endPaneDrag();
+    clearLinkPreview();
+  });
+
+  function tabTitle(pane) {
+    return agentLabels[terminalAgents.get(pane.session)?.agent] ?? pane.kind[0].toUpperCase() + pane.kind.slice(1);
+  }
+
+  function showTabMenu(event, group, pane) {
+    beginMenu(event);
+    if (!pane.linkGroup) menu.append(button('Move out to new pane', () => {
+      const direction = splitDirection(group);
+      removeTab(group, pane);
+      if (group.collapsed) setCollapsed(group, false);
+      const beside = linkedSplit(group) ?? group;
+      layout = replace(layout, beside, { direction, ratio: 50, children: [beside, paneGroup(pane)] });
+      zoomed = null;
+      focusTab(pane);
+    }));
+    menu.append(button('Close pane', () => closePane(pane)));
+    const layoutLabel = element('div', 'Layouts', 'pane-menu-label');
+    menu.append(layoutLabel);
+    menu.append(button('Save Layout', async () => {
+      dismissMenu();
+      const name = prompt('Name this layout:', '');
+      if (!name || !name.trim()) return;
+      const snapshot = cloneCleanLayout(layout);
+      const res = await post('tool.savedLayoutSave', { name: name.trim(), layout: snapshot });
+      savedLayoutsCache = Array.isArray(res?.layouts) ? res.layouts : [];
+      tell(`Saved layout "${name.trim()}".`);
+    }));
+    const loadBtn = element('button', '', 'pane-menu-submenu-trigger');
+    loadBtn.type = 'button';
+    loadBtn.append(element('span', 'Load Layout'), element('span', '›', 'pane-menu-arrow'));
+    loadBtn.addEventListener('pointerenter', () => {
+      safe(async () => {
+        await refreshSavedLayouts();
+        if (!menu.hidden) openLayoutSubmenu(loadBtn);
+      })();
+    });
+    loadBtn.addEventListener('click', (click) => {
+      click.stopPropagation();
+      safe(async () => {
+        await refreshSavedLayouts();
+        if (!menu.hidden) openLayoutSubmenu(loadBtn);
+      })();
+    });
+    menu.append(loadBtn);
+    menu.append(button('Reset Layout', () => {
+      dismissMenu();
+      applyLoadedLayout(newPane('empty'));
+      tell('Layout reset.');
+    }));
+    presentMenu(event);
+  }
+  document.addEventListener('click', (event) => {
+    if ((!menu.contains(event.target) && !event.defaultPrevented) ||
+        event.target.closest('button:not([type=submit])')) dismissMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') dismissMenu();
+  });
+
+  function paneMark(agent) {
+    const hasLogo = ['codex', 'claude', 'gemini', 'agy', 'grok'].includes(agent);
+    const mark = element(hasLogo ? 'img' : 'span', hasLogo ? '' : (agent ? agent[0].toUpperCase() : ''), 'agent-mark');
+    if (hasLogo) {
+      mark.src = '/assets/agents/' + agent + '.svg';
+      mark.alt = '';
+      mark.addEventListener('error', () => {
+        const badge = element('span', agent[0].toUpperCase(), 'agent-mark');
+        badge.dataset.agent = agent;
+        badge.setAttribute('aria-hidden', 'true');
+        mark.replaceWith(badge);
+      }, { once: true });
+    }
+    mark.dataset.agent = agent ?? '';
+    mark.hidden = !agent;
+    mark.setAttribute('aria-hidden', 'true');
+    return mark;
+  }
+
+  function startShell(rangeId, resume, size) {
+    return post('tool.terminalStart', { path: '', rangeId, predictions: predictionsEnabled(), resume, ...size });
+  }
+
+  function shellPlaceholder(start) {
+    const placeholder = element('div', '', 'pane-empty');
+    const art = element('img');
+    art.dataset.logoPose = 'leap';
+    art.src = logoSources.leap;
+    const color = logoChroma;
+    logoCache.get(color)?.then((tinted) => { if (color === logoChroma) art.src = tinted.leap; });
+    art.alt = '';
+    const control = button('Start shell', async () => {
+      control.disabled = true;
+      try { await start(); } finally { control.disabled = false; }
+    });
+    placeholder.append(art, control);
+    return placeholder;
+  }
+
+  function terminalPane(section, pane, leaf, rangeId) {
+    return mountTerminalPane({
+      section,
+      pane,
+      leaf,
+      rangeId,
+      element,
+      button,
+      safe,
+      post,
+      tell,
+      bindDrop,
+      assignedRole,
+      copyRole,
+      onAgentChange,
+      getLayout: () => layout,
+      isResizingDivider: () => resizingDivider,
+      leaves,
+      terminalAgents,
+      agentBanners,
+      attentionPattern,
+      processingPattern,
+      focusTab,
+      startShell,
+      shellPlaceholder,
+      renderAgent,
+      renderDogies,
+      store,
+    });
+  }
+
+  function chatPane(section, pane) {
+    return mountChatPane({
+      section,
+      pane,
+      element,
+      button,
+      safe,
+      native,
+      menu,
+      leaves,
+      chatAction,
+      noticeLifetime,
+      getChatAccounts: () => chatAccounts,
+      chatActivity,
+      externalChats,
+      openingChats,
+      releasingChats,
+      accountMenu,
+      addChatAccount,
+      scheduleNativeLayout,
+      syncNativeLayout,
+      store,
+      renderDogies,
+    });
+  }
+  function changesPane(section, rangeId) {
+    return mountChangesPane({
+      section,
+      rangeId,
+      element,
+      button,
+      safe,
+      post,
+      tell,
+      openLogEditor,
+      startVersionHistory,
+      versionHistoryMessage,
+    });
+  }
+  function logEditorPane(section, rangeId) {
+    return mountLogEditorPane({
+      section,
+      rangeId,
+      element,
+      button,
+      safe,
+      post,
+      commitIcon,
+      startVersionHistory,
+      versionHistoryMessage,
+    });
+  }
+  function minimum(node) {
+    if (!node.children) {
+      // Keep one tab icon and both header controls visible at the narrowest width.
+      const width = node.tabs?.length > 1 && node.tabs.some((pane) => pane.kind === 'terminal') ? 86 + node.tabs.length * 26 : 0;
+      if (node.collapsed) return { width, height: 28 };
+      const { kind } = activePane(node);
+      if (kind === 'chat') return { width: 420, height: 340 };
+      return { width, height: 0 };
+    }
+    const [a, b] = node.children.map(minimum);
+    if (node.children.some((child) => !child.children && child.collapsed)) return { width: Math.max(a.width, b.width), height: a.height + b.height };
+    const dimension = node.direction === 'right' ? 'width' : 'height';
+    const cross = dimension === 'width' ? 'height' : 'width';
+    const size = a[dimension] + b[dimension];
+    return { [dimension]: Math.ceil(size) + 8, [cross]: Math.max(a[cross], b[cross]) };
+  }
+  function resizeTerminals() { for (const leaf of leaves.values()) if (leaf.section.isConnected) leaf.resize?.(); }
+  addEventListener('resize', resizeTerminals);
+  function moveElement(parent, child, before = null) {
+    if (parent.moveBefore && child.isConnected) parent.moveBefore(child, before);
+    else parent.insertBefore(child, before);
+  }
+
+  function updateTabLabels(group) {
+    for (const { pane, select, title, attention, close } of groupViews.get(group) ?? []) {
+      const agent = terminalAgents.get(pane.session)?.agent;
+      const name = tabTitle(pane);
+      if (title.textContent !== name) {
+        title.textContent = name;
+        select.setAttribute('aria-label', name);
+        close.setAttribute('aria-label', `Close ${name}`);
+      }
+      const mark = select.firstElementChild;
+      if (mark.dataset.agent !== (agent ?? '')) {
+        const next = agent ? paneMark(agent) : element('span', name[0], 'agent-mark');
+        next.dataset.agent = agent ?? '';
+        next.setAttribute('aria-hidden', 'true');
+        mark.replaceWith(next);
+      }
+      attention.hidden = !terminalAgents.get(pane.session)?.attention;
+    }
+  }
+
+  function renderGroup(group, mounts) {
+    const box = element('div', '', 'pane-group');
+    dragGroups.set(box, group);
+    box.addEventListener('pointerdown', (event) => {
+      const tab = event.target.closest('.group-tab');
+      if (tab) {
+        if (event.target.closest('.group-tab-close')) return;
+        const index = [...tab.parentElement.children].indexOf(tab);
+        startPaneDrag(event, group, group.tabs[index]);
+      } else if ((group.tabs.length === 1 || linkedSplit(group)) && isPaneDragHeader(event.target)) {
+        startPaneDrag(event, group, activePane(group));
+      }
+    });
+    const multi = group.tabs.length > 1;
+    if (multi) {
+      box.classList.add('panel');
+      box.dataset.multiple = '';
+      const header = element('header', '', 'pane-header');
+      const strip = element('div', '', 'group-tabs');
+      strip.classList.toggle('terminal-group-tabs', group.tabs.some((pane) => pane.kind === 'terminal'));
+      const entries = group.tabs.map((pane) => {
+        const tab = element('div', '', 'group-tab');
+        const select = button('', () => focusTab(pane));
+        const title = element('span', '', 'group-tab-title');
+        const attention = element('span', '•', 'group-tab-attention');
+        const close = button('×', () => closePane(pane));
+        close.className = 'group-tab-close';
+        select.setAttribute('aria-pressed', String(group.active === pane.id));
+        const badge = element('span', tabTitle(pane)[0], 'agent-mark');
+        badge.dataset.agent = '';
+        badge.setAttribute('aria-hidden', 'true');
+        select.append(badge, title, attention);
+        tab.append(select, close);
+        tab.addEventListener('contextmenu', (event) => showTabMenu(event, group, pane));
+        tab.addEventListener('keydown', (event) => {
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) showTabMenu(event, group, pane);
+        });
+        strip.append(tab);
+        return { pane, select, title, attention, close };
+      });
+      groupViews.set(group, entries);
+      updateTabLabels(group);
+      const eye = button('', () => togglePane(group));
+      eye.className = 'icon-button pane-toggle';
+      styleToggle(eye, Boolean(group.collapsed));
+      const active = activePane(group);
+      if (active?.kind === 'terminal') {
+        const st = terminalAgents.get(active.session);
+        const track = createRunTrack(Boolean(agentBusy(st) && workbenchVisible()));
+        header.append(strip, track, eye, linkButton(() => activePane(group)));
+      } else {
+        header.append(strip, eye, linkButton(() => activePane(group)));
+      }
+      header.addEventListener('contextmenu', (event) => showMenu(event, activePane(group)));
+      box.append(header);
+    } else {
+      groupViews.delete(group);
+    }
+    box.toggleAttribute('data-collapsed', Boolean(group.collapsed));
+    const selected = activePane(group);
+    for (const pane of group.tabs) {
+      const section = renderPane(pane);
+      mounts.push(() => {
+        const content = contents[pane.kind];
+        moveElement(box, section);
+        if (content && content.parentNode !== section) moveElement(section, content);
+        if (pane.kind === 'editor') {
+          const save = document.getElementById('save-file');
+          const commit = document.getElementById('commit-file');
+          const groupHeader = box.querySelector(':scope > .pane-header');
+          if (group.tabs.length > 1 && pane === selected) {
+            groupHeader.insertBefore(save, groupHeader.querySelector('.pane-toggle'));
+            groupHeader.insertBefore(commit, groupHeader.querySelector('.pane-toggle'));
+          } else content.querySelector('.header-actions').append(save, commit);
+        }
+        const toggle = section.querySelector('.pane-toggle, #toggle-files');
+        if (toggle) toggle.onclick = (event) => { event.stopPropagation(); togglePane(group); };
+        section.hidden = pane !== selected;
+      });
+    }
+    return box;
+  }
+
+  function render(node, mounts, measure) {
+    if (measure && !node.children) {
+      const pane = activePane(node);
+      const multi = node.tabs?.length > 1;
+      const leaf = element('section', '', 'panel workbench-pane');
+      leaf.dataset.kind = pane.kind;
+      leaf.toggleAttribute('data-collapsed', Boolean(node.collapsed) && !multi);
+      const box = node.tabs ? element('div', '', 'pane-group') : leaf;
+      if (node.tabs) {
+        box.toggleAttribute('data-collapsed', Boolean(node.collapsed));
+        if (multi) {
+          box.classList.add('panel');
+          box.dataset.multiple = '';
+          box.append(element('header', '', 'pane-header'));
+        }
+        box.append(leaf);
+      }
+      if (node === measure.node) measure.element = box;
+      return box;
+    }
+    if (node.tabs) return renderGroup(node, mounts);
+    if (node.children) {
+      const split = element('div', '', 'pane-split');
+      split.dataset.direction = node.direction;
+      const divider = element('div', '', 'pane-divider');
+      const locked = Boolean(linkedMembers(node));
+      split.toggleAttribute('data-linked', locked);
+      divider.tabIndex = locked ? -1 : 0;
+      divider.setAttribute('role', 'separator');
+      if (locked) divider.setAttribute('aria-disabled', 'true');
+      const side = node.direction === 'right';
+      const axis = side ? 'clientX' : 'clientY';
+      const edge = side ? 'left' : 'top';
+      const span = side ? 'width' : 'height';
+      const minima = node.children.map(minimum);
+      const required = minimum(node);
+      split.style.minWidth = required.width + 'px';
+      split.style.minHeight = required.height + 'px';
+      const firstMin = side ? minima[0].width : minima[0].height;
+      const secondMin = side ? minima[1].width : minima[1].height;
+      const tracks = `minmax(${firstMin}px, var(--pane-ratio, 1fr)) 8px minmax(${secondMin}px, var(--pane-rest, 1fr))`;
+      if (side) split.style.gridTemplateColumns = tracks;
+      else split.style.gridTemplateRows = tracks;
+      divider.setAttribute('aria-orientation', side ? 'vertical' : 'horizontal');
+      divider.addEventListener('contextmenu', (event) => {
+        let pane = node.children[0];
+        while (pane.children) pane = pane.children[0];
+        showMenu(event, activePane(pane));
+      });
+      function resize(amount) {
+        const available = (side ? split.clientWidth : split.clientHeight) - 8;
+        const low = available > 0 ? 100 * firstMin / available : 0;
+        const high = available > 0 ? 100 * (available - secondMin) / available : 100;
+        node.ratio = Math.max(low, Math.min(high, amount));
+        split.style.setProperty('--pane-ratio', `${node.ratio}fr`);
+        split.style.setProperty('--pane-rest', `${100 - node.ratio}fr`);
+      }
+      divider.addEventListener('lostpointercapture', () => { resizingDivider = false; store(); resizeTerminals(); });
+      let grabOffset;
+      divider.addEventListener('pointerdown', (event) => {
+        if (locked || event.button !== 0) return;
+        resizingDivider = true;
+        grabOffset = event[axis] - divider.getBoundingClientRect()[edge];
+        divider.setPointerCapture(event.pointerId);
+      });
+      divider.addEventListener('pointermove', (event) => {
+        if (!divider.hasPointerCapture(event.pointerId)) return;
+        const rect = split.getBoundingClientRect();
+        const available = rect[span] - divider.getBoundingClientRect()[span];
+        if (available > 0) resize(100 * (event[axis] - rect[edge] - grabOffset) / available);
+      });
+      divider.addEventListener('keydown', (event) => {
+        if (locked) return;
+        const step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -5 : ['ArrowRight', 'ArrowDown'].includes(event.key) ? 5 : 0;
+        if (step) { event.preventDefault(); resize((node.ratio ?? 50) + step); store(); }
+      });
+      split.append(render(node.children[0], mounts, measure), divider, render(node.children[1], mounts, measure));
+      const collapsedIndex = node.children.findIndex((child) => !child.children && child.collapsed);
+      if (collapsedIndex !== -1) {
+        split.style.display = 'flex';
+        split.style.flexDirection = 'column';
+        split.children[collapsedIndex === 0 ? 0 : 2].style.flex = '0 0 28px';
+        const sibling = split.children[collapsedIndex === 0 ? 2 : 0];
+        sibling.style.flex = node.children[collapsedIndex === 0 ? 1 : 0].collapsed ? '0 0 28px' : '1 1 0';
+        sibling.style.minWidth = '0';
+        sibling.style.minHeight = sibling.dataset.kind === 'chat' && !node.children[collapsedIndex === 0 ? 1 : 0].collapsed ? '340px' : '0';
+        if (sibling.dataset.kind === 'chat' && !node.children[collapsedIndex === 0 ? 1 : 0].collapsed) sibling.style.minWidth = '420px';
+        divider.hidden = true;
+      }
+      if (node.ratio !== undefined) {
+        split.style.setProperty('--pane-ratio', `${node.ratio}fr`);
+        split.style.setProperty('--pane-rest', `${100 - node.ratio}fr`);
+      }
+      if (measure?.node === node) measure.element = split;
+      return split;
+    }
+    const section = renderPane(node);
+    const anchor = element('div');
+    anchor.dataset.kind = node.kind;
+    mounts.push(() => {
+      const content = contents[node.kind];
+      section.style.flex = anchor.style.flex;
+      section.style.minWidth = anchor.style.minWidth;
+      section.style.minHeight = anchor.style.minHeight;
+      moveElement(anchor.parentNode, section, anchor);
+      if (content && content.parentNode !== section) moveElement(section, content);
+      const header = section.querySelector('.pane-header, .panel-head');
+      const toggle = header?.querySelector('.pane-toggle, #toggle-files');
+      if (toggle) toggle.onclick = (event) => { event.stopPropagation(); togglePane(groupFor(node) ?? node); };
+      const link = header?.querySelector('.pane-link');
+      if (link) linkControls.set(link, () => node);
+      anchor.remove();
+    });
+    return anchor;
+  }
+
+  function renderPane(node, range = activeRange()) {
+    const cached = leaves.get(node.id);
+    if (cached) return cached.section;
+    const section = element('section', '', 'panel workbench-pane');
+    section.dataset.pane = node.id;
+    section.dataset.kind = node.kind === 'log-editor' ? 'changes' : node.kind;
+    const leaf = { section, kind: node.kind, pane: node };
+    const rangeId = range.id;
+    leaves.set(node.id, leaf);
+    if (node.kind === 'empty') {
+      const header = element('header', '', 'pane-header');
+      header.append(element('span', 'Pane', 'pane-name'));
+      section.append(header);
+    } else if (node.kind === 'terminal') {
+      const header = element('header', '', 'pane-header');
+      const path = range.root;
+      const location = element('span', path, 'pane-path');
+      header.append(paneMark(), element('span', 'Terminal', 'pane-name'), location);
+      if (node.kind === 'terminal') {
+        const attention = element('span', 'Action needed', 'pane-attention');
+        attention.hidden = true;
+        header.append(attention);
+      }
+      section.append(header);
+    } else if (!['chat', 'empty', 'files', 'editor', 'preview'].includes(node.kind)) {
+      const header = element('header', '', 'pane-header');
+      header.append(element('span', node.kind === 'log-editor' ? 'Log Editor' : node.kind[0].toUpperCase() + node.kind.slice(1)));
+      section.append(header);
+    }
+    section.addEventListener('contextmenu', (event) => showMenu(event, node));
+    const focusPane = () => {
+      if (focused === node) return;
+      leaves.get(focused?.id)?.section.removeAttribute('data-focused');
+      focused = node;
+      section.dataset.focused = '';
+      renderDogies();
+      scheduleNativeLayout();
+    };
+    section.addEventListener('focusin', focusPane);
+    section.addEventListener('pointerdown', focusPane);
+    section.addEventListener('pointerdown', (event) => {
+      if (!section.closest('.pane-group') && isPaneDragHeader(event.target)) startPaneDrag(event, null, node);
+    });
+    section.tabIndex = 0;
+    section.addEventListener('keydown', (event) => {
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) showMenu(event, node);
+    });
+    if (node.kind === 'empty') {
+      section.append(shellPlaceholder(() => {
+        setPane(node, 'terminal');
+      }));
+    } else if (node.kind === 'terminal') {
+      leaf.dispose = terminalPane(section, node, leaf, rangeId);
+    } else if (node.kind === 'chat') {
+      Object.assign(leaf, chatPane(section, node));
+      const header = element('header', '', 'pane-header chat-header');
+      header.append(section.querySelector('.pane-tabs'), section.querySelector('.chat-skin-notice'));
+      section.prepend(header);
+    } else if (node.kind === 'changes') {
+      Object.assign(leaf, changesPane(section, rangeId));
+    } else if (node.kind === 'log-editor') {
+      Object.assign(leaf, logEditorPane(section, rangeId));
+    } else if (contents[node.kind]) {
+      section.append(contents[node.kind]);
+      if (node.kind === 'editor') {
+        const ed = document.getElementById('editor');
+        leaf.find = {
+          search(query) { return ed?.value ? findTextOffsets(ed.value, query) : []; },
+          go(match) { if (ed && match) selectTextareaMatch(ed, match.start, match.end); },
+          clear() {},
+        };
+      } else if (node.kind === 'files') {
+        leaf.find = {
+          async search(query) {
+            const res = await post('tool.findFiles', { query, rangeId });
+            return Array.isArray(res?.matches) ? res.matches : [];
+          },
+          async go(match, all) {
+            const explorer = contents.files;
+            const listEl = document.getElementById('file-list');
+            const targetRow = match && explorer?._revealFilePath ? await explorer._revealFilePath(match.path) : null;
+            const hitPaths = new Set(all.map((m) => m.path));
+            for (const row of listEl?.querySelectorAll('.file-tree-row') ?? []) {
+              row.classList.toggle('pane-find-hit', hitPaths.has(row.dataset.filePath));
+              row.classList.toggle('pane-find-current', row === targetRow);
+            }
+            targetRow?.scrollIntoView({ block: 'nearest' });
+          },
+          clear() {
+            for (const row of document.getElementById('file-list')?.querySelectorAll('.file-tree-row') ?? []) {
+              row.classList.remove('pane-find-hit', 'pane-find-current');
+            }
+          },
+        };
+      }
+      leaf.dispose = () => {
+        if (section.contains(contents[node.kind])) parking.append(contents[node.kind]);
+      };
+    }
+    const header = section.querySelector('.pane-header, .panel-head');
+    let toggle = header?.querySelector('.pane-toggle, #toggle-files');
+    if (header) {
+      if (!toggle) { toggle = element('button', '', 'icon-button pane-toggle'); toggle.type = 'button'; header.append(toggle); }
+      if (node.kind === 'terminal' && !header.querySelector('.terminal-run-track')) {
+        const track = createRunTrack(false);
+        const anchor = header.querySelector('.pane-path');
+        if (anchor) anchor.after(track);
+        else toggle.before(track);
+      }
+      toggle.onclick = (event) => { event.stopPropagation(); togglePane(groupFor(node) ?? node); };
+      const link = header.querySelector('.pane-link') ?? linkButton(() => node);
+      linkControls.set(link, () => node);
+      toggle.after(link);
+    }
+    return section;
+  }
+  function activateChats() {
+    visitPanes(layout, (pane) => leaves.get(pane.id)?.activate?.());
+    scheduleNativeLayout();
+  }
+  const paneFinder = createPaneFinder({ element, button, safe, tabTitle, leaves, root, getFocused: () => focused });
+  const openFinderFor = (targetEl) => paneFinder.openFor(targetEl);
+
+  function update() {
+    if (!ready) return;
+    clearLinkPreview();
+    onRange(data.activeRange);
+    const previous = root.firstElementChild;
+    const zoomPane = leaves.get(zoomed)?.pane;
+    const mounts = [];
+    const tree = render(zoomPane ? groupFor(zoomPane) ?? zoomPane : layout, mounts);
+    root.append(tree);
+    for (const mount of mounts) mount();
+    if (previous && !tree.contains(previous)) {
+      const save = document.getElementById('save-file');
+      const commit = document.getElementById('commit-file');
+      if (previous.contains(save)) contents.editor.querySelector('.header-actions').append(save, commit);
+      for (const section of previous.querySelectorAll('.pane-group > .workbench-pane')) {
+        const leaf = leaves.get(section.dataset.pane);
+        if (leaf) {
+          moveElement(parking, section);
+        }
+      }
+      for (const content of Object.values(contents)) {
+        if (previous.contains(content)) moveElement(parking, content);
+      }
+      if (previous !== tree) previous.remove();
+    }
+    const required = minimum(layout);
+    root.style.minWidth = required.width + 'px';
+    root.style.minHeight = required.height + 'px';
+    let filesPane;
+    visitPanes(layout, (pane) => {
+      if (pane.kind === 'files') filesPane = pane;
+      const section = leaves.get(pane.id)?.section;
+      if (!section) return;
+      const group = groupFor(pane);
+      const collapsed = Boolean(group?.collapsed ?? pane.collapsed);
+      section.toggleAttribute('data-collapsed', collapsed && !(group?.tabs.length > 1));
+      const toggle = section.querySelector('.pane-toggle, #toggle-files');
+      if (toggle) styleToggle(toggle, collapsed);
+    });
+    for (const leaf of leaves.values()) leaf.section.toggleAttribute('data-focused', leaves.get(focused?.id) === leaf);
+    if (linkOrigin && !root.contains(leaves.get(linkOrigin.id)?.section)) selectLinkOrigin();
+    else refreshLinkControls();
+    store();
+    renderRanges();
+    renderAgentActivity();
+    if (filesPane && root.contains(leaves.get(filesPane.id)?.section)) onFiles(filesPane, store);
+    activateChats();
+    resizeTerminals();
+  }
+  function styleToggle(toggle, collapsed) {
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.dataset.tip = collapsed ? 'Show pane' : 'Hide pane';
+    toggle.setAttribute('aria-label', toggle.dataset.tip);
+    if (!toggle.querySelector('use')) toggle.innerHTML = '<svg class="icon" aria-hidden="true"><use></use></svg>';
+    toggle.querySelector('use').setAttribute('href', collapsed ? '#icon-eye-off' : '#icon-eye');
+  }
+
+  function togglePane(target) {
+    setCollapsed(target, !target.collapsed);
+    update();
+  }
+
+  function setCollapsed(target, collapsed) {
+    let parent;
+    function find(node, owner) {
+      if (node === target) parent = owner;
+      else node.children?.forEach((child) => find(child, node));
+    }
+    find(layout);
+    target.collapsed = collapsed;
+    if (parent) {
+      if (target.collapsed) target.previousRatio = parent.ratio ?? 50;
+      else if (target.previousRatio !== undefined) { parent.ratio = target.previousRatio; delete target.previousRatio; }
+    }
+  }
+  return { addChatAccount, accountMenu, accountTarget, roleButton, paneMark, showEditor,
+  syncNativeLayout,
+  availableProviders(options) {
+    return availableTargets(options).map(({ entry, ...target }) => target);
+  }, focusFallback(target, rangeId) {
+    const match = availableTargets({ rangeId }).find(({ id, kind }) => id === target.id && kind === target.kind);
+    if (match) focusDogie(match.entry);
+  }, handoffTerminal(providerId) {
+    const activity = ({ id }) => {
+      const state = terminalAgents.get(id);
+      return Math.max(state.activity ?? 0, state.lastInputAt ?? 0);
+    };
+    const selected = availableTargets().filter(({ kind, providerIds }) => kind === 'terminal' && providerIds.includes(providerId))
+      .sort((a, b) => activity(b) - activity(a))[0];
+    return selected ? { sessionId: selected.id, paneId: selected.entry.pane.id, rangeId: data.activeRange } : {};
+  }, activeRangeId() { return ready ? data.activeRange : null; },
+    roleTargets() {
+      return [
+        ...dogieEntries().filter(({ account }) => !account).map(({ pane, name }) => terminalTarget(pane, activeRange(), name)),
+        ...(chatAccounts ?? []).map(accountTarget),
+      ];
+    },
+    refreshRoles() { for (const leaf of leaves.values()) leaf.updateRole?.(); },
+    add(kind) { addPane(newPane(kind)); }, openChatAccount(id) {
+    showWorkbench();
+    let firstChat;
+    let containingChat;
+    visitPanes(layout, (pane) => {
+      if (pane.kind !== 'chat') return;
+      firstChat ??= pane;
+      if (pane.accounts?.includes(id)) containingChat ??= pane;
+    });
+    const pane = containingChat ?? firstChat ?? newPane('chat');
+    zoomed = null;
+    pane.collapsed = false;
+    if (!firstChat) addPane(pane);
+    else {
+      focused = pane;
+      update();
+    }
+    leaves.get(pane.id)?.attachAccount?.(id);
+  }, setChatAccounts(accounts) {
+    const ids = new Set(accounts.map(({ id }) => id));
+    const previous = chatAccounts ?? [];
+    const removed = previous.filter(({ id }) => !ids.has(id));
+    chatAccounts = accounts;
+    for (const { id } of removed) {
+      externalChats.delete(id);
+      openingChats.delete(id);
+      chatActivity.delete(id);
+      native?.postMessage({ action: 'chat.closeAccount', account: id });
+      for (const leaf of leaves.values()) leaf.forgetAccount?.(id);
+    }
+    for (const leaf of leaves.values()) leaf.syncAccounts?.(previous.length ? previous : accounts);
+    store();
+    renderDogies();
+  }, changeChatBrowser() {
+    externalChats.clear();
+    openingChats.clear();
+    native?.postMessage({ action: 'chat.browserChanged' });
+    for (const leaf of leaves.values()) leaf.changeBrowser?.();
+  }, newTerminal() {
+    if (ready) addPane(newPane('terminal'));
+  }, newPane() {
+    if (ready) addPane(newPane('empty'));
+  }, undo() {
+    return applyHistoryStep(-1);
+  }, redo() {
+    return applyHistoryStep(1);
+  }, cycleProject() {
+    if (!ready || data.ranges.length < 2) return;
+    const cur = data.ranges.indexOf(activeRange());
+    selectRange(data.ranges[(cur + 1) % data.ranges.length]);
+  }, cycleActiveAgent() {
+    if (!ready) return;
+    const active = [];
+    visitPanes(layout, (pane) => {
+      if (pane.kind === 'terminal' && terminalAgents.get(pane.session)?.agent) active.push(pane);
+      else if (pane.kind === 'chat' && pane.account) active.push(pane);
+    });
+    if (!active.length) return;
+    const idx = active.indexOf(focused);
+    const next = active[(idx + 1) % active.length];
+    const group = groupFor(next);
+    if (group) group.active = next.id;
+    focused = next;
+    update();
+    leaves.get(next.id)?.focus?.();
+    if (next.kind === 'chat') leaves.get(next.id)?.activate?.();
+  }, focusChat() {
+    if (!ready) return false;
+    const chats = [];
+    visitPanes(layout, (pane) => { if (pane.kind === 'chat') chats.push(pane); });
+    if (!chats.length) return false;
+    const target = chats.find((p) => p !== focused) ?? chats[0];
+    const group = groupFor(target);
+    if (group) group.active = target.id;
+    focused = target;
+    update();
+    const leaf = leaves.get(target.id);
+    leaf?.activate?.();
+    const field = leaf?.section?.querySelector('textarea, input:not([type=hidden]), [contenteditable="true"], .native-chat-surface, button');
+    (field ?? leaf?.section)?.focus?.();
+    return true;
+  }, openFinder(targetEl) {
+    return openFinderFor(targetEl);
+  }, open() {
+    if (initialized) { if (ready) { activateChats(); detectAgents(); } return; }
+    initialized = true;
+    safe(async () => {
+      const savedState = await post('state.load');
+      if (savedState) data = savedState;
+      const valid = [];
+      for (const range of data.ranges) {
+        try {
+          const saved = await post('tool.rangeSave', { id: range.id, name: range.name, root: range.root || undefined });
+          Object.assign(range, saved);
+          valid.push(range);
+        } catch (error) { tell(error.message, true); }
+      }
+      if (!valid.length) {
+        Object.assign(firstRange, await post('tool.rangeSave', { id: firstRange.id, name: firstRange.name }));
+        valid.push(firstRange);
+      }
+      for (const range of valid) if (!data.ranges.includes(range)) data.ranges.push(range);
+      if (!valid.includes(activeRange())) data.activeRange = valid[0].id;
+      for (const range of data.ranges) {
+        range.layout = migrateLayout(range.layout);
+        visitPanes(range.layout, (pane) => { if (pane.kind === 'terminal') delete pane.resume; });
+      }
+      layout = activeRange().layout ?? newPane('empty');
+      ready = true;
+      for (const range of data.ranges) {
+        if (!valid.includes(range)) continue;
+        visitPanes(range.layout, (pane) => { if (pane.kind === 'terminal') renderPane(pane, range); });
+      }
+      const url = new URL(location.href);
+      const kind = url.searchParams.get('pane');
+      if (kind === 'chat' || kind === 'terminal') {
+        url.searchParams.delete('pane');
+        url.searchParams.delete('session');
+        history.replaceState(history.state, '', url);
+        if (!hasPane(layout, kind)) { addPane(newPane(kind)); return; }
+      }
+      update();
+    })();
+  } };
+}
+

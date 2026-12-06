@@ -1,0 +1,261 @@
+// @ts-check
+
+/**
+ * @param {string} name
+ * @param {boolean} isDirectory
+ */
+export function fileCategory(name, isDirectory) {
+  if (isDirectory) return 'dir';
+  const lower = String(name).toLowerCase();
+  const base = lower.split(/[\\/]/).pop() ?? lower;
+  const ext = base.includes('.') ? base.slice(base.lastIndexOf('.')) : '';
+  if (['.js','.mjs','.cjs','.ts','.tsx','.jsx','.py','.ps1','.sh','.bash','.bat','.cmd','.cs','.go','.rs','.java','.c','.h','.cpp','.hpp','.rb','.php','.html','.htm','.css','.scss','.sql'].includes(ext)) return 'code';
+  if (['.json','.jsonc','.yaml','.yml','.toml','.ini','.env','.xml','.lock','.npmrc','.editorconfig'].includes(ext) || base.startsWith('.env') || base === '.gitignore') return 'config';
+  if (['.md','.txt','.rst','.log','.csv','.pdf'].includes(ext)) return 'doc';
+  if (['.png','.jpg','.jpeg','.gif','.webp','.svg','.ico','.bmp','.mp4','.webm','.mp3','.wav','.woff','.woff2','.ttf'].includes(ext)) return 'media';
+  return 'other';
+}
+
+/** @param {string | null | undefined} status */
+export function changeStatusKind(status) {
+  const text = String(status ?? '').trim();
+  if (text.includes('D')) return 'deleted';
+  if (text.includes('A') || text.includes('?')) return 'added';
+  if (text.includes('R') || text.includes('C')) return 'renamed';
+  return 'modified';
+}
+
+/**
+ * @param {HTMLElement} container
+ * @param {string} text
+ * @param {string} [query]
+ * @returns {HTMLElement[]}
+ */
+export function renderDiffLines(container, text, query = '') {
+  container.replaceChildren();
+  const marks = [];
+  const needle = query ? query.toLowerCase() : '';
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const span = document.createElement('span');
+    if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') || line.startsWith('index ')) span.className = 'diff-meta';
+    else if (line.startsWith('@@')) span.className = 'diff-hunk';
+    else if (line.startsWith('+')) span.className = 'diff-add';
+    else if (line.startsWith('-')) span.className = 'diff-del';
+    const full = i < lines.length - 1 ? line + '\n' : line;
+    if (!needle) {
+      span.textContent = full;
+    } else {
+      const lower = full.toLowerCase();
+      let pos = 0;
+      while (pos < full.length) {
+        const hit = lower.indexOf(needle, pos);
+        if (hit === -1) { span.append(full.slice(pos)); break; }
+        if (hit > pos) span.append(full.slice(pos, hit));
+        const mark = document.createElement('mark');
+        mark.className = 'find-mark';
+        mark.textContent = full.slice(hit, hit + needle.length);
+        marks.push(mark);
+        span.append(mark);
+        pos = hit + needle.length;
+      }
+    }
+    container.append(span);
+  }
+  return marks;
+}
+
+/**
+ * @param {string} text
+ * @param {string} query
+ * @returns {Array<{ start: number, end: number }>}
+ */
+export function findTextOffsets(text, query) {
+  const needle = query.toLowerCase();
+  const lower = text.toLowerCase();
+  /** @type {Array<{ start: number, end: number }>} */
+  const hits = [];
+  if (!needle) return hits;
+  let pos = 0;
+  while (pos < lower.length) {
+    const idx = lower.indexOf(needle, pos);
+    if (idx === -1) break;
+    hits.push({ start: idx, end: idx + needle.length });
+    pos = idx + needle.length;
+  }
+  return hits;
+}
+
+/**
+ * @param {HTMLTextAreaElement} textarea
+ * @param {number} start
+ * @param {number} end
+ */
+export function selectTextareaMatch(textarea, start, end) {
+  const before = textarea.value.slice(0, start);
+  const line = before.split('\n').length - 1;
+  const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 20;
+  textarea.scrollTop = Math.max(0, line * lineHeight - textarea.clientHeight / 3);
+  textarea.setSelectionRange(start, end);
+}
+
+/**
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function extractImagePaths(text) {
+  const clean = text
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
+  const found = [];
+  const patterns = [
+    /file:\/\/\/[^\s"'<>|)\]]+\.(?:png|jpe?g|gif|webp|svg|bmp|ico)\b/gi,
+    /[A-Za-z]:[\\/][^\r\n"'<>|*?\t()[\]]+?\.(?:png|jpe?g|gif|webp|svg|bmp|ico)\b/gi,
+    /(?:^|[\s"'(\[])((?:[\w.-]+[\\/])+[\w .()-]+\.(?:png|jpe?g|gif|webp|svg|bmp|ico))\b/gi,
+  ];
+  for (const pattern of patterns) {
+    for (const match of clean.matchAll(pattern)) {
+      const candidate = (match[1] ?? match[0]).trim();
+      if (candidate) found.push(candidate);
+    }
+  }
+  return found;
+}
+
+/** @type {HTMLDialogElement | undefined} */
+let mediaLightbox;
+/**
+ * @param {string} url
+ * @param {string} rawPath
+ * @param {string} name
+ */
+export function showTerminalImageLightbox(url, rawPath, name) {
+  if (!mediaLightbox) {
+    mediaLightbox = document.createElement('dialog');
+    mediaLightbox.className = 'terminal-media-lightbox';
+    const box = mediaLightbox;
+    box.addEventListener('click', (event) => {
+      if (event.target === box) box.close();
+    });
+    document.body.append(box);
+  }
+  const lightbox = mediaLightbox;
+  lightbox.replaceChildren();
+  const bar = document.createElement('div');
+  bar.className = 'terminal-media-lightbox-bar';
+  const title = document.createElement('span');
+  title.className = 'terminal-media-lightbox-title';
+  title.textContent = name;
+  title.title = rawPath;
+  const checker = document.createElement('button');
+  checker.type = 'button';
+  checker.textContent = 'Grid';
+  const stage = document.createElement('div');
+  stage.className = 'terminal-media-lightbox-stage';
+  checker.addEventListener('click', () => stage.classList.toggle('checker'));
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.textContent = 'Copy path';
+  copy.addEventListener('click', () => navigator.clipboard?.writeText(rawPath).catch(() => {}));
+  const dl = document.createElement('a');
+  dl.className = 'terminal-media-download';
+  dl.href = url + '&download=1';
+  dl.download = name;
+  dl.textContent = 'Download';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = 'Close';
+  close.addEventListener('click', () => lightbox.close());
+  bar.append(title, checker, copy, dl, close);
+  const img = document.createElement('img');
+  img.src = url;
+  img.alt = name;
+  stage.append(img);
+  const pathLine = document.createElement('div');
+  pathLine.className = 'terminal-media-lightbox-path';
+  pathLine.textContent = rawPath;
+  lightbox.append(bar, stage, pathLine);
+  if (!lightbox.open) lightbox.showModal();
+}
+
+/**
+ * @param {(action: string, payload?: any) => Promise<any>} post
+ * @param {Record<string, any>} params
+ */
+export async function openInExplorer(post, params) {
+  const nativeHost = /** @type {any} */ (window).chrome?.webview;
+  const res = await post('tool.openExplorer', { ...params, native: Boolean(nativeHost) });
+  if (nativeHost && res?.fullPath) {
+    nativeHost.postMessage({ action: 'explorer.open', fullPath: res.fullPath, select: Boolean(res.select) });
+  }
+}
+
+/** @type {HTMLDivElement | null} */
+let itemContextMenu = null;
+/**
+ * @param {MouseEvent} event
+ * @param {{
+ *   path: string,
+ *   name?: string,
+ *   rangeId?: string,
+ *   jobId?: string,
+ *   deleted?: boolean,
+ *   post: (action: string, payload?: any) => Promise<any>,
+ *   tell: (message: string, isError?: boolean) => void,
+ * }} opts
+ */
+export function showFileItemMenu(event, { path, name, rangeId, jobId, deleted = false, post, tell }) {
+  event.preventDefault();
+  event.stopPropagation();
+  if (!itemContextMenu) {
+    itemContextMenu = document.createElement('div');
+    itemContextMenu.className = 'pane-menu';
+    itemContextMenu.hidden = true;
+    document.body.append(itemContextMenu);
+    const menuEl = itemContextMenu;
+    const margin = 56;
+    document.addEventListener('pointermove', (ev) => {
+      if (menuEl.hidden) return;
+      const r = menuEl.getBoundingClientRect();
+      if (ev.clientX < r.left - margin || ev.clientX > r.right + margin ||
+          ev.clientY < r.top - margin || ev.clientY > r.bottom + margin) {
+        menuEl.hidden = true;
+      }
+    });
+    document.addEventListener('click', (ev) => {
+      if (!menuEl.hidden && ev.target instanceof Node && !menuEl.contains(ev.target)) menuEl.hidden = true;
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') menuEl.hidden = true;
+    });
+  }
+  const menu = itemContextMenu;
+  menu.replaceChildren();
+  /**
+   * @param {string} label
+   * @param {() => Promise<void> | void} handler
+   * @param {boolean} [disabled]
+   */
+  const makeBtn = (label, handler, disabled = false) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.disabled = disabled;
+    b.addEventListener('click', async () => {
+      menu.hidden = true;
+      try { await handler(); } catch (err) { tell(err instanceof Error ? err.message : String(err), true); }
+    });
+    return b;
+  };
+  menu.append(
+    makeBtn('GoTo in Explorer', () => openInExplorer(post, { path, rangeId, jobId, select: true })),
+    makeBtn('Copy', async () => {
+      await post('tool.copyFile', { path, rangeId, jobId });
+      tell(`Copied ${name || path} to clipboard.`);
+    }, deleted),
+  );
+  menu.hidden = false;
+  menu.style.left = `${Math.max(0, Math.min(event.clientX, innerWidth - menu.offsetWidth))}px`;
+  menu.style.top = `${Math.max(0, Math.min(event.clientY, innerHeight - menu.offsetHeight))}px`;
+}

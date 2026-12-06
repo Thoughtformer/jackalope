@@ -1,0 +1,264 @@
+// @ts-check
+
+/**
+ * @typedef {Object} PaneNode
+ * @property {string} [id]
+ * @property {string} [kind]
+ * @property {string} [direction]
+ * @property {number} [ratio]
+ * @property {number} [previousRatio]
+ * @property {boolean} [collapsed]
+ * @property {string} [linkGroup]
+ * @property {string} [account]
+ * @property {string} [active]
+ * @property {PaneNode[]} [tabs]
+ * @property {PaneNode[]} [children]
+ */
+
+export const tabKinds = new Set(['terminal']);
+
+/**
+ * @param {PaneNode | null | undefined} node
+ * @param {(pane: PaneNode) => void} visit
+ */
+export function visitPanes(node, visit) {
+  if (node?.children) node.children.forEach((child) => visitPanes(child, visit));
+  else if (node?.tabs) node.tabs.forEach(visit);
+  else if (node) visit(node);
+}
+
+/** @param {PaneNode} node */
+export function activePane(node) {
+  return node.tabs ? node.tabs.find((pane) => pane.id === node.active) ?? node.tabs[0] : node;
+}
+
+/**
+ * @param {PaneNode} pane
+ * @param {PaneNode | null | undefined} node
+ * @returns {PaneNode | undefined}
+ */
+export function groupFor(pane, node) {
+  if (!node) return undefined;
+  if (node.tabs?.includes(pane)) return node;
+  if (node.children) {
+    for (const child of node.children) {
+      const group = groupFor(pane, child);
+      if (group) return group;
+    }
+  }
+}
+
+/**
+ * @param {PaneNode} slot
+ * @param {PaneNode | null | undefined} node
+ * @returns {PaneNode | undefined}
+ */
+export function parentSplit(slot, node) {
+  if (node?.children?.includes(slot)) return node;
+  return node?.children?.map((child) => parentSplit(slot, child)).find(Boolean);
+}
+
+/**
+ * @param {PaneNode | undefined} split
+ * @returns {[PaneNode, PaneNode] | undefined}
+ */
+export function linkedMembers(split) {
+  if (!split?.children || split.children.some((child) => child.children)) return;
+  const [first, second] = split.children.map((child) => (child.tabs ?? [child]).find((pane) => pane.linkGroup));
+  if (first && second && first.linkGroup === second.linkGroup) return [first, second];
+}
+
+/**
+ * @param {PaneNode} slot
+ * @param {PaneNode | null | undefined} root
+ */
+export function linkedSplit(slot, root) {
+  const split = parentSplit(slot, root);
+  if (linkedMembers(split)) return split;
+}
+
+/**
+ * @param {PaneNode | null | undefined} pane
+ * @param {PaneNode | null | undefined} root
+ */
+export function unlinkPane(pane, root) {
+  if (!pane?.linkGroup) return;
+  const id = pane.linkGroup;
+  visitPanes(root, (member) => { if (member.linkGroup === id) delete member.linkGroup; });
+}
+
+/**
+ * @param {PaneNode} node
+ * @param {PaneNode} target
+ * @param {PaneNode} next
+ * @returns {PaneNode}
+ */
+export function replace(node, target, next) {
+  if (node === target) return next;
+  if (node.children) node.children = node.children.map((child) => replace(child, target, next));
+  return node;
+}
+
+/**
+ * @param {PaneNode} node
+ * @param {PaneNode} target
+ * @returns {PaneNode | null}
+ */
+export function collapse(node, target) {
+  if (node === target) return null;
+  if (!node.children) return node;
+  node.children = /** @type {PaneNode[]} */ (node.children.map((child) => collapse(child, target)).filter(Boolean));
+  return node.children.length === 1 ? node.children[0] : node;
+}
+
+/**
+ * @param {string} kind
+ * @returns {PaneNode}
+ */
+export function newPane(kind) {
+  return { id: crypto.randomUUID(), kind };
+}
+
+/**
+ * @param {PaneNode} pane
+ * @returns {PaneNode}
+ */
+export function paneGroup(pane) {
+  if (!pane.kind || !tabKinds.has(pane.kind)) return pane;
+  const { collapsed, previousRatio } = pane;
+  delete pane.collapsed;
+  delete pane.previousRatio;
+  return { id: crypto.randomUUID(), tabs: [pane], active: pane.id, collapsed, previousRatio };
+}
+
+/**
+ * @param {PaneNode | null | undefined} node
+ * @returns {PaneNode | null | undefined}
+ */
+export function migrateLayout(node) {
+  if (!node || node.tabs) return node;
+  if (node.children) {
+    node.children = /** @type {PaneNode[]} */ (node.children.map(migrateLayout));
+    return node;
+  }
+  return paneGroup(node);
+}
+
+/**
+ * @param {PaneNode | null | undefined} node
+ * @param {string} kind
+ * @returns {boolean}
+ */
+export function hasPane(node, kind) {
+  return Boolean(node && (node.kind === kind || node.tabs?.some((pane) => pane.kind === kind) ||
+    node.children?.some((child) => hasPane(child, kind))));
+}
+
+/**
+ * @param {string} id
+ * @param {PaneNode | null | undefined} node
+ * @returns {PaneNode | undefined}
+ */
+export function findNode(id, node) {
+  if (!node) return undefined;
+  if (node.id === id) return node;
+  return node.children?.map((child) => findNode(id, child)).find(Boolean);
+}
+
+/** @param {PaneNode | null | undefined} node */
+export function serializeLayoutOnly(node) {
+  return JSON.stringify(node, (key, value) =>
+    key === 'transport' || key === 'session' || key === 'agent' ? undefined : value);
+}
+
+/**
+ * @param {PaneNode} node
+ * @returns {PaneNode}
+ */
+export function cloneCleanLayout(node) {
+  /** @type {Map<string, string>} */
+  const linkMap = new Map();
+  /** @param {string | undefined} id */
+  const remapLink = (id) => {
+    if (!id) return undefined;
+    if (!linkMap.has(id)) linkMap.set(id, crypto.randomUUID());
+    return linkMap.get(id);
+  };
+  /**
+   * @param {PaneNode} item
+   * @returns {PaneNode}
+   */
+  const walk = (item) => {
+    if (!item || typeof item !== 'object') return item;
+    if (item.children) {
+      /** @type {PaneNode} */
+      const next = { direction: item.direction, children: item.children.map(walk) };
+      if (item.ratio !== undefined) next.ratio = item.ratio;
+      return next;
+    }
+    if (item.tabs) {
+      const tabs = item.tabs.map(walk);
+      const activeIndex = Math.max(0, item.tabs.findIndex((t) => t.id === item.active));
+      /** @type {PaneNode} */
+      const next = { id: crypto.randomUUID(), tabs, active: tabs[activeIndex]?.id ?? tabs[0]?.id };
+      if (item.collapsed) next.collapsed = true;
+      if (item.previousRatio !== undefined) next.previousRatio = item.previousRatio;
+      return next;
+    }
+    /** @type {PaneNode} */
+    const next = { id: crypto.randomUUID(), kind: item.kind };
+    if (item.collapsed) next.collapsed = true;
+    if (item.previousRatio !== undefined) next.previousRatio = item.previousRatio;
+    if (item.linkGroup) next.linkGroup = remapLink(item.linkGroup);
+    if (item.account) next.account = item.account;
+    return next;
+  };
+  return walk(node);
+}
+
+/** @param {number} [maxSteps] */
+export function createLayoutHistory(maxSteps = 20) {
+  /** @type {Map<string, { stack: string[], index: number }>} */
+  const stacks = new Map();
+  /**
+   * @param {string | null | undefined} rangeId
+   * @param {PaneNode} currentLayout
+   */
+  const ensure = (rangeId, currentLayout) => {
+    const id = rangeId ?? 'default';
+    let entry = stacks.get(id);
+    if (!entry) {
+      entry = { stack: [serializeLayoutOnly(currentLayout)], index: 0 };
+      stacks.set(id, entry);
+    }
+    return entry;
+  };
+  return {
+    /**
+     * @param {string | null | undefined} rangeId
+     * @param {PaneNode} currentLayout
+     */
+    record(rangeId, currentLayout) {
+      const entry = ensure(rangeId, currentLayout);
+      const snap = serializeLayoutOnly(currentLayout);
+      if (entry.stack[entry.index] === snap) return false;
+      entry.stack.splice(entry.index + 1);
+      entry.stack.push(snap);
+      if (entry.stack.length > maxSteps + 1) entry.stack.shift();
+      entry.index = entry.stack.length - 1;
+      return true;
+    },
+    /**
+     * @param {string | null | undefined} rangeId
+     * @param {PaneNode} currentLayout
+     * @param {number} delta
+     */
+    step(rangeId, currentLayout, delta) {
+      const entry = ensure(rangeId, currentLayout);
+      const nextIdx = entry.index + delta;
+      if (nextIdx < 0 || nextIdx >= entry.stack.length) return null;
+      entry.index = nextIdx;
+      return migrateLayout(JSON.parse(entry.stack[entry.index]));
+    },
+  };
+}

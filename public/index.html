@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050806">
+  <title>J.A.C.K.A.L.O.P.E.</title>
+  <link rel="icon" href="/jackalope.webp" type="image/webp">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/vendor/xterm.css">
+</head>
+<body><svg hidden aria-hidden="true"><symbol id="icon-back" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol><symbol id="icon-forward" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol><symbol id="icon-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol><symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 14-2l1 5M19 15a8 8 0 0 1-14 2l-1-5"/></symbol><symbol id="icon-external" viewBox="0 0 24 24"><path d="M13 5h6v6M19 5l-9 9M19 14v5H5V5h5"/></symbol><symbol id="icon-delta" viewBox="0 0 24 24"><path d="M12 4 21 20H3Z"/></symbol><symbol id="icon-import" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></symbol><symbol id="icon-export" viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M4 16v4h16v-4"/></symbol><symbol id="icon-sort" viewBox="0 0 24 24"><path d="M8 4v16m-4-4 4 4 4-4M16 20V4m-4 4 4-4 4 4"/></symbol><symbol id="icon-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm7 0a3 3 0 1 0 6 0 3 3 0 0 0-6 0"/></symbol><symbol id="icon-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10 5a11 11 0 0 1 2 0c6 0 10 7 10 7a17 17 0 0 1-3 4M6 6a17 17 0 0 0-4 6s4 7 10 7a10 10 0 0 0 5-1M10 10a3 3 0 0 0 4 4"/></symbol><symbol id="icon-save" viewBox="0 0 24 24"><path d="M4 3h13l3 3v15H4Z M8 3v6h8V3M8 21v-8h8v8"/></symbol><symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol></svg><div id="tooltip" role="tooltip" hidden></div>
+  <a class="skip-link" href="#workspace">Skip to workspace</a>
+
+  <div class="splash" id="splash" aria-hidden="true">
+    <img src="/jackalope.webp" alt="" class="splash-art" data-logo-pose="idle">
+    <svg class="splash-wordmark" viewBox="0 0 71 7" role="img" aria-label="J.A.C.K.A.L.O.P.E." shape-rendering="crispEdges"><path id="pixel-wordmark" fill="currentColor" d="M2 0h1v1h-1zM3 0h1v1h-1zM4 0h1v1h-1zM3 1h1v1h-1zM3 2h1v1h-1zM3 3h1v1h-1zM0 4h1v1h-1zM3 4h1v1h-1zM0 5h1v1h-1zM3 5h1v1h-1zM1 6h1v1h-1zM2 6h1v1h-1zM6 5h1v1h-1zM6 6h1v1h-1zM9 0h1v1h-1zM10 0h1v1h-1zM11 0h1v1h-1zM8 1h1v1h-1zM12 1h1v1h-1zM8 2h1v1h-1zM12 2h1v1h-1zM8 3h1v1h-1zM9 3h1v1h-1zM10 3h1v1h-1zM11 3h1v1h-1zM12 3h1v1h-1zM8 4h1v1h-1zM12 4h1v1h-1zM8 5h1v1h-1zM12 5h1v1h-1zM8 6h1v1h-1zM12 6h1v1h-1zM14 5h1v1h-1zM14 6h1v1h-1zM17 0h1v1h-1zM18 0h1v1h-1zM19 0h1v1h-1zM20 0h1v1h-1zM16 1h1v1h-1zM16 2h1v1h-1zM16 3h1v1h-1zM16 4h1v1h-1zM16 5h1v1h-1zM17 6h1v1h-1zM18 6h1v1h-1zM19 6h1v1h-1zM20 6h1v1h-1zM22 5h1v1h-1zM22 6h1v1h-1zM24 0h1v1h-1zM28 0h1v1h-1zM24 1h1v1h-1zM27 1h1v1h-1zM24 2h1v1h-1zM26 2h1v1h-1zM24 3h1v1h-1zM25 3h1v1h-1zM24 4h1v1h-1zM26 4h1v1h-1zM24 5h1v1h-1zM27 5h1v1h-1zM24 6h1v1h-1zM28 6h1v1h-1zM30 5h1v1h-1zM30 6h1v1h-1zM33 0h1v1h-1zM34 0h1v1h-1zM35 0h1v1h-1zM32 1h1v1h-1zM36 1h1v1h-1zM32 2h1v1h-1zM36 2h1v1h-1zM32 3h1v1h-1zM33 3h1v1h-1zM34 3h1v1h-1zM35 3h1v1h-1zM36 3h1v1h-1zM32 4h1v1h-1zM36 4h1v1h-1zM32 5h1v1h-1zM36 5h1v1h-1zM32 6h1v1h-1zM36 6h1v1h-1zM38 5h1v1h-1zM38 6h1v1h-1zM40 0h1v1h-1zM40 1h1v1h-1zM40 2h1v1h-1zM40 3h1v1h-1zM40 4h1v1h-1zM40 5h1v1h-1zM40 6h1v1h-1zM41 6h1v1h-1zM42 6h1v1h-1zM43 6h1v1h-1zM44 6h1v1h-1zM46 5h1v1h-1zM46 6h1v1h-1zM49 0h1v1h-1zM50 0h1v1h-1zM51 0h1v1h-1zM48 1h1v1h-1zM52 1h1v1h-1zM48 2h1v1h-1zM52 2h1v1h-1zM48 3h1v1h-1zM52 3h1v1h-1zM48 4h1v1h-1zM52 4h1v1h-1zM48 5h1v1h-1zM52 5h1v1h-1zM49 6h1v1h-1zM50 6h1v1h-1zM51 6h1v1h-1zM54 5h1v1h-1zM54 6h1v1h-1zM56 0h1v1h-1zM57 0h1v1h-1zM58 0h1v1h-1zM59 0h1v1h-1zM56 1h1v1h-1zM60 1h1v1h-1zM56 2h1v1h-1zM60 2h1v1h-1zM56 3h1v1h-1zM57 3h1v1h-1zM58 3h1v1h-1zM59 3h1v1h-1zM56 4h1v1h-1zM56 5h1v1h-1zM56 6h1v1h-1zM62 5h1v1h-1zM62 6h1v1h-1zM64 0h1v1h-1zM65 0h1v1h-1zM66 0h1v1h-1zM67 0h1v1h-1zM68 0h1v1h-1zM64 1h1v1h-1zM64 2h1v1h-1zM64 3h1v1h-1zM65 3h1v1h-1zM66 3h1v1h-1zM67 3h1v1h-1zM64 4h1v1h-1zM64 5h1v1h-1zM64 6h1v1h-1zM65 6h1v1h-1zM66 6h1v1h-1zM67 6h1v1h-1zM68 6h1v1h-1zM70 5h1v1h-1zM70 6h1v1h-1z"/></svg>
+  </div>
+
+  <header class="masthead">
+    <div class="brand">
+      <img src="/jackalope.webp" width="24" height="24" alt="" class="brand-icon">
+      <h1 aria-label="J.A.C.K.A.L.O.P.E."><svg class="brand-wordmark" viewBox="0 0 71 7" aria-hidden="true" shape-rendering="crispEdges"><use href="#pixel-wordmark"/></svg></h1>
+    </div>
+    <nav class="navigation" aria-label="Workbench controls">
+      <button type="button" data-view="library">Library</button>
+      <button type="button" data-view="providers">Accounts</button>
+      <button type="button" data-view="activity">Settings</button>
+    </nav>
+  </header>
+
+  <div id="feedback" class="feedback" role="status" aria-live="polite" hidden>
+    <span id="feedback-text"></span>
+    <button type="button" id="dismiss-feedback" class="quiet">Dismiss</button>
+  </div>
+
+  <div class="workspace-frame">
+    <aside id="range-sidebar" aria-label="Ranges and Dogies">
+      <section class="ranges" aria-labelledby="ranges-heading">
+        <header class="sidebar-heading"><h2 id="ranges-heading">Ranges</h2><button id="range-add" type="button" aria-label="Add Range" aria-expanded="false">+</button></header>
+        <form id="range-form" hidden><input name="root" aria-label="Folder path" placeholder="Folder path"><button type="submit">Add</button></form>
+        <div id="range-list"></div>
+      </section>
+      <section class="dogies" aria-labelledby="dogies-heading">
+        <header class="sidebar-heading"><h2 id="dogies-heading">Dogies</h2></header>
+        <div id="dogie-list"></div>
+      </section>
+    </aside>
+    <main id="workspace" tabindex="-1">
+      <div id="view-workbench" class="view workbench-grid">
+        <section class="panel explorer" aria-labelledby="files-heading" data-drop="file">
+<header class="pane-header file-header"><button type="button" id="files-heading" class="files-root">Files</button><div class="file-navigation"><button id="files-back" type="button" class="icon-button" data-tip="Back" aria-label="Back" disabled><svg class="icon" aria-hidden="true"><use href="#icon-back"></use></svg></button><button id="files-forward" type="button" class="icon-button" data-tip="Forward" aria-label="Forward" disabled><svg class="icon" aria-hidden="true"><use href="#icon-forward"></use></svg></button><button id="files-up" type="button" class="icon-button" data-tip="Up" aria-label="Up" disabled><svg class="icon" aria-hidden="true"><use href="#icon-up"></use></svg></button><button id="files-refresh" type="button" class="icon-button" data-tip="Refresh" aria-label="Refresh"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg></button></div><div class="header-actions"><button type="button" id="system-explorer" class="icon-button" data-tip="Open in Explorer" aria-label="Open in Explorer"><svg class="icon" aria-hidden="true"><use href="#icon-external"></use></svg></button><button type="button" id="open-changes" class="icon-button" data-tip="Changes" aria-label="Changes"><svg class="icon" aria-hidden="true"><use href="#icon-delta"></use></svg></button><label class="icon-button" data-tip="Import" aria-label="Import"><svg class="icon" aria-hidden="true"><use href="#icon-import"></use></svg><input id="import-files" type="file" multiple class="sr-only"></label><button type="button" id="toggle-files" class="icon-button" aria-expanded="true" data-tip="Hide files" aria-label="Hide files"><svg class="icon" aria-hidden="true"><use href="#icon-eye"></use></svg></button></div></header><div id="file-location" class="file-location"></div><div id="file-body"><ul id="file-list" class="plain-list file-list"></ul></div></section><section class="panel editor-panel" aria-labelledby="editor-heading"><header class="pane-header file-header"><span id="editor-heading">Editor</span><span id="editor-location" class="header-path">Select a text file</span><div class="header-actions"><button disabled type="button" id="save-file" class="icon-button" data-tip="Save File" aria-label="Save File"><svg class="icon" aria-hidden="true"><use href="#icon-save"></use></svg></button></div></header><textarea id="editor" class="editor" aria-label="File content" spellcheck="false" disabled></textarea></section>        <section class="panel preview-panel" aria-labelledby="preview-heading" data-drop="preview">
+          <header class="panel-head">
+            <div><h2 id="preview-heading">Live preview</h2><p id="preview-status">Stopped</p></div>
+            <button type="button" id="stop-preview" disabled>Stop</button>
+          </header>
+          <form id="preview-form" class="tool-form">
+            <label class="sr-only" for="preview-path">Preview path</label>
+            <input id="preview-path" name="path" required placeholder="public/index.html">
+            <label class="sr-only" for="preview-mode">Preview mode</label>
+            <select id="preview-mode" name="mode"><option value="static">HTML / CSS / JS</option><option value="node">Node.js</option></select>
+            <button type="submit">Start preview</button>
+          </form>
+          <iframe id="preview-frame" title="Isolated project preview" sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
+          <div class="empty preview-empty" id="preview-empty">Open a project file or enter a Node.js entry point.</div>
+          <details class="tools-body">
+            <summary>Browser verification</summary>
+            <form id="browser-check" class="tool-form">
+              <label>Check selector<input name="selector" placeholder="#result" required></label>
+              <label>Expected text<input name="expected"></label>
+              <label>Optional click selector<input name="clickSelector" placeholder="button"></label>
+              <button type="submit">Run check</button>
+            </form>
+            <pre id="browser-result" aria-live="polite"></pre>
+          </details>
+        </section>
+        <div id="workbench-panes"></div>
+      </div>
+
+      <div id="view-providers" class="view two-column" hidden>
+        <div id="usage-alert" hidden></div>
+        <section class="panel cli-panel" aria-labelledby="providers-heading">
+          <header class="cli-header"><b id="providers-heading">CLI providers</b><div><button id="refresh-providers" type="button" class="icon-button" data-tip="Discover installed clients" aria-label="Discover installed clients"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg></button><button id="toggle-providers" type="button" class="icon-button" data-tip="Hide providers" aria-label="Hide providers" aria-controls="providers" aria-expanded="true"><svg class="icon" aria-hidden="true"><use href="#icon-eye-off"></use></svg></button></div></header>
+          <div id="providers"></div>
+          <details class="tools-body"><summary>Advanced: task routing (optional)</summary><form id="routing-form" class="routing-row"><select id="routing-task" name="task" aria-label="Task" required></select><select id="route-first" name="first" aria-label="First choice" required></select><select id="route-fallback" name="fallback" aria-label="Fallback"></select><button type="submit">Save</button></form></details>
+        </section>
+        <section class="panel cli-panel" aria-labelledby="usage-heading"><header class="cli-header"><b id="usage-heading">Usage</b></header><div id="usage"></div></section>
+      </div>
+
+      <div id="view-mux-chat" class="view two-column" hidden>
+        <section class="panel" aria-labelledby="mux-accounts-heading">
+          <header class="panel-head">
+            <h2 id="mux-accounts-heading">Chat accounts</h2>
+            <button type="button" id="mux-add" class="icon-button" data-tip="Connect a chat account" aria-label="Connect a chat account"><svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg></button>
+          </header>
+          <div class="scroll-list" id="mux-accounts"></div>
+        </section>
+      </div>
+
+      <div id="view-library" class="view skills-view" hidden>
+        <section aria-labelledby="library-workflows">
+          <header class="skills-header"><b id="library-workflows">Workflows</b><button type="button" id="workflow-new" class="library-create">+ Create</button></header>
+          <form id="workflow-create" class="composer" hidden>
+            <label>Name<input name="name" maxlength="100" required></label>
+            <label>Description<input name="description" maxlength="240" required></label>
+            <fieldset><legend>Steps</legend><ol id="workflow-steps"></ol><button type="button" id="workflow-add-step">Add step</button></fieldset>
+            <div class="library-location" id="workflow-location"></div>
+            <div class="row"><button type="submit" disabled>Save</button><button type="button" data-cancel-create>Cancel</button></div>
+          </form>
+        <div class="skills-workflow"><label for="workflows">Workflow</label><select id="workflows"></select></div><pre id="workflow-preview" hidden></pre>
+          <div id="workflow-library-list" class="scroll-list library-list"></div>
+        </section>
+        <section id="library-roles" aria-labelledby="library-roles-heading">
+          <header class="skills-header"><b id="library-roles-heading">Roles</b><button type="button" id="role-new" class="library-create">+ Create</button></header>
+          <form id="role-create" class="composer" hidden>
+            <label>Name<input name="name" maxlength="100" required></label>
+            <label>Description<input name="description" maxlength="240" required></label>
+            <label>Instructions<textarea name="instructions" rows="8" maxlength="12000" required></textarea></label>
+            <div><button type="button" id="role-upload">Upload file</button><input type="file" id="role-file" accept=".md,.txt" hidden></div>
+            <div class="library-location" id="role-location"></div>
+            <div class="row"><button type="submit" disabled>Save</button><button type="button" data-cancel-create>Cancel</button></div>
+          </form>
+          <div id="role-target" class="skills-header" hidden></div>
+          <div id="role-library-list" class="scroll-list library-list"></div>
+        </section>
+        <section class="library-skills" aria-labelledby="library-skills-heading">
+        <div class="library-skill-controls">
+        <header class="skills-header"><b id="library-skills-heading">Skills</b><div class="skills-actions"><button type="button" id="skill-new">+ Create</button><button type="button" id="skill-import" class="icon-button" data-tip="Import Skill(s)" aria-label="Import Skill(s)"><svg class="icon"><use href="#icon-import"></use></svg></button><button type="button" id="skill-export" class="icon-button" data-tip="Export Skill(s)" aria-label="Export Skill(s)"><svg class="icon"><use href="#icon-export"></use></svg></button></div></header>
+        <div id="skill-create-location" class="library-location" hidden></div>
+        <div id="skill-create-slot"></div>
+        <div class="skill-filters"><input id="skill-search" type="search" placeholder="Search skills" aria-label="Search skills"><select id="skill-source" aria-label="Source"><option value="all">All sources</option><option value="local">On this PC</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="google">Google Gemini</option></select><select id="skill-filter" aria-label="Show"><option value="all">All</option><option value="installed">Installed</option><option value="not-installed">Not installed</option></select><select id="skill-agent-filter" aria-label="Agent"><option value="">All agents</option></select><button type="button" id="skill-sort" class="icon-button" data-tip="Sort Z-A" aria-label="Sort Z-A"><svg class="icon"><use href="#icon-sort"></use></svg></button></div>
+          <form id="skill-form" class="composer" hidden>
+            <input type="hidden" name="id">
+            <div class="form-grid"><label>Name<input name="name" required maxlength="100"></label><label>Task<select id="skill-task" name="task" required></select></label></div>
+            <label>Summary<input name="summary" maxlength="160"></label>
+            <label>Agents<select name="agents" id="skill-agents" multiple></select></label>
+            <label>Instructions<textarea name="text" required maxlength="8000" rows="3"></textarea></label>
+            <div class="row"><button type="submit">Save draft</button><button type="button" id="skill-cancel">Cancel</button></div>
+          </form>
+        </div>
+        <div id="skills" class="scroll-list"></div>
+        <aside id="skill-detail" class="tools-body" aria-label="Skill details" tabindex="0">
+          <div id="skill-actions"></div>
+          <div id="skill-info"><p class="empty">Select a skill to view its details.</p></div>
+        </aside>
+        </section>
+      </div>
+
+      <div id="view-activity" class="view two-column" hidden>
+        <section class="panel" aria-labelledby="preferences-heading">
+          <header class="panel-head"><div><h2 id="preferences-heading">Preferences</h2><p>Display and notification settings</p></div></header>
+          <form id="preferences-form" class="composer">
+            <label class="check"><input type="checkbox" name="audible"> Sound for quota alerts</label>
+            <label class="check"><input type="checkbox" name="autoSwitch"> Route around exhausted providers</label>
+            <label class="check"><input type="checkbox" name="splash"> Show startup splash</label>
+            <label class="check"><input type="checkbox" name="terminalPredictions"> PowerShell predictions in new terminals</label>
+            <label>Chat browser <select name="chatBrowser" aria-describedby="chat-browser-note"><option value="default">System default</option></select></label>
+            <small id="chat-browser-note">Changing the browser uses separate chat sign-ins.</small>
+            <button type="submit">Save preferences</button>
+          </form>
+          <form id="workflow-folder-form" class="composer">
+            <label>Workflows folder<input name="folder" required></label>
+            <div class="row"><button type="button" id="workflow-folder-choose">Choose</button><button type="submit">Save</button></div>
+          </form>
+        </section>
+        <section class="panel" aria-labelledby="keybindings-heading">
+          <header class="panel-head"><div><h2 id="keybindings-heading">Keybindings</h2><p>Click any shortcut to rebind</p></div></header>
+          <div id="keybindings-panel" class="keybindings-panel"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="/app.mjs"></script>
+  <aside id="core-update" class="update-pill" hidden>
+    <span></span>
+    <a href="https://github.com/herdrdev/herdr-core/releases/latest" target="_blank" rel="noopener noreferrer">Open Updates</a>
+  </aside>
+</body>
+</html>
