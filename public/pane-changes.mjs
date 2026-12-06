@@ -223,6 +223,23 @@ export function mountLogEditorPane({
   const editor = /** @type {HTMLTextAreaElement} */ (element('textarea', '', 'editor log-editor-content'));
   const header = section.querySelector('.pane-header');
   const count = element('span', '', 'pane-path');
+  let editorExpanded = false;
+  const editToggle = button('', () => setEditorExpanded(!editorExpanded, true));
+  editToggle.className = 'icon-button log-editor-toggle';
+  editToggle.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>';
+  /**
+   * @param {boolean} expanded
+   * @param {boolean} [focus]
+   */
+  function setEditorExpanded(expanded, focus = false) {
+    editorExpanded = expanded && !editor.disabled;
+    editor.hidden = !editorExpanded;
+    editToggle.setAttribute('aria-pressed', String(editorExpanded));
+    const tip = editorExpanded ? 'Hide editor' : 'Edit file';
+    editToggle.dataset.tip = tip;
+    editToggle.setAttribute('aria-label', tip);
+    if (editorExpanded && focus) editor.focus();
+  }
   const save = button('', () => safe(async () => { await saveEdit(); await refresh(); })());
   const commit = button('', () => safe(commitChanges)());
   const reload = button('', () => safe(refresh)());
@@ -235,9 +252,12 @@ export function mountLogEditorPane({
   save.setAttribute('aria-label', 'Save');
   save.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#icon-save"></use></svg>';
   commitIcon(commit);
-  header?.append(count, reload, save, commit);
+  header?.append(count, editToggle, reload, save, commit);
   editor.setAttribute('aria-label', 'File content');
   editor.disabled = true;
+  editor.hidden = true;
+  editToggle.disabled = true;
+  setEditorExpanded(false);
   /** @type {ChangeEntry | undefined} */
   let selected;
   let dirty = false;
@@ -281,7 +301,8 @@ export function mountLogEditorPane({
     save.disabled = true;
     editor.disabled = true;
     editor.value = '';
-    editor.hidden = false;
+    editor.hidden = true;
+    editToggle.disabled = true;
     detail.textContent = '';
     let file;
     if (!String(change.status).includes('D')) {
@@ -292,7 +313,7 @@ export function mountLogEditorPane({
         const message = error instanceof Error ? error.message : String(error);
         if (!message.includes('This file contains binary data')) throw error;
         detail.textContent = `${change.path}\nBinary file — preview not available.`;
-        editor.hidden = true;
+        setEditorExpanded(false);
         return;
       }
       if (selected !== change) return;
@@ -301,7 +322,7 @@ export function mountLogEditorPane({
     if (selected !== change) return;
     if (/^Binary files .+ differ$/m.test(result.text) || /^GIT binary patch$/m.test(result.text)) {
       detail.textContent = `${change.path}\nBinary file — preview not available.`;
-      editor.hidden = true;
+      setEditorExpanded(false);
       return;
     }
     lastDiffText = result.text + (result.truncated ? '\n[Diff truncated]' : '');
@@ -309,6 +330,10 @@ export function mountLogEditorPane({
     if (file) {
       editor.value = file.text;
       editor.disabled = false;
+      editToggle.disabled = false;
+      setEditorExpanded(editorExpanded);
+    } else {
+      setEditorExpanded(false);
     }
   }
 
@@ -319,7 +344,7 @@ export function mountLogEditorPane({
       const result = await post('tool.changes', { rangeId });
       repository = result.repository;
       changes = result.changes;
-      save.hidden = commit.hidden = !repository;
+      save.hidden = commit.hidden = editToggle.hidden = !repository;
       commit.disabled = !repository || !changes.some((change) => !change.jobId);
       onramp.replaceChildren();
       if (!result.repository) {
@@ -363,6 +388,7 @@ export function mountLogEditorPane({
       if (match.kind === 'diff') {
         match.el.scrollIntoView({ block: 'nearest' });
       } else {
+        if (editor.hidden && !editor.disabled) setEditorExpanded(true);
         selectTextareaMatch(editor, match.start, match.end);
       }
     },
