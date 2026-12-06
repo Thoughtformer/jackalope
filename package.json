@@ -5,6 +5,9 @@
   "license": "MIT",
   "private": true,
   "type": "module",
+  "bin": {
+    "jackalope": "./bin/jackalope.mjs"
+  },
   "engines": {
     "node": ">=24"
   },

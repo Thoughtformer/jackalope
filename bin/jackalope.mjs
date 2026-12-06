@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { loadAgentRegistry } from '../src/agent-registry.mjs';
+import { git, hasOwnRepository } from '../src/git-workspace.mjs';
+import { redactSecrets, scanSecrets } from '../src/guards.mjs';
+import { loadProjectProfile } from '../src/project-profile.mjs';
+import { startWorkspace } from '../src/server.mjs';
+import { runProjectVerify } from '../src/verify.mjs';
+
+function parseFlags(argv) {
+  const flags = {};
+  const positional = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--')) {
+      const key = arg.slice(2);
+      const next = argv[i + 1];
+      if (next && !next.startsWith('--')) {
+        flags[key] = next;
+        i++;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { flags, positional };
+}
+
+function usage() {
+  console.log([
+    'J.A.C.K.A.L.O.P.E. CLI (headless mode)',
+    '',
+    'Usage:',
+    '  jackalope status [--json] [--cwd <dir>]      Show project profile, git status, and agent count',
+    '  jackalope agents [--json] [--cwd <dir>]      List registered built-in + custom agents',
+    '  jackalope verify [--cwd <dir>]               Run verify_command from jackalope.toml',
+    '  jackalope handoff <file> [--out <path>]      Produce a secret-redacted handoff packet',
+    '  jackalope serve [--port <n>] [--cwd <dir>]   Start loopback server in headless mode',
+  ].join('\n'));
+}
+
+async function main() {
+  const [command = 'help', ...rest] = process.argv.slice(2);
+  const { flags, positional } = parseFlags(rest);
+  const cwd = resolve(typeof flags.cwd === 'string' ? flags.cwd : process.cwd());
+  const stateDir = join(cwd, '.jackalope');
+
+  if (command === 'help' || command === '--help' || command === '-h') {
+    usage();
+    return;
+  }
+
+  if (command === 'agents') {
+    const registry = loadAgentRegistry({ userDir: join(stateDir, 'agents') });
+    const list = registry.listPublic();
+    if (flags.json) {
+      console.log(JSON.stringify(list, null, 2));
+    } else {
+      for (const a of list) {
+        console.log(`${a.id.padEnd(10)} ${a.protocol.padEnd(12)} ${a.binary.padEnd(10)} ${a.label}`);
+      }
+    }
+    return;
+  }
+
+  if (command === 'status') {
+    const profile = loadProjectProfile(cwd);
+    const registry = loadAgentRegistry({ userDir: join(stateDir, 'agents') });
+    const isGit = hasOwnRepository(cwd);
+    const changes = isGit ? (git(cwd, ['status', '--porcelain=v1']).stdout || '').split(/\r?\n/).filter(Boolean).length : 0;
+    const summary = {
+      cwd,
+      profileFound: profile.found,
+      verifyCommand: profile.verifyCommand,
+      requireVerifyBeforeMerge: profile.requireVerifyBeforeMerge,
+      protectedPaths: profile.protectedPaths,
+      gitRepository: isGit,
+      uncommittedChanges: changes,
+      registeredAgents: registry.agents.length,
+    };
+    if (flags.json) {
+      console.log(JSON.stringify(summary, null, 2));
+    } else {
+      console.log(`Workspace:  ${summary.cwd}`);
+      console.log(`Profile:    ${summary.profileFound ? 'jackalope.toml' : 'defaults (no jackalope.toml)'}`);
+      console.log(`Verify:     ${summary.verifyCommand ? summary.verifyCommand.join(' ') : '(not configured)'}`);
+      console.log(`Git:        ${isGit ? `${changes} uncommitted change(s)` : 'not initialized'}`);
+      console.log(`Agents:     ${summary.registeredAgents} registered`);
+    }
+    return;
+  }
+
+  if (command === 'verify') {
+    const res = await runProjectVerify(cwd);
+    if (!res.ran) {
+      console.error('No verify_command declared in jackalope.toml.');
+      process.exitCode = 1;
+      return;
+    }
+    if (res.output) console.log(res.output);
+    console.log(`${res.passed ? 'PASS' : 'FAIL'} (${res.durationMs}ms): ${res.command}`);
+    process.exitCode = res.passed ? 0 : (res.exitCode || 1);
+    return;
+  }
+
+  if (command === 'handoff') {
+    const target = positional[0];
+    if (!target) {
+      console.error('Usage: jackalope handoff <file> [--out <path>]');
+      process.exitCode = 1;
+      return;
+    }
+    const resolved = resolve(cwd, target);
+    if (!existsSync(resolved)) {
+      console.error(`File not found: ${resolved}`);
+      process.exitCode = 1;
+      return;
+    }
+    const raw = readFileSync(resolved, 'utf8');
+    const hits = scanSecrets(raw);
+    const redacted = redactSecrets(raw);
+    if (hits.length) {
+      console.error(`Redacted ${hits.length} potential secret(s) before handoff.`);
+    }
+    if (typeof flags.out === 'string') {
+      writeFileSync(resolve(cwd, flags.out), redacted, 'utf8');
+    } else {
+      process.stdout.write(redacted);
+    }
+    return;
+  }
+
+  if (command === 'serve') {
+    const port = flags.port ? Number(flags.port) : 4177;
+    const workspace = await startWorkspace({ port, workspaceRoot: cwd, stateDirectory: stateDir });
+    console.log(`J.A.C.K.A.L.O.P.E. headless server running at ${workspace.bootstrapUrl}`);
+    const close = () => workspace.close().catch(() => { process.exitCode = 1; });
+    process.once('SIGINT', close);
+    process.once('SIGTERM', close);
+    return;
+  }
+
+  console.error(`Unknown command: ${command}`);
+  usage();
+  process.exitCode = 1;
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});

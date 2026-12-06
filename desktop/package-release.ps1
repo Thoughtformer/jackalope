@@ -15,6 +15,9 @@ New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage 'desktop'), 
 Copy-Item -Path (Join-Path $project 'package.json'), (Join-Path $project 'README.md'), (Join-Path $project 'LICENSE'), (Join-Path $project 'Open JACKALOPE Desktop.cmd') -Destination $stage -Force
 Copy-Item -Path (Join-Path $project 'src') -Destination $stage -Recurse -Force
 Copy-Item -Path (Join-Path $project 'public') -Destination $stage -Recurse -Force
+if (Test-Path -LiteralPath (Join-Path $project 'bin')) {
+    Copy-Item -Path (Join-Path $project 'bin') -Destination $stage -Recurse -Force
+}
 if (Test-Path -LiteralPath (Join-Path $project 'agents')) {
     Copy-Item -Path (Join-Path $project 'agents') -Destination $stage -Recurse -Force
 }
