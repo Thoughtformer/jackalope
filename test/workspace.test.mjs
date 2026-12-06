@@ -142,4 +142,13 @@ test('/api/terminal-image enforces token, nosniff+CSP headers, SVG attachment, a
     headers: { 'x-jackalope-token': token },
   });
   assert.ok(escaped.status === 403 || escaped.status === 404, `Expected 403 or 404 for tmpdir escape, got ${escaped.status}`);
+
+  const unauthStatus = await fetch(`${origin}/api/status`);
+  assert.equal(unauthStatus.status, 403);
+  const authStatus = await fetch(`${origin}/api/status`, { headers: { cookie: `jackalope_session=${token}` } });
+  assert.equal(authStatus.status, 200);
+  const statusJson = await authStatus.json();
+  assert.ok(Array.isArray(statusJson.agents) && statusJson.agents.length >= 6);
+  assert.ok(Array.isArray(statusJson.changes));
+  assert.ok(statusJson.ledger && Array.isArray(statusJson.ledger.entries));
 });

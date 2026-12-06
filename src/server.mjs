@@ -36,6 +36,8 @@ const execFileAsync = promisify(execFile);
 const capHours = new Map([['1h', 1], ['5h', 5], ['tomorrow', 24]]);
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/status', ['status.html', 'text/html; charset=utf-8']],
+  ['/status.mjs', ['status.mjs', 'text/javascript; charset=utf-8']],
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/ui-tools.mjs', ['ui-tools.mjs', 'text/javascript; charset=utf-8']],
@@ -399,6 +401,19 @@ export async function startWorkspace({
       }
       if (request.method === 'GET' && pathname === '/api/workspace') {
         return send(response, 200, store.snapshot());
+      }
+      if (request.method === 'GET' && pathname === '/api/status') {
+        const changesRes = workbench.handle('tool.changes', {});
+        const ledger = await control.handle('ledger.timeline', { days: 7 });
+        const { agents } = await control.handle('agents.list', {});
+        return send(response, 200, {
+          project: basename(workspaceRoot),
+          gitRepository: Boolean(changesRes?.repository),
+          changes: changesRes?.changes ?? [],
+          ledger,
+          agents,
+          updatedAt: new Date().toISOString(),
+        });
       }
       if (request.method === 'GET' && pathname === '/api/control') {
         const chatBrowsers = [...browserPaths.keys()].filter(browserExecutable)
