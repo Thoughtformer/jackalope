@@ -2,11 +2,15 @@
 
 A local, Windows-first control room for running and coordinating AI coding agents side by side — built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2 desktop host**.
 
+![J.A.C.K.A.L.O.P.E. Green CRT Workbench](docs/assets/workbench-preview.png)
+
 ## What It Does
-- **Unified Tiling Workbench**: Arrange Terminals, docked Web Chat accounts, Files, Editor, Changes, Log Editor, and Live Preview in one draggable, linkable, savable pane tree.
+- **Unified Tiling Workbench**: Arrange Terminals, docked Web Chat accounts, Files, Editor, Changes, Log Editor (with expandable inline editor toggle), Parallel Compare, and Live Preview in one draggable, linkable, savable pane tree.
+- **Config-Driven Agent Registry (`agents/*.json`)**: Declarative JSON manifests for `codex`, `claude`, `gemini`, `agy`, `grok`, and `aider` — drop custom JSON files into `.jackalope/agents/` to add any CLI or ACP-capable agent without editing source code.
+- **Parallel Multi-Agent Compare**: Dispatch one task to 2–4 agents in isolated Git worktrees, run your project's verify/test command per worktree, inspect side-by-side diffs, and apply the winning worktree in one click.
 - **Range & Dogie Model**:
   - **Range**: A project workspace root with its own saved pane layout and scoped file/git boundaries.
-  - **Dogie**: A live CLI agent (`codex`, `claude`, `gemini`, `agy`, `grok`) or docked chat account row in the sidebar with activity age, quota bars, and attention indicators.
+  - **Dogie**: A live CLI agent or docked chat account row in the sidebar with activity age, quota bars, attention indicators, and native Windows toast notifications when backgrounded.
 - **Bring Your Own Subscriptions**: Coordinate CLI agents and dedicated managed Chrome/Edge chat profiles in one cockpit with quota-aware routing and fallback.
 - **Built-in Power-User Tools**:
   - Per-theme Terminal ANSI color palettes + full Theme Editor (10 presets, palette import/export, live Logo Chroma tinting).
@@ -65,10 +69,11 @@ flowchart LR
   Server --> UI["public/*.mjs\n(10 Typed ESM Workbench Modules)"]
 ```
 
+- `agents/` — Declarative agent manifests (`codex.json`, `claude.json`, `gemini.json`, `agy.json`, `grok.json`, `aider.json`); user overrides in `.jackalope/agents/*.json`.
 - `src/server.mjs` — Loopback HTTP server (`127.0.0.1`), single-use `/auth` bootstrap → `HttpOnly; SameSite=Strict` session cookie (plus `X-Jackalope-Token` header), Host/Origin checks, CSP.
-- `src/workbench.mjs` — Scoped filesystem/editor/git-diff/changes, PTY terminals, local preview server, atomic JSON storage (`schemaVersion: 1` + `.bak` recovery).
-- `src/control.mjs` — Provider discovery, routing, preferences, skills/workflows.
-- `public/` — Zero-build ESM frontend (`app.mjs`, `ui-tools.mjs`, `pane-tree.mjs`, `pane-finder.mjs`, `pane-changes.mjs`, `pane-files.mjs`, `pane-terminal.mjs`, `pane-chat.mjs`, `keybindings.mjs`, `theme-editor.mjs`, `terminal-theme.mjs`, `terminal-media.mjs`, `style.css`).
+- `src/workbench.mjs` — Scoped filesystem/editor/git-diff/changes, PTY terminals, local preview server, atomic `fsync` JSON storage (`schemaVersion: 1` + `.bak` recovery).
+- `src/control.mjs`, `src/agent-registry.mjs`, `src/race.mjs` — Config-driven agent registry (with ACP JSON-RPC framing), parallel Git worktree compare, quota routing, preferences, skills/workflows.
+- `public/` — Zero-build ESM frontend (`app.mjs`, `ui-tools.mjs`, `pane-tree.mjs`, `pane-finder.mjs`, `pane-changes.mjs`, `pane-files.mjs`, `pane-terminal.mjs`, `pane-chat.mjs`, `pane-race.mjs`, `keybindings.mjs`, `theme-editor.mjs`, `terminal-theme.mjs`, `terminal-media.mjs`, `style.css`).
 - `desktop/WorkbenchHost.cs` — WinForms + WebView2 desktop shell with docked browser profiles and foreground Explorer integration.
 
 ## Provider Terms of Service
