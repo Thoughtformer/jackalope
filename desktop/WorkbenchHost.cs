@@ -5,9 +5,12 @@ using System.Drawing;
 using System.IO;
 using System.Management;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -62,13 +65,106 @@ sealed class WorkbenchHost : Form
 
     [STAThread] static void Main(string[] args)
     {
-        Uri origin;
-        if (args.Length != 2 || !Uri.TryCreate(args[0], UriKind.Absolute, out origin) ||
-            origin.Scheme != "http" || origin.Host != "127.0.0.1" || origin.AbsolutePath != "/") return;
         SetProcessDPIAware();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new WorkbenchHost(origin, Path.GetFullPath(args[1])));
+
+        if (args.Length == 2) {
+            Uri directOrigin;
+            if (!Uri.TryCreate(args[0], UriKind.Absolute, out directOrigin) ||
+                directOrigin.Scheme != "http" || directOrigin.Host != "127.0.0.1" || directOrigin.AbsolutePath != "/") return;
+            Application.Run(new WorkbenchHost(directOrigin, Path.GetFullPath(args[1])));
+            return;
+        }
+
+        if (args.Length > 1) return;
+
+        var projectRoot = FindProjectRoot(AppDomain.CurrentDomain.BaseDirectory);
+        if (projectRoot == null) {
+            MessageBox.Show("Could not locate src\\server.mjs from " + AppDomain.CurrentDomain.BaseDirectory, "J.A.C.K.A.L.O.P.E.");
+            return;
+        }
+        var workspaceRoot = args.Length == 1 && Directory.Exists(args[0]) ? Path.GetFullPath(args[0]) : projectRoot;
+        var port = FindFreeLoopbackPort();
+        var origin = new Uri("http://127.0.0.1:" + port + "/");
+
+        if (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("JACKALOPE_API_TOKEN"))) {
+            var bytes = new byte[32];
+            using (var rng = new RNGCryptoServiceProvider()) rng.GetBytes(bytes);
+            var sb = new StringBuilder(64);
+            foreach (var b in bytes) sb.Append(b.ToString("x2"));
+            Environment.SetEnvironmentVariable("JACKALOPE_API_TOKEN", sb.ToString());
+        }
+
+        Process server = null;
+        try {
+            server = StartHiddenNodeServer(projectRoot, port);
+            if (!WaitForServerReady(origin, server, 8000)) {
+                MessageBox.Show("J.A.C.K.A.L.O.P.E. server failed to start. Check that Node.js >= 24 is installed on PATH.", "J.A.C.K.A.L.O.P.E.");
+                return;
+            }
+            Application.Run(new WorkbenchHost(origin, workspaceRoot));
+        } catch (Exception error) {
+            MessageBox.Show(error.Message, "J.A.C.K.A.L.O.P.E.");
+        } finally {
+            if (server != null) {
+                try {
+                    if (!server.HasExited && !server.WaitForExit(1500)) server.Kill();
+                } catch {}
+                server.Dispose();
+            }
+        }
+    }
+
+    static string FindProjectRoot(string startDir)
+    {
+        var dir = new DirectoryInfo(startDir);
+        while (dir != null) {
+            if (File.Exists(Path.Combine(dir.FullName, "src", "server.mjs"))) return dir.FullName;
+            dir = dir.Parent;
+        }
+        return null;
+    }
+
+    static int FindFreeLoopbackPort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        try {
+            listener.Start();
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        } finally {
+            listener.Stop();
+        }
+    }
+
+    static Process StartHiddenNodeServer(string projectRoot, int port)
+    {
+        var script = "import { startWorkspace } from './src/server.mjs'; await startWorkspace({ port: " + port + " });";
+        var info = new ProcessStartInfo {
+            FileName = "node.exe",
+            Arguments = "--input-type=module -e " + Quote(script),
+            WorkingDirectory = projectRoot,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+        };
+        return Process.Start(info);
+    }
+
+    static bool WaitForServerReady(Uri origin, Process server, int timeoutMs)
+    {
+        var deadline = Environment.TickCount + timeoutMs;
+        while (Environment.TickCount < deadline) {
+            if (server == null || server.HasExited) return false;
+            try {
+                using (var client = new WebClient { Encoding = Encoding.UTF8 }) {
+                    var html = client.DownloadString(origin);
+                    if (html != null && html.IndexOf("workbench-panes", StringComparison.Ordinal) >= 0) return true;
+                }
+            } catch {}
+            Thread.Sleep(150);
+        }
+        return false;
     }
 
     WorkbenchHost(Uri origin, string workspace)

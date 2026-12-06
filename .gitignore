@@ -6,6 +6,7 @@
 # Dependencies & build outputs
 /node_modules/
 /output/
+*.lnk
 
 # Local agent scratchpads
 /.agent/

@@ -34,6 +34,14 @@ $source = Join-Path $PSScriptRoot 'WorkbenchHost.cs'
 & $csc /nologo /target:winexe /platform:x64 "/out:$program" "/reference:$core" "/reference:$forms" /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.Web.Extensions.dll $source
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile the JACKALOPE desktop host.' }
 Set-Content -LiteralPath (Join-Path $desktop 'current.txt') -Value $release -NoNewline
+try {
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut((Join-Path $project 'Open JACKALOPE Desktop.lnk'))
+    $shortcut.TargetPath = $program
+    $shortcut.WorkingDirectory = $project
+    $shortcut.Description = 'Launch J.A.C.K.A.L.O.P.E. Desktop (no console flash)'
+    $shortcut.Save()
+} catch {}
 Get-ChildItem -LiteralPath $desktop -Directory |
     Where-Object { $_.Name -match '^\d{17}$' } |
     Sort-Object Name -Descending |
