@@ -1,0 +1,12 @@
+{
+  "id": "gemini",
+  "label": "Gemini",
+  "providerId": "gemini-cli",
+  "mode": "cli",
+  "protocol": "pty",
+  "binary": "gemini",
+  "launchArgs": [],
+  "exitCommand": "/quit",
+  "bannerPattern": "Gemini CLI",
+  "url": "https://gemini.google.com/app"
+}

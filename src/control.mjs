@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwnRepository, normalizeAllowedPaths } from './git-workspace.mjs';
+import { loadAgentRegistry } from './agent-registry.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
 
@@ -122,7 +123,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   let discoveredProviders = [];
   const terminalProviders = new Map();
   const detectedProviders = new Map();
-  const detectedLabels = { codex: 'Codex', claude: 'Claude', gemini: 'Gemini', agy: 'Google Antigravity', grok: 'Grok' };
+  const agentRegistry = loadAgentRegistry({ userDir: join(stateDirectory, 'agents') });
+  const detectedLabels = agentRegistry.labels;
   function mergeDetectedProviders() {
     providers = discoveredProviders.map((provider) => {
       if (!detectedProviders.has(provider.id)) return provider;
@@ -695,7 +697,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       const session = text(input.session, 'Terminal session', 200);
       if (input.agent !== null && !Object.hasOwn(detectedLabels, input.agent)) throw makeError(400, 'Unknown terminal agent');
       if (input.agent) {
-        const id = input.agent === 'agy' ? 'gemini' : input.agent === 'gemini' ? 'gemini-cli' : input.agent;
+        const id = agentRegistry.providerIdFor(input.agent);
         terminalProviders.set(session, id);
         detectedProviders.set(id, { id, label: detectedLabels[input.agent], mode: 'cli', available: false, models: [], version: null });
       } else terminalProviders.delete(session);
@@ -1239,6 +1241,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             return handoffDetails(existingQuotaHandoff ? saved : checkpoint(current, job, 'Quota handoff'), job.task);
           });
         });
+      case 'agents.list':
+        return { agents: agentRegistry.listPublic() };
       case 'preference.resolveRoute':
         return resolveTaskRoute(input.task, state().preferences, input.providerId);
       case 'preference.save':

@@ -1,0 +1,13 @@
+{
+  "id": "codex",
+  "label": "Codex",
+  "providerId": "codex",
+  "mode": "cli",
+  "protocol": "json-stream",
+  "binary": "codex",
+  "launchArgs": [],
+  "exitCommand": "/exit",
+  "resumePattern": "^codex resume [^\\s\\x00-\\x1f\\x7f]+$",
+  "bannerPattern": "OpenAI Codex",
+  "url": "https://chatgpt.com/codex"
+}

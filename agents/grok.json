@@ -1,0 +1,12 @@
+{
+  "id": "grok",
+  "label": "Grok",
+  "providerId": "grok",
+  "mode": "cli",
+  "protocol": "pty",
+  "binary": "grok",
+  "launchArgs": [],
+  "exitCommand": "/exit",
+  "bannerPattern": "Grok",
+  "url": "https://grok.com/"
+}

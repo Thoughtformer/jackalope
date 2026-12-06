@@ -1,0 +1,12 @@
+{
+  "id": "aider",
+  "label": "Aider",
+  "providerId": "aider",
+  "mode": "cli",
+  "protocol": "pty",
+  "binary": "aider",
+  "launchArgs": [],
+  "exitCommand": "/exit",
+  "bannerPattern": "Aider v",
+  "url": "https://aider.chat/"
+}

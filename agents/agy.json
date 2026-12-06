@@ -1,0 +1,12 @@
+{
+  "id": "agy",
+  "label": "Google Antigravity",
+  "providerId": "gemini",
+  "mode": "cli",
+  "protocol": "json-stream",
+  "binary": "agy",
+  "launchArgs": [],
+  "exitCommand": "/quit",
+  "bannerPattern": "Antigravity",
+  "url": "https://antigravity.google/"
+}

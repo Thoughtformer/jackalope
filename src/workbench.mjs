@@ -11,12 +11,11 @@ import { promisify } from 'node:util';
 import { CoreStream, kind } from './core-stream.mjs';
 import { browserSession } from './test-browser.mjs';
 import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './git-workspace.mjs';
+import { loadAgentRegistry } from './agent-registry.mjs';
 import { detectedSkillAgents } from './control.mjs';
 
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
-const agentExit = { codex: '/exit', claude: '/exit', gemini: '/quit', agy: '/quit', grok: '/exit' };
-const resumeCommand = /^(?:codex resume|claude (?:--resume|-r)) [^\s\x00-\x1f\x7f]+$(?![\s\S])/;
 const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview']);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fileLimit = 1024 * 1024;
@@ -457,6 +456,8 @@ async function createPreview(path, directory, mode, entry) {
 export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
+  const agentRegistry = loadAgentRegistry({ userDir: join(stateDirectory, 'agents') });
+  const agentExit = agentRegistry.exitCommands;
   const previews = new Map();
   let closing = false;
   let startingPreview = 0;
@@ -559,7 +560,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       if (Array.isArray(pane.accounts)) shape.accounts = pane.accounts.filter((id) => typeof id === 'string');
       if (typeof pane.account === 'string') shape.account = pane.account;
     }
-    if (pane.kind === 'terminal' && typeof pane.resume === 'string' && pane.resume.length <= 4096 && resumeCommand.test(pane.resume)) shape.resume = pane.resume;
+    if (pane.kind === 'terminal' && typeof pane.resume === 'string' && pane.resume.length <= 4096 && agentRegistry.matchesResume(pane.resume)) shape.resume = pane.resume;
     return shape;
   }
 
@@ -863,7 +864,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
     },
     'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28 }) => {
       validateTerminalSize(cols, rows);
-      if (resume !== undefined && (typeof resume !== 'string' || resume.length > 4096 || !resumeCommand.test(resume))) throw fault(400, 'Invalid resume command.');
+      if (resume !== undefined && (typeof resume !== 'string' || resume.length > 4096 || !agentRegistry.matchesResume(resume))) throw fault(400, 'Invalid resume command.');
 
       const folder = scoped(rangeRoot(rangeId), path);
       if (!folder.stat.isDirectory()) throw fault(400, 'Choose a terminal folder.');

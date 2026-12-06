@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import process from 'node:process';
+import { defaultAgentRegistry } from './agent-registry.mjs';
 
 const outputLimit = 64 * 1024;
 const lineLimit = 1024 * 1024;
@@ -38,7 +39,7 @@ function executable(path) {
 }
 
 function findProviderBinary(providerId) {
-  const name = providerId === 'codex' ? 'codex' : 'agy';
+  const name = defaultAgentRegistry.binaryFor(providerId);
   const windows = process.platform === 'win32';
   const paths = (process.env.PATH ?? '').split(delimiter).map((value) => value.trim().replace(/^"|"$/g, ''));
   for (const directory of paths.filter(isAbsolute)) {
