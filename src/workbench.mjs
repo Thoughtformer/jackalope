@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, watch } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, watch } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -816,17 +816,87 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       if (!folder.stat.isDirectory()) throw fault(400, 'Choose an upload folder.');
       return writeWorkspaceFile(rangeRoot(rangeId), [folder.display, name].filter(Boolean).join('/'), bytes);
     },
-    'tool.openExplorer': async ({ path = '', rangeId, jobId, select = false, native = false }) => {
+    'tool.openExplorer': async ({ path = '', rangeId, jobId, select = false, native = false, fromTerminal = false }) => {
       const baseRoot = jobId ? changeRoot(rangeId, jobId) : rangeRoot(rangeId);
+      let resolvedPath = path;
+      if (fromTerminal) {
+        select = true;
+        if (typeof path !== 'string' || !path.trim() || path.length > 2048 || /[\x00-\x1f\x7f]/.test(path)) {
+          throw fault(400, 'Choose a valid file path.');
+        }
+        let candidate = path.trim();
+        if (/^file:\/\/\//i.test(candidate)) {
+          try {
+            const decoded = decodeURIComponent(candidate.replace(/^file:\/\//i, ''));
+            candidate = windows && /^\/[A-Za-z]:/.test(decoded) ? decoded.slice(1) : decoded;
+          } catch { throw fault(400, 'Invalid file URL.'); }
+        }
+        candidate = candidate.replace(/#L\d+(?:-L?\d+)?$/i, '').replace(/:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/, '');
+        if (isAbsolute(candidate) || /^[A-Za-z]:/.test(candidate)) {
+          const abs = resolve(candidate);
+          let rel;
+          if (within(baseRoot, abs)) {
+            rel = relative(baseRoot, abs);
+          } else if (windows && abs.toLowerCase().startsWith(baseRoot.toLowerCase() + '\\')) {
+            rel = abs.slice(baseRoot.length + 1);
+          } else if (windows && abs.toLowerCase() === baseRoot.toLowerCase()) {
+            rel = '';
+          } else {
+            throw fault(403, 'Path is outside this Range.');
+          }
+          resolvedPath = rel.replaceAll('\\', '/');
+        } else {
+          resolvedPath = candidate.replace(/^(?:\.[\\/])+/, '').replaceAll('\\', '/');
+        }
+      }
       let targetPath, display, isDir;
       try {
-        const file = scoped(baseRoot, path);
+        const file = scoped(baseRoot, resolvedPath);
         targetPath = file.path;
         display = file.display;
         isDir = file.stat.isDirectory();
       } catch (err) {
-        if (err.statusCode === 404 && path) {
-          const parentRel = path.split('/').slice(0, -1).join('/');
+        if (fromTerminal && err.statusCode === 404 && resolvedPath) {
+          const wanted = resolvedPath.replace(/^\/+|\/+$/g, '').toLowerCase();
+          let matched = null;
+          if (wanted) {
+            const queue = [{ relDir: '', depth: 0 }];
+            let visited = 0;
+            while (queue.length && !matched && visited < 10000) {
+              const { relDir, depth } = queue.shift();
+              const dir = relDir ? join(baseRoot, relDir) : baseRoot;
+              const batch = [];
+              let handle;
+              try {
+                handle = opendirSync(dir);
+                let dirent;
+                while ((dirent = handle.readSync()) !== null) {
+                  if (++visited > 10000) break;
+                  if (!fileSegment(dirent.name) || dirent.name === 'node_modules') continue;
+                  if (!dirent.isDirectory() && !dirent.isFile()) continue;
+                  batch.push({ name: dirent.name, isDir: dirent.isDirectory() });
+                }
+              } catch { continue; }
+              finally { try { handle?.closeSync(); } catch {} }
+              batch.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+              for (const entry of batch) {
+                const entryRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+                const lower = entryRel.toLowerCase();
+                if (lower === wanted || lower.endsWith('/' + wanted)) {
+                  matched = entryRel;
+                  break;
+                }
+                if (entry.isDir && depth < 12) queue.push({ relDir: entryRel, depth: depth + 1 });
+              }
+            }
+          }
+          if (!matched) throw fault(404, `File "${resolvedPath}" was not found in this Range.`);
+          const file = scoped(baseRoot, matched);
+          targetPath = file.path;
+          display = file.display;
+          isDir = file.stat.isDirectory();
+        } else if (!fromTerminal && err.statusCode === 404 && resolvedPath) {
+          const parentRel = resolvedPath.split('/').slice(0, -1).join('/');
           const parent = scoped(baseRoot, parentRel);
           targetPath = parent.path;
           display = parent.display;

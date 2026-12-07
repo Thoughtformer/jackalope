@@ -991,6 +991,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
 
   function showMenu(event, pane) {
     beginMenu(event);
+    const contextActions = leaves.get(pane.id)?.contextActions?.(event) ?? [];
+    for (const [label, action] of contextActions) menu.append(button(label, action));
     const group = groupFor(pane);
     const target = group ?? pane;
     const types = element('div', 'Set pane to', 'pane-menu-label');

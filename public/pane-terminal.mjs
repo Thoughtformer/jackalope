@@ -3,7 +3,7 @@
 import { Terminal } from './vendor/xterm.mjs';
 import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
-import { extractImagePaths, showTerminalImageLightbox } from './terminal-media.mjs';
+import { extractImagePaths, extractTerminalFileCandidate, normalizeTerminalCandidate, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
 
 /**
  * @param {{
@@ -456,6 +456,45 @@ export function mountTerminalPane({
       terminal.select(match.col, match.row, match.len);
     },
     clear() { terminal?.clearSelection(); },
+  };
+  /** @param {MouseEvent} event */
+  function fileCandidateAtEvent(event) {
+    if (!terminal) return null;
+    if (terminal.hasSelection?.()) {
+      const selected = normalizeTerminalCandidate(terminal.getSelection());
+      if (selected) return selected;
+    }
+    const screen = output.querySelector('.xterm-screen') ?? output;
+    if (!(event.target instanceof Node) || !output.contains(event.target)) return null;
+    const cell = terminal._core?._renderService?.dimensions?.css?.cell;
+    if (!cell?.width || !cell?.height) return null;
+    const rect = screen.getBoundingClientRect();
+    const col = Math.floor((event.clientX - rect.left) / cell.width);
+    const row = Math.floor((event.clientY - rect.top) / cell.height);
+    if (col < 0 || row < 0 || col >= terminal.cols || row >= terminal.rows) return null;
+    const buf = terminal.buffer.active;
+    const targetRow = buf.viewportY + row;
+    const line = buf.getLine(targetRow);
+    if (!line) return null;
+    let startRow = targetRow;
+    while (startRow > 0 && buf.getLine(startRow)?.isWrapped) startRow -= 1;
+    let endRow = targetRow;
+    while (endRow + 1 < buf.length && buf.getLine(endRow + 1)?.isWrapped) endRow += 1;
+    let combined = '';
+    let offsetCol = col;
+    for (let r = startRow; r <= endRow; r += 1) {
+      const segment = buf.getLine(r)?.translateToString(r === endRow) ?? '';
+      if (r < targetRow) offsetCol += segment.length;
+      combined += segment;
+    }
+    return extractTerminalFileCandidate(combined, offsetCol);
+  }
+  leaf.contextActions = (/** @type {MouseEvent} */ event) => {
+    const candidate = fileCandidateAtEvent(event);
+    if (!candidate) return [];
+    const shortName = candidate.split(/[\\/]/).filter(Boolean).pop() ?? candidate;
+    const label = shortName.length > 36 ? shortName.slice(0, 33) + '...' : shortName;
+    return [[`Open "${label}" in Explorer`, () => openInExplorer(post, { path: candidate, rangeId, select: true, fromTerminal: true })]];
   };
   leaf.focus = () => terminal ? terminal.focus() : section.focus();
   leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;

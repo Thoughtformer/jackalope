@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createWorkbench } from '../src/workbench.mjs';
+import { extractTerminalFileCandidate, normalizeTerminalCandidate } from '../public/terminal-media.mjs';
 
 async function fixture(t) {
   const temp = resolve(tmpdir());
@@ -189,4 +190,52 @@ test('saved layouts write schemaVersion + .bak and recover cleanly from corrupt 
   const recovered = await run('tool.savedLayoutsList');
   assert.equal(recovered.layouts.length, 1);
   assert.equal(recovered.layouts[0].name, 'first');
+});
+
+test('terminal filename extractor parses paths, bare names, quotes, and rejects URLs or versions', () => {
+  const line1 = 'Edited src/workbench.mjs:42:10 and package.json (Antigravity CLI 1.5.25)';
+  assert.equal(extractTerminalFileCandidate(line1, line1.indexOf('workbench')), 'src/workbench.mjs');
+  assert.equal(extractTerminalFileCandidate(line1, line1.indexOf('package')), 'package.json');
+  assert.equal(extractTerminalFileCandidate(line1, line1.indexOf('1.5.25')), null);
+  assert.equal(extractTerminalFileCandidate(line1, line1.indexOf('Edited')), null);
+
+  const line2 = 'Saved "C:\\Projects\\open sorts\\my file.py" and see https://example.com/app.js';
+  assert.equal(extractTerminalFileCandidate(line2, line2.indexOf('my file')), 'C:\\Projects\\open sorts\\my file.py');
+  assert.equal(extractTerminalFileCandidate(line2, line2.indexOf('example.com')), null);
+
+  // Quoted-span parity: text between two separate quoted strings must not be treated as quoted.
+  const line3 = '"a" see readme.md "b"';
+  assert.equal(extractTerminalFileCandidate(line3, line3.indexOf('readme')), 'readme.md');
+
+  assert.equal(normalizeTerminalCandidate('file:///C:/Projects/open-sorts/app.mjs#L10-L20'), 'C:/Projects/open-sorts/app.mjs');
+  assert.equal(normalizeTerminalCandidate('Makefile'), 'Makefile');
+});
+
+test('tool.openExplorer with fromTerminal resolves relative, bare, and in-Range absolute paths safely', async (t) => {
+  if (process.platform !== 'win32') return t.skip('native fullPath return check is Windows-specific.');
+  const { run, root } = await fixture(t);
+  await mkdir(join(root, 'nested', 'deep'), { recursive: true });
+  await run('tool.write', { path: 'nested/deep/target.mjs', text: 'export const ok = true;\n' });
+  await writeFile(join(root, '.env'), 'SECRET=1');
+
+  const byRel = await run('tool.openExplorer', { path: './nested/deep/target.mjs:1:5', select: true, native: true, fromTerminal: true });
+  assert.equal(byRel.path, 'nested/deep/target.mjs');
+  assert.equal(byRel.select, true);
+
+  const byBare = await run('tool.openExplorer', { path: 'target.mjs', select: true, native: true, fromTerminal: true });
+  assert.equal(byBare.path, 'nested/deep/target.mjs');
+
+  const byAbs = await run('tool.openExplorer', { path: join(root, 'nested', 'deep', 'target.mjs'), select: true, native: true, fromTerminal: true });
+  assert.equal(byAbs.path, 'nested/deep/target.mjs');
+
+  await assert.rejects(run('tool.openExplorer', { path: 'C:\\Windows\\System32\\cmd.exe', native: true, fromTerminal: true }), { statusCode: 403 });
+  await assert.rejects(run('tool.openExplorer', { path: '\\\\?\\C:\\Windows\\win.ini', native: true, fromTerminal: true }), { statusCode: 403 });
+  await assert.rejects(run('tool.openExplorer', { path: '..\\..\\Windows\\win.ini', native: true, fromTerminal: true }), { statusCode: 403 });
+  await assert.rejects(run('tool.openExplorer', { path: 'C:foo.txt', native: true, fromTerminal: true }), { statusCode: 403 });
+  await assert.rejects(run('tool.openExplorer', { path: 'nested/deep/target.mjs::$DATA', native: true, fromTerminal: true }), { statusCode: 403 });
+  await assert.rejects(run('tool.openExplorer', { path: '.git.', native: true, fromTerminal: true }), { statusCode: 403 });
+  await assert.rejects(run('tool.openExplorer', { path: 'CON.txt', native: true, fromTerminal: true }), { statusCode: 403 });
+  await assert.rejects(run('tool.openExplorer', { path: 'target.mjs\x00', native: true, fromTerminal: true }), { statusCode: 400 });
+  await assert.rejects(run('tool.openExplorer', { path: '.env', native: true, fromTerminal: true }), { statusCode: 403 });
+  await assert.rejects(run('tool.openExplorer', { path: 'does-not-exist.mjs', native: true, fromTerminal: true }), { statusCode: 404 });
 });

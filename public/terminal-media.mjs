@@ -123,6 +123,77 @@ export function extractImagePaths(text) {
   return found;
 }
 
+const KNOWN_EXTENSIONLESS_FILES = new Set([
+  'makefile', 'dockerfile', 'license', 'licence', 'readme', 'changelog',
+  'contributing', 'authors', 'notice', 'gemfile', 'rakefile', 'procfile',
+  'brewfile', 'justfile', 'vagrantfile', 'cmakelists',
+]);
+
+/**
+ * Strip quotes, markdown wrappers, file:/// scheme, and :line(:col) / #L... suffixes.
+ * @param {string} raw
+ * @returns {string | null}
+ */
+export function normalizeTerminalCandidate(raw) {
+  if (typeof raw !== 'string') return null;
+  let token = raw.trim();
+  if (!token || token.length > 1024 || /[\r\n\0]/.test(token)) return null;
+  token = token.replace(/^["'`(<[{]+/, '').replace(/["'`)>\]}.,;!?]+$/, '');
+  if (/^https?:\/\//i.test(token)) return null;
+  if (/^file:\/\/\//i.test(token)) {
+    try { token = decodeURIComponent(token.replace(/^file:\/\/\//i, '')); } catch { return null; }
+  }
+  token = token.replace(/#L\d+(?:-L?\d+)?$/i, '');
+  token = token.replace(/:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/, '');
+  token = token.replace(/[:.,;!?]+$/, '');
+  if (!token || token === '.' || token === '..') return null;
+  const base = token.split(/[\\/]/).filter(Boolean).pop() ?? '';
+  if (!base) return null;
+  const hasSlash = /[\\/]/.test(token);
+  const hasExt = /^.+\.[a-z0-9]{1,12}$/i.test(base) && !/^\d+\.\d+(?:\.\d+)*$/.test(base);
+  const isKnown = KNOWN_EXTENSIONLESS_FILES.has(base.toLowerCase());
+  if (!hasSlash && !hasExt && !isKnown) return null;
+  return token;
+}
+
+/**
+ * Extract a file path or filename at the given 0-based column in a terminal line.
+ * @param {string} line
+ * @param {number} col
+ * @returns {string | null}
+ */
+export function extractTerminalFileCandidate(line, col) {
+  if (typeof line !== 'string' || !line.length || !Number.isInteger(col) || col < 0 || col >= line.length) return null;
+  // 1. Check if cursor is inside a properly paired quoted span (by parity, left-to-right).
+  for (const quote of ['"', "'", '`']) {
+    let open = -1;
+    for (let i = 0; i < line.length; i += 1) {
+      if (line[i] !== quote) continue;
+      if (open === -1) {
+        open = i;
+      } else {
+        if (col > open && col < i) {
+          const normalized = normalizeTerminalCandidate(line.slice(open + 1, i));
+          if (normalized) return normalized;
+        }
+        open = -1;
+      }
+    }
+  }
+  // 2. Expand around cursor over path-compatible token characters.
+  const isTokenChar = (ch) => !/[\s"'`<>|*?()[\]{}]/.test(ch);
+  let anchor = col;
+  if (!isTokenChar(line[anchor])) {
+    if (anchor > 0 && isTokenChar(line[anchor - 1])) anchor -= 1;
+    else return null;
+  }
+  let left = anchor;
+  while (left > 0 && isTokenChar(line[left - 1])) left -= 1;
+  let right = anchor + 1;
+  while (right < line.length && isTokenChar(line[right])) right += 1;
+  return normalizeTerminalCandidate(line.slice(left, right));
+}
+
 /** @type {HTMLDialogElement | undefined} */
 let mediaLightbox;
 /**
