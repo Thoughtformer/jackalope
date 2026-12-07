@@ -34,7 +34,7 @@ if (Test-Path -LiteralPath (Join-Path $project 'docs')) {
 }
 
 # Desktop launcher + compiled host binary (self-launching at release root with zero console flash)
-Copy-Item -Path (Join-Path $PSScriptRoot 'Open JACKALOPE.ps1'), (Join-Path $PSScriptRoot 'build.ps1'), (Join-Path $PSScriptRoot 'WorkbenchHost.cs') -Destination (Join-Path $stage 'desktop') -Force
+Copy-Item -Path (Join-Path $PSScriptRoot 'Open JACKALOPE.ps1'), (Join-Path $PSScriptRoot 'build.ps1'), (Join-Path $PSScriptRoot 'WorkbenchHost.cs'), (Join-Path $PSScriptRoot 'jackalope.ico') -Destination (Join-Path $stage 'desktop') -Force
 Copy-Item -Path (Join-Path (Split-Path -Parent $desktopExe) '*') -Destination $stage -Force
 Copy-Item -Path (Join-Path (Split-Path -Parent $desktopExe) '*') -Destination (Join-Path $stage "output\desktop\$releaseId") -Force
 Set-Content -LiteralPath (Join-Path $stage 'output\desktop\current.txt') -Value $releaseId -NoNewline

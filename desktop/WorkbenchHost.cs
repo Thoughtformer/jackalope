@@ -172,6 +172,7 @@ sealed class WorkbenchHost : Form
         this.origin = origin;
         this.workspace = workspace;
         Text = "J.A.C.K.A.L.O.P.E.";
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch {}
         BackColor = Color.FromArgb(10, 14, 12);
         FormBorderStyle = FormBorderStyle.None;
         var currentScreen = Screen.FromPoint(Cursor.Position);

@@ -176,7 +176,7 @@ body[data-desktop-host="true"] .masthead { padding-right: 0; user-select: none; 
   border-top: 1px solid var(--line);
   background: var(--well);
 }
-.doc-dialog-foot .primary { border-color: var(--phosphor); color: var(--phosphor); }
+.doc-dialog-foot .primary { background: var(--phosphor); border-color: var(--phosphor); color: var(--phosphor-ink); font-weight: 700; }
 .brand {
   grid-column: 1;
   display: flex;

@@ -31,7 +31,12 @@ Copy-Item -LiteralPath (Join-Path $managed 'Microsoft.Web.WebView2.Core.dll'), (
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $program = Join-Path $output 'Jackalope.Desktop.exe'
 $source = Join-Path $PSScriptRoot 'WorkbenchHost.cs'
-& $csc /nologo /target:winexe /platform:x64 "/out:$program" "/reference:$core" "/reference:$forms" /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.Web.Extensions.dll $source
+$icon = Join-Path $PSScriptRoot 'jackalope.ico'
+$iconArg = if (Test-Path -LiteralPath $icon) { "/win32icon:$icon" } else { $null }
+$cscArgs = @('/nologo', '/target:winexe', '/platform:x64', "/out:$program", "/reference:$core", "/reference:$forms", '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/reference:System.Management.dll', '/reference:System.Web.Extensions.dll')
+if ($iconArg) { $cscArgs += $iconArg }
+$cscArgs += $source
+& $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile the JACKALOPE desktop host.' }
 Set-Content -LiteralPath (Join-Path $desktop 'current.txt') -Value $release -NoNewline
 try {
@@ -39,6 +44,7 @@ try {
     $shortcut = $shell.CreateShortcut((Join-Path $project 'Open JACKALOPE Desktop.lnk'))
     $shortcut.TargetPath = $program
     $shortcut.WorkingDirectory = $project
+    $shortcut.IconLocation = "$program,0"
     $shortcut.Description = 'Launch J.A.C.K.A.L.O.P.E. Desktop (no console flash)'
     $shortcut.Save()
 } catch {}
