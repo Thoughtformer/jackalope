@@ -31,9 +31,9 @@ sealed class WorkbenchHost : Form
     readonly Dictionary<string, object> pendingChats = new Dictionary<string, object>();
     bool closingForm;
     bool shutdownFinished;
-    bool navigationReady;
+    bool appReady;
     bool revealed;
-    System.Windows.Forms.Timer revealGraceTimer;
+    System.Windows.Forms.Timer revealSettleTimer;
     System.Windows.Forms.Timer revealDeadlineTimer;
     System.Windows.Forms.Timer fadeTimer;
     Rectangle updatePill;
@@ -188,7 +188,7 @@ sealed class WorkbenchHost : Form
         ResizeEnd += (sender, args) => FitToScreen();
         workbench.DefaultBackgroundColor = Color.FromArgb(10, 14, 12);
         Controls.Add(workbench);
-        revealDeadlineTimer = new System.Windows.Forms.Timer { Interval = 6500 };
+        revealDeadlineTimer = new System.Windows.Forms.Timer { Interval = 12000 };
         revealDeadlineTimer.Tick += (sender, args) => RevealWindow();
         revealDeadlineTimer.Start();
         Shown += async (sender, args) => {
@@ -198,17 +198,6 @@ sealed class WorkbenchHost : Form
                 await workbench.EnsureCoreWebView2Async(environment);
                 workbench.CoreWebView2.NavigationStarting += (view, navigation) => {
                     if (!SameOrigin(navigation.Uri) || IsApiUri(navigation.Uri)) navigation.Cancel = true;
-                };
-                workbench.CoreWebView2.NavigationCompleted += (view, nav) => {
-                    if (revealed) return;
-                    navigationReady = true;
-                    if (revealGraceTimer != null) { revealGraceTimer.Stop(); revealGraceTimer.Dispose(); }
-                    revealGraceTimer = new System.Windows.Forms.Timer { Interval = 500 };
-                    revealGraceTimer.Tick += (s2, a2) => {
-                        revealGraceTimer.Stop();
-                        if (pendingChats.Count == 0) RevealWindow();
-                    };
-                    revealGraceTimer.Start();
                 };
                 workbench.CoreWebView2.NewWindowRequested += (view, request) => {
                     request.Handled = true;
@@ -244,7 +233,7 @@ sealed class WorkbenchHost : Form
             finally { shutdownFinished = true; Close(); }
         };
         FormClosed += (sender, args) => {
-            if (revealGraceTimer != null) { revealGraceTimer.Stop(); revealGraceTimer.Dispose(); revealGraceTimer = null; }
+            if (revealSettleTimer != null) { revealSettleTimer.Stop(); revealSettleTimer.Dispose(); revealSettleTimer = null; }
             if (revealDeadlineTimer != null) { revealDeadlineTimer.Stop(); revealDeadlineTimer.Dispose(); revealDeadlineTimer = null; }
             if (fadeTimer != null) { fadeTimer.Stop(); fadeTimer.Dispose(); fadeTimer = null; }
             if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
@@ -252,11 +241,24 @@ sealed class WorkbenchHost : Form
         };
     }
 
+    void ScheduleReveal(int delayMs)
+    {
+        if (revealed || IsDisposed) return;
+        if (delayMs <= 0) { RevealWindow(); return; }
+        if (revealSettleTimer != null) { revealSettleTimer.Stop(); revealSettleTimer.Dispose(); }
+        revealSettleTimer = new System.Windows.Forms.Timer { Interval = delayMs };
+        revealSettleTimer.Tick += (sender, args) => {
+            revealSettleTimer.Stop();
+            if (pendingChats.Count == 0) RevealWindow();
+        };
+        revealSettleTimer.Start();
+    }
+
     void RevealWindow()
     {
         if (revealed || IsDisposed) return;
         revealed = true;
-        if (revealGraceTimer != null) { revealGraceTimer.Stop(); revealGraceTimer.Dispose(); revealGraceTimer = null; }
+        if (revealSettleTimer != null) { revealSettleTimer.Stop(); revealSettleTimer.Dispose(); revealSettleTimer = null; }
         if (revealDeadlineTimer != null) { revealDeadlineTimer.Stop(); revealDeadlineTimer.Dispose(); revealDeadlineTimer = null; }
         UpdateDockedWindows();
         fadeTimer = new System.Windows.Forms.Timer { Interval = 15 };
@@ -366,6 +368,9 @@ sealed class WorkbenchHost : Form
                 var paths = dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileNames : new string[0];
                 workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { id = TextValue(message, "id"), paths }));
             }
+        } else if (action == "app.ready") {
+            appReady = true;
+            if (!revealed && pendingChats.Count == 0) ScheduleReveal(chats.Count > 0 ? 700 : 0);
         } else if (action == "chat.layout") {
             slots.Clear();
             object overlay;
@@ -477,7 +482,7 @@ sealed class WorkbenchHost : Form
             } finally {
                 object current;
                 if (pendingChats.TryGetValue(key, out current) && current == attempt) pendingChats.Remove(key);
-                if (!revealed && navigationReady && pendingChats.Count == 0) RevealWindow();
+                if (!revealed && appReady && pendingChats.Count == 0) ScheduleReveal(700);
             }
         }
     }
