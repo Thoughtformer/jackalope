@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { createWorkbench, validateExternalUrl } from '../src/workbench.mjs';
+import { createWorkbench, redactExportedScrollback, stripTerminalEscapes, validateExternalUrl } from '../src/workbench.mjs';
 import { extractTerminalFileCandidate, extractTerminalUrlCandidate, normalizeTerminalCandidate, normalizeTerminalUrl } from '../public/terminal-media.mjs';
 
 async function fixture(t) {
@@ -237,6 +237,37 @@ test('validateExternalUrl and tool.resolveTerminalFile enforce strict URL and Ra
   assert.equal(resolved.fullPath, join(root, 'sub', 'hello.mjs'));
   await assert.rejects(run('tool.resolveTerminalFile', { path: 'C:\\Windows\\win.ini' }), { statusCode: 403 });
   await assert.rejects(run('tool.resolveTerminalFile', { path: 'missing.mjs' }), { statusCode: 404 });
+});
+
+test('stripTerminalEscapes and tool.terminalExport strip all escapes and redact PEM + ANSI-split secrets', async (t) => {
+  assert.equal(stripTerminalEscapes('\x1b[32mhello\x1b[0m\t\nworld'), 'hello\t\nworld');
+  assert.equal(stripTerminalEscapes('\x1b]52;c;QUFB\x07\x1bP1+r\x1b\\\x9d0;t\x9c\x1b]0;unterminatedok'), '');
+  const reassembled = stripTerminalEscapes('\x1b\x1b[6n]52;c;QUFB\x07safe');
+  assert.ok(!reassembled.includes('\x1b'));
+
+  const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtest1234567890\n-----END RSA PRIVATE KEY-----';
+  const ansiSecret = '\x1b[31msk-proj-\x1b[32mABCDEFGHIJKLMNOPQRSTUVWX\x1b[0m';
+  const exported = redactExportedScrollback(`ok\n${ansiSecret}\n${pem}\ndone`);
+  assert.ok(!exported.text.includes('ABCDEFGHIJKLMNOPQRSTUVWX'));
+  assert.ok(!exported.text.includes('MIIEowIBAAKCAQEAtest1234567890'));
+  assert.ok(exported.redactions >= 2);
+
+  const { run } = await fixture(t);
+  const term = await run('tool.terminalStart');
+  const cmd = process.platform === 'win32'
+    ? "Write-Output ('EXPORT-' + 'OK'); Write-Output ('sk-proj-' + 'ZZZZZZZZZZZZZZZZZZZZZZZZ')"
+    : "printf 'EXPORT-OK\\nsk-proj-ZZZZZZZZZZZZZZZZZZZZZZZZ\\n'";
+  await run('tool.terminalInput', { id: term.id, text: cmd, submit: true });
+  await eventual(
+    () => run('tool.terminalRead', { id: term.id }),
+    ({ output }) => output.includes('EXPORT-OK'),
+    'missing export marker',
+  );
+  const res = await run('tool.terminalExport', { id: term.id });
+  assert.ok(res.text.includes('EXPORT-OK'));
+  assert.ok(!res.text.includes('sk-proj-ZZZZZZZZZZZZZZZZZZZZZZZZ'));
+  assert.ok(res.redactions >= 1);
+  await run('tool.terminalStop', { id: term.id });
 });
 
 test('tool.openExplorer with fromTerminal resolves relative, bare, and in-Range absolute paths safely', async (t) => {

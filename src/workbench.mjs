@@ -13,7 +13,7 @@ import { browserSession } from './test-browser.mjs';
 import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './git-workspace.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { detectedSkillAgents } from './control.mjs';
-import { scanSecrets } from './guards.mjs';
+import { redactSecrets, scanSecrets } from './guards.mjs';
 
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
@@ -40,6 +40,31 @@ const keyBytes = new Map([
 
 function fault(statusCode, message) {
   return Object.assign(new Error(message), { statusCode });
+}
+
+const TERMINAL_ESCAPE_SEQ = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c|(?=\x1b)|$)|(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[\s\S]*?(?:\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[\s\S]?|[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f]/g;
+
+export function stripTerminalEscapes(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(TERMINAL_ESCAPE_SEQ, '');
+}
+
+export function redactExportedScrollback(raw) {
+  const stripped = stripTerminalEscapes(raw);
+  let redactions = 0;
+  const lines = stripped.split('\n').map((line) => {
+    const hits = scanSecrets(line);
+    if (!hits.length) return line;
+    redactions += hits.length;
+    return redactSecrets(line);
+  });
+  let text = lines.join('\n');
+  const multiHits = scanSecrets(text);
+  if (multiHits.length) {
+    redactions += multiHits.length;
+    text = redactSecrets(text);
+  }
+  return { text, redactions };
 }
 
 export function validateExternalUrl(url) {
@@ -1099,6 +1124,14 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
     'tool.terminalRead': ({ id, offset, tail }) => {
       const session = item(sessions, id, 'Terminal');
       return { ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)), active: session.active, format: session.format, state: terminalState(session), lastOutputAt: session.log.lastOutputAt, resume: session.log.resume };
+    },
+    'tool.terminalExport': ({ id, rangeId }) => {
+      rangeRoot(rangeId);
+      const session = item(sessions, id, 'Terminal');
+      if (rangeId !== undefined && session.rangeId !== undefined && rangeId !== session.rangeId) {
+        throw fault(404, 'Terminal is not in this Range.');
+      }
+      return redactExportedScrollback(session.log.tail(512 * 1024));
     },
     'tool.terminalInput': ({ id, text, submit = false }) => {
       const session = item(sessions, id, 'Terminal');

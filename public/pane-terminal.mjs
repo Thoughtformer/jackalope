@@ -609,6 +609,22 @@ export function mountTerminalPane({
     }
     return actions;
   };
+  leaf.actions = [['Save scrollback…', async () => {
+    if (!pane.session) { tell('Start a terminal session first.', true); return; }
+    const res = await post('tool.terminalExport', { id: pane.session, rangeId });
+    const agent = terminalAgents.get(pane.session)?.agent || 'shell';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const blob = new Blob([res.text ?? ''], { type: 'text/plain;charset=utf-8' });
+    const href = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = `terminal-${agent}-${stamp}.txt`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+    tell(`Saved. ${res.redactions ?? 0} secrets redacted (best-effort — review before sharing)`);
+  }]];
   leaf.focus = () => terminal ? terminal.focus() : section.focus();
   leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;
   leaf.resize = queueResize;
