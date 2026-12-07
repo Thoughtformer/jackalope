@@ -1702,7 +1702,7 @@ async function openDocDialog(kind) {
 
 function dismissWelcome() {
   const dialog = $('welcome-dialog');
-  const dontShow = $('welcome-dont-show')?.checked !== false;
+  const dontShow = Boolean($('welcome-dont-show')?.checked);
   if (dialog?.open) dialog.close();
   if (dontShow) {
     localStorage.setItem('jackalope-welcome-seen', docVersion);
@@ -1712,7 +1712,7 @@ function dismissWelcome() {
 
 $('welcome-start')?.addEventListener('click', dismissWelcome);
 $('welcome-dialog')?.addEventListener('cancel', () => {
-  if ($('welcome-dont-show')?.checked !== false) {
+  if ($('welcome-dont-show')?.checked) {
     localStorage.setItem('jackalope-welcome-seen', docVersion);
     post('preferences.save', { welcomeSeenVersion: docVersion }).catch(() => {});
   }
