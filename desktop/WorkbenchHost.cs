@@ -320,6 +320,15 @@ sealed class WorkbenchHost : Form
         } catch {}
     }
 
+    protected override CreateParams CreateParams
+    {
+        get {
+            var cp = base.CreateParams;
+            cp.Style |= 0x00080000 | 0x00020000; // WS_SYSMENU | WS_MINIMIZEBOX (required by Win11 taskbar for dynamic WM_SETICON)
+            return cp;
+        }
+    }
+
     protected override void WndProc(ref Message m)
     {
         const int WM_NCHITTEST = 0x0084;
