@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { analyzePaste } from '../public/paste-guard.mjs';
+import { analyzePaste, hasPermissionBypassFlag } from '../public/paste-guard.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 
 test('analyzePaste detects risky shell patterns regardless of agent presence', () => {
@@ -68,4 +68,15 @@ test('tool.scanText returns secret kinds/count without echoing matches and enfor
   assert.deepEqual(clean, { kinds: [], count: 0 });
 
   await assert.rejects(wb.handle('tool.scanText', { text: 'x'.repeat(256 * 1024 + 1) }), { statusCode: 400 });
+});
+
+test('hasPermissionBypassFlag detects supported bypass flags and ignores normal launches', () => {
+  assert.equal(hasPermissionBypassFlag('agy --dangerously-skip-permissions'), true);
+  assert.equal(hasPermissionBypassFlag('claude --allow-dangerously-skip-permissions'), true);
+  assert.equal(hasPermissionBypassFlag('codex --dangerously-bypass-approvals-and-sandbox'), true);
+  assert.equal(hasPermissionBypassFlag('codex --yolo'), true);
+  assert.equal(hasPermissionBypassFlag('codex --full-auto'), true);
+  assert.equal(hasPermissionBypassFlag('gemini --skip-trust'), true);
+  assert.equal(hasPermissionBypassFlag('agy --model neon'), false);
+  assert.equal(hasPermissionBypassFlag('claude --resume sess-1'), false);
 });

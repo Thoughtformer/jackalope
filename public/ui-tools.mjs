@@ -44,6 +44,7 @@ import {
   visitPanes,
 } from './pane-tree.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
+import { showPermissionBypassBadge } from './paste-guard.mjs';
 import { findTextOffsets, selectTextareaMatch } from './terminal-media.mjs';
 export { syncTerminalTheme };
 import { createPaneFinder } from './pane-finder.mjs';
@@ -568,7 +569,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       const leaf = leaves.get(pane.id);
       const state = terminalAgents.get(paneSession(pane));
       if (leaf && state && (state.agent || includeShells)) entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
-        model: state.model, attention: state.attention, working: state.working, activity: state.activity });
+        model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), activity: state.activity });
       for (const account of leaf?.accounts?.() ?? []) {
         entries.push({ pane, account: account.id, accountProvider: account.provider, agent: account.provider === 'chatgpt' ? 'codex' : account.provider, name: account.label, model: account.model, activity: chatActivity.get(account.id) });
       }
@@ -614,8 +615,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const group = activeRange();
     const visible = workbenchVisible();
     const folder = group.root.split(/[\\/]/).filter(Boolean).at(-1) ?? group.name;
-    const display = entries.map(({ pane, account, name, agent, model, attention, working, activity }) => ({
-      pane, account, name, agent, model, needs: Boolean(attention),
+    const showYolo = showPermissionBypassBadge();
+    const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, activity }) => ({
+      pane, account, name, agent, model, needs: Boolean(attention), risky: Boolean(risky && showYolo),
       running: Boolean(working && activity > Date.now() - 3000 && visible && leaves.get(pane.id).section.isConnected),
       age: age(activity), current: focused === pane && (!account || pane.account === account),
     }));
@@ -639,6 +641,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         if (entry.current) row.setAttribute('aria-current', 'true');
         const label = element('span', '', 'dogie-label');
         label.append(element('span', entry.name, 'dogie-name'));
+        if (entry.risky) {
+          const badge = element('span', 'YOLO', 'yolo-badge');
+          badge.dataset.tip = 'Launched with permission checks disabled';
+          badge.title = 'Launched with permission checks disabled';
+          label.append(badge);
+        }
         if (entry.model) label.append(element('span', entry.model, 'dogie-folder'));
         const state = element('span', '', 'dogie-state');
         if (entry.needs) state.dataset.attention = '';
@@ -1667,9 +1675,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   function updateTabLabels(group) {
+    const showYolo = showPermissionBypassBadge();
     for (const { pane, select, title, attention, close } of groupViews.get(group) ?? []) {
       const session = paneSession(pane);
-      const agent = terminalAgents.get(session)?.agent;
+      const state = terminalAgents.get(session);
+      const agent = state?.agent;
       const name = tabTitle(pane);
       if (title.textContent !== name) {
         title.textContent = name;
@@ -1683,7 +1693,18 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         next.setAttribute('aria-hidden', 'true');
         mark.replaceWith(next);
       }
-      attention.hidden = !terminalAgents.get(session)?.attention;
+      const existingYolo = select.querySelector('.yolo-badge');
+      if (state?.risky && showYolo) {
+        if (!existingYolo) {
+          const badge = element('span', 'YOLO', 'yolo-badge');
+          badge.dataset.tip = 'Launched with permission checks disabled';
+          badge.title = 'Launched with permission checks disabled';
+          title.after(badge);
+        }
+      } else {
+        existingYolo?.remove();
+      }
+      attention.hidden = !state?.attention;
     }
   }
 

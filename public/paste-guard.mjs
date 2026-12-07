@@ -14,6 +14,38 @@ const RISKY_PATTERNS = [
 export const DEFAULT_LINE_THRESHOLD = 6;
 
 /**
+ * CLI launch flags that disable or bypass agent permission checks.
+ * Note: modes toggled interactively inside an agent's TUI after launch cannot be detected here.
+ */
+export const PERMISSION_BYPASS_FLAGS = Object.freeze([
+  '--dangerously-skip-permissions',
+  '--allow-dangerously-skip-permissions',
+  '--dangerously-bypass-approvals-and-sandbox',
+  '--yolo',
+  '--full-auto',
+  '--skip-trust',
+]);
+
+/**
+ * Pure check whether a shell command line contains a permission-bypass launch flag.
+ * @param {string} command
+ * @returns {boolean}
+ */
+export function hasPermissionBypassFlag(command) {
+  if (typeof command !== 'string' || !command) return false;
+  const tokens = command.trim().split(/\s+/);
+  return tokens.some((tok) => {
+    const flag = tok.split('=')[0].toLowerCase();
+    return PERMISSION_BYPASS_FLAGS.includes(flag);
+  });
+}
+
+/** @returns {boolean} */
+export function showPermissionBypassBadge() {
+  return localStorage.getItem('jackalope-show-permission-bypass-badge') !== 'false';
+}
+
+/**
  * Pure analysis of pasted terminal text.
  * Never returns or echoes secret values — only kind labels and reason strings.
  * @param {string} text

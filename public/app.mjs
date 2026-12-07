@@ -888,6 +888,7 @@ function renderPreferences() {
   form.elements.namedItem('warnSecretPaste').checked = prefs.warnSecretPaste ?? (localStorage.getItem('jackalope-warn-secret-paste') !== 'false');
   form.elements.namedItem('warnRiskyPaste').checked = prefs.warnRiskyPaste ?? (localStorage.getItem('jackalope-warn-risky-paste') !== 'false');
   form.elements.namedItem('riskyPasteLineThreshold').value = String(prefs.riskyPasteLineThreshold ?? (Number(localStorage.getItem('jackalope-risky-paste-lines')) || 6));
+  form.elements.namedItem('showPermissionBypassBadge').checked = prefs.showPermissionBypassBadge ?? (localStorage.getItem('jackalope-show-permission-bypass-badge') !== 'false');
   }
   setContent(testToolsProviders, getProviders().filter((provider) => provider.mode === 'cli').map((provider) => {
     const row = item('div', null, 'test-tools-provider');
@@ -1387,7 +1388,7 @@ $('skill-form').addEventListener('submit', async (event) => {
 
 const preferencesForm = $('preferences-form');
 for (const [heading, names] of [
-  ['Display Settings', ['splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold']],
+  ['Display Settings', ['splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge']],
   ['Notification Settings', ['audible', 'desktopNotifications', 'autoSwitch']],
   ['Chat Settings', ['chatBrowser']],
 ]) {
@@ -1404,6 +1405,7 @@ function loadAppearance(prefs) {
   localStorage.setItem('jackalope-warn-secret-paste', String(prefs.warnSecretPaste ?? (localStorage.getItem('jackalope-warn-secret-paste') !== 'false')));
   localStorage.setItem('jackalope-warn-risky-paste', String(prefs.warnRiskyPaste ?? (localStorage.getItem('jackalope-warn-risky-paste') !== 'false')));
   localStorage.setItem('jackalope-risky-paste-lines', String(prefs.riskyPasteLineThreshold ?? (Number(localStorage.getItem('jackalope-risky-paste-lines')) || 6)));
+  localStorage.setItem('jackalope-show-permission-bypass-badge', String(prefs.showPermissionBypassBadge ?? (localStorage.getItem('jackalope-show-permission-bypass-badge') !== 'false')));
   localStorage.setItem('jackalope-desktop-notifications', String(prefs.desktopNotifications ?? (localStorage.getItem('jackalope-desktop-notifications') !== 'false')));
   const splash = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
   localStorage.setItem('jackalope-splash', String(splash));
@@ -1447,7 +1449,7 @@ testToolsToggle.addEventListener('change', () => {
   testToolsProviders.hidden = !testToolsEnabled;
 });
 $('preferences-form').append(testToolsSection);
-$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
+$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
 $('preferences-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -1460,7 +1462,7 @@ $('preferences-form').addEventListener('submit', async (event) => {
   const riskyPasteLineThreshold = Number.isInteger(rawLineThreshold) && rawLineThreshold >= 2 && rawLineThreshold <= 100 ? rawLineThreshold : 6;
   const preferences = {
     audible: checked('audible'), desktopNotifications: checked('desktopNotifications'), autoSwitch: checked('autoSwitch'), splash: checked('splash'), terminalPredictions: checked('terminalPredictions'),
-    warnSecretPaste: checked('warnSecretPaste'), warnRiskyPaste: checked('warnRiskyPaste'), riskyPasteLineThreshold,
+    warnSecretPaste: checked('warnSecretPaste'), warnRiskyPaste: checked('warnRiskyPaste'), riskyPasteLineThreshold, showPermissionBypassBadge: checked('showPermissionBypassBadge'),
     chatBrowser: form.elements.namedItem('chatBrowser').value,
   };
   const changedBrowser = preferences.chatBrowser !== (state.preferences.chatBrowser ?? 'default');
@@ -1472,6 +1474,7 @@ $('preferences-form').addEventListener('submit', async (event) => {
     localStorage.setItem('jackalope-warn-secret-paste', String(preferences.warnSecretPaste));
     localStorage.setItem('jackalope-warn-risky-paste', String(preferences.warnRiskyPaste));
     localStorage.setItem('jackalope-risky-paste-lines', String(preferences.riskyPasteLineThreshold));
+    localStorage.setItem('jackalope-show-permission-bypass-badge', String(preferences.showPermissionBypassBadge));
     localStorage.setItem('jackalope-desktop-notifications', String(preferences.desktopNotifications));
     if (changedBrowser) workbenchPanes.changeChatBrowser();
   }

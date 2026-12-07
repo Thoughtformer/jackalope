@@ -4,7 +4,7 @@ import { Terminal } from './vendor/xterm.mjs';
 import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
 import { extractImagePaths, extractTerminalFileCandidate, normalizeTerminalCandidate, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
-import { analyzePaste, confirmRiskyPaste, readPasteGuardSettings } from './paste-guard.mjs';
+import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
 
 /**
  * @param {{
@@ -431,6 +431,7 @@ export function mountTerminalPane({
     const state = terminalAgents.get(pane.session);
     if (!state || state.agent === agent) return;
     state.agent = agent;
+    if (!agent) state.risky = false;
     onAgentChange(pane.session, agent ?? null);
     if (pane.session) safe(() => post('tool.terminalAgent', { id: pane.session, agent: agent ?? null }))();
     renderAgent(leaf);
@@ -441,7 +442,16 @@ export function mountTerminalPane({
     for (const character of text.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|O.)/g, '')) {
       if (character === '\r' || character === '\n') {
         const hint = command.trimStart().match(/^(codex|claude|gemini|agy|grok)(?:\.exe)?(?=\s|$)/i)?.[1]?.toLowerCase();
-        if (hint) { agentHint = hint; setAgent(hint); }
+        if (hint) {
+          // Note: permission modes toggled interactively inside the agent TUI cannot be detected here.
+          const risky = hasPermissionBypassFlag(command);
+          const state = terminalAgents.get(pane.session);
+          if (state) state.risky = risky;
+          agentHint = hint;
+          setAgent(hint);
+          renderAgent(leaf);
+          renderDogies();
+        }
         command = '';
       } else if (character === '\x7f' || character === '\b') {
         command = command.slice(0, -1);
