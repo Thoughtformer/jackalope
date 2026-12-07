@@ -83,20 +83,6 @@ export function mountTerminalPane({
   let shellSize;
   let firstOutput = false;
   const output = element('div', '', 'pane-output');
-  output.addEventListener('keydown', (event) => {
-    if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
-    /** @type {any[]} */
-    const terminals = [];
-    visitPanes(getLayout(), (candidate) => {
-      if (candidate.kind === 'terminal' && /** @type {any} */ (candidate).session && candidate.id && leaves.has(candidate.id)) terminals.push(candidate);
-    });
-    if (terminals.length < 2) return;
-    const index = terminals.indexOf(pane);
-    if (index < 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    focusTab(terminals[(index + (event.shiftKey ? -1 : 1) + terminals.length) % terminals.length], true);
-  }, true);
   /** @type {number | undefined} */
   let fitFrame;
   /** @type {ReturnType<typeof setTimeout> | undefined} */

@@ -553,7 +553,7 @@ sealed class WorkbenchHost : Form
                 item.Value.Panel.Region = region;
             } else if (previousRegion != null) item.Value.Panel.Region = null;
             if (previousRegion != null) previousRegion.Dispose();
-            MoveWindow(item.Value.Window, 0, 0, bounds.Width, bounds.Height, true);
+            MoveDockedWindow(item.Value.Window, bounds.Width, bounds.Height);
             item.Value.Panel.Show();
             item.Value.Panel.BringToFront();
             if (!wasVisible || previousBounds.Location != bounds.Location) RefreshDockedWindow(item.Value);
@@ -571,9 +571,15 @@ sealed class WorkbenchHost : Form
             var size = chat.Panel.ClientSize;
             SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, RefreshFrame);
             RedrawWindow(window, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0080 | 0x0100);
-            MoveWindow(window, 0, 0, size.Width + 1, size.Height, true);
-            MoveWindow(window, 0, 0, size.Width, size.Height, true);
+            MoveDockedWindow(window, size.Width + 1, size.Height);
+            MoveDockedWindow(window, size.Width, size.Height);
         }
+    }
+
+    static void MoveDockedWindow(IntPtr window, int width, int height)
+    {
+        var pad = Math.Max(0, GetSystemMetrics(32) + GetSystemMetrics(92));
+        MoveWindow(window, -pad, 0, width + pad * 2, height + pad, true);
     }
 
     static WebClient CreateApiClient(Uri apiOrigin)
@@ -775,6 +781,7 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr window, int index, int value);
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr window, IntPtr updateRect, IntPtr updateRegion, uint flags);
     [DllImport("user32.dll")] static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool redraw);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);

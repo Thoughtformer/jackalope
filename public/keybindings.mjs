@@ -11,6 +11,7 @@ export const keybindingDefs = [
   { id: 'openSettings', label: 'Settings', defaultCombo: 'Alt+S' },
   { id: 'openProject', label: 'Back to active Project page', defaultCombo: 'Alt+Space' },
   { id: 'cycleProject', label: 'Toggle through projects', defaultCombo: 'Shift+Tab' },
+  { id: 'cycleTerminal', label: 'Cycle through open terminals', defaultCombo: 'Tab' },
   { id: 'cycleAgent', label: 'Toggle through active agents', defaultCombo: 'Shift+A' },
   { id: 'focusChat', label: 'Select Chat pane and text field', defaultCombo: 'Shift+C' },
   { id: 'findInPane', label: 'Find in focused pane', defaultCombo: 'Alt+F' },
@@ -205,8 +206,13 @@ export function createKeybindingsController({ $, item, button, post, tell, onAct
     const actionId = matchBinding(keybindings, combo);
     if (!actionId) return;
     const typing = isTypingTarget(event.target);
+    const inFormField = event.target instanceof Element && Boolean(event.target.closest('input, textarea, select, [contenteditable="true"]'));
     const hasPrimaryMod = event.ctrlKey || event.altKey || event.metaKey;
-    if (typing && !hasPrimaryMod) return;
+    if (actionId === 'cycleTerminal') {
+      if (inFormField && !hasPrimaryMod) return;
+    } else if (typing && !hasPrimaryMod) {
+      return;
+    }
     if ((actionId === 'undo' || actionId === 'redo') && event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
     event.preventDefault();
     event.stopImmediatePropagation();

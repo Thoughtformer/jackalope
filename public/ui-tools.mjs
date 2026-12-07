@@ -2091,6 +2091,16 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (!ready || data.ranges.length < 2) return;
     const cur = data.ranges.indexOf(activeRange());
     selectRange(data.ranges[(cur + 1) % data.ranges.length]);
+  }, cycleTerminal() {
+    if (!ready) return;
+    const terminals = [];
+    visitPanes(layout, (pane) => {
+      if (pane.kind === 'terminal' && pane.id && leaves.has(pane.id)) terminals.push(pane);
+    });
+    if (!terminals.length) return;
+    const idx = terminals.indexOf(focused);
+    const next = terminals[(idx + 1) % terminals.length];
+    focusTab(next, true);
   }, cycleActiveAgent() {
     if (!ready) return;
     const active = [];
