@@ -281,6 +281,10 @@ body[data-desktop-host="true"] .masthead { padding-right: 0; user-select: none; 
 .dogie-state { flex: none; width: 7px; height: 7px; margin: 0 3px 0 2px; border: 1px solid var(--muted); border-radius: 50%; }
 .dogie-state[data-attention] { border-color: var(--attention); background: var(--attention); }
 .pane-attention { flex: none; margin-left: auto; padding: 1px 6px; border-radius: 999px; color: var(--attention); background: var(--surface-raised); font-size: 11px; }
+.away-digest-banner:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 14px; background: var(--surface-raised); border-bottom: 1px solid var(--line-strong); font-size: 12px; color: var(--attention); }
+.away-digest-text { background: transparent; border: 0; color: inherit; font: inherit; padding: 2px 4px; cursor: pointer; text-align: left; }
+.away-digest-text:hover { text-decoration: underline; }
+.away-digest-close { width: 22px; height: 22px; }
 .yolo-badge { flex: none; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; color: #fff; background: var(--problem, #e5484d); line-height: 1.5; }
 .agent-mark { flex: none; width: 20px; height: 20px; object-fit: contain; }
 .agent-running { background: url('/assets/jackalope-run-sheet.png') no-repeat 0 0 / 80px 20px; animation: agent-run .667s steps(4) infinite; }

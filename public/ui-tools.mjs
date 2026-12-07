@@ -45,6 +45,7 @@ import {
 } from './pane-tree.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
+import { createAwayDigestController } from './away-digest.mjs';
 import { findTextOffsets, selectTextareaMatch } from './terminal-media.mjs';
 export { syncTerminalTheme };
 import { createPaneFinder } from './pane-finder.mjs';
@@ -246,6 +247,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   };
   for (const content of Object.values(contents)) parking.append(content);
   const leaves = new Map();
+  const awayDigest = createAwayDigestController({
+    onFocusPane(paneId) {
+      const leaf = leaves.get(paneId);
+      if (leaf?.pane) focusDogie({ pane: leaf.pane });
+    },
+  });
   const groupViews = new WeakMap();
   const native = window.chrome?.webview;
   let lastNativeLayout = '';
@@ -1595,6 +1602,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       renderAgent,
       renderDogies,
       notifyDesktop,
+      onTerminalAlert: (type, sessionId, paneId) => {
+        if (type === 'finished' || type === 'attention') awayDigest.record(type, sessionId, paneId);
+      },
       availableTargets,
       store,
     });

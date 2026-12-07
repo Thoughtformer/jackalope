@@ -45,6 +45,7 @@ const assets = new Map([
   ['/terminal-theme.mjs', ['terminal-theme.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-media.mjs', ['terminal-media.mjs', 'text/javascript; charset=utf-8']],
   ['/paste-guard.mjs', ['paste-guard.mjs', 'text/javascript; charset=utf-8']],
+  ['/away-digest.mjs', ['away-digest.mjs', 'text/javascript; charset=utf-8']],
   ['/keybindings.mjs', ['keybindings.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-finder.mjs', ['pane-finder.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-changes.mjs', ['pane-changes.mjs', 'text/javascript; charset=utf-8']],

@@ -35,6 +35,7 @@ import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuar
  *   renderAgent: (leaf: any) => void,
  *   renderDogies: () => void,
  *   notifyDesktop: (title: string, body: string, level?: string) => void,
+ *   onTerminalAlert?: (type: 'finished' | 'attention', sessionId: string, paneId: string) => void,
  *   availableTargets?: (opts?: any) => any[],
  *   store: () => void,
  * }} deps
@@ -67,6 +68,7 @@ export function mountTerminalPane({
   renderAgent,
   renderDogies,
   notifyDesktop,
+  onTerminalAlert,
   availableTargets,
   store,
 }) {
@@ -300,6 +302,7 @@ export function mountTerminalPane({
     if (endingAgent) {
       onAgentChange(pane.session, null);
       notifyDesktop(`${agentLabels[endingAgent] ?? endingAgent} finished`, 'Agent terminal session completed.', 'info');
+      onTerminalAlert?.('finished', pane.session, pane.id);
     }
     terminalAgents.delete(pane.session);
     pane.session = null;
@@ -394,6 +397,7 @@ export function mountTerminalPane({
         renderDogies();
         if (!wasAttention && state.agent) {
           notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
+          onTerminalAlert?.('attention', pane.session, pane.id);
         }
       }
     });
@@ -481,6 +485,7 @@ export function mountTerminalPane({
       state.attention = true;
       if (!wasAttention) {
         notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
+        onTerminalAlert?.('attention', pane.session, pane.id);
       }
     }
     if (state) state.processing = Boolean(state.agent && !state.attention && processingPattern.test(prompt));
