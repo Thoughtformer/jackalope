@@ -1505,7 +1505,7 @@ providersGroup.append(...providerSections);
 accountsView.append(chatAccounts, providersGroup);
 document.body.append(alertBanner);
 showView('workbench');
-const initialRefresh = refresh();
+refresh();
 post('provider.refresh').then(() => refresh()).catch((error) => tell(error.message, true));
 setInterval(() => {
   if (requestCount > 0 || document.hidden) return;
@@ -1515,13 +1515,6 @@ setInterval(() => {
 
 $('mux-add').addEventListener('click', (event) => workbenchPanes.addChatAccount(event));
 const refreshChatAccounts = () => refreshMuxChat().catch((error) => tell(error.message, true));
-const initialChats = refreshChatAccounts();
+refreshChatAccounts();
 refreshRoles();
 setInterval(refreshChatAccounts, 30_000);
-if (window.chrome?.webview) {
-  Promise.allSettled([initialRefresh, initialChats]).then(() => {
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      window.chrome?.webview?.postMessage({ action: 'app.ready' });
-    }));
-  });
-}
