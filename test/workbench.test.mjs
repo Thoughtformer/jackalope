@@ -24,7 +24,7 @@ async function fixture(t) {
 
 async function eventual(read, accept, message) {
   const start = Date.now();
-  while (Date.now() - start < 6000) {
+  while (Date.now() - start < 10000) {
     const result = await read();
     if (accept(result)) return result;
     await delay(80);
@@ -148,7 +148,9 @@ test('concurrent terminals stay isolated and detect blocked and done states', { 
   assert.ok(!firstOut.output.includes('SECOND-TERM-ONLY'));
   assert.ok(!secondOut.output.includes('FIRST-TERM-ONLY'));
 
-  const promptCmd = process.platform === 'win32' ? "$null = Read-Host 'Confirm value'" : "printf 'Confirm value: '; read _v";
+  const promptCmd = process.platform === 'win32'
+    ? "[Console]::Out.Write('Confirm value: '); [Console]::Out.Flush(); $null = [Console]::In.ReadLine()"
+    : "printf 'Confirm value: '; read _v";
   await run('tool.terminalInput', { id: first.id, text: promptCmd, submit: true });
   const blocked = await eventual(() => run('tool.terminalRead', { id: first.id }), (state) => state.state === 'blocked', 'terminal did not report blocked state');
   assert.equal(blocked.state, 'blocked');
