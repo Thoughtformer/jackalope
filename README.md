@@ -29,10 +29,14 @@ A local, Windows-first control room for running and coordinating AI coding agent
 
 ## Quick Start
 ```powershell
-# Desktop app (builds Jackalope.Desktop.exe automatically if needed)
+# Desktop app (from release ZIP: double-click Jackalope.Desktop.exe directly)
+# Note: Jackalope.Desktop.exe is currently unsigned; Windows SmartScreen may prompt "More info -> Run anyway".
+# Verify the SHA-256 checksum on the GitHub Release page before running.
+
+# From source (Windows desktop):
 pwsh -NoProfile -File "desktop\Open JACKALOPE.ps1"
 
-# Or run the loopback web server directly in a browser
+# Or run the loopback web server directly in a browser (Windows / Linux / macOS):
 npm start
 ```
 
@@ -78,7 +82,14 @@ flowchart LR
 - `public/` — Zero-build ESM frontend: 13 `// @ts-check` modules (`pane-tree.mjs`, `pane-finder.mjs`, `pane-changes.mjs`, `pane-files.mjs`, `pane-terminal.mjs`, `pane-chat.mjs`, `pane-race.mjs`, `pane-ledger.mjs`, `status.mjs`, `keybindings.mjs`, `theme-editor.mjs`, `terminal-theme.mjs`, `terminal-media.mjs`), alongside unchecked entrypoints (`app.mjs`, `ui-tools.mjs`) and `style.css`.
 - `desktop/WorkbenchHost.cs` — WinForms + WebView2 desktop shell with docked browser profiles and foreground Explorer integration.
 
-## Provider Terms of Service
-J.A.C.K.A.L.O.P.E. launches official provider CLIs and docks your own local browser sessions using manual handoffs — it does not scrape APIs, automate web logins, or pool credentials. You are responsible for ensuring your account count, usage, and workflows comply with each AI provider's Terms of Service.
+## Trust Model
+J.A.C.K.A.L.O.P.E. listens on `127.0.0.1` only, behind a per-launch session (`HttpOnly; SameSite=Strict` cookie or `X-Jackalope-Token`). Terminals and agents run with your OS user permissions. The Preview pane executes the project's own Node module, so only preview projects you trust. Merge and commit guards block protected paths, out-of-scope edits, failed verification, and obvious secrets — they are a safety net, not an OS sandbox.
 
-See [docs/STATUS.md](docs/STATUS.md), [docs/DECISIONS.md](docs/DECISIONS.md), and [docs/STORAGE.md](docs/STORAGE.md) for current feature status, design decisions, and storage layout.
+## Provider Terms of Service & Affiliation
+J.A.C.K.A.L.O.P.E. launches official provider CLIs and docks your own local browser sessions using manual handoffs — it does not scrape APIs, automate web logins, or pool credentials. You are responsible for ensuring your account count, usage, and workflows comply with each AI provider's Terms of Service. Not affiliated with or endorsed by Anthropic, OpenAI, Google, xAI, or Microsoft.
+
+## Documentation & Contact
+- [docs/GUIDE.md](docs/GUIDE.md) — Quick tutorial, `jackalope.toml` reference, CLI, and troubleshooting (`F1` in-app or `jackalope guide`)
+- [docs/STATUS.md](docs/STATUS.md), [docs/DECISIONS.md](docs/DECISIONS.md), [docs/STORAGE.md](docs/STORAGE.md)
+- [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [LICENSE](LICENSE)
+- Contact: **thoughtformerstudio@proton.me** (Thoughtformer Studio Commons)

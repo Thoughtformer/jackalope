@@ -1,8 +1,8 @@
 # Architecture Decisions
 
-Key engineering decisions and overrides to `docs/MUX_SPEC.md`.
+Key engineering decisions for J.A.C.K.A.L.O.P.E.
 
-1. **Engines**: Headless `mux` automation targets `agy` and `codex`. Interactive workbench provider detection and task-routing preferences also support `gemini`, `claude`, and `grok` CLIs (`src/providers.mjs`, `docs/task-routing-preferences.md`).
+1. **Engines**: Headless `mux` automation targets `agy` and `codex`. Interactive workbench provider detection and task-routing preferences also support `gemini`, `claude`, `grok`, and `aider` CLIs (`src/providers.mjs`, `agents/*.json`).
 2. **Rule files**: `agy` loads `AGENTS.md` and `GEMINI.md` as separate rule blocks without expanding `@./AGENTS.md`, so `kit/GEMINI.md` holds Gemini-only rules without duplicating `AGENTS.md`.
 3. **Observability**: Quota and usage tracking relies on real CLI structured output (`agy --output-format json|stream-json`, `codex exec --json`, `codex app-server`), falling back to user-recorded observations for manual web chats.
 4. **Zero npm dependencies**: Built on Node.js >= 24 ESM and `node:test` with no runtime npm dependencies. Small dedicated parsers handle YAML front matter, the TOML subset, and JSON; `src/providers.mjs` and `src/control.mjs` are reused directly.

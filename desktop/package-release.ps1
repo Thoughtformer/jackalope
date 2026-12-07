@@ -12,7 +12,7 @@ if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force 
 New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage 'desktop'), (Join-Path $stage "output\desktop\$releaseId") | Out-Null
 
 # Core runtime files
-Copy-Item -Path (Join-Path $project 'package.json'), (Join-Path $project 'README.md'), (Join-Path $project 'LICENSE') -Destination $stage -Force
+Copy-Item -Path (Join-Path $project 'package.json'), (Join-Path $project 'README.md'), (Join-Path $project 'LICENSE'), (Join-Path $project 'THIRD_PARTY_NOTICES.md') -Destination $stage -Force
 Copy-Item -Path (Join-Path $project 'src') -Destination $stage -Recurse -Force
 Copy-Item -Path (Join-Path $project 'public') -Destination $stage -Recurse -Force
 if (Test-Path -LiteralPath (Join-Path $project 'bin')) {

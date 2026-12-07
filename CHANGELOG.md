@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
+
+## [0.1.0] — 2026-12-06
+
+### Added
+- **Unified Tiling Workbench**: Draggable, linkable, savable pane tree (Terminals, docked Web Chat profiles, Files, Editor, Changes, expandable Log Editor, Parallel Compare, Session Ledger, Live Preview) with 20-step undo/redo and 10 CRT/modern themes.
+- **Borderless Native Desktop Host (`Jackalope.Desktop.exe`)**: Self-launching WinForms + WebView2 host with unified theme-aware top bar, full-screen windowed launch, native toast alerts, and zero console flash.
+- **Parallel Multi-Agent Compare**: Dispatch one task to 2–4 agents in isolated Git worktrees, run `verify_command` per worktree, inspect side-by-side diffs, and apply the winner cleanly.
+- **Project Profiles (`jackalope.toml`), Real Verify & Merge Guards**: Repo-root-trusted `verify_command` with full process-tree timeout kill, glob-aware additive `protected_paths` and `owned_paths`, secret scanning on tracked and newly created untracked files, and verify-before-merge enforcement.
+- **Config-Driven Agent Registry (`agents/*.json`)**: Built-in manifests for `codex`, `claude`, `gemini`, `agy`, `grok`, and `aider` plus per-project `.jackalope/agents/*.json` overrides.
+- **Session Ledger, Headless CLI & Read-Only Status**: Searchable per-Range timeline, headless `jackalope` CLI (`status`, `agents`, `verify`, `handoff`, `guide`, `serve`), and loopback-only `/status` view (reachable remotely over SSH tunnel).
+- **First-Run Welcome & Guide**: In-app Welcome modal, `F1` Guide (`docs/GUIDE.md`), and `jackalope guide` CLI command.
+- **Cross-Platform Core & CI**: Node >= 24 ESM with zero runtime npm dependencies; Windows (`windows-latest`) and Linux (`ubuntu-latest` `linux-core`) GitHub Actions CI.
