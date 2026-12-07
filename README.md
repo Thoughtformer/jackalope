@@ -51,10 +51,12 @@ All shortcuts can be rebound in **Settings → Keybindings**:
 | `Alt + F` | Deep find in focused pane |
 | `Alt + S` | Open Settings |
 | `Alt + Space` | Return to active Project workbench |
-| `Shift + Tab` | Toggle through Projects (outside terminals) |
-| `Tab` / `Shift + Tab` | Cycle active terminals (inside terminals) |
+| `Shift + Tab` | Toggle through Projects |
+| `Tab` | Cycle through open terminals |
+| `Alt + Z` | Zoom / restore focused pane (`Ctrl + Z` also restores) |
 | `Shift + A` | Cycle active agents |
 | `Shift + C` | Focus Chat pane and text field |
+| `F1` | Open the built-in Guide (`docs/GUIDE.md`) |
 
 ## Verification & Packaging
 ```powershell

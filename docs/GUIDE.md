@@ -53,7 +53,11 @@ In browser mode the terminal prints a one-time `/auth?n=…` link. Open that lin
 
 **Dock a chat.** Add a chat account in **Accounts** (top bar). Each account uses its own managed browser profile, so your sessions stay separate. Jackalope does not automate logins, scrape, or pool accounts.
 
-**Compare agents.** Open a **Compare** pane (`Ctrl + P` → Compare), write the task, pick two to four agents, and start. Each agent works in its own copy of the repository. When they finish, Jackalope runs your `verify_command` in each copy. Inspect the diffs, then keep one.
+**Compare agents.** Open a **Compare** pane (`Ctrl + P` → Compare):
+1. **Task prompt:** Describe the change you want each agent to make.
+2. **Agents (pick 2–4):** Use the four dropdowns (`Agent 1`–`Agent 4`, populated from `agents/*.json` and `.jackalope/agents/*.json`). Leave slots 3–4 on `None` for a 2-way compare, or pick up to 4 contenders.
+3. **Verify command (optional):** Leave blank to automatically run the `verify_command` declared in your project's `jackalope.toml` (or skip verification if none is set). To override it for a single run, type a space-separated command such as `npm test`, `node --test test/router.test.mjs`, `pytest`, `cargo test`, or `go test ./...`.
+4. Click **Run Compare**. Each agent works in its own isolated Git worktree, then Jackalope runs the verify command inside each worktree (60 s timeout, no shell) and badges each card `VERIFY PASS` or `VERIFY FAIL (exit code)`. Inspect the side-by-side diffs, then click **Keep this one** on the winner (or **Discard** to delete all temporary worktrees).
 
 **Keep a winner.** Before anything is applied, the merge guards run (section 6). If a guard blocks the merge, the message names the rule and the file.
 
@@ -142,8 +146,9 @@ All rebindable in **Settings → Keybindings**.
 | `Alt + F` | Find in focused pane |
 | `Alt + S` | Settings |
 | `Alt + Space` | Back to the active project |
-| `Shift + Tab` | Cycle projects (outside terminals) |
-| `Tab` / `Shift + Tab` | Cycle terminals (inside terminals) |
+| `Shift + Tab` | Cycle projects |
+| `Tab` | Cycle through open terminals |
+| `Alt + Z` | Zoom / restore focused pane (`Ctrl + Z` also restores) |
 | `Shift + A` | Cycle active agents |
 | `Shift + C` | Focus chat input |
 | `F1` | Open this guide |
