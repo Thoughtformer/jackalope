@@ -64,35 +64,10 @@ export function mountChatPane({
   const skinNotice = element('div', '', 'chat-skin-notice');
   skinNotice.hidden = true;
   const skinLifetime = noticeLifetime(skinNotice);
-  /** @type {Set<string>} */
-  const expiredSkinNotices = new Set();
-  /** @type {string | undefined} */
-  let shownSkinNotice;
   /** @type {Map<string, string>} */
   const skinPaths = new Map();
   const resumeChat = button('Open chat', () => selectAccount(pane.account));
   resumeChat.hidden = true;
-  const installSkin = button('Install', safe(async () => {
-    const account = pane.account;
-    const path = skinPaths.get(account) || '';
-    const instructions = `Turn on Developer mode, choose Load unpacked, then select this folder:\n\n${path}`;
-    if (!native) await navigator.clipboard.writeText(path);
-    externalChats.add(account);
-    try {
-      await chatAction('open', { account, skin: true });
-    } catch (error) {
-      externalChats.delete(account);
-      throw error;
-    }
-    for (const leaf of leaves.values()) leaf.undock?.(account);
-    if (native) native.postMessage({ action: 'chat.skinInstructions' });
-    else window.alert(instructions);
-  }));
-  const dismissSkin = button('Dismiss', () => {
-    localStorage.setItem(`jackalope-skin-dismissed:${pane.account}`, '1');
-    for (const leaf of leaves.values()) leaf.renderSkinNotice?.();
-  });
-  skinNotice.append('Skin: install once', installSkin, dismissSkin);
   const body = element('div', '', 'tools-body');
   const surface = element('div', '', 'native-chat-surface');
   if (native) surface.dataset.nativeChat = pane.id;
@@ -164,19 +139,8 @@ export function mountChatPane({
   }
 
   function renderSkinNotice() {
-    const id = pane.account;
-    skinNotice.hidden = !skinPaths.has(id) || expiredSkinNotices.has(id) || localStorage.getItem(`jackalope-skin-dismissed:${id}`) === '1';
-    if (skinNotice.hidden) {
-      shownSkinNotice = undefined;
-      skinLifetime.stop();
-    } else if (shownSkinNotice !== id) {
-      shownSkinNotice = id;
-      skinLifetime.start(() => {
-        expiredSkinNotices.add(id);
-        renderSkinNotice();
-      });
-    }
-    scheduleNativeLayout();
+    skinNotice.hidden = true;
+    skinLifetime.stop();
   }
 
   /** @param {any[]} [previousAccounts] */
