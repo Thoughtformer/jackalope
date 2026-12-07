@@ -188,7 +188,7 @@ async function closeProfileProcesses(profile) {
         try {
           $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($entry.ProcessId)"
           if ($current -and $current.CreationDate -eq $entry.CreationDate -and (Test-ProfileProcess $current)) {
-            Start-Process -FilePath "$env:SystemRoot\System32\taskkill.exe" -ArgumentList '/F', '/T', '/PID', $current.ProcessId -WindowStyle Hidden
+            & "$env:SystemRoot\System32\taskkill.exe" /F /T /PID $current.ProcessId 2>&1 | Out-Null
           }
         } catch {}
       }
@@ -222,7 +222,7 @@ async function openBrowserProfile(browser, profile, url, profileStore, compact =
     args.push('--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-background-mode');
     if (!extensionPages[browser]) args.push(`--load-extension=${resolve(chatSkin)}`);
   }
-  if (dock) args.push('--window-position=-25000,-25000', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding');
+  if (dock) args.push('--window-position=-25000,-25000');
   else if (!compact && url.startsWith('https://')) args.push('--new-window');
   const env = { ...process.env };
   delete env.JACKALOPE_API_TOKEN;

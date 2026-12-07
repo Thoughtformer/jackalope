@@ -172,13 +172,16 @@ sealed class WorkbenchHost : Form
         this.origin = origin;
         this.workspace = workspace;
         Text = "J.A.C.K.A.L.O.P.E.";
+        BackColor = Color.FromArgb(10, 14, 12);
         var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
         var width = Math.Min(1280, screen.Width);
         var height = Math.Min(800, screen.Height);
         StartPosition = FormStartPosition.Manual;
         Bounds = new Rectangle(screen.Left + (screen.Width - width) / 2,
             screen.Top + (screen.Height - height) / 2, width, height);
+        WindowState = FormWindowState.Maximized;
         ResizeEnd += (sender, args) => FitToScreen();
+        workbench.DefaultBackgroundColor = Color.FromArgb(10, 14, 12);
         Controls.Add(workbench);
         Shown += async (sender, args) => {
             try {
@@ -581,14 +584,7 @@ sealed class WorkbenchHost : Form
 
     DockedChat DockWindow(IntPtr window)
     {
-        var initialWidth = Math.Max(480, ClientSize.Width / 2);
-        var initialHeight = Math.Max(480, ClientSize.Height);
-        var panel = new BrowserPanel {
-            Visible = false,
-            BrowserWindow = window,
-            BackColor = ColorTranslator.FromHtml("#050806"),
-            Bounds = new Rectangle(0, 0, initialWidth, initialHeight),
-        };
+        var panel = new BrowserPanel { Visible = false, BrowserWindow = window, BackColor = ColorTranslator.FromHtml("#050806") };
         Controls.Add(panel);
         var original = GetWindowLong(window, WindowStyle);
         SetWindowLong(window, WindowStyle, (original | ChildStyle) & ~BorderAndPopupStyles);
@@ -599,7 +595,6 @@ sealed class WorkbenchHost : Form
             throw new InvalidOperationException("Windows could not dock the browser window.");
         }
         SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, RefreshFrame);
-        MoveWindow(window, 0, 0, initialWidth, initialHeight, false);
         return new DockedChat { Panel = panel, Window = window, OriginalStyle = original };
     }
 

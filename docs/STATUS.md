@@ -6,7 +6,7 @@ Snapshot: 2026-12-06. For chronological change history, see git log (`git log --
 | Feature | Implementation | Verification |
 |---|---|---|
 | Loopback server + session auth | `src/server.mjs` (`127.0.0.1`, Host/Origin checks, `HttpOnly; SameSite=Strict` cookie + `X-Jackalope-Token`, single-use `/auth` bootstrap) | `test/workspace.test.mjs`, `npm run test:ui` |
-| Desktop host (`Jackalope.Desktop.exe`) | `desktop/WorkbenchHost.cs` (WebView2, `NotifyIcon` toast alerts, authenticated `OpenChat`), `desktop/build.ps1`, `desktop/package-release.ps1` | `test/desktop-host.test.mjs`, builds & auto-prunes cleanly |
+| Desktop host (`Jackalope.Desktop.exe`) | `desktop/WorkbenchHost.cs` (self-launching WinForms + WebView2, maximized full-screen windowed launch, `NotifyIcon` toast alerts, authenticated `OpenChat`), `desktop/build.ps1`, `desktop/package-release.ps1` | `test/desktop-host.test.mjs`, builds & auto-prunes cleanly |
 | Tiling workbench, pane tree, undo/redo (20 steps) | `public/pane-tree.mjs`, `public/ui-tools.mjs` | `test/pane-tree.test.mjs`, `npm run test:ui` |
 | Named layouts (Save / Load / Delete / Reset) & crash-safe storage | `src/workbench.mjs` (`fsyncSync`), `src/control.mjs`, `src/store.mjs`, `src/mux/accounts.mjs` (`withFileLock` + `fh.sync()`), `src/mux/router.mjs` (`EACCOUNT_PARSE`-only quarantine) | `test/workbench.test.mjs`, `test/store.test.mjs`, `test/mux-handoff.test.mjs` |
 | Config-driven Agent Registry | `agents/*.json` (6 built-in agents + `.jackalope/agents/*.json` overrides; `protocol` metadata + `acpRequest` helper), `src/agent-registry.mjs` | `test/agent-registry.test.mjs` |
