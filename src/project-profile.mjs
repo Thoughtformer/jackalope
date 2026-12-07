@@ -37,9 +37,10 @@ export function parseProjectProfile(tomlText) {
   }
 
   const agents = cleanStringArray(raw.agents, 'agents', { max: 12, maxLen: 64 });
-  const protectedPaths = raw.protected_paths !== undefined
+  const customProtected = raw.protected_paths !== undefined
     ? cleanPathList(raw.protected_paths, 'protected_paths')
-    : [...DEFAULT_PROTECTED_PATHS];
+    : [];
+  const protectedPaths = [...new Set([...DEFAULT_PROTECTED_PATHS, ...customProtected])];
   const ownedPaths = cleanPathList(raw.owned_paths, 'owned_paths');
   const requireVerifyBeforeMerge = raw.require_verify_before_merge === true;
   const layout = typeof raw.layout === 'string' && raw.layout.trim() ? raw.layout.trim().slice(0, 80) : null;

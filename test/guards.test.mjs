@@ -121,6 +121,11 @@ test('matchesPathPattern supports globs, case-insensitive protected dirs, nested
   const blockedLock = checkMergeGuards({ changedPaths: ['packages/web/package-lock.json'], diffText: '+{}\n', profile: globProfile });
   assert.equal(blockedLock.ok, false);
   assert.ok(blockedLock.violations.some((v) => v.includes('Protected path blocked')));
+
+  // Repeated **/ segments collapse to prevent pathological backtracking
+  const t0 = Date.now();
+  assert.equal(matchesPathPattern('a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x.txt', '**/**/**/**/**/**/**/**/z.txt'), false);
+  assert.ok(Date.now() - t0 < 50, 'glob matching must not suffer exponential backtracking');
 });
 
 test('commitWorkspaceFiles scans newly created untracked files for secrets before committing', (t) => {

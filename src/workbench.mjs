@@ -847,7 +847,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
         bin = 'xdg-open';
         args = [isDir ? targetPath : dirname(targetPath)];
       }
-      const child = spawn(bin, args, { detached: true, stdio: 'ignore' });
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
       await once(child, 'spawn');
       child.unref();
       return { path: display, opened: true };

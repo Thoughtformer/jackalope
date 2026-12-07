@@ -91,7 +91,10 @@ export function commitWorkspaceFiles(root, paths, message) {
   }
   const staged = git(root, ['add', '--all', '--', ...files]);
   if (staged.status !== 0) throw gitFailure('Could not stage files', staged);
-  const committed = git(root, ['commit', '--only', '-m', message.trim(), '--', ...files]);
+  const identityArgs = [];
+  if (!git(root, ['config', 'user.name']).stdout?.trim()) identityArgs.push('-c', 'user.name=J.A.C.K.A.L.O.P.E.');
+  if (!git(root, ['config', 'user.email']).stdout?.trim()) identityArgs.push('-c', 'user.email=jackalope@localhost');
+  const committed = git(root, [...identityArgs, 'commit', '--only', '-m', message.trim(), '--', ...files]);
   if (committed.status !== 0) throw gitFailure('Could not commit files', committed);
   return { committed: true };
 }

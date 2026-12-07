@@ -39,7 +39,8 @@ function addedDiffLines(diffText) {
     .join('\n');
 }
 
-function globToRegExp(pattern) {
+function globToRegExp(rawPattern) {
+  const pattern = rawPattern.replace(/\*{3,}/g, '**').replace(/(?:\*\*\/)+/g, '**/');
   let regex = '^';
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i];

@@ -38,6 +38,12 @@ test('parseProjectProfile validates fields and rejects path traversal', (t) => {
   assert.deepEqual(loaded.ownedPaths, ['src/', 'test/']);
   assert.equal(loaded.layout, 'default-crt');
 
+  const additive = parseProjectProfile('protected_paths = ["docs/"]');
+  assert.ok(additive.protectedPaths.includes('docs/'));
+  assert.ok(additive.protectedPaths.includes('.github/'), 'default .github/ protection must remain active');
+  assert.ok(additive.protectedPaths.includes('jackalope.toml'), 'default jackalope.toml protection must remain active');
+  assert.ok(additive.protectedPaths.includes('package-lock.json'), 'default lockfile protection must remain active');
+
   assert.throws(() => parseProjectProfile('protected_paths = ["../etc/passwd"]'), /Invalid protected_paths/);
   assert.throws(() => parseProjectProfile('owned_paths = ["/abs/path"]'), /Invalid owned_paths/);
   assert.throws(() => parseProjectProfile('verify_command = "npm test"'), /Invalid verify_command/);

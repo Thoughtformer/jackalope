@@ -75,7 +75,7 @@ flowchart LR
 - `src/workbench.mjs` — Scoped filesystem/editor/git-diff/changes, PTY/POSIX terminals, local preview server, atomic `fsync` JSON storage (`schemaVersion: 1` + `.bak` recovery).
 - `src/control.mjs`, `src/agent-registry.mjs`, `src/race.mjs`, `src/project-profile.mjs`, `src/verify.mjs`, `src/guards.mjs`, `src/ledger-timeline.mjs` — Config-driven agent registry (manifest metadata + `acpRequest` helper), parallel Git worktree compare, `jackalope.toml` profiles, real project verify with process-tree timeout kill, glob-aware merge/commit guards + secret scanning, searchable session ledger, quota routing, skills/workflows.
 - `bin/jackalope.mjs` — Headless CLI (`status`, `agents`, `verify`, `handoff`, `serve`).
-- `public/` — Zero-build ESM frontend (13 `// @ts-check` modules: `pane-tree.mjs`, `pane-finder.mjs`, `pane-changes.mjs`, `pane-files.mjs`, `pane-terminal.mjs`, `pane-chat.mjs`, `pane-race.mjs`, `pane-ledger.mjs`, `status.mjs`, `keybindings.mjs`, `theme-editor.mjs`, `terminal-theme.mjs`, `terminal-media.mjs`, plus `app.mjs`, `ui-tools.mjs`, `style.css`).
+- `public/` — Zero-build ESM frontend: 13 `// @ts-check` modules (`pane-tree.mjs`, `pane-finder.mjs`, `pane-changes.mjs`, `pane-files.mjs`, `pane-terminal.mjs`, `pane-chat.mjs`, `pane-race.mjs`, `pane-ledger.mjs`, `status.mjs`, `keybindings.mjs`, `theme-editor.mjs`, `terminal-theme.mjs`, `terminal-media.mjs`), alongside unchecked entrypoints (`app.mjs`, `ui-tools.mjs`) and `style.css`.
 - `desktop/WorkbenchHost.cs` — WinForms + WebView2 desktop shell with docked browser profiles and foreground Explorer integration.
 
 ## Provider Terms of Service
