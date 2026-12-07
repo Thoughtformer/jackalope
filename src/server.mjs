@@ -123,6 +123,7 @@ function browserExecutable(browser) {
 }
 
 async function closeProfileProcesses(profile) {
+  if (!existsSync(join(profile, 'lockfile')) && !existsSync(join(profile, 'SingletonLock'))) return;
   const powershell = join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = String.raw`
     $ErrorActionPreference = 'Stop'

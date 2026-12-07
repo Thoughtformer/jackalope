@@ -551,7 +551,7 @@ sealed class WorkbenchHost : Form
                 }
             }
             var remaining = 15000 - (int)elapsed.ElapsedMilliseconds;
-            if (remaining > 0) await Task.Delay(Math.Min(200, remaining));
+            if (remaining > 0) await Task.Delay(Math.Min(50, remaining));
         }
         if (!isCurrent()) return null;
         throw new InvalidOperationException("The browser did not provide a new window for this account.");
