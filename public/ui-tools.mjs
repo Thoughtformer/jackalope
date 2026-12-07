@@ -988,7 +988,6 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const role = assignedRole(target);
     const options = [
       ['Open', open],
-      ['R', () => openRoleTarget(target)],
       ...(role ? [['Copy role', () => copyRole(role.instructions)]] : []),
       ['Rename', () => {
         const field = element('input');
@@ -1015,11 +1014,6 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         return action();
       });
       if (label === 'Open') control.disabled = !account.browser_profile;
-      if (label === 'R') {
-        control.className = 'role-button';
-        control.title = 'Assign role';
-        control.setAttribute('aria-label', 'Assign role');
-      }
       menu.append(control);
     }
     presentMenu(event);

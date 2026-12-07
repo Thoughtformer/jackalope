@@ -1397,7 +1397,7 @@ $('skill-form').addEventListener('submit', async (event) => {
 
 const preferencesForm = $('preferences-form');
 for (const [heading, names] of [
-  ['Display Settings', ['splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge', 'showDogieRunTime', 'showAgentHoursCounter']],
+  ['Display Settings', ['splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'showPermissionBypassBadge', 'showDogieRunTime', 'showAgentHoursCounter', 'riskyPasteLineThreshold']],
   ['Notification Settings', ['audible', 'desktopNotifications', 'autoSwitch', 'showAwayDigest']],
   ['Chat Settings', ['chatBrowser']],
 ]) {

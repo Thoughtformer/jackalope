@@ -18,8 +18,14 @@ if ($Port -eq 0) {
 $origin = "http://127.0.0.1:$Port/"
 if (-not $env:JACKALOPE_API_TOKEN) { $env:JACKALOPE_API_TOKEN = [guid]::NewGuid().ToString('N') }
 $node = (Get-Command node.exe).Source
-$arguments = @('--input-type=module', '-e', ('"import { startWorkspace } from ''./src/server.mjs''; await startWorkspace({ port: ' + $Port + ' });"'))
-$server = Start-Process -FilePath $node -ArgumentList $arguments -WorkingDirectory $project -WindowStyle Hidden -PassThru
+$psi = [System.Diagnostics.ProcessStartInfo]::new()
+$psi.FileName = $node
+$psi.Arguments = '--input-type=module -e "import { startWorkspace } from ''./src/server.mjs''; await startWorkspace({ port: ' + $Port + ' });"'
+$psi.WorkingDirectory = $project
+$psi.UseShellExecute = $false
+$psi.CreateNoWindow = $true
+$psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+$server = [System.Diagnostics.Process]::Start($psi)
 try {
     $status = $null
     for ($attempt = 0; $attempt -lt 20 -and -not $status; $attempt++) {
