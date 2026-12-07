@@ -255,8 +255,8 @@ test('stripTerminalEscapes and tool.terminalExport strip all escapes and redact 
   const { run } = await fixture(t);
   const term = await run('tool.terminalStart');
   const cmd = process.platform === 'win32'
-    ? "Write-Output ('EXPORT-' + 'OK'); Write-Output ('sk-proj-' + 'ZZZZZZZZZZZZZZZZZZZZZZZZ')"
-    : "printf 'EXPORT-OK\\nsk-proj-ZZZZZZZZZZZZZZZZZZZZZZZZ\\n'";
+    ? "Write-Output ('sk-proj-' + 'ZZZZZZZZZZZZZZZZZZZZZZZZ'); Write-Output ('EXPORT-' + 'OK')"
+    : "printf 'sk-proj-ZZZZZZZZZZZZZZZZZZZZZZZZ\\nEXPORT-OK\\n'";
   await run('tool.terminalInput', { id: term.id, text: cmd, submit: true });
   await eventual(
     () => run('tool.terminalRead', { id: term.id }),
