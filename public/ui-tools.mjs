@@ -2018,6 +2018,27 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       else if (target.previousRatio !== undefined) { parent.ratio = target.previousRatio; delete target.previousRatio; }
     }
   }
+  let zoomedPaneId = null;
+
+  function applyZoom() {
+    for (const el of root.querySelectorAll('.pane-zoomed-target')) el.classList.remove('pane-zoomed-target');
+    if (zoomedPaneId && leaves.has(zoomedPaneId)) {
+      const leaf = leaves.get(zoomedPaneId);
+      const target = leaf?.section?.closest('.pane-group') ?? leaf?.section;
+      if (target) {
+        root.classList.add('pane-zoomed-active');
+        target.classList.add('pane-zoomed-target');
+        scheduleNativeLayout();
+        requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+        return;
+      }
+    }
+    zoomedPaneId = null;
+    root.classList.remove('pane-zoomed-active');
+    scheduleNativeLayout();
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+
   return { addChatAccount, accountMenu, accountTarget, roleButton, paneMark, showEditor,
   syncNativeLayout,
   availableProviders(options) {
@@ -2084,10 +2105,26 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }, newPane() {
     if (ready) addPane(newPane('empty'));
   }, undo() {
+    if (zoomedPaneId) {
+      zoomedPaneId = null;
+      applyZoom();
+      return true;
+    }
     return applyHistoryStep(-1);
   }, redo() {
     return applyHistoryStep(1);
+  }, toggleZoom() {
+    if (!ready) return;
+    if (zoomedPaneId) {
+      zoomedPaneId = null;
+    } else {
+      const target = focused ?? [...leaves.keys()].map((id) => ({ id }))[0];
+      if (!target?.id) return;
+      zoomedPaneId = target.id;
+    }
+    applyZoom();
   }, cycleProject() {
+    if (zoomedPaneId) { zoomedPaneId = null; applyZoom(); }
     if (!ready || data.ranges.length < 2) return;
     const cur = data.ranges.indexOf(activeRange());
     selectRange(data.ranges[(cur + 1) % data.ranges.length]);

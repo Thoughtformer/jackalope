@@ -1453,6 +1453,7 @@ const keybindingsController = createKeybindingsController({
     else if (id === 'cycleAgent') { showView('workbench'); workbenchPanes.cycleActiveAgent(); }
     else if (id === 'focusChat') { showView('workbench'); workbenchPanes.focusChat(); }
     else if (id === 'findInPane') { workbenchPanes.openFinder(target); }
+    else if (id === 'zoomPane') { showView('workbench'); workbenchPanes.toggleZoom(); }
   },
 });
 

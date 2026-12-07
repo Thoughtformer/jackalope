@@ -15,6 +15,7 @@ export const keybindingDefs = [
   { id: 'cycleAgent', label: 'Toggle through active agents', defaultCombo: 'Shift+A' },
   { id: 'focusChat', label: 'Select Chat pane and text field', defaultCombo: 'Shift+C' },
   { id: 'findInPane', label: 'Find in focused pane', defaultCombo: 'Alt+F' },
+  { id: 'zoomPane', label: 'Zoom / restore focused pane', defaultCombo: 'Alt+Z' },
 ];
 
 /** @type {KeybindingMap} */

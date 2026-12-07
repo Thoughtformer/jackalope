@@ -82,7 +82,7 @@ try {
   await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", altKey: true, bubbles: true, cancelable: true }))');
   await wait('!document.getElementById("view-activity").hidden', 'Alt+S opened Settings');
   const keybindCount = await evaluate('document.querySelectorAll("#keybindings-panel .keybindings-table tbody tr").length');
-  assert.equal(keybindCount, 11, 'Keybindings table lists all 11 bindings');
+  assert.equal(keybindCount, 12, 'Keybindings table lists all 12 bindings');
 
   await evaluate(`(() => {
     const sel = document.querySelector(".theme-select-label select");

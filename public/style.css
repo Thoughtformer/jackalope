@@ -356,8 +356,18 @@ body {
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   align-items: stretch;
 }
-#workbench-panes { height: 100%; min-width: 0; min-height: 0; }
+#workbench-panes { position: relative; height: 100%; min-width: 0; min-height: 0; }
 #workbench-panes > * { height: 100%; }
+#workbench-panes.pane-zoomed-active .workbench-pane:not(.pane-zoomed-target):not(:has(.pane-zoomed-target)),
+#workbench-panes.pane-zoomed-active .pane-divider { visibility: hidden; }
+#workbench-panes.pane-zoomed-active .pane-zoomed-target {
+  position: absolute !important;
+  inset: 0;
+  z-index: 25;
+  width: 100% !important;
+  height: 100% !important;
+  visibility: visible !important;
+}
 #view-workbench .pane-split { min-height: 0; }
 #view-workbench .pane-split[data-direction="below"] {
   grid-template-rows: minmax(0, var(--pane-ratio, 1fr)) 8px minmax(0, var(--pane-rest, 1fr));
