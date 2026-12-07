@@ -597,8 +597,8 @@ label.icon-button:focus-within { outline: 2px solid var(--phosphor); outline-off
 .race-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .race-label { font-size: 11px; color: var(--muted); letter-spacing: 0.02em; }
 .race-field-prompt textarea { width: 100%; min-height: 92px; resize: vertical; font: inherit; font-size: 12px; line-height: 1.45; }
-.race-meta-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
-.race-meta-row input { width: 100%; min-width: 0; font-size: 12px; }
+.race-agents-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; }
+.race-agents-row select, .race-field input { width: 100%; min-width: 0; font-size: 12px; }
 .race-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .race-results { display: flex; flex-direction: column; gap: 10px; }
 .race-card { border: 1px solid var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }

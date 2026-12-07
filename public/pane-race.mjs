@@ -32,31 +32,65 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
   promptInput.setAttribute('aria-label', 'Comparison task prompt');
   promptField.append(promptInput);
 
-  const metaRow = element('div', '', 'race-meta-row');
-  const contendersField = element('label', '', 'race-field');
-  contendersField.append(element('span', 'Agents', 'race-label'));
-  const contendersInput = /** @type {HTMLInputElement} */ (element('input'));
-  contendersInput.type = 'text';
-  contendersInput.value = 'codex, gemini';
-  contendersInput.placeholder = 'codex, gemini';
-  contendersInput.setAttribute('aria-label', 'Contender agents');
-  contendersField.append(contendersInput);
+  const fallbackAgents = [
+    { id: 'codex', label: 'Codex' },
+    { id: 'gemini', label: 'Gemini' },
+    { id: 'claude', label: 'Claude' },
+    { id: 'agy', label: 'Antigravity (agy)' },
+    { id: 'grok', label: 'Grok' },
+    { id: 'aider', label: 'Aider' },
+  ];
+
+  const agentsSection = element('div', '', 'race-field');
+  agentsSection.append(element('span', 'Agents (pick 2–4)', 'race-label'));
+  const agentRow = element('div', '', 'race-agents-row');
+  /** @type {HTMLSelectElement[]} */
+  const agentSelects = [0, 1, 2, 3].map((slot) => {
+    const sel = /** @type {HTMLSelectElement} */ (element('select'));
+    sel.setAttribute('aria-label', `Agent ${slot + 1}`);
+    agentRow.append(sel);
+    return sel;
+  });
+  agentsSection.append(agentRow);
+
+  /** @param {Array<{ id: string, label?: string }>} agents */
+  function populateAgentSelects(agents) {
+    const list = agents.length ? agents : fallbackAgents;
+    const defaults = [list[0]?.id || 'codex', list[1]?.id || 'gemini', '', ''];
+    agentSelects.forEach((sel, slot) => {
+      const prev = sel.value || defaults[slot];
+      sel.replaceChildren();
+      if (slot >= 2) {
+        const none = /** @type {HTMLOptionElement} */ (element('option', `Agent ${slot + 1}: None`));
+        none.value = '';
+        sel.append(none);
+      }
+      for (const a of list) {
+        const opt = /** @type {HTMLOptionElement} */ (element('option', a.label || a.id));
+        opt.value = a.id;
+        sel.append(opt);
+      }
+      if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+      else if (slot < 2 && sel.options[slot]) sel.value = sel.options[slot].value;
+      else sel.value = '';
+    });
+  }
+  populateAgentSelects(fallbackAgents);
 
   const verifyField = element('label', '', 'race-field');
-  verifyField.append(element('span', 'Verify command (optional)', 'race-label'));
+  verifyField.append(element('span', 'Verify command (optional — overrides jackalope.toml)', 'race-label'));
   const verifyInput = /** @type {HTMLInputElement} */ (element('input'));
   verifyInput.type = 'text';
-  verifyInput.placeholder = 'Uses jackalope.toml or e.g. npm test';
+  verifyInput.placeholder = 'Blank = use jackalope.toml, or type e.g. npm test / pytest / cargo test';
   verifyInput.setAttribute('aria-label', 'Verify command');
   verifyField.append(verifyInput);
-  metaRow.append(contendersField, verifyField);
 
   const actionsRow = element('div', '', 'race-actions');
   const runBtn = /** @type {HTMLButtonElement} */ (element('button', 'Run Compare', 'primary'));
   runBtn.type = 'submit';
   actionsRow.append(runBtn);
 
-  form.append(promptField, metaRow, actionsRow);
+  form.append(promptField, agentsSection, verifyField, actionsRow);
 
   const results = element('div', '', 'race-results');
 
@@ -119,7 +153,11 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
 
   async function refresh() {
     if (!section.isConnected) return;
-    const res = await post('race.list', {});
+    const [res, agentsRes] = await Promise.all([
+      post('race.list', {}),
+      post('agents.list', {}).catch(() => null),
+    ]);
+    if (Array.isArray(agentsRes?.agents)) populateAgentSelects(agentsRes.agents);
     renderRaces(res?.races ?? []);
   }
 
@@ -127,7 +165,7 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
     event.preventDefault();
     safe(async () => {
       const prompt = promptInput.value.trim();
-      const ids = contendersInput.value.split(',').map((s) => s.trim()).filter(Boolean);
+      const ids = agentSelects.map((sel) => sel.value).filter(Boolean);
       const verifyRaw = verifyInput.value.trim();
       const verifyArgs = verifyRaw ? verifyRaw.split(/\s+/).filter(Boolean) : undefined;
       runBtn.disabled = true;
