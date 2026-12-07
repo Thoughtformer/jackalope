@@ -1,6 +1,7 @@
 import { createWorkbenchPanes, createWorkbenchUi, defaultLogoChroma, logoChromaValue, noticeLifetime, setLogoChroma, startVersionHistory, syncTerminalTheme, versionHistoryMessage } from './ui-tools.mjs';
 import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
+import { createAlertController } from './alerts.mjs';
 
 const $ = (id) => document.getElementById(id);
 const list = (value) => Array.isArray(value) ? value : [];
@@ -410,7 +411,10 @@ function queueUsageAlerts(alerts) {
   const alert = currentAlert;
   banner.hidden = !alert;
   if (!alert) return;
-  if (alert !== previousAlert) alertAttention(banner);
+  if (alert !== previousAlert) {
+    alertAttention(banner);
+    alertController.fireAlert('quota', banner);
+  }
   const handoff = button('Create handoff', () => {
     createUsageHandoff(alert);
     queueUsageAlerts([]);
@@ -1007,6 +1011,7 @@ function showView(name) {
   }
 }
 
+const alertController = createAlertController({ post, tell });
 const workbenchTools = createWorkbenchUi({ $, button, item, post, tell, showEditor: () => workbenchPanes.showEditor() });
 const workbenchPanes = createWorkbenchPanes({
   root: $('workbench-panes'), bindDrop: workbenchTools.bindDrop, chatAction: muxChatAction, post, tell,
@@ -1014,6 +1019,7 @@ const workbenchPanes = createWorkbenchPanes({
   onFiles: workbenchTools.open, openFile: workbenchTools.openFile, onRange: workbenchTools.setRange, showWorkbench: () => showView('workbench'),
   pickFolder: () => pick('pickFolder', { description: 'Choose a Range folder' }),
   onAgentChange: (session, agent) => { post('provider.detected', { session, agent }).then(refresh).catch((error) => tell(error.message, true)); },
+  onAlert: (type, paneEl) => alertController.fireAlert(type, paneEl),
 });
 new MutationObserver((records) => {
   if (records.some((record) => !record.target.closest?.('.dogie-usage'))) updateDogieUsage();
@@ -1437,6 +1443,7 @@ function loadAppearance(prefs) {
   } else $('splash').hidden = true;
   checkFirstRunWelcome(prefs);
 }
+$('preferences-form').append(alertController.createSettingsSection());
 $('preferences-form').append(themeEditor.element);
 
 const testToolsToggle = item('input'); testToolsToggle.type = 'checkbox'; testToolsToggle.checked = testToolsEnabled;

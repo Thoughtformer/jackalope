@@ -14,6 +14,7 @@ import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './g
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { detectedSkillAgents } from './control.mjs';
 import { redactSecrets, scanSecrets } from './guards.mjs';
+import { createAlertSoundStore } from './alert-sounds.mjs';
 
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
@@ -503,6 +504,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
   const firstSeen = new Map();
   const layoutFile = join(stateDirectory, 'layout.json');
   const savedLayoutsFile = join(stateDirectory, 'saved-layouts.json');
+  const alertSoundStore = createAlertSoundStore(stateDirectory);
   const registeredRanges = new Map();
   const layoutRevisions = new Map();
   const pendingTerminals = new Set();
@@ -1196,6 +1198,10 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       save(savedLayoutsFile, { layouts });
       return { layouts };
     },
+    'tool.alertSoundSet': (input) => alertSoundStore.set(input),
+    'tool.alertSoundGet': (input) => alertSoundStore.get(input),
+    'tool.alertSoundDelete': (input) => alertSoundStore.delete(input),
+    'tool.alertSoundList': () => alertSoundStore.list(),
     'tool.previewStart': async ({ path = '', mode = 'static', trusted = false, rangeId }) => {
       if (previews.size + startingPreview >= 4) throw fault(409, 'Close a preview before opening another.');
       if (!['static', 'node'].includes(mode)) throw fault(400, 'Choose static or Node preview mode.');

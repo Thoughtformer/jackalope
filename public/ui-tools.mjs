@@ -201,7 +201,7 @@ export function noticeLifetime(notice) {
   };
 }
 
-export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, onFiles, openFile, onRange, showWorkbench, pickFolder, openRoleTarget, assignedRole, copyRole, onAgentChange }) {
+export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, onFiles, openFile, onRange, showWorkbench, pickFolder, openRoleTarget, assignedRole, copyRole, onAgentChange, onAlert }) {
   const firstRange = { id: crypto.randomUUID(), root: '', layout: null };
   let data = { activeRange: firstRange.id, ranges: [firstRange] };
   let savedLayout;
@@ -1604,6 +1604,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       notifyDesktop,
       onTerminalAlert: (type, sessionId, paneId) => {
         if (type === 'finished' || type === 'attention') awayDigest.record(type, sessionId, paneId);
+        onAlert?.(type, leaves.get(paneId)?.section ?? null);
       },
       availableTargets,
       store,

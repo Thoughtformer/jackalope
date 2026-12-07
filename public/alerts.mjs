@@ -1,0 +1,391 @@
+// @ts-check
+
+export const ALERT_TYPES = Object.freeze({
+  finished: { id: 'finished', label: 'Agent finished', colorVar: 'var(--phosphor)', tones: [523.25, 659.25] },
+  attention: { id: 'attention', label: 'Needs attention', colorVar: 'var(--attention)', tones: [660, 880] },
+  quota: { id: 'quota', label: 'Quota warning', colorVar: 'var(--problem)', tones: [440, 392] },
+});
+
+/**
+ * Photosensitivity safety: pulseMs = 360ms -> 2.778 flashes/sec (strictly <= 3/sec).
+ * Total duration = 360ms * 6 = 2160ms (longer than .alert-pulse 1200ms and noticeLifetime 1000ms).
+ */
+export const FLASH_TIMING = Object.freeze({
+  pulseMs: 360,
+  iterations: 6,
+  maxFlashesPerSecond: 3,
+  reducedMotionMs: 1500,
+});
+
+export const MAX_ALERT_SOUND_BYTES = 512 * 1024;
+export const MAX_ALERT_SOUND_SECONDS = 10;
+
+const STORAGE_KEY = 'jackalope-alert-settings';
+
+function defaultAlertSettings() {
+  /** @type {Record<string, any>} */
+  const types = {};
+  for (const id of Object.keys(ALERT_TYPES)) {
+    types[id] = { soundEnabled: true, flashEnabled: true, volume: 0.7, custom: false, displayName: '' };
+  }
+  return { soundsEnabled: false, flashesEnabled: true, types };
+}
+
+export function readAlertSettings() {
+  const base = defaultAlertSettings();
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    if (typeof raw.soundsEnabled === 'boolean') base.soundsEnabled = raw.soundsEnabled;
+    if (typeof raw.flashesEnabled === 'boolean') base.flashesEnabled = raw.flashesEnabled;
+    if (raw.types && typeof raw.types === 'object') {
+      for (const id of Object.keys(ALERT_TYPES)) {
+        const t = raw.types[id];
+        if (!t || typeof t !== 'object') continue;
+        if (typeof t.soundEnabled === 'boolean') base.types[id].soundEnabled = t.soundEnabled;
+        if (typeof t.flashEnabled === 'boolean') base.types[id].flashEnabled = t.flashEnabled;
+        if (Number.isFinite(t.volume)) base.types[id].volume = Math.max(0, Math.min(1, Number(t.volume)));
+        if (typeof t.custom === 'boolean') base.types[id].custom = t.custom;
+        if (typeof t.displayName === 'string') base.types[id].displayName = t.displayName.slice(0, 64);
+      }
+    }
+  } catch {}
+  return base;
+}
+
+/** @param {any} settings */
+export function writeAlertSettings(settings) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch {}
+}
+
+/**
+ * Shared alert controller: Web Audio playback + border flash bursts.
+ * @param {{ post: (action: string, payload?: any) => Promise<any>, tell: (msg: string, err?: boolean) => void }} opts
+ */
+export function createAlertController({ post, tell }) {
+  /** @type {AudioContext | null} */
+  let audioCtx = null;
+  /** @type {Map<string, AudioBuffer | null>} */
+  const bufferCache = new Map();
+  /** @type {Map<string, number>} */
+  const lastPlayedAt = new Map();
+  let activePlays = 0;
+
+  function ensureAudio() {
+    const Ctx = window.AudioContext || /** @type {any} */ (window).webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return audioCtx;
+  }
+
+  const unlock = () => { ensureAudio(); };
+  window.addEventListener('pointerdown', unlock, { passive: true });
+  window.addEventListener('keydown', unlock, { passive: true });
+
+  /** @param {string} type @param {number} volume */
+  function playSynthesized(type, volume) {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const def = ALERT_TYPES[/** @type {keyof typeof ALERT_TYPES} */ (type)] ?? ALERT_TYPES.attention;
+    const now = ctx.currentTime;
+    activePlays += 1;
+    def.tones.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = now + idx * 0.12;
+      const amp = Math.max(0.01, Math.min(0.25, volume * 0.16));
+      gain.gain.setValueAtTime(amp, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.15);
+      if (idx === def.tones.length - 1) {
+        osc.onended = () => { activePlays = Math.max(0, activePlays - 1); };
+      }
+    });
+  }
+
+  /** @param {string} type @param {number} volume @param {boolean} [force] */
+  async function playSound(type, volume, force = false) {
+    if (!Object.hasOwn(ALERT_TYPES, type)) return;
+    const now = Date.now();
+    if (!force) {
+      if (activePlays >= 3) return;
+      if (now - (lastPlayedAt.get(type) ?? 0) < 2000) return;
+    }
+    lastPlayedAt.set(type, now);
+    const settings = readAlertSettings();
+    const cfg = settings.types[type];
+    if (cfg?.custom) {
+      const ctx = ensureAudio();
+      if (ctx) {
+        try {
+          let buf = bufferCache.get(type);
+          if (buf === undefined) {
+            const res = await post('tool.alertSoundGet', { type });
+            if (res?.data) {
+              const raw = Uint8Array.from(atob(res.data), (c) => c.charCodeAt(0));
+              buf = await ctx.decodeAudioData(raw.buffer.slice(0));
+            } else {
+              buf = null;
+            }
+            bufferCache.set(type, buf);
+          }
+          if (buf) {
+            const src = ctx.createBufferSource();
+            const gain = ctx.createGain();
+            src.buffer = buf;
+            gain.gain.value = Math.max(0, Math.min(1, volume));
+            src.connect(gain).connect(ctx.destination);
+            activePlays += 1;
+            src.onended = () => { activePlays = Math.max(0, activePlays - 1); };
+            src.start();
+            return;
+          }
+        } catch {
+          bufferCache.delete(type);
+        }
+      }
+    }
+    playSynthesized(type, volume);
+  }
+
+  /** @param {string} type @param {HTMLElement | null | undefined} element */
+  function flashElement(type, element) {
+    if (!element) return;
+    const def = ALERT_TYPES[/** @type {keyof typeof ALERT_TYPES} */ (type)] ?? ALERT_TYPES.attention;
+    element.style.setProperty('--alert-flash-color', def.colorVar);
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      element.classList.remove('alert-flash-static');
+      void element.offsetWidth;
+      element.classList.add('alert-flash-static');
+      setTimeout(() => element.classList.remove('alert-flash-static'), FLASH_TIMING.reducedMotionMs);
+      return;
+    }
+    element.classList.remove('alert-flash-burst');
+    void element.offsetWidth;
+    element.classList.add('alert-flash-burst');
+    element.addEventListener('animationend', () => element.classList.remove('alert-flash-burst'), { once: true });
+  }
+
+  /**
+   * Single unified entry point for all sound + border flash alerts.
+   * @param {string} type
+   * @param {HTMLElement | null} [paneElement]
+   */
+  function fireAlert(type, paneElement = null) {
+    if (!Object.hasOwn(ALERT_TYPES, type)) return;
+    const settings = readAlertSettings();
+    const cfg = settings.types[type];
+    if (!cfg) return;
+    if (settings.soundsEnabled && cfg.soundEnabled) {
+      void playSound(type, cfg.volume);
+    }
+    if (settings.flashesEnabled && cfg.flashEnabled && paneElement) {
+      flashElement(type, paneElement);
+    }
+  }
+
+  /**
+   * Build the "Alerts & flourishes" settings section DOM.
+   * @param {(settings: any) => void} [onSave]
+   */
+  function createSettingsSection(onSave) {
+    const section = document.createElement('section');
+    section.className = 'preferences-section alerts-settings';
+    const heading = document.createElement('h3');
+    heading.textContent = 'Alerts & flourishes';
+    section.append(heading);
+
+    const settings = readAlertSettings();
+    const persist = () => {
+      writeAlertSettings(settings);
+      onSave?.(settings);
+    };
+
+    const masterRow = document.createElement('div');
+    masterRow.className = 'row';
+    const soundsCheck = document.createElement('input');
+    soundsCheck.type = 'checkbox';
+    soundsCheck.checked = settings.soundsEnabled;
+    soundsCheck.addEventListener('change', () => {
+      settings.soundsEnabled = soundsCheck.checked;
+      if (settings.soundsEnabled) ensureAudio();
+      persist();
+    });
+    const soundsLabel = document.createElement('label');
+    soundsLabel.className = 'check';
+    soundsLabel.append(soundsCheck, document.createTextNode(' Sounds'));
+
+    const flashesCheck = document.createElement('input');
+    flashesCheck.type = 'checkbox';
+    flashesCheck.checked = settings.flashesEnabled;
+    flashesCheck.addEventListener('change', () => {
+      settings.flashesEnabled = flashesCheck.checked;
+      persist();
+    });
+    const flashesLabel = document.createElement('label');
+    flashesLabel.className = 'check';
+    flashesLabel.append(flashesCheck, document.createTextNode(' Border flashes'));
+    masterRow.append(soundsLabel, flashesLabel);
+    section.append(masterRow);
+
+    /** @type {Map<string, { nameEl: HTMLElement, removeBtn: HTMLButtonElement }>} */
+    const rowRefs = new Map();
+
+    for (const def of Object.values(ALERT_TYPES)) {
+      const cfg = settings.types[def.id];
+      const row = document.createElement('div');
+      row.className = 'alert-type-row';
+
+      const title = document.createElement('span');
+      title.className = 'alert-type-name';
+      title.textContent = def.label;
+
+      const sCheck = document.createElement('input');
+      sCheck.type = 'checkbox';
+      sCheck.checked = cfg.soundEnabled;
+      sCheck.addEventListener('change', () => { cfg.soundEnabled = sCheck.checked; persist(); });
+      const sLbl = document.createElement('label');
+      sLbl.className = 'check';
+      sLbl.append(sCheck, document.createTextNode(' Sound'));
+
+      const fCheck = document.createElement('input');
+      fCheck.type = 'checkbox';
+      fCheck.checked = cfg.flashEnabled;
+      fCheck.addEventListener('change', () => { cfg.flashEnabled = fCheck.checked; persist(); });
+      const fLbl = document.createElement('label');
+      fLbl.className = 'check';
+      fLbl.append(fCheck, document.createTextNode(' Flash'));
+
+      const vol = document.createElement('input');
+      vol.type = 'range';
+      vol.min = '0';
+      vol.max = '1';
+      vol.step = '0.05';
+      vol.value = String(cfg.volume);
+      vol.setAttribute('aria-label', `${def.label} volume`);
+      vol.addEventListener('input', () => { cfg.volume = Number(vol.value); persist(); });
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'meta alert-sound-label';
+      nameEl.textContent = cfg.custom && cfg.displayName ? cfg.displayName : 'Built-in';
+
+      const fileInput = document.createElement('input');
+      fileInput.type = 'file';
+      fileInput.accept = '.wav,.mp3,audio/wav,audio/mpeg';
+      fileInput.hidden = true;
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = '';
+        if (!file) return;
+        const ext = file.name.toLowerCase().endsWith('.wav') ? 'wav' : file.name.toLowerCase().endsWith('.mp3') ? 'mp3' : '';
+        if (!ext) { tell('Choose a .wav or .mp3 file.', true); return; }
+        if (file.size > MAX_ALERT_SOUND_BYTES) { tell('Alert sound must be 512 KiB or smaller.', true); return; }
+        try {
+          const arrayBuf = await file.arrayBuffer();
+          const ctx = ensureAudio();
+          if (ctx) {
+            const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+            if (decoded.duration > MAX_ALERT_SOUND_SECONDS) {
+              tell(`Alert sound must be ${MAX_ALERT_SOUND_SECONDS}s or shorter.`, true);
+              return;
+            }
+          }
+          const bytes = new Uint8Array(arrayBuf);
+          let binary = '';
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          }
+          const saved = await post('tool.alertSoundSet', {
+            type: def.id,
+            ext,
+            data: btoa(binary),
+            displayName: file.name,
+          });
+          bufferCache.delete(def.id);
+          cfg.custom = true;
+          cfg.displayName = saved.displayName || file.name;
+          nameEl.textContent = cfg.displayName;
+          removeBtn.hidden = false;
+          persist();
+          tell(`Uploaded custom sound for ${def.label}.`);
+        } catch (err) {
+          tell(err instanceof Error ? err.message : 'Could not upload sound.', true);
+        }
+      });
+
+      const uploadBtn = document.createElement('button');
+      uploadBtn.type = 'button';
+      uploadBtn.textContent = 'Upload';
+      uploadBtn.addEventListener('click', () => fileInput.click());
+
+      const previewBtn = document.createElement('button');
+      previewBtn.type = 'button';
+      previewBtn.textContent = 'Preview';
+      previewBtn.addEventListener('click', () => {
+        ensureAudio();
+        void playSound(def.id, cfg.volume, true);
+        flashElement(def.id, row);
+      });
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.textContent = 'Reset';
+      removeBtn.hidden = !cfg.custom;
+      removeBtn.addEventListener('click', async () => {
+        try {
+          await post('tool.alertSoundDelete', { type: def.id });
+          bufferCache.delete(def.id);
+          cfg.custom = false;
+          cfg.displayName = '';
+          nameEl.textContent = 'Built-in';
+          removeBtn.hidden = true;
+          persist();
+        } catch (err) {
+          tell(err instanceof Error ? err.message : 'Could not remove sound.', true);
+        }
+      });
+
+      rowRefs.set(def.id, { nameEl, removeBtn });
+      row.append(title, sLbl, fLbl, vol, nameEl, uploadBtn, previewBtn, removeBtn, fileInput);
+      section.append(row);
+    }
+
+    // Sync existing uploaded sounds from server metadata on mount
+    post('tool.alertSoundList').then((res) => {
+      const byType = new Map((res?.sounds ?? []).map((/** @type {any} */ s) => [s.type, s]));
+      let changed = false;
+      for (const def of Object.values(ALERT_TYPES)) {
+        const entry = byType.get(def.id);
+        const ref = rowRefs.get(def.id);
+        const cfg = settings.types[def.id];
+        if (entry && ref) {
+          cfg.custom = true;
+          cfg.displayName = entry.displayName;
+          ref.nameEl.textContent = entry.displayName;
+          ref.removeBtn.hidden = false;
+          changed = true;
+        } else if (!entry && cfg.custom && ref) {
+          cfg.custom = false;
+          cfg.displayName = '';
+          ref.nameEl.textContent = 'Built-in';
+          ref.removeBtn.hidden = true;
+          changed = true;
+        }
+      }
+      if (changed) writeAlertSettings(settings);
+    }).catch(() => {});
+
+    return section;
+  }
+
+  return {
+    fireAlert,
+    createSettingsSection,
+    invalidateCache(/** @type {string} */ type) { bufferCache.delete(type); },
+  };
+}
