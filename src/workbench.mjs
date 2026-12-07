@@ -13,6 +13,7 @@ import { browserSession } from './test-browser.mjs';
 import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './git-workspace.mjs';
 import { loadAgentRegistry } from './agent-registry.mjs';
 import { detectedSkillAgents } from './control.mjs';
+import { scanSecrets } from './guards.mjs';
 
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
@@ -960,6 +961,13 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
         proc.once('close', (code) => code === 0 ? resolveCopy() : rejectCopy(fault(500, err.trim() || 'Could not copy file to clipboard.')));
       });
       return { path: file.display, copied: true };
+    },
+    'tool.scanText': ({ text }) => {
+      if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > 256 * 1024) {
+        throw fault(400, 'Text to scan must be a string up to 256 KiB.');
+      }
+      const hits = scanSecrets(text);
+      return { kinds: [...new Set(hits.map((hit) => hit.kind))], count: hits.length };
     },
     'tool.pasteFiles': async ({ path = '', rangeId }) => {
       if (!windows) return { paths: [] };

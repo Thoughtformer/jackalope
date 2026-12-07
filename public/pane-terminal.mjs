@@ -4,6 +4,7 @@ import { Terminal } from './vendor/xterm.mjs';
 import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
 import { extractImagePaths, extractTerminalFileCandidate, normalizeTerminalCandidate, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
+import { analyzePaste, confirmRiskyPaste, readPasteGuardSettings } from './paste-guard.mjs';
 
 /**
  * @param {{
@@ -94,6 +95,43 @@ export function mountTerminalPane({
   };
   const observer = new ResizeObserver(queueResize);
   observer.observe(output);
+  output.addEventListener('paste', (event) => {
+    if (!terminal || !pane.session) return;
+    if ((event.clipboardData?.files?.length ?? 0) > 0) return;
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (!text) return;
+    const settings = readPasteGuardSettings();
+    if (!settings.warnSecrets && !settings.warnRisky) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const sessionId = pane.session;
+    const hasAgent = Boolean(terminalAgents.get(sessionId)?.agent);
+    safe(async () => {
+      let secretKinds = [];
+      if (settings.warnSecrets && text.length <= 256 * 1024) {
+        try {
+          const scanned = await post('tool.scanText', { text });
+          if (Array.isArray(scanned?.kinds)) secretKinds = scanned.kinds;
+        } catch {}
+      }
+      const analysis = analyzePaste(text, {
+        hasAgent,
+        lineThreshold: settings.lineThreshold,
+        secretKinds,
+        warnSecrets: settings.warnSecrets,
+        warnRisky: settings.warnRisky,
+      });
+      if (!analysis.secrets.length && !analysis.risky.length) {
+        if (terminal && pane.session === sessionId) terminal.paste(text);
+        return;
+      }
+      const ok = await confirmRiskyPaste(analysis);
+      if (ok && terminal && pane.session === sessionId) {
+        terminal.focus();
+        terminal.paste(text);
+      }
+    })();
+  }, true);
   const limited = element('p', 'Limited shell: install Herdr core (hc.exe) for a full terminal.', 'pane-chat-connection');
   limited.hidden = true;
   const target = { target: { kind: 'terminal', paneId: pane.id }, rangeId };

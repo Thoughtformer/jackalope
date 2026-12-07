@@ -885,6 +885,9 @@ function renderPreferences() {
   form.elements.namedItem('autoSwitch').checked = prefs.autoSwitch !== false;
   form.elements.namedItem('splash').checked = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
   form.elements.namedItem('terminalPredictions').checked = prefs.terminalPredictions ?? (localStorage.getItem('jackalope-terminal-predictions') === 'true');
+  form.elements.namedItem('warnSecretPaste').checked = prefs.warnSecretPaste ?? (localStorage.getItem('jackalope-warn-secret-paste') !== 'false');
+  form.elements.namedItem('warnRiskyPaste').checked = prefs.warnRiskyPaste ?? (localStorage.getItem('jackalope-warn-risky-paste') !== 'false');
+  form.elements.namedItem('riskyPasteLineThreshold').value = String(prefs.riskyPasteLineThreshold ?? (Number(localStorage.getItem('jackalope-risky-paste-lines')) || 6));
   }
   setContent(testToolsProviders, getProviders().filter((provider) => provider.mode === 'cli').map((provider) => {
     const row = item('div', null, 'test-tools-provider');
@@ -1384,7 +1387,7 @@ $('skill-form').addEventListener('submit', async (event) => {
 
 const preferencesForm = $('preferences-form');
 for (const [heading, names] of [
-  ['Display Settings', ['splash', 'terminalPredictions']],
+  ['Display Settings', ['splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold']],
   ['Notification Settings', ['audible', 'desktopNotifications', 'autoSwitch']],
   ['Chat Settings', ['chatBrowser']],
 ]) {
@@ -1398,6 +1401,9 @@ const themeEditor = createThemeEditor({ item, button, pick, post, tell, defaultL
 function loadAppearance(prefs) {
   appearanceLoaded = true;
   localStorage.setItem('jackalope-terminal-predictions', String(prefs.terminalPredictions ?? (localStorage.getItem('jackalope-terminal-predictions') === 'true')));
+  localStorage.setItem('jackalope-warn-secret-paste', String(prefs.warnSecretPaste ?? (localStorage.getItem('jackalope-warn-secret-paste') !== 'false')));
+  localStorage.setItem('jackalope-warn-risky-paste', String(prefs.warnRiskyPaste ?? (localStorage.getItem('jackalope-warn-risky-paste') !== 'false')));
+  localStorage.setItem('jackalope-risky-paste-lines', String(prefs.riskyPasteLineThreshold ?? (Number(localStorage.getItem('jackalope-risky-paste-lines')) || 6)));
   localStorage.setItem('jackalope-desktop-notifications', String(prefs.desktopNotifications ?? (localStorage.getItem('jackalope-desktop-notifications') !== 'false')));
   const splash = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
   localStorage.setItem('jackalope-splash', String(splash));
@@ -1441,7 +1447,7 @@ testToolsToggle.addEventListener('change', () => {
   testToolsProviders.hidden = !testToolsEnabled;
 });
 $('preferences-form').append(testToolsSection);
-$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
+$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
 $('preferences-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -1450,8 +1456,11 @@ $('preferences-form').addEventListener('submit', async (event) => {
   if (checked('desktopNotifications') && !window.chrome?.webview && typeof Notification !== 'undefined' && Notification.permission === 'default') {
     Notification.requestPermission().catch(() => {});
   }
+  const rawLineThreshold = Number(form.elements.namedItem('riskyPasteLineThreshold').value);
+  const riskyPasteLineThreshold = Number.isInteger(rawLineThreshold) && rawLineThreshold >= 2 && rawLineThreshold <= 100 ? rawLineThreshold : 6;
   const preferences = {
     audible: checked('audible'), desktopNotifications: checked('desktopNotifications'), autoSwitch: checked('autoSwitch'), splash: checked('splash'), terminalPredictions: checked('terminalPredictions'),
+    warnSecretPaste: checked('warnSecretPaste'), warnRiskyPaste: checked('warnRiskyPaste'), riskyPasteLineThreshold,
     chatBrowser: form.elements.namedItem('chatBrowser').value,
   };
   const changedBrowser = preferences.chatBrowser !== (state.preferences.chatBrowser ?? 'default');
@@ -1460,6 +1469,9 @@ $('preferences-form').addEventListener('submit', async (event) => {
     preferencesDirty = false;
     localStorage.setItem('jackalope-splash', String(preferences.splash));
     localStorage.setItem('jackalope-terminal-predictions', String(preferences.terminalPredictions));
+    localStorage.setItem('jackalope-warn-secret-paste', String(preferences.warnSecretPaste));
+    localStorage.setItem('jackalope-warn-risky-paste', String(preferences.warnRiskyPaste));
+    localStorage.setItem('jackalope-risky-paste-lines', String(preferences.riskyPasteLineThreshold));
     localStorage.setItem('jackalope-desktop-notifications', String(preferences.desktopNotifications));
     if (changedBrowser) workbenchPanes.changeChatBrowser();
   }
