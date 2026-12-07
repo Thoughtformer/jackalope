@@ -22,26 +22,41 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
   header?.append(statusEl, reload);
 
   const body = element('div', '', 'race-pane-body');
-  const form = /** @type {HTMLFormElement} */ (element('form', '', 'race-form'));
-  const promptInput = /** @type {HTMLInputElement} */ (element('input'));
-  promptInput.type = 'text';
+  const form = /** @type {HTMLFormElement} */ (element('form', '', 'composer race-form'));
+
+  const promptField = element('label', '', 'race-field race-field-prompt');
+  promptField.append(element('span', 'Task prompt', 'race-label'));
+  const promptInput = /** @type {HTMLTextAreaElement} */ (element('textarea'));
+  promptInput.rows = 3;
   promptInput.placeholder = 'Task prompt to run in parallel worktrees...';
   promptInput.setAttribute('aria-label', 'Comparison task prompt');
+  promptField.append(promptInput);
 
+  const metaRow = element('div', '', 'race-meta-row');
+  const contendersField = element('label', '', 'race-field');
+  contendersField.append(element('span', 'Agents', 'race-label'));
   const contendersInput = /** @type {HTMLInputElement} */ (element('input'));
   contendersInput.type = 'text';
   contendersInput.value = 'codex, gemini';
-  contendersInput.placeholder = 'Agents (comma-separated, e.g. codex, gemini)';
+  contendersInput.placeholder = 'codex, gemini';
   contendersInput.setAttribute('aria-label', 'Contender agents');
+  contendersField.append(contendersInput);
 
+  const verifyField = element('label', '', 'race-field');
+  verifyField.append(element('span', 'Verify command (optional)', 'race-label'));
   const verifyInput = /** @type {HTMLInputElement} */ (element('input'));
   verifyInput.type = 'text';
-  verifyInput.placeholder = 'Optional verify command (e.g. npm test)';
+  verifyInput.placeholder = 'Uses jackalope.toml or e.g. npm test';
   verifyInput.setAttribute('aria-label', 'Verify command');
+  verifyField.append(verifyInput);
+  metaRow.append(contendersField, verifyField);
 
+  const actionsRow = element('div', '', 'race-actions');
   const runBtn = /** @type {HTMLButtonElement} */ (element('button', 'Run Compare', 'primary'));
   runBtn.type = 'submit';
-  form.append(promptInput, contendersInput, verifyInput, runBtn);
+  actionsRow.append(runBtn);
+
+  form.append(promptField, metaRow, actionsRow);
 
   const results = element('div', '', 'race-results');
 
