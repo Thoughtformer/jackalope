@@ -1595,6 +1595,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       renderAgent,
       renderDogies,
       notifyDesktop,
+      availableTargets,
       store,
     });
   }

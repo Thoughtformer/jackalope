@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { createWorkbench } from '../src/workbench.mjs';
-import { extractTerminalFileCandidate, normalizeTerminalCandidate } from '../public/terminal-media.mjs';
+import { createWorkbench, validateExternalUrl } from '../src/workbench.mjs';
+import { extractTerminalFileCandidate, extractTerminalUrlCandidate, normalizeTerminalCandidate, normalizeTerminalUrl } from '../public/terminal-media.mjs';
 
 async function fixture(t) {
   const temp = resolve(tmpdir());
@@ -209,6 +209,34 @@ test('terminal filename extractor parses paths, bare names, quotes, and rejects 
 
   assert.equal(normalizeTerminalCandidate('file:///C:/Projects/open-sorts/app.mjs#L10-L20'), 'C:/Projects/open-sorts/app.mjs');
   assert.equal(normalizeTerminalCandidate('Makefile'), 'Makefile');
+
+  const urlLine = 'Server ready at http://127.0.0.1:8787/app?x=1 and (https://en.wikipedia.org/wiki/Foo_(bar)).';
+  assert.equal(extractTerminalUrlCandidate(urlLine, urlLine.indexOf('8787')), 'http://127.0.0.1:8787/app?x=1');
+  assert.equal(extractTerminalUrlCandidate(urlLine, urlLine.indexOf('wikipedia')), 'https://en.wikipedia.org/wiki/Foo_(bar)');
+  assert.equal(extractTerminalUrlCandidate(urlLine, urlLine.indexOf('Server')), null);
+  assert.equal(normalizeTerminalUrl('javascript:alert(1)'), null);
+  assert.equal(normalizeTerminalUrl('file:///C:/Windows/win.ini'), null);
+  assert.equal(normalizeTerminalUrl('https://user:pass@example.com/'), null);
+});
+
+test('validateExternalUrl and tool.resolveTerminalFile enforce strict URL and Range boundaries', async (t) => {
+  assert.equal(validateExternalUrl('https://example.com/path?q=1'), 'https://example.com/path?q=1');
+  assert.equal(validateExternalUrl('http://localhost:3000'), 'http://localhost:3000/');
+  for (const bad of [
+    '', 'javascript:alert(1)', 'file:///C:/Windows/win.ini', 'ms-msdt:/id',
+    'https://user:pass@example.com/', 'https://example.com/a b', 'https://example.com/\x00',
+    'https://example.com/' + 'a'.repeat(2050),
+  ]) {
+    assert.throws(() => validateExternalUrl(bad), { statusCode: 400 });
+  }
+  const { run, root } = await fixture(t);
+  await mkdir(join(root, 'sub'), { recursive: true });
+  await run('tool.write', { path: 'sub/hello.mjs', text: 'export const x = 1;\n' });
+  const resolved = await run('tool.resolveTerminalFile', { path: 'hello.mjs' });
+  assert.equal(resolved.display, 'sub/hello.mjs');
+  assert.equal(resolved.fullPath, join(root, 'sub', 'hello.mjs'));
+  await assert.rejects(run('tool.resolveTerminalFile', { path: 'C:\\Windows\\win.ini' }), { statusCode: 403 });
+  await assert.rejects(run('tool.resolveTerminalFile', { path: 'missing.mjs' }), { statusCode: 404 });
 });
 
 test('tool.openExplorer with fromTerminal resolves relative, bare, and in-Range absolute paths safely', async (t) => {

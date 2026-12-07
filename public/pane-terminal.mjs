@@ -3,7 +3,7 @@
 import { Terminal } from './vendor/xterm.mjs';
 import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
-import { extractImagePaths, extractTerminalFileCandidate, normalizeTerminalCandidate, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
+import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, normalizeTerminalCandidate, normalizeTerminalUrl, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
 import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
 
 /**
@@ -35,6 +35,7 @@ import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuar
  *   renderAgent: (leaf: any) => void,
  *   renderDogies: () => void,
  *   notifyDesktop: (title: string, body: string, level?: string) => void,
+ *   availableTargets?: (opts?: any) => any[],
  *   store: () => void,
  * }} deps
  */
@@ -66,6 +67,7 @@ export function mountTerminalPane({
   renderAgent,
   renderDogies,
   notifyDesktop,
+  availableTargets,
   store,
 }) {
   /** @type {any} */
@@ -540,6 +542,17 @@ export function mountTerminalPane({
     return { line: combined, col: offsetCol };
   }
   /** @param {MouseEvent} event */
+  function urlCandidateAtEvent(event) {
+    if (!terminal) return null;
+    if (terminal.hasSelection?.()) {
+      const joined = terminal.getSelection().replace(/\r?\n\s*/g, '');
+      const selected = normalizeTerminalUrl(joined);
+      if (selected) return selected;
+    }
+    const loc = terminalLineAtEvent(event);
+    return loc ? extractTerminalUrlCandidate(loc.line, loc.col) : null;
+  }
+  /** @param {MouseEvent} event */
   function fileCandidateAtEvent(event) {
     if (!terminal) return null;
     if (terminal.hasSelection?.()) {
@@ -551,11 +564,45 @@ export function mountTerminalPane({
     return loc ? extractTerminalFileCandidate(loc.line, loc.col) : null;
   }
   leaf.contextActions = (/** @type {MouseEvent} */ event) => {
+    const url = urlCandidateAtEvent(event);
+    if (url) {
+      let host = url;
+      try { host = new URL(url).host; } catch {}
+      return [
+        [`Open ${host} in browser`, () => post('tool.openExternal', { url })],
+        ['Copy link', async () => { await navigator.clipboard.writeText(url); tell('Link copied.'); }],
+      ];
+    }
     const candidate = fileCandidateAtEvent(event);
     if (!candidate) return [];
     const shortName = candidate.split(/[\\/]/).filter(Boolean).pop() ?? candidate;
     const label = shortName.length > 36 ? shortName.slice(0, 33) + '...' : shortName;
-    return [[`Open "${label}" in Explorer`, () => openInExplorer(post, { path: candidate, rangeId, select: true, fromTerminal: true })]];
+    /** @type {Array<[string, () => any]>} */
+    const actions = [
+      [`Open "${label}" in Explorer`, () => openInExplorer(post, { path: candidate, rangeId, select: true, fromTerminal: true })],
+      ['Copy path', async () => {
+        const res = await post('tool.resolveTerminalFile', { path: candidate, rangeId });
+        await navigator.clipboard.writeText(res.display);
+        tell(`Copied ${res.display}`);
+      }],
+      ['Copy full path', async () => {
+        const res = await post('tool.resolveTerminalFile', { path: candidate, rangeId });
+        await navigator.clipboard.writeText(res.fullPath);
+        tell('Copied full path.');
+      }],
+    ];
+    const targets = (availableTargets?.({ exclude: pane.session ? [pane.session] : [], rangeId }) ?? [])
+      .filter((t) => t.kind === 'terminal')
+      .slice(0, 6);
+    for (const t of targets) {
+      actions.push([`Send path to ${t.label}`, async () => {
+        const res = await post('tool.resolveTerminalFile', { path: candidate, rangeId });
+        const text = /\s/.test(res.display) ? `"${res.display}"` : res.display;
+        await post('tool.terminalInput', { id: t.id, text, submit: false });
+        tell(`Sent path to ${t.label}.`);
+      }]);
+    }
+    return actions;
   };
   leaf.focus = () => terminal ? terminal.focus() : section.focus();
   leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;

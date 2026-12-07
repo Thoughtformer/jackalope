@@ -194,6 +194,55 @@ export function extractTerminalFileCandidate(line, col) {
   return normalizeTerminalCandidate(line.slice(left, right));
 }
 
+/**
+ * Validate and normalize an HTTP/HTTPS URL candidate from terminal text.
+ * Rejects non-http(s) schemes, embedded credentials, whitespace, and control chars.
+ * @param {string} raw
+ * @returns {string | null}
+ */
+export function normalizeTerminalUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  let token = raw.trim();
+  if (!token || token.length > 2048 || /[\s\x00-\x1f\x7f]/.test(token)) return null;
+  token = token.replace(/^["'`(<[{]+/, '').replace(/["'`>\]}.,;:!?]+$/, '');
+  while (token.endsWith(')')) {
+    const opens = (token.match(/\(/g) ?? []).length;
+    const closes = (token.match(/\)/g) ?? []).length;
+    if (closes > opens) token = token.slice(0, -1);
+    else break;
+  }
+  token = token.replace(/[.,;:!?'"}\]]+$/, '');
+  if (!/^https?:\/\//i.test(token)) return null;
+  try {
+    const parsed = new URL(token);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname || parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extract an HTTP/HTTPS URL at the given 0-based column in a terminal line.
+ * @param {string} line
+ * @param {number} col
+ * @returns {string | null}
+ */
+export function extractTerminalUrlCandidate(line, col) {
+  if (typeof line !== 'string' || !line.length || !Number.isInteger(col) || col < 0 || col >= line.length) return null;
+  const isUrlChar = (ch) => !/[\s"'`<>]/.test(ch);
+  let anchor = col;
+  if (!isUrlChar(line[anchor])) {
+    if (anchor > 0 && isUrlChar(line[anchor - 1])) anchor -= 1;
+    else return null;
+  }
+  let left = anchor;
+  while (left > 0 && isUrlChar(line[left - 1])) left -= 1;
+  let right = anchor + 1;
+  while (right < line.length && isUrlChar(line[right])) right += 1;
+  return normalizeTerminalUrl(line.slice(left, right));
+}
+
 /** @type {HTMLDialogElement | undefined} */
 let mediaLightbox;
 /**
