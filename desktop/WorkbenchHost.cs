@@ -581,7 +581,14 @@ sealed class WorkbenchHost : Form
 
     DockedChat DockWindow(IntPtr window)
     {
-        var panel = new BrowserPanel { Visible = false, BrowserWindow = window, BackColor = ColorTranslator.FromHtml("#050806") };
+        var initialWidth = Math.Max(480, ClientSize.Width / 2);
+        var initialHeight = Math.Max(480, ClientSize.Height);
+        var panel = new BrowserPanel {
+            Visible = false,
+            BrowserWindow = window,
+            BackColor = ColorTranslator.FromHtml("#050806"),
+            Bounds = new Rectangle(0, 0, initialWidth, initialHeight),
+        };
         Controls.Add(panel);
         var original = GetWindowLong(window, WindowStyle);
         SetWindowLong(window, WindowStyle, (original | ChildStyle) & ~BorderAndPopupStyles);
@@ -592,6 +599,7 @@ sealed class WorkbenchHost : Form
             throw new InvalidOperationException("Windows could not dock the browser window.");
         }
         SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, RefreshFrame);
+        MoveWindow(window, 0, 0, initialWidth, initialHeight, false);
         return new DockedChat { Panel = panel, Window = window, OriginalStyle = original };
     }
 

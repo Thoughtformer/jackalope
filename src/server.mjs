@@ -222,7 +222,7 @@ async function openBrowserProfile(browser, profile, url, profileStore, compact =
     args.push('--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-background-mode');
     if (!extensionPages[browser]) args.push(`--load-extension=${resolve(chatSkin)}`);
   }
-  if (dock) args.push('--window-position=-25000,-25000');
+  if (dock) args.push('--window-position=-25000,-25000', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding');
   else if (!compact && url.startsWith('https://')) args.push('--new-window');
   const env = { ...process.env };
   delete env.JACKALOPE_API_TOKEN;
