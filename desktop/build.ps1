@@ -44,7 +44,6 @@ try {
     $shortcut = $shell.CreateShortcut((Join-Path $project 'Open JACKALOPE Desktop.lnk'))
     $shortcut.TargetPath = $program
     $shortcut.WorkingDirectory = $project
-    $shortcut.IconLocation = "$program,0"
     $shortcut.Description = 'Launch J.A.C.K.A.L.O.P.E. Desktop (no console flash)'
     $shortcut.Save()
 } catch {}

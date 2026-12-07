@@ -287,17 +287,17 @@ sealed class WorkbenchHost : Form
             using (var stream = new MemoryStream(bytes))
             using (var bmp = new Bitmap(stream)) {
                 var hIcon = bmp.GetHicon();
-                var nextIcon = Icon.FromHandle(hIcon);
+                var nextIcon = (Icon)Icon.FromHandle(hIcon).Clone();
+                DestroyIcon(hIcon);
                 var prevIcon = dynamicIcon;
-                var prevHandle = dynamicIconHandle;
                 dynamicIcon = nextIcon;
-                dynamicIconHandle = hIcon;
                 Icon = nextIcon;
-                SendMessage(Handle, 0x0080, (IntPtr)1, hIcon);
-                SendMessage(Handle, 0x0080, (IntPtr)0, hIcon);
+                SetClassLongPtr(Handle, -14, nextIcon.Handle);
+                SetClassLongPtr(Handle, -34, nextIcon.Handle);
+                SendMessage(Handle, 0x0080, (IntPtr)1, nextIcon.Handle);
+                SendMessage(Handle, 0x0080, (IntPtr)0, nextIcon.Handle);
                 if (trayIcon != null) trayIcon.Icon = nextIcon;
                 if (prevIcon != null) prevIcon.Dispose();
-                if (prevHandle != IntPtr.Zero) DestroyIcon(prevHandle);
             }
         } catch {}
     }
@@ -815,6 +815,7 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll", EntryPoint = "SetClassLongPtrW")] static extern IntPtr SetClassLongPtr(IntPtr window, int index, IntPtr value);
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr hIcon);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
