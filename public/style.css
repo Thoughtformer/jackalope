@@ -134,6 +134,16 @@ body[data-desktop-host="true"] .masthead { padding-right: 0; user-select: none; 
 }
 .doc-dialog-wide { width: min(860px, 94vw); }
 .doc-dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
+.doc-dialog[open] { animation: doc-dialog-in 420ms ease-out; }
+.doc-dialog[open]::backdrop { animation: doc-backdrop-in 420ms ease-out; }
+@keyframes doc-dialog-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes doc-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 .doc-dialog-shell { display: flex; flex-direction: column; max-height: 84vh; }
 .doc-dialog-head {
   display: flex;
@@ -583,6 +593,7 @@ meter::-webkit-meter-bar { border: 1px solid var(--line); background: var(--well
 
 @media (prefers-reduced-motion: reduce) {
   .splash { display: none; }
+  .doc-dialog[open], .doc-dialog[open]::backdrop { animation: none; }
 }
 
 .workbench-pane > .explorer, .workbench-pane > .editor-panel { flex: 1; min-height: 0; overflow: hidden; border: 0; border-radius: 0; }
@@ -598,7 +609,7 @@ meter::-webkit-meter-bar { border: 1px solid var(--line); background: var(--well
 .agent-mark { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; background: var(--surface-raised); color: var(--ink); font-size: 11px; }
 #tooltip, #skill-tooltip { position: fixed; z-index: 100; pointer-events: none; padding: 4px 7px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); background: var(--surface-raised); font-size: 12px; }
 
-img.agent-mark { filter: invert(1); background: transparent; }
+img.agent-mark { background: transparent; }
 
 label.icon-button { display: inline-flex; min-width: 28px; }
 label.icon-button:focus-within { outline: 2px solid var(--phosphor); outline-offset: -2px; }

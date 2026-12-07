@@ -336,6 +336,12 @@ export function mountTerminalPane({
       theme: buildTerminalTheme(),
     });
     const untrackTerminal = openTerminal(terminal, output);
+    terminal.attachCustomKeyEventHandler((/** @type {KeyboardEvent} */ event) => {
+      if (event.type === 'keydown' && event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'v') {
+        return false;
+      }
+      return true;
+    });
     const origDispose = terminal.dispose.bind(terminal);
     terminal.dispose = () => { untrackTerminal(); origDispose(); };
     queueResize();
@@ -458,12 +464,8 @@ export function mountTerminalPane({
     clear() { terminal?.clearSelection(); },
   };
   /** @param {MouseEvent} event */
-  function fileCandidateAtEvent(event) {
+  function terminalLineAtEvent(event) {
     if (!terminal) return null;
-    if (terminal.hasSelection?.()) {
-      const selected = normalizeTerminalCandidate(terminal.getSelection());
-      if (selected) return selected;
-    }
     const screen = output.querySelector('.xterm-screen') ?? output;
     if (!(event.target instanceof Node) || !output.contains(event.target)) return null;
     const cell = terminal._core?._renderService?.dimensions?.css?.cell;
@@ -487,7 +489,18 @@ export function mountTerminalPane({
       if (r < targetRow) offsetCol += segment.length;
       combined += segment;
     }
-    return extractTerminalFileCandidate(combined, offsetCol);
+    return { line: combined, col: offsetCol };
+  }
+  /** @param {MouseEvent} event */
+  function fileCandidateAtEvent(event) {
+    if (!terminal) return null;
+    if (terminal.hasSelection?.()) {
+      const joined = terminal.getSelection().replace(/\r?\n\s*/g, '');
+      const selected = normalizeTerminalCandidate(joined);
+      if (selected) return selected;
+    }
+    const loc = terminalLineAtEvent(event);
+    return loc ? extractTerminalFileCandidate(loc.line, loc.col) : null;
   }
   leaf.contextActions = (/** @type {MouseEvent} */ event) => {
     const candidate = fileCandidateAtEvent(event);

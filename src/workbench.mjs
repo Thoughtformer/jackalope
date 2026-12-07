@@ -816,9 +816,10 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       if (!folder.stat.isDirectory()) throw fault(400, 'Choose an upload folder.');
       return writeWorkspaceFile(rangeRoot(rangeId), [folder.display, name].filter(Boolean).join('/'), bytes);
     },
-    'tool.openExplorer': async ({ path = '', rangeId, jobId, select = false, native = false, fromTerminal = false }) => {
+    'tool.openExplorer': async ({ path = '', rangeId, jobId, select = false, native = false, fromTerminal = false, allowOutside = false }) => {
       const baseRoot = jobId ? changeRoot(rangeId, jobId) : rangeRoot(rangeId);
       let resolvedPath = path;
+      let outsideTarget = null;
       if (fromTerminal) {
         select = true;
         if (typeof path !== 'string' || !path.trim() || path.length > 2048 || /[\x00-\x1f\x7f]/.test(path)) {
@@ -833,6 +834,9 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
         }
         candidate = candidate.replace(/#L\d+(?:-L?\d+)?$/i, '').replace(/:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/, '');
         if (isAbsolute(candidate) || /^[A-Za-z]:/.test(candidate)) {
+          if (/^\\\\[?.]\\/.test(candidate) || (windows && /^[A-Za-z]:(?![\\/])/.test(candidate))) {
+            throw fault(403, 'Path is outside this Range.');
+          }
           const abs = resolve(candidate);
           let rel;
           if (within(baseRoot, abs)) {
@@ -841,15 +845,29 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
             rel = abs.slice(baseRoot.length + 1);
           } else if (windows && abs.toLowerCase() === baseRoot.toLowerCase()) {
             rel = '';
+          } else if (allowOutside === true) {
+            const parts = abs.replace(/^[A-Za-z]:[\\/]/, '').split(/[\\/]/).filter(Boolean);
+            if (!parts.length || parts.some((p) => /[<>:"|?*\x00-\x1f]|[. ]$/.test(p) || /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(p))) {
+              throw fault(403, 'This path is protected.');
+            }
+            let st;
+            try { st = lstatSync(abs); } catch { throw fault(404, 'Path does not exist.'); }
+            if (st.isSymbolicLink()) throw fault(403, 'Linked paths are protected.');
+            outsideTarget = { path: abs, display: abs, isDir: st.isDirectory() };
           } else {
             throw fault(403, 'Path is outside this Range.');
           }
-          resolvedPath = rel.replaceAll('\\', '/');
+          if (!outsideTarget) resolvedPath = rel.replaceAll('\\', '/');
         } else {
           resolvedPath = candidate.replace(/^(?:\.[\\/])+/, '').replaceAll('\\', '/');
         }
       }
       let targetPath, display, isDir;
+      if (outsideTarget) {
+        targetPath = outsideTarget.path;
+        display = outsideTarget.display;
+        isDir = outsideTarget.isDir;
+      } else {
       try {
         const file = scoped(baseRoot, resolvedPath);
         targetPath = file.path;
@@ -904,8 +922,9 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
           select = false;
         } else throw err;
       }
+      }
       const useSelect = Boolean(select || !isDir);
-      if (windows && native) return { path: display, fullPath: targetPath, select: useSelect, opened: true };
+      if (windows && native && !outsideTarget) return { path: display, fullPath: targetPath, select: useSelect, opened: true };
       let bin, args;
       if (windows) {
         bin = 'explorer.exe';
@@ -941,6 +960,66 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
         proc.once('close', (code) => code === 0 ? resolveCopy() : rejectCopy(fault(500, err.trim() || 'Could not copy file to clipboard.')));
       });
       return { path: file.display, copied: true };
+    },
+    'tool.pasteFiles': async ({ path = '', rangeId }) => {
+      if (!windows) return { paths: [] };
+      const baseRoot = rangeRoot(rangeId);
+      const folder = scoped(baseRoot, path);
+      if (!folder.stat.isDirectory()) throw fault(400, 'Choose an upload folder.');
+      const rawPaths = await new Promise((resolvePaste, rejectPaste) => {
+        const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+        const proc = spawn(existsSync(exe) ? exe : 'powershell.exe', [
+          '-NoProfile', '-NonInteractive', '-STA', '-WindowStyle', 'Hidden',
+          '-Command', '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $files = Get-Clipboard -Format FileDropList -ErrorAction SilentlyContinue; if ($files) { $files | ForEach-Object { $_.FullName } }',
+        ], {
+          stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+          env: sanitizedEnv(),
+        });
+        let out = '';
+        let err = '';
+        proc.stdout.setEncoding('utf8');
+        proc.stdout.on('data', (d) => { out += d; });
+        proc.stderr.on('data', (d) => { err += d.toString(); });
+        proc.once('error', rejectPaste);
+        proc.once('close', (code) => code === 0 ? resolvePaste(out) : rejectPaste(fault(500, err.trim() || 'Could not read clipboard files.')));
+      });
+      const items = rawPaths.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 20);
+      const pasted = [];
+      for (const sourcePath of items) {
+        let stat;
+        try { stat = lstatSync(sourcePath); } catch { continue; }
+        if (!stat.isFile() || stat.isSymbolicLink()) continue;
+        const abs = resolve(sourcePath);
+        let inRangeRel = null;
+        if (within(baseRoot, abs)) inRangeRel = relative(baseRoot, abs).replaceAll('\\', '/');
+        else if (abs.toLowerCase().startsWith(baseRoot.toLowerCase() + '\\')) inRangeRel = abs.slice(baseRoot.length + 1).replaceAll('\\', '/');
+        if (inRangeRel !== null) {
+          try {
+            const existing = scoped(baseRoot, inRangeRel);
+            if (existing.stat.isFile()) { pasted.push(existing.display); continue; }
+          } catch {}
+        }
+        if (stat.size > fileLimit) throw fault(413, 'Uploads are limited to 1 MiB.');
+        const baseName = basename(abs);
+        if (!baseName || !fileSegment(baseName)) throw fault(400, 'Choose a valid upload filename.');
+        const bytes = await readFile(abs);
+        const dot = baseName.lastIndexOf('.');
+        const hasExt = dot > 0 && dot < baseName.length - 1;
+        const stem = hasExt ? baseName.slice(0, dot) : baseName;
+        const ext = hasExt ? baseName.slice(dot) : '';
+        let saved = null;
+        for (let attempt = 0; attempt <= 50; attempt += 1) {
+          const name = attempt === 0 ? baseName : `${stem} (${attempt})${ext}`;
+          try {
+            saved = await writeWorkspaceFile(baseRoot, [folder.display, name].filter(Boolean).join('/'), bytes);
+            break;
+          } catch (err) {
+            if (err.statusCode !== 409 || attempt === 50) throw err;
+          }
+        }
+        if (saved) pasted.push(saved.path);
+      }
+      return { paths: pasted };
     },
     'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28 }) => {
       validateTerminalSize(cols, rows);

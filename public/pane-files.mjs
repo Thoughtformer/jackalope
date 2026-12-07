@@ -245,19 +245,38 @@ export function createWorkbenchUi({ $, button, item, post, tell, showEditor }) {
     }
   }
 
+  /** @param {string} baseName @param {number} attempt */
+  function copyName(baseName, attempt) {
+    const dot = baseName.lastIndexOf('.');
+    const hasExt = dot > 0 && dot < baseName.length - 1;
+    const stem = hasExt ? baseName.slice(0, dot) : baseName;
+    const ext = hasExt ? baseName.slice(dot) : '';
+    return `${stem} (${attempt})${ext}`;
+  }
+
   /**
    * @param {string | undefined} target
    * @param {FileList | File[]} selected
-   * @param {{ unique?: boolean, insertTerminalPath?: (path: string) => void }} [opts]
+   * @param {{ insertTerminalPath?: (path: string) => void }} [opts]
    */
-  async function files(target, selected, { unique = false, insertTerminalPath } = {}) {
+  async function files(target, selected, { insertTerminalPath } = {}) {
     const id = rangeId;
     const destination = target === 'terminal' ? '' : folder;
     for (const f of [...selected]) {
       if (f.size > 1024 * 1024) throw new Error('Uploads are limited to 1 MiB per file');
-      const name = unique ? `paste-${Date.now()}-${f.name || 'clipboard.bin'}` : f.name;
-      const saved = await post('tool.upload', { name, path: destination, rangeId: id, data: await fileBytes(f) });
-      if (id !== rangeId) return;
+      const baseName = f.name || `paste-${Date.now()}-clipboard.bin`;
+      const data = await fileBytes(f);
+      let saved;
+      for (let attempt = 0; attempt <= 50; attempt += 1) {
+        const name = attempt === 0 ? baseName : copyName(baseName, attempt);
+        try {
+          saved = await post('tool.upload', { name, path: destination, rangeId: id, data });
+          break;
+        } catch (err) {
+          if (/** @type {any} */ (err)?.status !== 409 || attempt === 50) throw err;
+        }
+      }
+      if (id !== rangeId || !saved) return;
       if (target !== 'file') await acceptPath(target, saved.path, insertTerminalPath);
     }
     if (target === 'file') await list();
@@ -297,10 +316,22 @@ export function createWorkbenchUi({ $, button, item, post, tell, showEditor }) {
     });
     zone.addEventListener('paste', (event) => {
       const attached = [...(event.clipboardData?.files ?? [])];
-      if (!attached.length) return;
-      event.preventDefault();
-      safe(() => files(target, attached, { unique: true, insertTerminalPath }));
-    });
+      if (attached.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        safe(() => files(target, attached, { insertTerminalPath }));
+        return;
+      }
+      const plain = event.clipboardData?.getData('text/plain') ?? '';
+      if (!plain && target === 'terminal') {
+        const id = rangeId;
+        safe(async () => {
+          const res = await post('tool.pasteFiles', { path: '', rangeId: id });
+          if (id !== rangeId || !Array.isArray(res?.paths) || !res.paths.length) return;
+          for (const pastedPath of res.paths) await acceptPath(target, pastedPath, insertTerminalPath);
+        })();
+      }
+    }, true);
   }
   for (const zone of document.querySelectorAll('[data-drop]')) bindDrop(/** @type {HTMLElement} */ (zone));
 

@@ -250,15 +250,67 @@ export function showTerminalImageLightbox(url, rawPath, name) {
   if (!lightbox.open) lightbox.showModal();
 }
 
+/** @type {HTMLDialogElement | undefined} */
+let outsideRangeDialog;
+/** @param {string} targetPath */
+function confirmOutsideRange(targetPath) {
+  return new Promise((resolve) => {
+    if (!outsideRangeDialog) {
+      outsideRangeDialog = document.createElement('dialog');
+      outsideRangeDialog.className = 'routing-prompt layout-confirm-dialog';
+      document.body.append(outsideRangeDialog);
+    }
+    const dialog = outsideRangeDialog;
+    dialog.replaceChildren();
+    const msg = document.createElement('p');
+    msg.textContent = 'This file is outside of your project range, are you sure you want to proceed?';
+    const pathEl = document.createElement('p');
+    pathEl.className = 'meta';
+    pathEl.textContent = targetPath;
+    const actions = document.createElement('div');
+    actions.className = 'row';
+    /** @param {boolean} answer */
+    const finish = (answer) => {
+      if (dialog.open) dialog.close();
+      resolve(answer);
+    };
+    const yesBtn = document.createElement('button');
+    yesBtn.type = 'button';
+    yesBtn.className = 'primary';
+    yesBtn.textContent = 'YES';
+    yesBtn.addEventListener('click', () => finish(true));
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = 'CANCEL';
+    cancelBtn.addEventListener('click', () => finish(false));
+    actions.append(yesBtn, cancelBtn);
+    dialog.append(msg, pathEl, actions);
+    dialog.oncancel = (event) => { event.preventDefault(); finish(false); };
+    dialog.showModal();
+    cancelBtn.focus();
+  });
+}
+
 /**
  * @param {(action: string, payload?: any) => Promise<any>} post
  * @param {Record<string, any>} params
  */
 export async function openInExplorer(post, params) {
   const nativeHost = /** @type {any} */ (window).chrome?.webview;
-  const res = await post('tool.openExplorer', { ...params, native: Boolean(nativeHost) });
-  if (nativeHost && res?.fullPath) {
-    nativeHost.postMessage({ action: 'explorer.open', fullPath: res.fullPath, select: Boolean(res.select) });
+  try {
+    const res = await post('tool.openExplorer', { ...params, native: Boolean(nativeHost) });
+    if (nativeHost && res?.fullPath) {
+      nativeHost.postMessage({ action: 'explorer.open', fullPath: res.fullPath, select: Boolean(res.select) });
+    }
+  } catch (err) {
+    const error = /** @type {any} */ (err);
+    if (params.fromTerminal && error?.status === 403 && /outside this Range/i.test(String(error.message))) {
+      const ok = await confirmOutsideRange(String(params.path ?? ''));
+      if (!ok) return;
+      await post('tool.openExplorer', { ...params, allowOutside: true, native: false });
+      return;
+    }
+    throw err;
   }
 }
 
