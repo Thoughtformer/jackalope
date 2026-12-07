@@ -27,7 +27,13 @@ export function hasOwnRepository(root, { requireGit = false } = {}) {
   if (requireGit && (found.error || (found.status !== 0 && existsSync(join(root, '.git'))))) {
     throw gitFailure('Could not check version history', found);
   }
-  return found.status === 0 && relative(realpathSync(root), realpathSync(found.stdout.trim())) === '';
+  if (found.status !== 0) return false;
+  const real = realpathSync.native ?? realpathSync;
+  const a = real(root);
+  const b = real(found.stdout.trim());
+  return process.platform === 'win32'
+    ? relative(a.toLowerCase(), b.toLowerCase()) === ''
+    : relative(a, b) === '';
 }
 
 function gitFailure(message, result) {
