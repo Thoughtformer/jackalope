@@ -33,7 +33,7 @@ $program = Join-Path $output 'Jackalope.Desktop.exe'
 $source = Join-Path $PSScriptRoot 'WorkbenchHost.cs'
 $icon = Join-Path $PSScriptRoot 'jackalope.ico'
 $iconArg = if (Test-Path -LiteralPath $icon) { "/win32icon:$icon" } else { $null }
-$cscArgs = @('/nologo', '/target:winexe', '/platform:x64', "/out:$program", "/reference:$core", "/reference:$forms", '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/reference:System.Management.dll', '/reference:System.Web.Extensions.dll')
+$cscArgs = @('/nologo', '/target:winexe', '/platform:x64', "/out:$program", "/reference:$core", "/reference:$forms", '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/reference:System.Management.dll', '/reference:System.Web.Extensions.dll', '/reference:Microsoft.CSharp.dll')
 if ($iconArg) { $cscArgs += $iconArg }
 $cscArgs += $source
 & $csc @cscArgs
@@ -44,6 +44,8 @@ try {
     $shortcut = $shell.CreateShortcut((Join-Path $project 'Open JACKALOPE Desktop.lnk'))
     $shortcut.TargetPath = $program
     $shortcut.WorkingDirectory = $project
+    $themeIco = Join-Path $project '.jackalope\app-theme.ico'
+    if (Test-Path -LiteralPath $themeIco) { $shortcut.IconLocation = "$themeIco,0" }
     $shortcut.Description = 'Launch J.A.C.K.A.L.O.P.E. Desktop (no console flash)'
     $shortcut.Save()
 } catch {}

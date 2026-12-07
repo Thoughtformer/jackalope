@@ -175,7 +175,10 @@ sealed class WorkbenchHost : Form
         this.workspace = workspace;
         Text = "J.A.C.K.A.L.O.P.E.";
         ShowInTaskbar = true;
-        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch {}
+        try {
+            var savedIco = Path.Combine(workspace, ".jackalope", "app-theme.ico");
+            Icon = File.Exists(savedIco) ? new Icon(savedIco) : Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        } catch {}
         BackColor = Color.FromArgb(10, 14, 12);
         FormBorderStyle = FormBorderStyle.None;
         var currentScreen = Screen.FromPoint(Cursor.Position);
@@ -280,24 +283,56 @@ sealed class WorkbenchHost : Form
         using (await request.GetResponseAsync()) {}
     }
 
+    static byte[] BuildPngIco(byte[] pngBytes, int size)
+    {
+        var ico = new byte[22 + pngBytes.Length];
+        ico[2] = 1; // type = ICO
+        ico[4] = 1; // count = 1
+        ico[6] = (byte)(size >= 256 ? 0 : size);
+        ico[7] = (byte)(size >= 256 ? 0 : size);
+        ico[10] = 1; // color planes
+        ico[12] = 32; // bpp
+        Buffer.BlockCopy(BitConverter.GetBytes(pngBytes.Length), 0, ico, 14, 4);
+        Buffer.BlockCopy(BitConverter.GetBytes(22), 0, ico, 18, 4);
+        Buffer.BlockCopy(pngBytes, 0, ico, 22, pngBytes.Length);
+        return ico;
+    }
+
     void ApplyDynamicIcon(string base64Png)
     {
         try {
-            var bytes = Convert.FromBase64String(base64Png);
-            using (var stream = new MemoryStream(bytes))
-            using (var bmp = new Bitmap(stream)) {
-                var hIcon = bmp.GetHicon();
-                var nextIcon = (Icon)Icon.FromHandle(hIcon).Clone();
-                DestroyIcon(hIcon);
-                var prevIcon = dynamicIcon;
-                dynamicIcon = nextIcon;
-                Icon = nextIcon;
-                SetClassLongPtr(Handle, -14, nextIcon.Handle);
-                SetClassLongPtr(Handle, -34, nextIcon.Handle);
-                SendMessage(Handle, 0x0080, (IntPtr)1, nextIcon.Handle);
-                SendMessage(Handle, 0x0080, (IntPtr)0, nextIcon.Handle);
-                if (trayIcon != null) trayIcon.Icon = nextIcon;
-                if (prevIcon != null) prevIcon.Dispose();
+            var pngBytes = Convert.FromBase64String(base64Png);
+            var icoBytes = BuildPngIco(pngBytes, 64);
+            Icon nextIcon;
+            using (var icoStream = new MemoryStream(icoBytes)) {
+                nextIcon = new Icon(icoStream);
+            }
+            var prevIcon = dynamicIcon;
+            dynamicIcon = nextIcon;
+            Icon = nextIcon;
+            SetClassLongPtr(Handle, -14, nextIcon.Handle);
+            SetClassLongPtr(Handle, -34, nextIcon.Handle);
+            SendMessage(Handle, 0x0080, (IntPtr)1, nextIcon.Handle);
+            SendMessage(Handle, 0x0080, (IntPtr)0, nextIcon.Handle);
+            if (trayIcon != null) trayIcon.Icon = nextIcon;
+            if (prevIcon != null) prevIcon.Dispose();
+
+            var stateDir = Path.Combine(workspace, ".jackalope");
+            Directory.CreateDirectory(stateDir);
+            var icoPath = Path.Combine(stateDir, "app-theme.ico");
+            File.WriteAllBytes(icoPath, icoBytes);
+            var lnkPath = Path.Combine(workspace, "Open JACKALOPE Desktop.lnk");
+            if (File.Exists(lnkPath)) {
+                var shellType = Type.GetTypeFromProgID("WScript.Shell");
+                if (shellType != null) {
+                    dynamic shell = Activator.CreateInstance(shellType);
+                    dynamic shortcut = shell.CreateShortcut(lnkPath);
+                    if (!String.Equals((string)shortcut.IconLocation, icoPath + ",0", StringComparison.OrdinalIgnoreCase)) {
+                        shortcut.IconLocation = icoPath + ",0";
+                        shortcut.Save();
+                        SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero);
+                    }
+                }
             }
         } catch {}
     }
@@ -831,5 +866,6 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CommandLineToArgvW(string command, out int count);
+    [DllImport("shell32.dll")] static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
 }
