@@ -440,8 +440,23 @@ function updateDogieUsage() {
     if (existing?.dataset.signature === signature) continue;
     existing?.remove(); row.classList.toggle('dogie-has-usage', Boolean(signature));
     if (!signature) continue;
-    const bars = item('span', null, 'dogie-usage'); bars.dataset.signature = signature;
-    for (const [label, period] of [['D', 'day'], ['W', 'week']]) { const line = item('span', null, 'dogie-usage-line'); line.append(label, usageBar(percentFor(entry, period))); bars.append(line); }
+    const dayPct = percentFor(entry, 'day');
+    const weekPct = percentFor(entry, 'week');
+    const fmtPct = (v) => Number.isFinite(v) ? `${Math.round(v)}% remaining` : 'No data';
+    const bars = item('span', null, 'dogie-usage');
+    bars.dataset.signature = signature;
+    bars.dataset.tip = `Daily: ${fmtPct(dayPct)} · Weekly: ${fmtPct(weekPct)}`;
+    for (const [label, fullLabel, pct] of [['D', 'Daily', dayPct], ['W', 'Weekly', weekPct]]) {
+      const line = item('span', null, 'dogie-usage-line');
+      const tip = `${fullLabel}: ${fmtPct(pct)}`;
+      line.dataset.tip = tip;
+      line.title = tip;
+      const bar = usageBar(pct);
+      bar.dataset.tip = tip;
+      bar.title = tip;
+      line.append(label, bar);
+      bars.append(line);
+    }
     row.append(bars);
   }
 }
