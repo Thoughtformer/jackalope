@@ -33,6 +33,8 @@ sealed class WorkbenchHost : Form
     bool shutdownFinished;
     Rectangle updatePill;
     NotifyIcon trayIcon;
+    IntPtr dynamicIconHandle;
+    Icon dynamicIcon;
 
     sealed class DockedChat
     {
@@ -172,6 +174,7 @@ sealed class WorkbenchHost : Form
         this.origin = origin;
         this.workspace = workspace;
         Text = "J.A.C.K.A.L.O.P.E.";
+        ShowInTaskbar = true;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch {}
         BackColor = Color.FromArgb(10, 14, 12);
         FormBorderStyle = FormBorderStyle.None;
@@ -236,6 +239,8 @@ sealed class WorkbenchHost : Form
         };
         FormClosed += (sender, args) => {
             if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
+            if (dynamicIcon != null) { dynamicIcon.Dispose(); dynamicIcon = null; }
+            if (dynamicIconHandle != IntPtr.Zero) { DestroyIcon(dynamicIconHandle); dynamicIconHandle = IntPtr.Zero; }
             foreach (var chat in chats.Values) CloseChat(chat);
         };
     }
@@ -273,6 +278,28 @@ sealed class WorkbenchHost : Form
         request.ContentLength = body.Length;
         using (var stream = await request.GetRequestStreamAsync()) await stream.WriteAsync(body, 0, body.Length);
         using (await request.GetResponseAsync()) {}
+    }
+
+    void ApplyDynamicIcon(string base64Png)
+    {
+        try {
+            var bytes = Convert.FromBase64String(base64Png);
+            using (var stream = new MemoryStream(bytes))
+            using (var bmp = new Bitmap(stream)) {
+                var hIcon = bmp.GetHicon();
+                var nextIcon = Icon.FromHandle(hIcon);
+                var prevIcon = dynamicIcon;
+                var prevHandle = dynamicIconHandle;
+                dynamicIcon = nextIcon;
+                dynamicIconHandle = hIcon;
+                Icon = nextIcon;
+                SendMessage(Handle, 0x0080, (IntPtr)1, hIcon);
+                SendMessage(Handle, 0x0080, (IntPtr)0, hIcon);
+                if (trayIcon != null) trayIcon.Icon = nextIcon;
+                if (prevIcon != null) prevIcon.Dispose();
+                if (prevHandle != IntPtr.Zero) DestroyIcon(prevHandle);
+            }
+        } catch {}
     }
 
     void UpdateMaximizedBounds(Screen target)
@@ -377,6 +404,9 @@ sealed class WorkbenchHost : Form
             PostWindowState();
         } else if (action == "window.close") {
             Close();
+        } else if (action == "window.icon") {
+            var png = TextValue(message, "png");
+            if (!String.IsNullOrEmpty(png) && png.Length <= 262144) ApplyDynamicIcon(png);
         } else if (action == "window.drag") {
             if (WindowState == FormWindowState.Maximized) {
                 var screen = Screen.FromControl(this).WorkingArea;
@@ -786,6 +816,7 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr hIcon);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();

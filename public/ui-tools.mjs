@@ -107,6 +107,49 @@ export async function setLogoChroma(color) {
   const tinted = await logoCache.get(color);
   if (revision !== logoRevision) return;
   for (const image of document.querySelectorAll('[data-logo-pose]')) image.src = tinted[image.dataset.logoPose];
+  updateAppIcon(tinted.idle, color);
+}
+
+function updateAppIcon(idleDataUrl, accentColor) {
+  const img = new Image();
+  img.onload = () => {
+    const size = 64;
+    const c = document.createElement('canvas');
+    c.width = size; c.height = size;
+    const ctx = c.getContext('2d');
+    const pad = 2.5;
+    const w = size - pad * 2;
+    const r = w * 0.24;
+    ctx.beginPath();
+    ctx.moveTo(pad + r, pad);
+    ctx.lineTo(pad + w - r, pad);
+    ctx.quadraticCurveTo(pad + w, pad, pad + w, pad + r);
+    ctx.lineTo(pad + w, pad + w - r);
+    ctx.quadraticCurveTo(pad + w, pad + w, pad + w - r, pad + w);
+    ctx.lineTo(pad + r, pad + w);
+    ctx.quadraticCurveTo(pad, pad + w, pad, pad + w - r);
+    ctx.lineTo(pad, pad + r);
+    ctx.quadraticCurveTo(pad, pad, pad + r, pad);
+    ctx.closePath();
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--well').trim() || '#0a100c';
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = accentColor;
+    ctx.stroke();
+    const inner = w * 0.82;
+    const scale = Math.min(inner / img.naturalWidth, inner / img.naturalHeight);
+    const dw = img.naturalWidth * scale;
+    const dh = img.naturalHeight * scale;
+    ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+    const dataUrl = c.toDataURL('image/png');
+    const link = document.querySelector('link[rel="icon"]');
+    if (link) link.href = dataUrl;
+    if (window.chrome?.webview) {
+      window.chrome.webview.postMessage({ action: 'window.icon', png: dataUrl.split(',')[1] });
+    }
+  };
+  img.src = idleDataUrl;
 }
 
 export function logoChromaValue() { return logoChroma; }
