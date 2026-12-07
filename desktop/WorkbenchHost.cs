@@ -173,14 +173,22 @@ sealed class WorkbenchHost : Form
         this.workspace = workspace;
         Text = "J.A.C.K.A.L.O.P.E.";
         BackColor = Color.FromArgb(10, 14, 12);
-        var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
+        FormBorderStyle = FormBorderStyle.None;
+        var currentScreen = Screen.FromPoint(Cursor.Position);
+        var screen = currentScreen.WorkingArea;
         var width = Math.Min(1280, screen.Width);
         var height = Math.Min(800, screen.Height);
         StartPosition = FormStartPosition.Manual;
         Bounds = new Rectangle(screen.Left + (screen.Width - width) / 2,
             screen.Top + (screen.Height - height) / 2, width, height);
+        UpdateMaximizedBounds(currentScreen);
         WindowState = FormWindowState.Maximized;
+        Padding = Padding.Empty;
         ResizeEnd += (sender, args) => FitToScreen();
+        SizeChanged += (sender, args) => {
+            Padding = WindowState == FormWindowState.Maximized ? Padding.Empty : new Padding(3);
+            PostWindowState();
+        };
         workbench.DefaultBackgroundColor = Color.FromArgb(10, 14, 12);
         Controls.Add(workbench);
         Shown += async (sender, args) => {
@@ -191,6 +199,7 @@ sealed class WorkbenchHost : Form
                 workbench.CoreWebView2.NavigationStarting += (view, navigation) => {
                     if (!SameOrigin(navigation.Uri) || IsApiUri(navigation.Uri)) navigation.Cancel = true;
                 };
+                workbench.CoreWebView2.NavigationCompleted += (view, nav) => PostWindowState();
                 workbench.CoreWebView2.NewWindowRequested += (view, request) => {
                     request.Handled = true;
                     if (SameOrigin(request.Uri) && !IsApiUri(request.Uri)) Process.Start(new ProcessStartInfo {
@@ -265,6 +274,46 @@ sealed class WorkbenchHost : Form
         using (await request.GetResponseAsync()) {}
     }
 
+    void UpdateMaximizedBounds(Screen target)
+    {
+        var work = target.WorkingArea;
+        var bounds = target.Bounds;
+        MaximizedBounds = new Rectangle(work.Left - bounds.Left, work.Top - bounds.Top, work.Width, work.Height);
+    }
+
+    void PostWindowState()
+    {
+        if (workbench.CoreWebView2 == null || IsDisposed) return;
+        try {
+            workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {
+                type = "window.state",
+                maximized = WindowState == FormWindowState.Maximized,
+            }));
+        } catch {}
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCHITTEST = 0x0084;
+        if (m.Msg == WM_NCHITTEST && WindowState == FormWindowState.Normal) {
+            var cursor = PointToClient(new Point(m.LParam.ToInt32() & 0xFFFF, (m.LParam.ToInt32() >> 16) & 0xFFFF));
+            const int grip = 6;
+            bool left = cursor.X < grip;
+            bool right = cursor.X >= ClientSize.Width - grip;
+            bool top = cursor.Y < grip;
+            bool bottom = cursor.Y >= ClientSize.Height - grip;
+            if (top && left) { m.Result = (IntPtr)13; return; }
+            if (top && right) { m.Result = (IntPtr)14; return; }
+            if (bottom && left) { m.Result = (IntPtr)16; return; }
+            if (bottom && right) { m.Result = (IntPtr)17; return; }
+            if (left) { m.Result = (IntPtr)10; return; }
+            if (right) { m.Result = (IntPtr)11; return; }
+            if (top) { m.Result = (IntPtr)12; return; }
+            if (bottom) { m.Result = (IntPtr)15; return; }
+        }
+        base.WndProc(ref m);
+    }
+
     void FitToScreen()
     {
         if (WindowState != FormWindowState.Normal) return;
@@ -319,6 +368,25 @@ sealed class WorkbenchHost : Form
                 var paths = dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileNames : new string[0];
                 workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { id = TextValue(message, "id"), paths }));
             }
+        } else if (action == "window.minimize") {
+            WindowState = FormWindowState.Minimized;
+        } else if (action == "window.maximize") {
+            UpdateMaximizedBounds(Screen.FromControl(this));
+            WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+            PostWindowState();
+        } else if (action == "window.close") {
+            Close();
+        } else if (action == "window.drag") {
+            if (WindowState == FormWindowState.Maximized) {
+                var screen = Screen.FromControl(this).WorkingArea;
+                var mouse = Cursor.Position;
+                var ratio = screen.Width > 0 ? (double)(mouse.X - screen.Left) / screen.Width : 0.5;
+                WindowState = FormWindowState.Normal;
+                Location = new Point(mouse.X - (int)(Width * ratio), Math.Max(screen.Top, mouse.Y - 18));
+            }
+            ReleaseCapture();
+            SendMessage(Handle, 0x00A1, (IntPtr)2, IntPtr.Zero);
+            UpdateMaximizedBounds(Screen.FromControl(this));
         } else if (action == "chat.layout") {
             slots.Clear();
             object overlay;
@@ -708,6 +776,8 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll")] static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool redraw);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();

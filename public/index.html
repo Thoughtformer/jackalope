@@ -27,6 +27,18 @@
       <button type="button" data-view="providers">Accounts</button>
       <button type="button" data-view="activity">Settings</button>
     </nav>
+    <div class="window-controls" id="window-controls" hidden>
+      <button type="button" id="win-minimize" class="window-btn" aria-label="Minimize" title="Minimize">
+        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M1 5.5h8" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+      <button type="button" id="win-maximize" class="window-btn" aria-label="Restore" title="Restore">
+        <svg class="icon-maximize" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+        <svg class="icon-restore" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" hidden><path d="M2.5 3.5h5v5h-5zM3.5 3.5V1.5h5v5h-1" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+      <button type="button" id="win-close" class="window-btn window-close" aria-label="Close" title="Close">
+        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.15"/></svg>
+      </button>
+    </div>
   </header>
 
   <div id="feedback" class="feedback" role="status" aria-live="polite" hidden>

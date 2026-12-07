@@ -1518,3 +1518,36 @@ const refreshChatAccounts = () => refreshMuxChat().catch((error) => tell(error.m
 refreshChatAccounts();
 refreshRoles();
 setInterval(refreshChatAccounts, 30_000);
+
+if (window.chrome?.webview) {
+  document.body.dataset.desktopHost = 'true';
+  const winControls = $('window-controls');
+  const winMin = $('win-minimize');
+  const winMax = $('win-maximize');
+  const winClose = $('win-close');
+  const masthead = document.querySelector('.masthead');
+  if (winControls) winControls.hidden = false;
+  winMin?.addEventListener('click', () => window.chrome.webview.postMessage({ action: 'window.minimize' }));
+  winMax?.addEventListener('click', () => window.chrome.webview.postMessage({ action: 'window.maximize' }));
+  winClose?.addEventListener('click', () => window.chrome.webview.postMessage({ action: 'window.close' }));
+  masthead?.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || event.detail > 1) return;
+    if (event.target.closest('button, a, input, select, textarea, .window-controls')) return;
+    window.chrome.webview.postMessage({ action: 'window.drag' });
+  });
+  masthead?.addEventListener('dblclick', (event) => {
+    if (event.target.closest('button, a, input, select, textarea, .window-controls')) return;
+    window.chrome.webview.postMessage({ action: 'window.maximize' });
+  });
+  window.chrome.webview.addEventListener('message', ({ data }) => {
+    if (data?.type !== 'window.state' || !winMax) return;
+    const isMax = Boolean(data.maximized);
+    const maxIcon = winMax.querySelector('.icon-maximize');
+    const restoreIcon = winMax.querySelector('.icon-restore');
+    if (maxIcon) maxIcon.hidden = isMax;
+    if (restoreIcon) restoreIcon.hidden = !isMax;
+    const label = isMax ? 'Restore' : 'Maximize';
+    winMax.setAttribute('aria-label', label);
+    winMax.title = label;
+  });
+}

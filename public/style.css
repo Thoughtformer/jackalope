@@ -89,13 +89,38 @@ small { color: var(--muted); }
 
 .masthead {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 8px;
   min-height: 38px;
   padding: 0 11px;
   border-bottom: 1px solid var(--line);
 }
+body[data-desktop-host="true"] .masthead { padding-right: 0; user-select: none; }
+.window-controls {
+  grid-column: 3;
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  margin-left: 6px;
+  border-left: 1px solid var(--line);
+}
+.window-controls[hidden] { display: none; }
+.window-controls .window-btn {
+  width: 44px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
+}
+.window-controls .window-btn:hover { background: var(--surface-raised); color: var(--phosphor); }
+.window-controls .window-btn:focus-visible { outline-offset: -2px; }
+.window-controls .window-close:hover { background: var(--problem); color: #ffffff; }
 .brand {
   grid-column: 1;
   display: flex;
