@@ -437,6 +437,7 @@ export function mountTerminalPane({
     const state = terminalAgents.get(pane.session);
     if (!state || state.agent === agent) return;
     state.agent = agent;
+    state.startedAt = agent ? (state.startedAt || Date.now()) : 0;
     if (!agent) state.risky = false;
     onAgentChange(pane.session, agent ?? null);
     if (pane.session) safe(() => post('tool.terminalAgent', { id: pane.session, agent: agent ?? null }))();

@@ -894,6 +894,8 @@ function renderPreferences() {
   form.elements.namedItem('riskyPasteLineThreshold').value = String(prefs.riskyPasteLineThreshold ?? (Number(localStorage.getItem('jackalope-risky-paste-lines')) || 6));
   form.elements.namedItem('showPermissionBypassBadge').checked = prefs.showPermissionBypassBadge ?? (localStorage.getItem('jackalope-show-permission-bypass-badge') !== 'false');
   form.elements.namedItem('showAwayDigest').checked = prefs.showAwayDigest ?? (localStorage.getItem('jackalope-away-digest') !== 'false');
+  form.elements.namedItem('showDogieRunTime').checked = prefs.showDogieRunTime ?? (localStorage.getItem('jackalope-show-dogie-runtime') === 'true');
+  form.elements.namedItem('showAgentHoursCounter').checked = prefs.showAgentHoursCounter ?? (localStorage.getItem('jackalope-show-agent-hours') === 'true');
   }
   setContent(testToolsProviders, getProviders().filter((provider) => provider.mode === 'cli').map((provider) => {
     const row = item('div', null, 'test-tools-provider');
@@ -1395,7 +1397,7 @@ $('skill-form').addEventListener('submit', async (event) => {
 
 const preferencesForm = $('preferences-form');
 for (const [heading, names] of [
-  ['Display Settings', ['splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge']],
+  ['Display Settings', ['splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge', 'showDogieRunTime', 'showAgentHoursCounter']],
   ['Notification Settings', ['audible', 'desktopNotifications', 'autoSwitch', 'showAwayDigest']],
   ['Chat Settings', ['chatBrowser']],
 ]) {
@@ -1414,6 +1416,9 @@ function loadAppearance(prefs) {
   localStorage.setItem('jackalope-risky-paste-lines', String(prefs.riskyPasteLineThreshold ?? (Number(localStorage.getItem('jackalope-risky-paste-lines')) || 6)));
   localStorage.setItem('jackalope-show-permission-bypass-badge', String(prefs.showPermissionBypassBadge ?? (localStorage.getItem('jackalope-show-permission-bypass-badge') !== 'false')));
   localStorage.setItem('jackalope-away-digest', String(prefs.showAwayDigest ?? (localStorage.getItem('jackalope-away-digest') !== 'false')));
+  localStorage.setItem('jackalope-show-dogie-runtime', String(prefs.showDogieRunTime ?? (localStorage.getItem('jackalope-show-dogie-runtime') === 'true')));
+  localStorage.setItem('jackalope-show-agent-hours', String(prefs.showAgentHoursCounter ?? (localStorage.getItem('jackalope-show-agent-hours') === 'true')));
+  workbenchPanes.refreshTimers();
   localStorage.setItem('jackalope-desktop-notifications', String(prefs.desktopNotifications ?? (localStorage.getItem('jackalope-desktop-notifications') !== 'false')));
   const splash = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
   localStorage.setItem('jackalope-splash', String(splash));
@@ -1458,7 +1463,7 @@ testToolsToggle.addEventListener('change', () => {
   testToolsProviders.hidden = !testToolsEnabled;
 });
 $('preferences-form').append(testToolsSection);
-$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge', 'showAwayDigest', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
+$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
 $('preferences-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -1471,7 +1476,7 @@ $('preferences-form').addEventListener('submit', async (event) => {
   const riskyPasteLineThreshold = Number.isInteger(rawLineThreshold) && rawLineThreshold >= 2 && rawLineThreshold <= 100 ? rawLineThreshold : 6;
   const preferences = {
     audible: checked('audible'), desktopNotifications: checked('desktopNotifications'), autoSwitch: checked('autoSwitch'), splash: checked('splash'), terminalPredictions: checked('terminalPredictions'),
-    warnSecretPaste: checked('warnSecretPaste'), warnRiskyPaste: checked('warnRiskyPaste'), riskyPasteLineThreshold, showPermissionBypassBadge: checked('showPermissionBypassBadge'), showAwayDigest: checked('showAwayDigest'),
+    warnSecretPaste: checked('warnSecretPaste'), warnRiskyPaste: checked('warnRiskyPaste'), riskyPasteLineThreshold, showPermissionBypassBadge: checked('showPermissionBypassBadge'), showAwayDigest: checked('showAwayDigest'), showDogieRunTime: checked('showDogieRunTime'), showAgentHoursCounter: checked('showAgentHoursCounter'),
     chatBrowser: form.elements.namedItem('chatBrowser').value,
   };
   const changedBrowser = preferences.chatBrowser !== (state.preferences.chatBrowser ?? 'default');
@@ -1485,6 +1490,9 @@ $('preferences-form').addEventListener('submit', async (event) => {
     localStorage.setItem('jackalope-risky-paste-lines', String(preferences.riskyPasteLineThreshold));
     localStorage.setItem('jackalope-show-permission-bypass-badge', String(preferences.showPermissionBypassBadge));
     localStorage.setItem('jackalope-away-digest', String(preferences.showAwayDigest));
+    localStorage.setItem('jackalope-show-dogie-runtime', String(preferences.showDogieRunTime));
+    localStorage.setItem('jackalope-show-agent-hours', String(preferences.showAgentHoursCounter));
+    workbenchPanes.refreshTimers();
     localStorage.setItem('jackalope-desktop-notifications', String(preferences.desktopNotifications));
     if (changedBrowser) workbenchPanes.changeChatBrowser();
   }

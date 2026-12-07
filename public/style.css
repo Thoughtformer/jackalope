@@ -271,12 +271,14 @@ body[data-desktop-host="true"] .masthead { padding-right: 0; user-select: none; 
 .dogie-group { display: flex; gap: 4px; color: var(--muted); font-size: 11px; font-weight: 400; margin: 5px 6px 2px; }
 .dogie-group[data-attention] { color: var(--attention); }
 .dogie-group span { color: var(--muted); }
-.dogie-row { height: 30px; gap: 6px; padding: 2px 7px; border-radius: 8px; font-size: 12px; }
+.dogie-row { min-height: 30px; height: auto; gap: 6px; padding: 3px 7px; border-radius: 8px; font-size: 12px; }
 .dogie-actions { display: flex; align-items: center; gap: 3px; padding-right: 4px; }
 .dogie-actions > .dogie-row { flex: 1; min-width: 0; }
-.dogie-label { display: flex; align-items: baseline; gap: 5px; flex: 1; min-width: 0; overflow: hidden; }
+.dogie-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 5px; flex: 1; min-width: 0; overflow: hidden; }
 .dogie-name { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dogie-folder { flex: 0 1 auto; min-width: 0; color: var(--muted); font-size: 11px; }
+.dogie-runtime { flex: 0 0 auto; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.agent-hours-counter { margin-left: 8px; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .dogie-age { flex: none; min-width: 24px; text-align: right; color: var(--muted); font-size: 11px; }
 .dogie-state { flex: none; width: 7px; height: 7px; margin: 0 3px 0 2px; border: 1px solid var(--muted); border-radius: 50%; }
 .dogie-state[data-attention] { border-color: var(--attention); background: var(--attention); }

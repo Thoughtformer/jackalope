@@ -46,6 +46,7 @@ import {
 import { syncTerminalTheme } from './terminal-theme.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
 import { createAwayDigestController } from './away-digest.mjs';
+import { accumulateAgentTime, formatDuration, readAgentHours, showAgentHoursCounter, showDogieRunTime, summarizeLast7Days, writeAgentHours } from './run-time.mjs';
 import { findTextOffsets, selectTextareaMatch } from './terminal-media.mjs';
 export { syncTerminalTheme };
 import { createPaneFinder } from './pane-finder.mjs';
@@ -576,7 +577,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       const leaf = leaves.get(pane.id);
       const state = terminalAgents.get(paneSession(pane));
       if (leaf && state && (state.agent || includeShells)) entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
-        model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), activity: state.activity });
+        model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), startedAt: state.startedAt || 0, activity: state.activity });
       for (const account of leaf?.accounts?.() ?? []) {
         entries.push({ pane, account: account.id, accountProvider: account.provider, agent: account.provider === 'chatgpt' ? 'codex' : account.provider, name: account.label, model: account.model, activity: chatActivity.get(account.id) });
       }
@@ -623,8 +624,10 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const visible = workbenchVisible();
     const folder = group.root.split(/[\\/]/).filter(Boolean).at(-1) ?? group.name;
     const showYolo = showPermissionBypassBadge();
-    const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, activity }) => ({
+    const showRuntime = showDogieRunTime();
+    const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, startedAt, activity }) => ({
       pane, account, name, agent, model, needs: Boolean(attention), risky: Boolean(risky && showYolo),
+      startedAt: showRuntime && !account && startedAt ? startedAt : 0,
       running: Boolean(working && activity > Date.now() - 3000 && visible && leaves.get(pane.id).section.isConnected),
       age: age(activity), current: focused === pane && (!account || pane.account === account),
     }));
@@ -655,6 +658,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           label.append(badge);
         }
         if (entry.model) label.append(element('span', entry.model, 'dogie-folder'));
+        if (entry.startedAt) {
+          const rt = element('span', `running ${formatDuration(Date.now() - entry.startedAt)}`, 'dogie-runtime');
+          rt.dataset.startedAt = String(entry.startedAt);
+          label.append(rt);
+        }
         const state = element('span', '', 'dogie-state');
         if (entry.needs) state.dataset.attention = '';
         row.dataset.tip = entry.name + ' · ' + group.root;
@@ -717,6 +725,47 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   setInterval(detectAgents, 2000);
   document.addEventListener('visibilitychange', renderAgentActivity);
   new MutationObserver(renderAgentActivity).observe(root.closest('.view'), { attributes: true, attributeFilter: ['hidden'] });
+
+  let agentHoursDays = readAgentHours();
+  let lastRuntimeTick = Date.now();
+  let agentHoursEl = null;
+  function syncAgentHoursDisplay(now = Date.now()) {
+    if (!showAgentHoursCounter()) {
+      agentHoursEl?.remove();
+      agentHoursEl = null;
+      return;
+    }
+    if (!agentHoursEl) {
+      agentHoursEl = element('span', '', 'agent-hours-counter');
+      agentHoursEl.id = 'agent-hours-counter';
+      const masthead = document.querySelector('.masthead');
+      if (masthead) masthead.append(agentHoursEl);
+    }
+    const { todayMs, tooltip } = summarizeLast7Days(agentHoursDays, now);
+    const nextText = `Agent time today ${formatDuration(todayMs)}`;
+    if (agentHoursEl.textContent !== nextText) agentHoursEl.textContent = nextText;
+    agentHoursEl.dataset.tip = tooltip;
+    agentHoursEl.title = tooltip;
+  }
+  syncAgentHoursDisplay();
+  setInterval(() => {
+    const now = Date.now();
+    if (document.hidden) { lastRuntimeTick = now; return; }
+    if (showDogieRunTime()) {
+      for (const el of dogies.querySelectorAll('.dogie-runtime[data-started-at]')) {
+        const started = Number(el.dataset.startedAt);
+        if (started > 0) el.textContent = `running ${formatDuration(now - started)}`;
+      }
+    }
+    let busyCount = 0;
+    for (const st of terminalAgents.values()) if (agentBusy(st)) busyCount += 1;
+    if (busyCount > 0) {
+      agentHoursDays = accumulateAgentTime(agentHoursDays, { now, lastTickAt: lastRuntimeTick, busyCount });
+      writeAgentHours(agentHoursDays);
+    }
+    lastRuntimeTick = now;
+    syncAgentHoursDisplay(now);
+  }, 1000);
 
 
   function selectRange(range) {
@@ -2165,6 +2214,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       ];
     },
     refreshRoles() { for (const leaf of leaves.values()) leaf.updateRole?.(); },
+    refreshTimers() { renderDogies(); syncAgentHoursDisplay(); },
     add(kind) { addPane(newPane(kind)); }, openChatAccount(id) {
     showWorkbench();
     let firstChat;

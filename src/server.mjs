@@ -47,6 +47,7 @@ const assets = new Map([
   ['/paste-guard.mjs', ['paste-guard.mjs', 'text/javascript; charset=utf-8']],
   ['/away-digest.mjs', ['away-digest.mjs', 'text/javascript; charset=utf-8']],
   ['/alerts.mjs', ['alerts.mjs', 'text/javascript; charset=utf-8']],
+  ['/run-time.mjs', ['run-time.mjs', 'text/javascript; charset=utf-8']],
   ['/keybindings.mjs', ['keybindings.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-finder.mjs', ['pane-finder.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-changes.mjs', ['pane-changes.mjs', 'text/javascript; charset=utf-8']],
