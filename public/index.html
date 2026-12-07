@@ -42,8 +42,11 @@
   </header>
 
   <div id="feedback" class="feedback" role="status" aria-live="polite" hidden>
-    <span id="feedback-text"></span>
-    <button type="button" id="dismiss-feedback" class="quiet">Dismiss</button>
+    <span id="feedback-text" class="feedback-text"></span>
+    <div class="feedback-actions">
+      <label class="check feedback-silence"><input type="checkbox" id="feedback-dont-show"> Don't show again</label>
+      <button type="button" id="dismiss-feedback" class="primary">Dismiss</button>
+    </div>
   </div>
 
   <div class="workspace-frame">

@@ -114,9 +114,18 @@ function alertAttention(element) {
   } catch {}
 }
 
+const silencedNotices = new Set((() => {
+  try { return JSON.parse(localStorage.getItem('jackalope-silenced-notices') || '[]'); } catch { return []; }
+})());
+let currentFeedbackMessage = '';
+
 function tell(message, error = false) {
+  if (message && silencedNotices.has(message)) return;
+  currentFeedbackMessage = message || '';
   $('feedback-text').textContent = message;
   $('feedback').dataset.error = error;
+  const check = $('feedback-dont-show');
+  if (check) check.checked = false;
   $('feedback').hidden = !message;
   if (message) feedbackLifetime.start(() => tell(''));
   else feedbackLifetime.stop();
@@ -1044,7 +1053,13 @@ setInterval(checkCoreUpdate, 60 * 60 * 1000);
 $('open-changes').addEventListener('click', () => workbenchPanes.add('changes'));
 
 document.querySelectorAll('[data-view]').forEach((control) => control.addEventListener('click', () => showView(selectedView === control.dataset.view ? 'workbench' : control.dataset.view)));
-$('dismiss-feedback').addEventListener('click', () => tell(''));
+$('dismiss-feedback').addEventListener('click', () => {
+  if ($('feedback-dont-show')?.checked && currentFeedbackMessage) {
+    silencedNotices.add(currentFeedbackMessage);
+    try { localStorage.setItem('jackalope-silenced-notices', JSON.stringify([...silencedNotices].slice(-100))); } catch {}
+  }
+  tell('');
+});
 $('refresh-providers').addEventListener('click', () => perform('provider.refresh', {}, { success: 'Provider discovery completed.' }));
 $('toggle-providers').addEventListener('click', (event) => {
   const providers = $('providers');
