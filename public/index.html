@@ -175,6 +175,13 @@
             <label>Workflows folder<input name="folder" required></label>
             <div class="row"><button type="button" id="workflow-folder-choose">Choose</button><button type="submit">Save</button></div>
           </form>
+          <div class="composer help-links">
+            <label>Help &amp; Documentation</label>
+            <div class="row">
+              <button type="button" id="open-welcome-btn">Welcome</button>
+              <button type="button" id="open-guide-btn">Open Guide (F1)</button>
+            </div>
+          </div>
         </section>
         <section class="panel" aria-labelledby="keybindings-heading">
           <header class="panel-head"><div><h2 id="keybindings-heading">Keybindings</h2><p>Click any shortcut to rebind</p></div></header>
@@ -183,6 +190,32 @@
       </div>
     </main>
   </div>
+
+  <dialog id="welcome-dialog" class="doc-dialog" aria-labelledby="welcome-dialog-title">
+    <div class="doc-dialog-shell">
+      <header class="doc-dialog-head">
+        <h2 id="welcome-dialog-title">Welcome to J.A.C.K.A.L.O.P.E.</h2>
+      </header>
+      <div id="welcome-dialog-body" class="doc-dialog-body" tabindex="0"></div>
+      <footer class="doc-dialog-foot">
+        <label class="check"><input type="checkbox" id="welcome-dont-show" checked> Don't show this again</label>
+        <div class="row">
+          <button type="button" id="welcome-open-guide">Open the Guide</button>
+          <button type="button" id="welcome-start" class="primary" autofocus>Start</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="guide-dialog" class="doc-dialog doc-dialog-wide" aria-labelledby="guide-dialog-title">
+    <div class="doc-dialog-shell">
+      <header class="doc-dialog-head">
+        <h2 id="guide-dialog-title">J.A.C.K.A.L.O.P.E. Guide</h2>
+        <button type="button" id="guide-close" autofocus>Close</button>
+      </header>
+      <div id="guide-dialog-body" class="doc-dialog-body" tabindex="0"></div>
+    </div>
+  </dialog>
 
   <script type="module" src="/app.mjs"></script>
   <aside id="core-update" class="update-pill" hidden>

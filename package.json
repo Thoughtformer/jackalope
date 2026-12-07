@@ -2,7 +2,12 @@
   "name": "jackalope",
   "version": "0.1.0",
   "description": "Local, Windows-first zero-dependency control room for coordinating AI coding agents and docked web chats.",
+  "author": "Thoughtformer Studio Commons",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Thoughtformer/jackalope.git"
+  },
   "private": true,
   "type": "module",
   "bin": {

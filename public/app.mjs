@@ -1395,6 +1395,7 @@ function loadAppearance(prefs) {
       overlay.classList.add('playing');
     });
   } else $('splash').hidden = true;
+  checkFirstRunWelcome(prefs);
 }
 $('preferences-form').append(themeEditor.element);
 
@@ -1550,4 +1551,195 @@ if (window.chrome?.webview) {
     winMax.setAttribute('aria-label', label);
     winMax.title = label;
   });
+}
+
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s)]+)/g;
+  let last = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > last) parent.append(document.createTextNode(text.slice(last, match.index)));
+    const tok = match[0];
+    if (tok.startsWith('**') && tok.endsWith('**')) {
+      const strong = document.createElement('strong');
+      strong.textContent = tok.slice(2, -2);
+      parent.append(strong);
+    } else if (tok.startsWith('`') && tok.endsWith('`')) {
+      const code = document.createElement('code');
+      code.textContent = tok.slice(1, -1);
+      parent.append(code);
+    } else {
+      const a = document.createElement('a');
+      a.href = tok;
+      a.textContent = tok;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      parent.append(a);
+    }
+    last = match.index + tok.length;
+  }
+  if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+}
+
+function renderMarkdown(container, markdown) {
+  container.replaceChildren();
+  const lines = String(markdown || '').split(/\r?\n/);
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim() || line.trim() === '---') { i += 1; continue; }
+    if (line.startsWith('```')) {
+      const codeLines = [];
+      i += 1;
+      while (i < lines.length && !lines[i].startsWith('```')) { codeLines.push(lines[i]); i += 1; }
+      i += 1;
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.textContent = codeLines.join('\n');
+      pre.append(code);
+      container.append(pre);
+      continue;
+    }
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      const h = document.createElement(`h${heading[1].length}`);
+      appendInlineMarkdown(h, heading[2]);
+      container.append(h);
+      i += 1;
+      continue;
+    }
+    if (line.startsWith('|') && i + 1 < lines.length && /^\|[\s:-]+\|/.test(lines[i + 1])) {
+      const table = document.createElement('table');
+      const parseRow = (row) => row.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+      const thead = document.createElement('thead');
+      const trHead = document.createElement('tr');
+      for (const cell of parseRow(line)) {
+        const th = document.createElement('th');
+        appendInlineMarkdown(th, cell);
+        trHead.append(th);
+      }
+      thead.append(trHead);
+      table.append(thead);
+      const tbody = document.createElement('tbody');
+      i += 2;
+      while (i < lines.length && lines[i].startsWith('|')) {
+        const tr = document.createElement('tr');
+        for (const cell of parseRow(lines[i])) {
+          const td = document.createElement('td');
+          appendInlineMarkdown(td, cell);
+          tr.append(td);
+        }
+        tbody.append(tr);
+        i += 1;
+      }
+      table.append(tbody);
+      container.append(table);
+      continue;
+    }
+    if (/^[-*]\s+/.test(line)) {
+      const ul = document.createElement('ul');
+      while (i < lines.length && /^[-*]\s+/.test(lines[i])) {
+        const li = document.createElement('li');
+        appendInlineMarkdown(li, lines[i].replace(/^[-*]\s+/, ''));
+        ul.append(li);
+        i += 1;
+      }
+      container.append(ul);
+      continue;
+    }
+    if (/^\d+\.\s+/.test(line)) {
+      const ol = document.createElement('ol');
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
+        const li = document.createElement('li');
+        appendInlineMarkdown(li, lines[i].replace(/^\d+\.\s+/, ''));
+        ol.append(li);
+        i += 1;
+      }
+      container.append(ol);
+      continue;
+    }
+    const p = document.createElement('p');
+    appendInlineMarkdown(p, line);
+    container.append(p);
+    i += 1;
+  }
+}
+
+let docVersion = '0.1.0';
+let welcomeChecked = false;
+async function openDocDialog(kind) {
+  const dialog = $(kind === 'welcome' ? 'welcome-dialog' : 'guide-dialog');
+  const body = $(kind === 'welcome' ? 'welcome-dialog-body' : 'guide-dialog-body');
+  if (!dialog || !body) return;
+  try {
+    const res = await fetch(`/api/docs/${kind}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.version) docVersion = data.version;
+    renderMarkdown(body, data.markdown || '');
+    if (!dialog.open) dialog.showModal();
+    const focusTarget = kind === 'welcome' ? $('welcome-start') : $('guide-close');
+    focusTarget?.focus();
+  } catch {}
+}
+
+function dismissWelcome() {
+  const dialog = $('welcome-dialog');
+  const dontShow = $('welcome-dont-show')?.checked !== false;
+  if (dialog?.open) dialog.close();
+  if (dontShow) {
+    localStorage.setItem('jackalope-welcome-seen', docVersion);
+    post('preferences.save', { welcomeSeenVersion: docVersion }).catch(() => {});
+  }
+}
+
+$('welcome-start')?.addEventListener('click', dismissWelcome);
+$('welcome-dialog')?.addEventListener('cancel', () => {
+  if ($('welcome-dont-show')?.checked !== false) {
+    localStorage.setItem('jackalope-welcome-seen', docVersion);
+    post('preferences.save', { welcomeSeenVersion: docVersion }).catch(() => {});
+  }
+});
+$('welcome-open-guide')?.addEventListener('click', () => {
+  dismissWelcome();
+  openDocDialog('guide');
+});
+$('guide-close')?.addEventListener('click', () => $('guide-dialog')?.close());
+$('open-welcome-btn')?.addEventListener('click', () => openDocDialog('welcome'));
+$('open-guide-btn')?.addEventListener('click', () => openDocDialog('guide'));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'F1') {
+    event.preventDefault();
+    openDocDialog('guide');
+  }
+});
+
+async function checkFirstRunWelcome(prefs) {
+  if (welcomeChecked) return;
+  welcomeChecked = true;
+  try {
+    const res = await fetch('/api/docs/welcome');
+    if (!res.ok) return;
+    const data = await res.json();
+    docVersion = data.version || '0.1.0';
+    const seen = prefs?.welcomeSeenVersion || localStorage.getItem('jackalope-welcome-seen');
+    if (seen === docVersion) return;
+    const show = () => {
+      renderMarkdown($('welcome-dialog-body'), data.markdown || '');
+      const dialog = $('welcome-dialog');
+      if (dialog && !dialog.open) {
+        dialog.showModal();
+        $('welcome-start')?.focus();
+      }
+    };
+    const splash = $('splash');
+    if (splash && !splash.hidden) {
+      const obs = new MutationObserver(() => {
+        if (splash.hidden) { obs.disconnect(); show(); }
+      });
+      obs.observe(splash, { attributes: true, attributeFilter: ['hidden'] });
+    } else {
+      show();
+    }
+  } catch {}
 }

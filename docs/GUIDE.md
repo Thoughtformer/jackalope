@@ -1,0 +1,208 @@
+# J.A.C.K.A.L.O.P.E. Guide
+
+A quick tutorial first, then a full reference. This file is written for people and for AI agents: paths, commands and settings are stated exactly.
+
+---
+
+## 1. What this is
+
+A local workbench that puts terminals, agent chats, files, changes and a live preview in one tiling window. You can send one task to several agents, run your project's own tests on each result, and merge only the one you choose.
+
+It runs on your machine. The server listens on `127.0.0.1` only.
+
+## 2. Quick start
+
+**Requirements**
+- Windows 10/11 (x64) for the desktop app. Linux and macOS work in browser-only and command-line mode.
+- Node.js 24 or newer (`node -v`).
+- PowerShell 7 on Windows (`pwsh -v`) for building from source and optional terminal process helpers.
+- Microsoft Edge WebView2 Runtime (included with Windows 11).
+- Optional: `hc.exe` (herdr-core) for full interactive terminals. Without it, Jackalope falls back to a simpler pipe shell.
+
+**Launch**
+```powershell
+# Desktop app (from release ZIP: double-click Jackalope.Desktop.exe directly)
+# Or from source:
+pwsh -NoProfile -File "desktop\Open JACKALOPE.ps1"
+
+# Or the browser version
+npm start
+```
+In browser mode the terminal prints a one-time `/auth?n=…` link. Open that link once to sign in.
+
+**First five minutes**
+1. Open a project folder. This creates a **Range**.
+2. Open a terminal pane (`Ctrl + T`) and start your agent.
+3. Arrange panes by dragging. Save the layout.
+4. Press `Alt + S` for settings, or `F1` anytime to open this Guide.
+
+## 3. Concepts
+
+| Term | Meaning |
+|---|---|
+| **Range** | A project root with its own saved layout and file and git boundaries. |
+| **Dogie** | A live agent or chat account shown in the sidebar, with activity age, quota bars and attention markers. |
+| **Pane** | A tile in the workbench: terminal, chat, files, editor, changes, ledger, compare, preview, log editor. |
+| **Layout** | The arrangement of panes. Layouts can be saved, loaded and reset, with 20 steps of undo and redo. |
+| **Compare (race)** | One task sent to 2–4 agents in separate git worktrees. |
+| **Profile** | `jackalope.toml` in the project root, declaring tests, agents and guard rules. |
+
+## 4. Everyday tasks
+
+**Start an agent.** Open a terminal pane and run the agent's command. Built-in manifests cover `codex`, `claude`, `gemini`, `agy`, `grok` and `aider`.
+
+**Dock a chat.** Add a chat account in **Accounts** (top bar). Each account uses its own managed browser profile, so your sessions stay separate. Jackalope does not automate logins, scrape, or pool accounts.
+
+**Compare agents.** Open a **Compare** pane (`Ctrl + P` → Compare), write the task, pick two to four agents, and start. Each agent works in its own copy of the repository. When they finish, Jackalope runs your `verify_command` in each copy. Inspect the diffs, then keep one.
+
+**Keep a winner.** Before anything is applied, the merge guards run (section 6). If a guard blocks the merge, the message names the rule and the file.
+
+**Find things.** `Alt + F` searches the focused pane: whole-project files, terminal scrollback, changes and the editor.
+
+**Review changes.** The Changes pane shows what changed, per Range.
+
+**Ledger.** The Ledger pane is a searchable timeline of what ran in this Range.
+
+## 5. Configuration
+
+### 5.1 Project profile: `jackalope.toml`
+
+Place this file in the project root. It is read from the **repository root**, not from an agent's working copy, so an agent cannot change its own rules mid-task.
+
+```toml
+verify_command = ["node", "--test"]
+agents = ["codex", "claude"]
+protected_paths = ["docs/"]
+owned_paths = ["src/**"]
+require_verify_before_merge = true
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `verify_command` | array of strings | The command that proves a result is good. Run without a shell, 60 s limit, process tree killed on timeout. Up to 20 items. |
+| `agents` | array of strings | Preferred agents for this project. Up to 12. |
+| `protected_paths` | array of paths or globs | Additional files agents may not change in a merged result. **Setting this adds to the built-in defaults** (`.github/`, `jackalope.toml`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`), which always stay protected. |
+| `owned_paths` | array of paths or globs | If set, a merged result may only change files inside these paths. |
+| `require_verify_before_merge` | boolean | If `true`, a result must pass `verify_command` before it can be kept. |
+| `layout` | string | Name of a saved layout to open with this project. |
+
+**Globs.** `*` matches within a folder, `**` matches across folders, `?` matches one character. Matching ignores case. A plain name with no slash (for example `package-lock.json`) also matches inside subfolders.
+
+### 5.2 Adding or overriding an agent
+
+Drop a JSON file in `.jackalope/agents/`. A file with the same `id` as a built-in replaces it.
+
+```json
+{
+  "id": "myagent",
+  "label": "My Agent",
+  "providerId": "myagent",
+  "mode": "cli",
+  "protocol": "pty",
+  "binary": "myagent",
+  "exitCommand": "/exit",
+  "resumePattern": "^myagent resume [A-Za-z0-9._:-]+$",
+  "url": "https://example.com/"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id`, `label`, `providerId` | Identifiers and display name. |
+| `mode` | `cli` or `chat`. |
+| `binary` | Executable name, found on your `PATH`. |
+| `exitCommand` | Text sent to ask the agent to quit. |
+| `resumePattern` | A regular expression a resume command must match exactly. Keep it strict: only letters, digits and `._:-` in the id part. |
+| `protocol` | Informational metadata (`pty`, `acp`). `acp` does not add a transport today; it only records what the agent speaks. |
+
+`launchArgs` and `bannerPattern` are accepted in manifests but not yet used.
+
+### 5.3 Where Jackalope keeps things
+
+All per-project state lives in `<project>/.jackalope/`:
+
+| Path | Contents |
+|---|---|
+| `layout.json` | Current layout. Written atomically with a `.bak` copy. |
+| `saved-layouts.json` | Named layouts. |
+| `agents/` | Your agent manifests. |
+| `*.db` | Local job and ledger state (SQLite). |
+
+Jackalope blocks its own file API from reading `.jackalope`, `.git` and secret-style files (`.env*`, keys). Do not hand-edit state files while the app is running.
+
+### 5.4 Keyboard shortcuts
+
+All rebindable in **Settings → Keybindings**.
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl + T` | New terminal pane |
+| `Ctrl + P` | New empty pane |
+| `Ctrl + Z` / `Ctrl + Y` | Undo / redo layout change |
+| `Alt + F` | Find in focused pane |
+| `Alt + S` | Settings |
+| `Alt + Space` | Back to the active project |
+| `Shift + Tab` | Cycle projects (outside terminals) |
+| `Tab` / `Shift + Tab` | Cycle terminals (inside terminals) |
+| `Shift + A` | Cycle active agents |
+| `Shift + C` | Focus chat input |
+| `F1` | Open this guide |
+
+### 5.5 Command line
+
+```text
+jackalope status [--json] [--cwd <dir>]     Profile, git status, agent count
+jackalope agents [--json] [--cwd <dir>]     List built-in and custom agents
+jackalope verify [--cwd <dir>]              Run verify_command from jackalope.toml
+jackalope handoff <file> [--out <path>]     Make a secret-redacted handoff packet
+jackalope guide [--json]                    Print path to docs/GUIDE.md
+jackalope serve [--port <n>] [--cwd <dir>]  Start the loopback server without the desktop shell
+```
+
+### 5.6 Read-only status view
+
+`/status` is a read-only page served on loopback. To view it from another machine, tunnel the **same port number**:
+
+```bash
+ssh -L 4177:127.0.0.1:4177 <host>
+```
+Then open `http://127.0.0.1:4177/status`. The server only accepts requests addressed to `127.0.0.1`, so a plain LAN address will not work.
+
+## 6. Safety and trust
+
+- **Local only.** The server binds to `127.0.0.1`. Access needs a per-launch session (a one-time sign-in link or an HttpOnly cookie).
+- **Your permissions.** Terminals and agents run as you. They can do whatever you can.
+- **Preview runs your code.** The Node preview executes the project's own module. Only preview projects you trust.
+- **Merge guards.** Before a result is kept or committed, Jackalope blocks protected paths, paths outside `owned_paths`, results that fail `verify_command`, and text that looks like a provider key, token or private key. This is a safety net, not a sandbox.
+- **Verify is yours.** `verify_command` runs your tests. If a result changes the tests themselves, review that diff by hand.
+- **Chats and terms of service.** Jackalope launches official CLIs and docks your own browser sessions. It does not scrape APIs, automate web logins or pool credentials. You are responsible for following each provider's terms.
+- **Not affiliated** with Anthropic, OpenAI, Google, xAI or Microsoft.
+
+## 7. Troubleshooting
+
+| Symptom | Likely cause and fix |
+|---|---|
+| App will not start | Check `node -v` is 24 or newer, and `pwsh -v` works on Windows. |
+| Windows warns about the app | The executable is unsigned. Choose "More info → Run anyway" if you trust the download. Verify the SHA-256 from the release page. |
+| Blank window | Install the WebView2 Runtime. |
+| Terminal is basic | `hc.exe` is not installed. The pipe-shell fallback works but is not a full terminal. |
+| "Missing or invalid workspace token" | Open the one-time `/auth` link again, or restart the app. |
+| Port already in use | Pass `--port <n>` to `jackalope serve`. |
+| Commit fails with "Author identity unknown" | Set a git identity: `git config --global user.name "…"` and `git config --global user.email "…"`. |
+| Verify says it timed out | `verify_command` has a 60 s limit. Use a faster subset for the guard check. |
+| A guard blocked a merge | Read the message: it names the rule and the file. Adjust `protected_paths` or `owned_paths` in `jackalope.toml`, or change the result. |
+
+## 8. For agents reading this file
+
+- Repository facts: Node ESM, zero npm runtime dependencies, tests with `npm test` (`node --test`).
+- Do not edit: `.jackalope/`, `.git/`, `jackalope.toml` (unless the task says so), lockfiles, `.github/`, `public/vendor/`.
+- Before reporting done: run the project's `verify_command` (`jackalope verify`).
+- New files are scanned for secrets at commit time. Never write keys, tokens or `.env` content into the repository.
+- Resume commands must match the agent's `resumePattern` exactly. Do not append shell operators.
+- State lives in `.jackalope/`. It is private to the app.
+
+## 9. Feedback
+
+This is the first release. New features and plans will appear in the repository over time.
+
+Questions, bugs, concerns and suggestions are all welcome: **thoughtformerstudio@proton.me**

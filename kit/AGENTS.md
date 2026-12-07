@@ -44,4 +44,4 @@ Do not loop or retry beyond this.
 - Never edit: [lockfiles, generated/, .env*, migrations unless asked]
 
 ### Notes
-[anything unique to this repo]
+- J.A.C.K.A.L.O.P.E. user & agent reference: `docs/GUIDE.md` (run `jackalope guide` for the install path).

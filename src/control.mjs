@@ -1319,6 +1319,9 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           for (const key of ['audible', 'autoSwitch', 'desktopNotifications', 'requireSignoff', 'splash', 'terminalPredictions']) {
             if (typeof values[key] === 'boolean') current.preferences[key] = values[key];
           }
+          if (typeof values.welcomeSeenVersion === 'string' && values.welcomeSeenVersion.length <= 32) {
+            current.preferences.welcomeSeenVersion = values.welcomeSeenVersion;
+          }
           if (values.themeSettings !== undefined) {
             if (!values.themeSettings || typeof values.themeSettings !== 'object' || Array.isArray(values.themeSettings) || JSON.stringify(values.themeSettings).length > 100000) throw makeError(400, 'Invalid theme settings');
             current.preferences.themeSettings = values.themeSettings;

@@ -40,6 +40,17 @@ try {
   const leapPose = await evaluate('document.querySelector(".pane-empty img")?.dataset.logoPose');
   assert.equal(leapPose, 'leap', 'empty pane uses jackalope-mono-leap');
 
+  // 1b. First-run Welcome modal appears with backronym, dismisses cleanly, and F1 opens Guide
+  await wait('document.getElementById("welcome-dialog")?.open === true', 'first-run Welcome modal opened');
+  const welcomeText = await evaluate('document.getElementById("welcome-dialog-body")?.textContent || ""');
+  assert.match(welcomeText, /Joint/, 'Welcome modal renders J.A.C.K.A.L.O.P.E. backronym');
+  await evaluate('document.getElementById("welcome-start").click()');
+  await wait('document.getElementById("welcome-dialog")?.open === false', 'Welcome modal dismissed');
+  await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "F1", bubbles: true, cancelable: true }))');
+  await wait('document.getElementById("guide-dialog")?.open === true', 'F1 opened Guide modal');
+  await evaluate('document.getElementById("guide-close").click()');
+  await wait('document.getElementById("guide-dialog")?.open === false', 'Guide modal closed');
+
   // 2. Switch empty pane to Files via context menu, verify non-empty mount + Alt+F deep finder
   await evaluate(`(() => {
     const pane = document.querySelector("#workbench-panes .workbench-pane");

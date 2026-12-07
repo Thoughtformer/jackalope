@@ -31,4 +31,8 @@ test('jackalope CLI status, agents, verify, and handoff redaction work headlessl
   assert.ok(!handoffOut.includes('xai-1234567890'));
   assert.match(handoffOut, /\[credential removed\]/);
   assert.match(handoffOut, /ok = true/);
+
+  const guideJson = JSON.parse(execFileSync(process.execPath, [cli, 'guide', '--json'], { encoding: 'utf8' }));
+  assert.equal(guideJson.exists, true);
+  assert.match(guideJson.path, /docs[\\/]GUIDE\.md$/);
 });

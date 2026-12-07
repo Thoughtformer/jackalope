@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadAgentRegistry } from '../src/agent-registry.mjs';
 import { git, hasOwnRepository } from '../src/git-workspace.mjs';
 import { redactSecrets, scanSecrets } from '../src/guards.mjs';
@@ -38,6 +39,7 @@ function usage() {
     '  jackalope agents [--json] [--cwd <dir>]      List registered built-in + custom agents',
     '  jackalope verify [--cwd <dir>]               Run verify_command from jackalope.toml',
     '  jackalope handoff <file> [--out <path>]      Produce a secret-redacted handoff packet',
+    '  jackalope guide [--json]                     Print the path to docs/GUIDE.md',
     '  jackalope serve [--port <n>] [--cwd <dir>]   Start loopback server in headless mode',
   ].join('\n'));
 }
@@ -50,6 +52,18 @@ async function main() {
 
   if (command === 'help' || command === '--help' || command === '-h') {
     usage();
+    return;
+  }
+
+  if (command === 'guide') {
+    const guidePath = fileURLToPath(new URL('../docs/GUIDE.md', import.meta.url));
+    const exists = existsSync(guidePath);
+    if (flags.json) {
+      console.log(JSON.stringify({ path: guidePath, exists }, null, 2));
+    } else {
+      console.log(guidePath);
+    }
+    if (!exists) process.exitCode = 1;
     return;
   }
 

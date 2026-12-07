@@ -402,6 +402,15 @@ export async function startWorkspace({
         response.end(readFileSync(resolved.path));
         return;
       }
+      if (request.method === 'GET' && (pathname === '/api/docs/welcome' || pathname === '/api/docs/guide')) {
+        const docName = pathname.endsWith('/welcome') ? 'WELCOME.md' : 'GUIDE.md';
+        const docPath = join(root, 'docs', docName);
+        const pkgPath = join(root, 'package.json');
+        let version = '0.1.0';
+        try { version = JSON.parse(readFileSync(pkgPath, 'utf8')).version || version; } catch {}
+        const markdown = existsSync(docPath) ? readFileSync(docPath, 'utf8') : '';
+        return send(response, 200, { version, name: docName, path: docPath, markdown });
+      }
       if (request.method === 'GET' && pathname === '/api/workspace') {
         return send(response, 200, store.snapshot());
       }
