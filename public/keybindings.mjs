@@ -207,7 +207,7 @@ export function createKeybindingsController({ $, item, button, post, tell, onAct
     const actionId = matchBinding(keybindings, combo);
     if (!actionId) return;
     const typing = isTypingTarget(event.target);
-    const inFormField = event.target instanceof Element && Boolean(event.target.closest('input, textarea, select, [contenteditable="true"]'));
+    const inFormField = event.target instanceof Element && Boolean(event.target.closest('input, textarea, select, [contenteditable="true"]')) && !event.target.closest('.xterm');
     const hasPrimaryMod = event.ctrlKey || event.altKey || event.metaKey;
     if (actionId === 'cycleTerminal') {
       if (inFormField && !hasPrimaryMod) return;

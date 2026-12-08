@@ -245,15 +245,37 @@ let testToolsEnabled = localStorage.getItem('jackalope-test-tools') === 'true';
 function usageSettings(id) { return state.preferences.usageSettings?.[id] ?? {}; }
 function saveUsageSettings(id, settings) { return perform('preference.save', { preferences: { usageSettings: { [id]: settings } } }); }
 function measurable(entry) { return Number.isFinite(entry?.remaining) || entry?.limited || list(entry?.windows).some((window) => Number.isFinite(window.remainingPercent)); }
-function percentFor(entry, period) {
+function windowFor(entry, period) {
   const windows = list(entry?.windows).filter((w) => Number.isFinite(w.remainingPercent) && (period === 'day' ? w.durationMinutes <= 1440 : w.durationMinutes > 1440));
-  return windows.length ? Math.min(...windows.map((w) => w.remainingPercent)) : Number.isFinite(entry?.remaining) ? entry.remaining : entry?.limited ? 0 : null;
+  if (windows.length) {
+    const lowest = windows.reduce((best, w) => (w.remainingPercent < best.remainingPercent ? w : best), windows[0]);
+    return { percent: lowest.remainingPercent, resetAt: lowest.resetAt ?? null };
+  }
+  const percent = Number.isFinite(entry?.remaining) ? entry.remaining : entry?.limited ? 0 : null;
+  return { percent, resetAt: entry?.resetAt ?? null };
 }
-function usageBar(percent) {
+function percentFor(entry, period) {
+  return windowFor(entry, period).percent;
+}
+function usageBar(percent, { resetAt = null, showPercent = false } = {}) {
   if (!Number.isFinite(percent)) return item('span', '—');
-  const bar = item('span', null, 'usage-bar'); const n = Math.max(0, Math.min(100, percent));
-  bar.style.setProperty('--usage-color', `hsl(${Math.round(n * 1.2)} 70% ${30 + n * .18}%)`); bar.style.setProperty('--usage-width', `${n}%`);
-  bar.dataset.tip = `${percent}% remaining`; bar.setAttribute('aria-label', bar.dataset.tip); return bar;
+  const n = Math.max(0, Math.min(100, percent));
+  const formattedPct = `${n.toFixed(1)}%`;
+  const resetText = resetAt ? when(resetAt) : '';
+  const tip = resetText ? `${formattedPct} remaining · Resets ${resetText}` : `${formattedPct} remaining`;
+  const bar = item('span', null, 'usage-bar');
+  bar.style.setProperty('--usage-color', `hsl(${Math.round(n * 1.2)} 70% ${30 + n * .18}%)`);
+  bar.style.setProperty('--usage-width', `${n}%`);
+  bar.dataset.tip = tip;
+  bar.title = tip;
+  bar.setAttribute('aria-label', tip);
+  if (!showPercent) return bar;
+  const wrap = item('span', null, 'usage-bar-cell');
+  wrap.dataset.tip = tip;
+  wrap.title = tip;
+  const pct = item('span', formattedPct, 'usage-pct');
+  wrap.append(pct, bar);
+  return wrap;
 }
 function renderProviders() {
   setContent($('providers'), getProviders().filter((p) => p.mode === 'cli').map((provider) => {
@@ -283,7 +305,18 @@ function renderProviders() {
 }
 function renderUsage() {
   const table = item('table', null, 'usage-table'), head = item('tr'); for (const label of ['Provider', 'Today', 'This week']) head.append(item('th', label)); table.append(head);
-  for (const entry of state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && p.mode === 'cli'))) { const row = item('tr'); row.append(item('th', entry.label || entry.providerId)); for (const period of ['day','week']) { const cell = item('td'); cell.append(usageBar(percentFor(entry, period))); row.append(cell); } table.append(row); } $('usage').replaceChildren(table);
+  for (const entry of state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && p.mode === 'cli'))) {
+    const row = item('tr');
+    row.append(item('th', entry.label || entry.providerId));
+    for (const period of ['day', 'week']) {
+      const cell = item('td');
+      const { percent, resetAt } = windowFor(entry, period);
+      cell.append(usageBar(percent, { resetAt, showPercent: true }));
+      row.append(cell);
+    }
+    table.append(row);
+  }
+  $('usage').replaceChildren(table);
   updateDogieUsage();
   checkUsageAlerts();
 }

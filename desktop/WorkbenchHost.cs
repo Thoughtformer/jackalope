@@ -149,8 +149,19 @@ sealed class WorkbenchHost : Form
             UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
         };
-        return Process.Start(info);
+        var proc = Process.Start(info);
+        if (proc != null) {
+            try { proc.StandardInput.Close(); } catch {}
+            proc.OutputDataReceived += (s, e) => {};
+            proc.ErrorDataReceived += (s, e) => {};
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+        }
+        return proc;
     }
 
     static bool WaitForServerReady(Uri origin, Process server, int timeoutMs)

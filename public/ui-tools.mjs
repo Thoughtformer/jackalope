@@ -395,7 +395,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const slots = [];
     const update = document.getElementById('core-update');
     const overlay = update.hidden ? null : update.getBoundingClientRect();
-    if (!paneDrag?.active && !linkOrigin && !document.getElementById('routing-prompt')?.open && root.closest('.view') && !root.closest('.view').hidden &&
+    if (!paneDrag?.active && !linkOrigin && !document.querySelector('dialog[open]') && root.closest('.view') && !root.closest('.view').hidden &&
         document.getElementById('splash').hidden) {
       const surfaces = [...root.querySelectorAll('[data-native-chat]')];
       surfaces.sort((left, right) => Number(left.dataset.nativeChat === focused?.id) - Number(right.dataset.nativeChat === focused?.id));
@@ -439,6 +439,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     new ResizeObserver(scheduleNativeLayout).observe(document.getElementById('core-update'));
     new MutationObserver(scheduleNativeLayout).observe(root.closest('.view'), { attributes: true, attributeFilter: ['hidden'] });
     new MutationObserver(scheduleNativeLayout).observe(document.getElementById('splash'), { attributes: true, attributeFilter: ['hidden'] });
+    new MutationObserver(scheduleNativeLayout).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
     addEventListener('resize', scheduleNativeLayout);
     addEventListener('scroll', scheduleNativeLayout, true);
   }
@@ -1761,6 +1762,27 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       }
       attention.hidden = !state?.attention;
     }
+    const firstSelect = groupViews.get(group)?.[0]?.select;
+    const strip = firstSelect?.closest('.terminal-group-tabs');
+    if (strip) {
+      requestAnimationFrame(() => {
+        if (!strip.isConnected) return;
+        const tabs = [...strip.querySelectorAll('.group-tab')];
+        if (!tabs.length) return;
+        strip.style.removeProperty('--terminal-tab-width');
+        let maxW = 0;
+        for (const tab of tabs) {
+          const prevW = tab.style.width;
+          const prevFlex = tab.style.flex;
+          tab.style.flex = '0 0 auto';
+          tab.style.width = 'max-content';
+          maxW = Math.max(maxW, Math.ceil(tab.getBoundingClientRect().width));
+          tab.style.flex = prevFlex;
+          tab.style.width = prevW;
+        }
+        if (maxW > 0) strip.style.setProperty('--terminal-tab-width', `${maxW}px`);
+      });
+    }
   }
 
   function renderGroup(group, mounts) {
@@ -2282,8 +2304,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       if (pane.kind === 'terminal' && pane.id && leaves.has(pane.id)) terminals.push(pane);
     });
     if (!terminals.length) return;
-    const idx = terminals.indexOf(focused);
+    const idx = terminals.findIndex((p) => p === focused || p.id === focused?.id);
     const next = terminals[(idx + 1) % terminals.length];
+    if (zoomedPaneId && zoomedPaneId !== next.id) {
+      zoomedPaneId = next.id;
+      applyZoom();
+    }
     focusTab(next, true);
   }, cycleActiveAgent() {
     if (!ready) return;

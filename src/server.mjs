@@ -192,14 +192,14 @@ async function closeProfileProcesses(profile) {
         try {
           $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($entry.ProcessId)"
           if ($current -and $current.CreationDate -eq $entry.CreationDate -and (Test-ProfileProcess $current)) {
-            & "$env:SystemRoot\System32\taskkill.exe" /F /T /PID $current.ProcessId 2>&1 | Out-Null
+            Stop-Process -Id $current.ProcessId -Force -ErrorAction SilentlyContinue
           }
         } catch {}
       }
       Wait-ProfileExit $running 2000
     }
   `;
-  await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+  await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
     env: { ...process.env, JACKALOPE_CHAT_PROFILE: profile, JACKALOPE_SERVER_PID: String(process.pid) },
     windowsHide: true,
     timeout: 10_000,
@@ -232,7 +232,7 @@ async function openBrowserProfile(browser, profile, url, profileStore, compact =
   delete env.JACKALOPE_API_TOKEN;
   return new Promise((done, fail) => {
     const child = spawn(executable, [...args, dock || compact ? `--app=${url}` : url], {
-      detached: true, stdio: 'ignore', env,
+      detached: true, stdio: 'ignore', env, windowsHide: true,
     });
     child.once('error', fail);
     child.once('spawn', () => {

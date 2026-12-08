@@ -125,7 +125,7 @@ function scoped(root, requested = '', { create = false } = {}) {
 
 function shellIdentity(pid) {
   if (!windows || !Number.isSafeInteger(pid) || pid <= 0) return Promise.resolve(null);
-  return execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  return execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
     "(Get-Process -Id " + pid + " -ErrorAction Stop).StartTime.ToUniversalTime().Ticks.ToString()"],
     { timeout: 1500, windowsHide: true })
     .then(({ stdout }) => /^\d+$/.test(stdout.trim()) ? { pid, ticks: stdout.trim() } : null)
@@ -135,9 +135,9 @@ function shellIdentity(pid) {
 async function killOwnedPid(identity) {
   if (!identity) return;
   const { pid, ticks } = identity;
-  await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
     "$shellProcess = Get-Process -Id " + pid + " -ErrorAction SilentlyContinue; " +
-    "if ($shellProcess -and $shellProcess.StartTime.ToUniversalTime().Ticks -eq " + ticks + ") { taskkill.exe /PID " + pid + " /T /F }"],
+    "if ($shellProcess -and $shellProcess.StartTime.ToUniversalTime().Ticks -eq " + ticks + ") { Stop-Process -Id " + pid + " -Force -ErrorAction SilentlyContinue }"],
     { timeout: 1500, windowsHide: true });
 }
 
@@ -1315,7 +1315,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       const options = { cwd: workspace, timeout: 6000, maxBuffer: 128000, windowsHide: true };
       try {
         const result = windows && command === 'wrangler'
-          ? await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', '& wrangler --version; exit $LASTEXITCODE'], options)
+          ? await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', '& wrangler --version; exit $LASTEXITCODE'], options)
           : await execute(command, argv, options);
         return { available: true, ok: true, output: result.stdout.trim() };
       } catch (error) {
