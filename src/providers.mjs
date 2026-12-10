@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import process from 'node:process';
-import { defaultAgentRegistry } from './agent-registry.mjs';
+import { defaultAgentRegistry, isHeadlessActive } from './agent-registry.mjs';
 import { loadAllocation } from './allocation-config.mjs';
 
 const outputLimit = 64 * 1024;
@@ -28,8 +28,22 @@ function executable(path) {
   }
 }
 
-function findProviderBinary(providerId) {
-  const name = defaultAgentRegistry.binaryFor(providerId);
+export function resolveWindowsNpmShim(shimPath, content, { exists = existsSync } = {}) {
+  if (typeof shimPath !== 'string' || typeof content !== 'string') return null;
+  const match = /"(?:%dp0%|%~dp0)[\\/]([^"\r\n]+\.(?:m?c?js))"/i.exec(content);
+  if (!match) return null;
+  const normalizedShim = shimPath.replace(/\\/g, '/');
+  const lastSlash = normalizedShim.lastIndexOf('/');
+  const dir = lastSlash >= 0 ? normalizedShim.slice(0, lastSlash) : '.';
+  const relParts = match[1].split(/[\\/]+/).filter(Boolean);
+  if (!relParts.length || relParts.some((part) => part === '..')) return null;
+  const scriptPath = join(dir, ...relParts);
+  if (!exists(scriptPath)) return null;
+  return { command: process.execPath, prefixArgs: [scriptPath], scriptPath };
+}
+
+function findProviderBinary(providerId, registry = defaultAgentRegistry) {
+  const name = registry.binaryFor(providerId);
   const windows = process.platform === 'win32';
   const paths = (process.env.PATH ?? '').split(delimiter).map((value) => value.trim().replace(/^"|"$/g, ''));
   for (const directory of paths.filter(isAbsolute)) {
@@ -46,6 +60,31 @@ function findProviderBinary(providerId) {
     if (executable(candidate)) return candidate;
   }
   return null;
+}
+
+export function resolveProviderCommand(providerId, registry = defaultAgentRegistry) {
+  const direct = findProviderBinary(providerId, registry);
+  if (direct) return { command: direct, prefixArgs: [], installed: true, error: null };
+  if (process.platform === 'win32' && providerId !== 'codex' && providerId !== 'gemini') {
+    const name = registry.binaryFor(providerId);
+    const paths = (process.env.PATH ?? '').split(delimiter).map((value) => value.trim().replace(/^"|"$/g, ''));
+    for (const directory of paths.filter(isAbsolute)) {
+      const cmdPath = join(directory, `${name}.cmd`);
+      if (!executable(cmdPath)) continue;
+      let content = '';
+      try {
+        content = readFileSync(cmdPath, 'utf8');
+      } catch {
+        return { command: null, prefixArgs: [], installed: true, error: 'npm shim could not be resolved' };
+      }
+      const resolved = resolveWindowsNpmShim(cmdPath, content);
+      if (resolved) {
+        return { command: resolved.command, prefixArgs: resolved.prefixArgs, installed: true, error: null };
+      }
+      return { command: null, prefixArgs: [], installed: true, error: 'npm shim could not be resolved' };
+    }
+  }
+  return { command: null, prefixArgs: [], installed: false, error: null };
 }
 
 function providerEnvironment() {
@@ -227,16 +266,48 @@ async function discoverCli(entry) {
     signIn: signedIn ? 'ChatGPT' : null, supportsWorkspaceWrite: true };
 }
 
+async function discoverHeadlessCli(manifest, registry) {
+  const resolved = resolveProviderCommand(manifest.providerId, registry);
+  const models = Array.isArray(manifest.models) ? [...manifest.models] : [];
+  const supportsWorkspaceWrite = Object.hasOwn(manifest.headless.access, 'workspace-write');
+  const empty = {
+    id: manifest.providerId,
+    label: manifest.label,
+    mode: 'cli',
+    url: manifest.url ?? null,
+    available: false,
+    installed: resolved.installed,
+    version: null,
+    models,
+    modelDetails: [],
+    plan: null,
+    supportsWorkspaceWrite,
+    ...(resolved.error ? { reason: resolved.error } : {}),
+  };
+  if (!resolved.command) return empty;
+  const version = await launch(resolved.command, [...resolved.prefixArgs, '--version'], { timeout: 6000 });
+  if (version.code !== 0) return empty;
+  return { ...empty, available: true, version: version.stdout.trim() };
+}
+
 let discovery;
-export function discoverProviders({ refresh = false } = {}) {
-  if (!discovery || refresh || Date.now() - discovery.at > 5 * 60 * 1000) {
+export function discoverProviders({ refresh = false, registry = defaultAgentRegistry } = {}) {
+  const useCache = registry === defaultAgentRegistry;
+  if (!useCache || !discovery || refresh || Date.now() - discovery.at > 5 * 60 * 1000) {
     const manualSurfaces = loadAllocation().surfaces.filter((surface) => surface.kind === 'manual');
-    const result = Promise.all(cliEntries.map(discoverCli)).then((cli) => [
+    const headlessManifests = (registry?.agents ?? []).filter(
+      (manifest) => isHeadlessActive(manifest) && manifest.providerId !== 'codex' && manifest.providerId !== 'gemini',
+    );
+    const result = Promise.all([
+      ...cliEntries.map(discoverCli),
+      ...headlessManifests.map((manifest) => discoverHeadlessCli(manifest, registry)),
+    ]).then((cli) => [
       ...cli, ...manualSurfaces.map(({ id, label, url }) => ({
         id, label, url, mode: 'manual', available: true, availability: 'handoff', version: null,
         models: [], modelDetails: [], plan: null, supportsWorkspaceWrite: false,
       })),
     ]);
+    if (!useCache) return result;
     discovery = { at: Date.now(), result };
   }
   return discovery.result;
@@ -323,7 +394,7 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
   return result;
 }
 
-export function providerInvocation({ providerId, prompt, model, effort, sessionId, access = 'read-only' }) {
+export function providerInvocation({ providerId, prompt, model, effort, sessionId, access = 'read-only', registry = defaultAgentRegistry }) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 128 * 1024) {
     throw new Error('A provider prompt between 1 and 131072 characters is required');
   }
@@ -354,7 +425,30 @@ export function providerInvocation({ providerId, prompt, model, effort, sessionI
     if (sessionId) args.push('--conversation', sessionId);
     return { args, input: `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n` };
   }
-  throw new Error('This provider uses a manual browser handoff');
+  const manifest = registry?.byProviderId?.get(providerId);
+  if (!isHeadlessActive(manifest)) {
+    throw new Error('This provider uses a manual browser handoff');
+  }
+  const { headless } = manifest;
+  if (access === 'workspace-write' && !Object.hasOwn(headless.access, 'workspace-write')) {
+    throw new Error(`Provider "${providerId}" does not support workspace-write access`);
+  }
+  const args = [
+    ...headless.args,
+    ...(headless.access[access] ?? []),
+  ];
+  if (model && headless.model.length) {
+    for (const token of headless.model) args.push(token === '{model}' ? model : token);
+  }
+  if (sessionId && headless.resume.length) {
+    for (const token of headless.resume) args.push(token === '{session}' ? sessionId : token);
+  }
+  let input = prompt;
+  if (headless.prompt === 'arg') {
+    args.push(prompt);
+    input = '';
+  }
+  return { args, input };
 }
 
 function truncate(value, limit = outputLimit) {
@@ -372,7 +466,8 @@ const quotaError = /\b(?:rate[_ -]?limit(?:ed|[_ -]exceeded)?|quota[_ -]?(?:limi
 const loginError = /\b(?:not logged in|not signed in|please sign in|authentication required|unauthori[sz]ed|re-?authenticate)\b/i;
 const approvalError = /\b(?:approval (?:required|needed)|needs? approval|permission denied|approval request|waiting on input)\b/i;
 
-export function createProviderDecoder(providerId, onEvent = () => {}) {
+export function createProviderDecoder(providerId, onEvent = () => {}, { output } = {}) {
+  const mode = output ?? (providerId === 'codex' ? 'codex-jsonl' : 'agy-jsonl');
   let text = '';
   let sessionId = null;
   let usage = null;
@@ -443,13 +538,23 @@ export function createProviderDecoder(providerId, onEvent = () => {}) {
   }
   return {
     accept(line) {
+      if (mode === 'text') {
+        const prefix = text ? '\n' : '';
+        const delta = truncate(prefix + line, Math.max(0, outputLimit - text.length));
+        if (delta) {
+          text += delta;
+          emit({ type: 'delta', text: delta });
+        }
+        return;
+      }
       const event = parseJson(line);
       if (!event || typeof event !== 'object') return;
-      if (providerId === 'codex') codex(event);
+      if (mode === 'codex-jsonl') codex(event);
       else gemini(event);
     },
     finish(exitCode, diagnostics = '', reason = null) {
-      const ok = completed && exitCode === 0 && !reason;
+      const done = mode === 'text' ? (exitCode === 0 && text.length > 0) : completed;
+      const ok = done && exitCode === 0 && !reason;
       if (!ok && !reason) {
         quotaLimited ||= quotaError.test(diagnostics);
         needsInput ||= !quotaLimited && (loginError.test(diagnostics) || approvalError.test(diagnostics));
@@ -464,8 +569,10 @@ export function createProviderDecoder(providerId, onEvent = () => {}) {
 }
 
 export async function runProvider(options, onEvent = () => {}) {
-  const { providerId, cwd, signal } = options;
-  const decoder = createProviderDecoder(providerId, onEvent);
+  const { providerId, cwd, signal, registry = defaultAgentRegistry } = options;
+  const manifest = providerId !== 'codex' && providerId !== 'gemini' ? registry?.byProviderId?.get(providerId) : null;
+  const headless = isHeadlessActive(manifest) ? manifest.headless : null;
+  const decoder = createProviderDecoder(providerId, onEvent, headless ? { output: headless.output } : {});
   if (signal?.aborted) return decoder.finish(null, '', 'Provider run was canceled');
   let invocation;
   try {
@@ -474,9 +581,9 @@ export async function runProvider(options, onEvent = () => {}) {
   } catch (error) {
     return decoder.finish(null, '', error.message);
   }
-  const command = findProviderBinary(providerId);
-  if (!command) return decoder.finish(null, '', 'The provider CLI is not installed on PATH');
-  const catalog = await discoverProviders();
+  const resolved = resolveProviderCommand(providerId, registry);
+  if (!resolved.command) return decoder.finish(null, '', resolved.error ?? 'The provider CLI is not installed on PATH');
+  const catalog = await discoverProviders({ refresh: registry !== defaultAgentRegistry, registry });
   const provider = catalog.find(({ id }) => id === providerId);
   if (!provider?.available) {
     return { ...decoder.finish(null, '', 'Sign in to the provider CLI with the existing subscription account'), needsInput: true };
@@ -484,8 +591,9 @@ export async function runProvider(options, onEvent = () => {}) {
   if (options.model && provider.models.length && !provider.models.includes(options.model)) {
     return decoder.finish(null, '', 'The selected model was not advertised by the installed provider');
   }
-  const result = await launch(command, invocation.args, {
-    cwd, signal, input: invocation.input, timeout: 10 * 60 * 1000 + 5000, onLine: decoder.accept,
+  const timeout = headless ? headless.timeoutMinutes * 60 * 1000 + 5000 : 10 * 60 * 1000 + 5000;
+  const result = await launch(resolved.command, [...resolved.prefixArgs, ...invocation.args], {
+    cwd, signal, input: invocation.input, timeout, onLine: decoder.accept,
   });
   return decoder.finish(result.code, result.stderr, result.reason);
 }

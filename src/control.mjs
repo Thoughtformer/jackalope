@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwnRepository, normalizeAllowedPaths } from './git-workspace.mjs';
-import { loadAgentRegistry } from './agent-registry.mjs';
+import { isHeadlessActive, loadAgentRegistry } from './agent-registry.mjs';
+import { resolveProviderCommand } from './providers.mjs';
 import { createRaceManager } from './race.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 import { redactSecrets } from './guards.mjs';
@@ -127,6 +128,20 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   const agentRegistry = loadAgentRegistry({ userDir: join(stateDirectory, 'agents') });
   const allocation = loadAllocation();
   const detectedLabels = agentRegistry.labels;
+  function agentCapabilities(agent) {
+    if (agent.id === 'codex' || agent.id === 'agy' || agent.providerId === 'codex' || agent.providerId === 'gemini') {
+      return { executable: true, workspaceWrite: true };
+    }
+    if (!isHeadlessActive(agent)) {
+      return { executable: false, workspaceWrite: false };
+    }
+    const workspaceWrite = Object.hasOwn(agent.headless.access, 'workspace-write');
+    const discovered = discoveredProviders.find((provider) => provider.id === agent.providerId);
+    const binaryFound = discovered
+      ? Boolean(discovered.available || discovered.installed)
+      : Boolean(resolveProviderCommand(agent.providerId, agentRegistry).command);
+    return { executable: binaryFound, workspaceWrite };
+  }
   const raceManager = createRaceManager({
     root,
     stateDirectory,
@@ -134,12 +149,30 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       if (!adapters?.runProvider) {
         return { ok: false, error: 'Provider execution adapter is unavailable.' };
       }
+      const resolvedProviderId = agentRegistry.providerIdFor(contender.providerId);
+      const agent = agentRegistry.byId.get(contender.providerId) ?? agentRegistry.byProviderId.get(resolvedProviderId);
+      const isBuiltIn = resolvedProviderId === 'codex' || resolvedProviderId === 'gemini';
+      if (!isBuiltIn) {
+        if (!agent || !isHeadlessActive(agent)) {
+          return {
+            ok: false,
+            error: `Agent "${contender.providerId}" is not executable for Compare (no enabled headless adapter). See GUIDE §5.2.`,
+          };
+        }
+        if (!Object.hasOwn(agent.headless.access, 'workspace-write')) {
+          return {
+            ok: false,
+            error: `Agent "${contender.providerId}" does not support workspace-write for Compare. See GUIDE §5.2.`,
+          };
+        }
+      }
       return adapters.runProvider({
-        providerId: agentRegistry.providerIdFor(contender.providerId),
+        providerId: resolvedProviderId,
         prompt,
         cwd: worktree,
         access: 'workspace-write',
         root: worktree,
+        registry: agentRegistry,
       });
     },
   });
@@ -1273,7 +1306,12 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           });
         });
       case 'agents.list':
-        return { agents: agentRegistry.listPublic() };
+        return {
+          agents: agentRegistry.listPublic().map((agent) => ({
+            ...agent,
+            ...agentCapabilities(agent),
+          })),
+        };
       case 'profile.load':
         return loadProjectProfile(root);
       case 'race.list':

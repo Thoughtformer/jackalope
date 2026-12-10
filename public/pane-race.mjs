@@ -33,12 +33,8 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
   promptField.append(promptInput);
 
   const fallbackAgents = [
-    { id: 'codex', label: 'Codex' },
-    { id: 'gemini', label: 'Gemini' },
-    { id: 'claude', label: 'Claude' },
-    { id: 'agy', label: 'Antigravity (agy)' },
-    { id: 'grok', label: 'Grok' },
-    { id: 'aider', label: 'Aider' },
+    { id: 'codex', label: 'Codex', executable: true, workspaceWrite: true },
+    { id: 'agy', label: 'Antigravity (agy)', executable: true, workspaceWrite: true },
   ];
 
   const agentsSection = element('div', '', 'race-field');
@@ -51,12 +47,21 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
     agentRow.append(sel);
     return sel;
   });
-  agentsSection.append(agentRow);
+  const qualifyNote = element('p', '', 'muted race-qualify-note');
+  qualifyNote.hidden = true;
+  agentsSection.append(agentRow, qualifyNote);
 
-  /** @param {Array<{ id: string, label?: string }>} agents */
+  /** @param {Array<{ id: string, label?: string, executable?: boolean, workspaceWrite?: boolean }>} agents */
   function populateAgentSelects(agents) {
-    const list = agents.length ? agents : fallbackAgents;
-    const defaults = [list[0]?.id || 'codex', list[1]?.id || 'gemini', '', ''];
+    const eligible = agents.filter((a) => a.executable && a.workspaceWrite);
+    if (eligible.length < 2) {
+      qualifyNote.textContent = 'Fewer than two agents have an executable workspace-write headless adapter. Enable additional agents in GUIDE §5.2.';
+      qualifyNote.hidden = false;
+    } else {
+      qualifyNote.textContent = '';
+      qualifyNote.hidden = true;
+    }
+    const defaults = [eligible[0]?.id || '', eligible[1]?.id || '', '', ''];
     agentSelects.forEach((sel, slot) => {
       const prev = sel.value || defaults[slot];
       sel.replaceChildren();
@@ -65,7 +70,7 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
         none.value = '';
         sel.append(none);
       }
-      for (const a of list) {
+      for (const a of eligible) {
         const opt = /** @type {HTMLOptionElement} */ (element('option', a.label || a.id));
         opt.value = a.id;
         sel.append(opt);

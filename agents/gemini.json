@@ -8,5 +8,20 @@
   "launchArgs": [],
   "exitCommand": "/quit",
   "bannerPattern": "Gemini CLI",
-  "url": "https://gemini.google.com/app"
+  "url": "https://gemini.google.com/app",
+  "headless": {
+    "enabled": false,
+    "verified": false,
+    "_note": "Confirm these flags against `gemini --help` for your installed version, then copy this manifest to the user agents folder with enabled: true and verified: true.",
+    "prompt": "stdin",
+    "args": ["-p", "", "-o", "text"],
+    "output": "text",
+    "access": {
+      "read-only": ["--approval-mode", "plan"],
+      "workspace-write": ["--approval-mode", "auto_edit"]
+    },
+    "model": ["--model", "{model}"],
+    "resume": ["--resume", "{session}"],
+    "timeoutMinutes": 10
+  }
 }

@@ -4,10 +4,102 @@ import { fileURLToPath } from 'node:url';
 
 const DEFAULT_BUILTIN_DIR = fileURLToPath(new URL('../agents', import.meta.url));
 const VALID_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
+const VALID_MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const VALID_MODES = new Set(['cli', 'manual']);
 const VALID_PROTOCOLS = new Set(['pty', 'json-stream', 'acp', 'manual']);
+const VALID_HEADLESS_PROMPTS = new Set(['stdin', 'arg']);
+const VALID_HEADLESS_OUTPUTS = new Set(['text', 'codex-jsonl', 'agy-jsonl']);
+const PLACEHOLDER_PATTERN = /\{[^}]*\}/;
+const MAX_HEADLESS_ARGS = 40;
+const MAX_ARG_LENGTH = 200;
 
-export function validateAgentManifest(raw) {
+function validateStringArray(value, field, allowedPlaceholder = null) {
+  if (!Array.isArray(value)) throw new Error(`Headless field "${field}" must be an array of strings.`);
+  const result = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || item.length > MAX_ARG_LENGTH) {
+      throw new Error(`Headless field "${field}" entries must be strings of at most ${MAX_ARG_LENGTH} characters.`);
+    }
+    if (PLACEHOLDER_PATTERN.test(item)) {
+      if (!allowedPlaceholder || item !== allowedPlaceholder) {
+        throw new Error(`Invalid placeholder in headless field "${field}": ${item}`);
+      }
+    }
+    result.push(item);
+  }
+  return result;
+}
+
+function validateHeadlessBlock(raw, agentId) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`Agent "${agentId}" headless block must be an object.`);
+  }
+  const enabled = raw.enabled === true;
+  const verified = raw.verified !== false;
+  const prompt = raw.prompt ?? 'stdin';
+  if (!VALID_HEADLESS_PROMPTS.has(prompt)) {
+    throw new Error(`Agent "${agentId}" has invalid headless prompt mode: ${prompt}`);
+  }
+  const output = raw.output ?? 'text';
+  if (!VALID_HEADLESS_OUTPUTS.has(output)) {
+    throw new Error(`Agent "${agentId}" has invalid headless output mode: ${output}`);
+  }
+  const args = raw.args === undefined ? [] : validateStringArray(raw.args, 'args');
+
+  const rawAccess = raw.access ?? {};
+  if (!rawAccess || typeof rawAccess !== 'object' || Array.isArray(rawAccess)) {
+    throw new Error(`Agent "${agentId}" headless access must be an object.`);
+  }
+  const access = {
+    'read-only': rawAccess['read-only'] === undefined ? [] : validateStringArray(rawAccess['read-only'], 'access.read-only'),
+  };
+  if (Object.hasOwn(rawAccess, 'workspace-write') && rawAccess['workspace-write'] !== undefined && rawAccess['workspace-write'] !== null) {
+    access['workspace-write'] = validateStringArray(rawAccess['workspace-write'], 'access.workspace-write');
+  }
+
+  const model = raw.model === undefined ? [] : validateStringArray(raw.model, 'model', '{model}');
+  const resume = raw.resume === undefined ? [] : validateStringArray(raw.resume, 'resume', '{session}');
+
+  const totalArgs = args.length
+    + access['read-only'].length
+    + (access['workspace-write']?.length ?? 0)
+    + model.length
+    + resume.length;
+  if (totalArgs > MAX_HEADLESS_ARGS) {
+    throw new Error(`Agent "${agentId}" headless block exceeds ${MAX_HEADLESS_ARGS} total args.`);
+  }
+
+  const timeoutMinutes = raw.timeoutMinutes === undefined ? 10 : raw.timeoutMinutes;
+  if (typeof timeoutMinutes !== 'number' || !Number.isFinite(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > 30) {
+    throw new Error(`Agent "${agentId}" headless timeoutMinutes must be between 1 and 30.`);
+  }
+
+  const note = typeof raw._note === 'string' ? raw._note : undefined;
+
+  return {
+    enabled,
+    verified,
+    prompt,
+    args,
+    output,
+    access,
+    model,
+    resume,
+    timeoutMinutes,
+    ...(note !== undefined ? { _note: note } : {}),
+  };
+}
+
+export function isHeadlessActive(manifest) {
+  return Boolean(
+    manifest?.headless
+    && manifest.headless.enabled === true
+    && manifest.headless.verified !== false
+    && manifest.source !== 'project',
+  );
+}
+
+export function validateAgentManifest(raw, { strict = true, allowHeadless = true, source = 'builtin' } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Agent manifest must be a JSON object.');
   }
@@ -26,6 +118,9 @@ export function validateAgentManifest(raw) {
   const exitCommand = typeof raw.exitCommand === 'string' && raw.exitCommand.length <= 64 ? raw.exitCommand : '/exit';
   const providerId = typeof raw.providerId === 'string' && VALID_ID.test(raw.providerId) ? raw.providerId : id;
   const url = typeof raw.url === 'string' && /^https?:\/\//i.test(raw.url) ? raw.url : undefined;
+  const models = Array.isArray(raw.models)
+    ? raw.models.filter((m) => typeof m === 'string' && VALID_MODEL_ID.test(m))
+    : [];
 
   let resumeRegex = null;
   if (typeof raw.resumePattern === 'string' && raw.resumePattern.length > 0 && raw.resumePattern.length <= 200) {
@@ -34,6 +129,16 @@ export function validateAgentManifest(raw) {
   let bannerRegex = null;
   if (typeof raw.bannerPattern === 'string' && raw.bannerPattern.length > 0 && raw.bannerPattern.length <= 200) {
     bannerRegex = new RegExp(raw.bannerPattern, 'i');
+  }
+
+  let headless = null;
+  if (allowHeadless && source !== 'project' && raw.headless !== undefined && raw.headless !== null) {
+    try {
+      headless = validateHeadlessBlock(raw.headless, id);
+    } catch (error) {
+      if (strict) throw error;
+      headless = null;
+    }
   }
 
   return {
@@ -50,16 +155,19 @@ export function validateAgentManifest(raw) {
     bannerPattern: raw.bannerPattern ?? null,
     bannerRegex,
     url,
+    models,
+    headless,
+    source,
   };
 }
 
-function readManifestDir(directory, target, { strict = false } = {}) {
+function readManifestDir(directory, target, { strict = false, allowHeadless = true, source = 'user' } = {}) {
   if (!directory || !existsSync(directory)) return;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
     try {
       const parsed = JSON.parse(readFileSync(join(directory, entry.name), 'utf8'));
-      const manifest = validateAgentManifest(parsed);
+      const manifest = validateAgentManifest(parsed, { strict, allowHeadless, source });
       target.set(manifest.id, manifest);
     } catch (error) {
       if (strict) throw error;
@@ -67,10 +175,13 @@ function readManifestDir(directory, target, { strict = false } = {}) {
   }
 }
 
-export function loadAgentRegistry({ builtinDir = DEFAULT_BUILTIN_DIR, userDir } = {}) {
+export function loadAgentRegistry({ builtinDir = DEFAULT_BUILTIN_DIR, userDir, projectDir } = {}) {
   const byId = new Map();
-  readManifestDir(builtinDir, byId, { strict: true });
-  readManifestDir(userDir, byId, { strict: false });
+  readManifestDir(builtinDir, byId, { strict: true, allowHeadless: true, source: 'builtin' });
+  readManifestDir(userDir, byId, { strict: false, allowHeadless: true, source: 'user' });
+  if (projectDir) {
+    readManifestDir(projectDir, byId, { strict: false, allowHeadless: false, source: 'project' });
+  }
 
   const agents = [...byId.values()];
   const exitCommands = Object.fromEntries(agents.map((a) => [a.id, a.exitCommand]));
@@ -80,6 +191,7 @@ export function loadAgentRegistry({ builtinDir = DEFAULT_BUILTIN_DIR, userDir } 
   return {
     agents,
     byId,
+    byProviderId,
     exitCommands,
     labels,
     binaryFor(idOrProviderId) {
