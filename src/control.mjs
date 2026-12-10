@@ -13,6 +13,7 @@ import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
+import { loadAllocation } from './allocation-config.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
 
 const settled = new Set(['completed', 'verified']);
@@ -124,6 +125,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   const terminalProviders = new Map();
   const detectedProviders = new Map();
   const agentRegistry = loadAgentRegistry({ userDir: join(stateDirectory, 'agents') });
+  const allocation = loadAllocation();
   const detectedLabels = agentRegistry.labels;
   const raceManager = createRaceManager({
     root,
@@ -467,7 +469,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         throw makeError(409, 'A workspace writer is already running');
       }
       const priorProvider = job.providerId;
-      const route = routeJob(job, providers, current.observations, current.preferences, clock());
+      const route = routeJob(job, providers, current.observations, current.preferences, clock(), allocation.routes);
       if (!route) {
         checkpoint(current, job, 'No eligible provider with current access and headroom');
         transition(current, job, 'awaiting-handoff', 'No eligible provider. Work is preserved for reassignment.');

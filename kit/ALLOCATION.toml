@@ -1,0 +1,137 @@
+# Default J.A.C.K.A.L.O.P.E. allocation and routing config.
+# Ratings scale: TOP > STRONG > FAIR > WEAK. NONE or missing = not eligible.
+# headroom scale: STRONG > FAIR > WEAK. Used only to break rating ties.
+
+[[subscription]]
+id = "chatgpt-plus"
+label = "ChatGPT Plus"
+tier = "paid"
+headroom = "STRONG"
+
+[[subscription]]
+id = "google-ai-pro"
+label = "Google AI Pro"
+tier = "paid"
+headroom = "STRONG"
+
+[[subscription]]
+id = "claude-free"
+label = "Claude Free"
+tier = "free"
+headroom = "WEAK"
+
+[[subscription]]
+id = "grok-free"
+label = "Grok Free"
+tier = "free"
+headroom = "WEAK"
+
+[[surface]]
+id = "codex"
+subscription = "chatgpt-plus"
+kind = "cli"
+label = "Codex"
+url = "https://chatgpt.com/codex"
+ratings = { requirements = "TOP", research = "STRONG", analysis = "STRONG", architecture = "STRONG", strategy = "STRONG", scaffold = "TOP", implementation = "TOP", frontend = "STRONG", testing = "TOP", review = "STRONG", defensive = "STRONG", writing = "STRONG", launch = "STRONG", conversation = "TOP" }
+
+[[surface]]
+id = "gemini"
+subscription = "google-ai-pro"
+kind = "cli"
+label = "Google Antigravity"
+url = "https://antigravity.google/"
+ratings = { requirements = "STRONG", research = "TOP", trends = "STRONG", analysis = "TOP", architecture = "TOP", strategy = "STRONG", ux = "TOP", design = "TOP", scaffold = "TOP", implementation = "TOP", frontend = "TOP", testing = "STRONG", review = "STRONG", defensive = "TOP", writing = "STRONG", launch = "STRONG", conversation = "STRONG" }
+
+[[surface]]
+id = "claude"
+subscription = "claude-free"
+kind = "manual"
+label = "Claude"
+url = "https://claude.ai/new"
+ratings = { research = "FAIR", trends = "WEAK", analysis = "STRONG", architecture = "STRONG", strategy = "STRONG", ux = "STRONG", design = "STRONG", frontend = "STRONG", review = "STRONG", defensive = "FAIR", writing = "TOP", launch = "TOP" }
+
+[[surface]]
+id = "grok"
+subscription = "grok-free"
+kind = "manual"
+label = "Grok"
+url = "https://grok.com/"
+ratings = { research = "FAIR", trends = "TOP", strategy = "FAIR", writing = "FAIR" }
+
+[[surface]]
+id = "chatgpt-web"
+subscription = "chatgpt-plus"
+kind = "manual"
+label = "ChatGPT"
+url = "https://chatgpt.com/"
+ratings = { research = "STRONG", trends = "FAIR", strategy = "STRONG", writing = "STRONG" }
+
+[[surface]]
+id = "chatgpt-images"
+subscription = "chatgpt-plus"
+kind = "manual"
+label = "ChatGPT Images"
+url = "https://chatgpt.com/images"
+ratings = { design = "STRONG", logo = "TOP", media = "STRONG" }
+
+[[surface]]
+id = "gemini-web"
+subscription = "google-ai-pro"
+kind = "manual"
+label = "Gemini"
+url = "https://gemini.google.com/app"
+ratings = { research = "STRONG", trends = "STRONG", strategy = "STRONG" }
+
+[[surface]]
+id = "gemini-deep-research"
+subscription = "google-ai-pro"
+kind = "manual"
+label = "Gemini Deep Research"
+url = "https://gemini.google.com/app"
+ratings = { research = "TOP" }
+
+[[surface]]
+id = "nano-banana"
+subscription = "google-ai-pro"
+kind = "manual"
+label = "Gemini image generation"
+url = "https://gemini.google.com/app"
+ratings = { design = "TOP", logo = "STRONG", media = "TOP" }
+
+[[surface]]
+id = "notebooklm"
+subscription = "google-ai-pro"
+kind = "manual"
+label = "NotebookLM"
+url = "https://notebooklm.google.com/"
+ratings = { analysis = "STRONG", writing = "STRONG" }
+
+[[surface]]
+id = "flow"
+subscription = "google-ai-pro"
+kind = "manual"
+label = "Google Flow"
+url = "https://labs.google/fx/tools/flow"
+ratings = { video = "TOP" }
+
+[routes]
+requirements = ["codex", "gemini"]
+research = ["gemini-deep-research", "gemini", "codex", "chatgpt-web"]
+trends = ["grok", "gemini"]
+analysis = ["gemini", "codex", "claude"]
+architecture = ["gemini", "codex", "claude"]
+strategy = ["codex", "gemini", "claude"]
+ux = ["gemini", "codex", "claude"]
+design = ["nano-banana", "gemini", "claude", "chatgpt-images"]
+logo = ["chatgpt-images", "nano-banana"]
+media = ["nano-banana", "chatgpt-images"]
+video = ["flow"]
+scaffold = ["codex", "gemini"]
+implementation = ["codex", "gemini"]
+frontend = ["gemini", "codex", "claude"]
+testing = ["codex", "gemini"]
+review = ["claude", "codex", "gemini"]
+defensive = ["gemini", "codex", "claude"]
+writing = ["claude", "codex", "notebooklm", "gemini"]
+launch = ["claude", "codex", "gemini"]
+conversation = ["codex", "gemini"]

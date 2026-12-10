@@ -3,6 +3,7 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import process from 'node:process';
 import { defaultAgentRegistry } from './agent-registry.mjs';
+import { loadAllocation } from './allocation-config.mjs';
 
 const outputLimit = 64 * 1024;
 const lineLimit = 1024 * 1024;
@@ -16,17 +17,6 @@ const excludedEnvironment = new Set([
 const cliEntries = [
   { id: 'codex', label: 'Codex', mode: 'cli', url: 'https://chatgpt.com/codex' },
   { id: 'gemini', label: 'Google Antigravity', mode: 'cli', url: 'https://antigravity.google/' },
-];
-const manualEntries = [
-  ['claude', 'Claude', 'https://claude.ai/new'],
-  ['grok', 'Grok', 'https://grok.com/'],
-  ['chatgpt-web', 'ChatGPT', 'https://chatgpt.com/'],
-  ['chatgpt-images', 'ChatGPT Images', 'https://chatgpt.com/images'],
-  ['gemini-web', 'Gemini', 'https://gemini.google.com/app'],
-  ['gemini-deep-research', 'Gemini Deep Research', 'https://gemini.google.com/app'],
-  ['nano-banana', 'Gemini image generation', 'https://gemini.google.com/app'],
-  ['notebooklm', 'NotebookLM', 'https://notebooklm.google.com/'],
-  ['flow', 'Google Flow', 'https://labs.google/fx/tools/flow'],
 ];
 
 function executable(path) {
@@ -240,8 +230,9 @@ async function discoverCli(entry) {
 let discovery;
 export function discoverProviders({ refresh = false } = {}) {
   if (!discovery || refresh || Date.now() - discovery.at > 5 * 60 * 1000) {
+    const manualSurfaces = loadAllocation().surfaces.filter((surface) => surface.kind === 'manual');
     const result = Promise.all(cliEntries.map(discoverCli)).then((cli) => [
-      ...cli, ...manualEntries.map(([id, label, url]) => ({
+      ...cli, ...manualSurfaces.map(({ id, label, url }) => ({
         id, label, url, mode: 'manual', available: true, availability: 'handoff', version: null,
         models: [], modelDetails: [], plan: null, supportsWorkspaceWrite: false,
       })),

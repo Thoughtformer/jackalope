@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadAgentRegistry } from '../src/agent-registry.mjs';
+import { loadAllocation } from '../src/allocation-config.mjs';
 import { git, hasOwnRepository } from '../src/git-workspace.mjs';
 import { redactSecrets, scanSecrets } from '../src/guards.mjs';
 import { loadProjectProfile } from '../src/project-profile.mjs';
@@ -37,6 +38,7 @@ function usage() {
     'Usage:',
     '  jackalope status [--json] [--cwd <dir>]      Show project profile, git status, and agent count',
     '  jackalope agents [--json] [--cwd <dir>]      List registered built-in + custom agents',
+    '  jackalope routes [--json] [--allocation <f>] Show effective task routes and their source',
     '  jackalope verify [--cwd <dir>]               Run verify_command from jackalope.toml',
     '  jackalope handoff <file> [--out <path>]      Produce a secret-redacted handoff packet',
     '  jackalope guide [--json]                     Print the path to docs/GUIDE.md',
@@ -75,6 +77,35 @@ async function main() {
     } else {
       for (const a of list) {
         console.log(`${a.id.padEnd(10)} ${a.protocol.padEnd(12)} ${a.binary.padEnd(10)} ${a.label}`);
+      }
+    }
+    return;
+  }
+
+  if (command === 'routes') {
+    if (flags.allocation === true) {
+      console.error('Usage: jackalope routes [--json] [--allocation <file>]');
+      process.exitCode = 1;
+      return;
+    }
+    const allocation = loadAllocation(typeof flags.allocation === 'string'
+      ? { file: resolve(cwd, flags.allocation) }
+      : {});
+    if (flags.json) {
+      console.log(JSON.stringify({
+        source: allocation.source,
+        routes: Object.fromEntries(
+          Object.entries(allocation.routes).map(([task, order]) => [
+            task,
+            { order, source: allocation.routeSources[task] },
+          ]),
+        ),
+      }, null, 2));
+    } else {
+      console.log(`Config: ${allocation.source}`);
+      for (const [task, order] of Object.entries(allocation.routes)) {
+        const list = order.length ? order.join(' -> ') : '(none)';
+        console.log(`${task.padEnd(16)} ${list.padEnd(54)} (${allocation.routeSources[task]})`);
       }
     }
     return;

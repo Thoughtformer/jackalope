@@ -68,13 +68,13 @@ export const initialPreferences = {
   agentFallbacks: {},
 };
 
-export function resolveTaskRoute(task, preferences, providerId) {
+export function resolveTaskRoute(task, preferences, providerId, routes = taskRoutes) {
   const knownTask = Object.hasOwn(taskRoutes, task);
   const specific = knownTask ? preferences.routes?.[task] : undefined;
   if (specific?.length) {
     return { order: specific, source: 'task' };
   }
-  const first = providerId || (knownTask ? taskRoutes[task][0] : undefined);
+  const first = providerId || (knownTask ? (routes[task]?.[0] ?? taskRoutes[task][0]) : undefined);
   if (!first) return null;
   if (Object.hasOwn(preferences.blankTaskRoutes ?? {}, first)) {
     return { order: [first, preferences.blankTaskRoutes[first]].filter(Boolean), source: 'blank task' };
@@ -104,10 +104,10 @@ export function providerUsageBlocked(id, observation, preferences, now) {
   return usageBlocked(observation, thresholds?.length ? [0, ...thresholds] : [5], now);
 }
 
-export function routeJob(job, providers, quotas, preferences, now = Date.now()) {
+export function routeJob(job, providers, quotas, preferences, now = Date.now(), routes = taskRoutes) {
   const candidates = job.providerPinned && job.providerId
     ? [job.providerId]
-    : resolveTaskRoute(job.task, preferences, job.providerId)?.order ?? taskRoutes[job.task] ?? [];
+    : resolveTaskRoute(job.task, preferences, job.providerId, routes)?.order ?? routes[job.task] ?? [];
   const order = [...new Set([job.providerId, ...candidates])].filter(Boolean);
   const eligible = order.flatMap((id) => {
     const provider = providers.find((entry) => entry.id === id);
