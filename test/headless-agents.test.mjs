@@ -215,6 +215,20 @@ test('text decoder handles success, empty output, quota stderr, and login stderr
   assert.equal(loginRes.needsInput, true);
 });
 
+test('text decoder reports redacted failure diagnostics and classifies Gemini errors', () => {
+  const decode = (stderr, code = 1) => createProviderDecoder('custom', () => {}, { output: 'text' }).finish(code, stderr);
+  const tier = decode('  Error authenticating  \n IneligibleTierError: account is not eligible \n');
+  assert.equal(tier.needsInput, true);
+  assert.equal(tier.error, 'Error authenticating | IneligibleTierError: account is not eligible');
+  assert.equal(decode('not running in a trusted directory').needsInput, true);
+  assert.equal(decode('UNSUPPORTED_CLIENT').needsInput, true);
+  assert.equal(decode('sk-' + 'a'.repeat(32)).error, '[credential removed]');
+  assert.equal(decode('   \n').error, 'The provider ended without reporting a completed turn');
+  assert.equal(decode('x'.repeat(600)).error.length, 500);
+  assert.ok(decode(`${'x'.repeat(600)}\nlast diagnostic`).error.endsWith('last diagnostic'));
+  assert.equal(decode('error authenticating', 0).needsInput, true);
+});
+
 test('resolveWindowsNpmShim parses %dp0% and %~dp0 shims and rejects unparseable or missing targets', () => {
   const dp0Shim = [
     '@ECHO off',

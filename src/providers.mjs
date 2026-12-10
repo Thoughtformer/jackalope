@@ -4,6 +4,7 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import process from 'node:process';
 import { defaultAgentRegistry, isHeadlessActive } from './agent-registry.mjs';
 import { loadAllocation } from './allocation-config.mjs';
+import { redactSecrets } from './guards.mjs';
 
 const outputLimit = 64 * 1024;
 const lineLimit = 1024 * 1024;
@@ -463,8 +464,8 @@ function usageCounts(value) {
 }
 
 const quotaError = /\b(?:rate[_ -]?limit(?:ed|[_ -]exceeded)?|quota[_ -]?(?:limit|exceeded|exhausted)|usage[_ -]limit|resource[_ -]exhausted|http(?: status)?[: ]+429)\b/i;
-const loginError = /\b(?:not logged in|not signed in|please sign in|authentication required|unauthori[sz]ed|re-?authenticate)\b/i;
-const approvalError = /\b(?:approval (?:required|needed)|needs? approval|permission denied|approval request|waiting on input)\b/i;
+const loginError = /\b(?:not logged in|not signed in|please sign in|authentication required|unauthori[sz]ed|re-?authenticate|error authenticating|IneligibleTierError|UNSUPPORTED_CLIENT)\b/i;
+const approvalError = /\b(?:approval (?:required|needed)|needs? approval|permission denied|approval request|waiting on input|not running in a trusted directory)\b/i;
 
 export function createProviderDecoder(providerId, onEvent = () => {}, { output } = {}) {
   const mode = output ?? (providerId === 'codex' ? 'codex-jsonl' : 'agy-jsonl');
@@ -562,8 +563,11 @@ export function createProviderDecoder(providerId, onEvent = () => {}, { output }
       const reasonFromState = quotaLimited ? 'The provider reported a usage limit'
         : needsInput ? 'The provider requires sign-in, input, or approval in its CLI'
           : 'The provider ended without reporting a completed turn';
+      const textError = !ok && mode === 'text'
+        ? redactSecrets(diagnostics.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join(' | ')).slice(-500)
+        : '';
       return { text, sessionId, usage, quotaLimited, needsInput, ok, exitCode,
-        error: ok ? null : reason ?? error ?? reasonFromState };
+        error: ok ? null : textError || reason || error || reasonFromState };
     },
   };
 }
