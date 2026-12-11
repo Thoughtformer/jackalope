@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
@@ -115,7 +115,7 @@ export function isHeadlessActive(manifest) {
   );
 }
 
-export function validateAgentManifest(raw, { strict = true, allowHeadless = true, source = 'builtin' } = {}) {
+export function validateAgentManifest(raw, { strict = true, allowHeadless = true, source = 'builtin', onInvalid = null } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Agent manifest must be a JSON object.');
   }
@@ -153,6 +153,7 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
       headless = validateHeadlessBlock(raw.headless, id);
     } catch (error) {
       if (strict) throw error;
+      onInvalid?.('headless', error);
       headless = null;
     }
   }
@@ -165,9 +166,9 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
         if (typeof raw.rulesFile !== 'string' || !/^[A-Za-z0-9._-]{1,64}\.md$/.test(raw.rulesFile) || ['agents.md', 'gemini.md'].includes(raw.rulesFile.toLowerCase())) throw new Error('Invalid rulesFile.');
         rulesFile = raw.rulesFile;
       }
-    } catch (error) { if (strict) throw error; }
+    } catch (error) { if (strict) throw error; onInvalid?.('rulesFile', error); }
     try { if (raw.quota !== undefined) quota = validateQuota(raw.quota); }
-    catch (error) { if (strict) throw error; }
+    catch (error) { if (strict) throw error; onInvalid?.('quota', error); }
   }
 
   return {
@@ -192,14 +193,35 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
   };
 }
 
-function readManifestDir(directory, target, { strict = false, allowHeadless = true, source = 'user' } = {}) {
+const warnedInvalidManifests = new Set();
+
+function readManifestDir(directory, target, invalid, { strict = false, allowHeadless = true, source = 'user' } = {}) {
   if (!directory || !existsSync(directory)) return;
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    const path = join(directory, entry.name);
+    let parsed;
+    const record = (id, field, error) => {
+      const reason = error.message;
+      invalid.push({ path, source, id, field, reason });
+      const key = JSON.stringify([path, statSync(path, { throwIfNoEntry: false })?.mtimeMs, field, reason]);
+      if (!warnedInvalidManifests.has(key)) {
+        warnedInvalidManifests.add(key);
+        console.warn(field === 'manifest'
+          ? `Ignoring agent manifest ${path}: ${reason}`
+          : `Ignoring ${field} in agent manifest ${path}: ${reason}`);
+      }
+    };
     try {
-      const parsed = JSON.parse(readFileSync(join(directory, entry.name), 'utf8'));
-      let manifest = validateAgentManifest(parsed, { strict, allowHeadless, source });
+      try { parsed = JSON.parse(readFileSync(path, 'utf8')); }
+      catch (error) {
+        if (!strict && error instanceof SyntaxError) error.message = `invalid JSON: ${error.message}`;
+        throw error;
+      }
+      const onInvalid = (field, error) => record(typeof parsed.id === 'string' ? parsed.id : null, field, error);
+      let manifest = validateAgentManifest(parsed, { strict, allowHeadless, source, onInvalid });
       if (source === 'project') {
+        validateAgentManifest(parsed, { strict: false, allowHeadless: true, source: 'user', onInvalid });
         const existing = target.get(manifest.id);
         const protectedAgent = existing && (existing.headless || existing.quota || ['codex', 'agy'].includes(existing.id));
         const protectedProvider = !protectedAgent && [...target.values()].find((agent) => agent.id !== manifest.id && agent.providerId === manifest.providerId && (agent.headless || agent.quota || ['codex', 'agy'].includes(agent.id)));
@@ -221,6 +243,7 @@ function readManifestDir(directory, target, { strict = false, allowHeadless = tr
       target.set(manifest.id, manifest);
     } catch (error) {
       if (strict) throw error;
+      record(typeof parsed?.id === 'string' ? parsed.id : null, 'manifest', error);
     }
   }
 }
@@ -232,10 +255,11 @@ export function loadTrustedRegistry({ stateDir } = {}) {
 
 export function loadAgentRegistry({ builtinDir = DEFAULT_BUILTIN_DIR, userDir, projectDir } = {}) {
   const byId = new Map();
-  readManifestDir(builtinDir, byId, { strict: true, allowHeadless: true, source: 'builtin' });
-  readManifestDir(userDir, byId, { strict: false, allowHeadless: true, source: 'user' });
+  const invalid = [];
+  readManifestDir(builtinDir, byId, invalid, { strict: true, allowHeadless: true, source: 'builtin' });
+  readManifestDir(userDir, byId, invalid, { strict: false, allowHeadless: true, source: 'user' });
   if (projectDir) {
-    readManifestDir(projectDir, byId, { strict: false, allowHeadless: false, source: 'project' });
+    readManifestDir(projectDir, byId, invalid, { strict: false, allowHeadless: false, source: 'project' });
   }
 
   const agents = [...byId.values()];
@@ -245,6 +269,7 @@ export function loadAgentRegistry({ builtinDir = DEFAULT_BUILTIN_DIR, userDir, p
 
   return {
     agents,
+    invalid,
     byId,
     byProviderId,
     exitCommands,

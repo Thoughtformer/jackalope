@@ -79,6 +79,11 @@ async function main() {
         console.log(`${a.id.padEnd(10)} ${a.protocol.padEnd(12)} ${a.binary.padEnd(10)} ${a.label}`);
       }
     }
+    if (registry.invalid.length) {
+      const print = flags.json ? console.error : console.log;
+      print('Invalid manifests:');
+      for (const entry of registry.invalid) print(`${entry.source}: ${entry.path}: ${entry.field}: ${entry.reason}`);
+    }
     return;
   }
 
