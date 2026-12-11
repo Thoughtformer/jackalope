@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseRoutingToml, readAccountsSafe } from './router.mjs';
+import { defaultAgentRegistry } from '../agent-registry.mjs';
+import { loadAllocation } from '../allocation-config.mjs';
 
 export { readAccountsSafe as listAccounts };
 
@@ -33,8 +35,9 @@ export function addAccount(file, account) {
   return withFileLock(file, async () => {
   const { id, provider, label, role, tier, surface, browser_profile, browser, color } = account;
   if (!/^[\w-]+$/.test(id ?? '') || !label ||
-      !['claude', 'grok', 'gemini', 'chatgpt', 'codex', 'agy'].includes(provider) ||
-      !['reviewer', 'scout', 'researcher', 'writer'].includes(role) ||
+      !/^[a-z0-9][a-z0-9-]{0,47}$/.test(provider ?? '') ||
+      (role !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(role)) ||
+      (surface === 'chat-manual' && !role) ||
       !['free', 'paid'].includes(tier) ||
       (browser !== undefined && !['brave', 'chrome', 'edge', 'embedded'].includes(browser)) ||
       (color !== undefined && !['', 'amber', 'blue', 'green', 'pink', 'violet'].includes(color)) ||
@@ -51,6 +54,12 @@ export function addAccount(file, account) {
   let prior = '';
   try { prior = await fs.readFile(file, 'utf8'); } catch (err) { if (err.code !== 'ENOENT') throw err; }
   await writeAccountsAtomic(file, prior + `\n[[account]]\n${lines.join('\n')}\n`);
+  let known = defaultAgentRegistry.byId.has(provider);
+  try {
+    const allocation = loadAllocation();
+    known ||= [...allocation.subscriptions, ...allocation.surfaces].some((entry) => entry.id === provider);
+  } catch { /* An account can still be added if allocation config is unavailable. */ }
+  return known ? null : `Warning: provider "${provider}" is not a known agent, subscription, or surface id.`;
   });
 }
 

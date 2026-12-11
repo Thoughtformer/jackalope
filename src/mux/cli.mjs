@@ -219,6 +219,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       cappedEngines: splitListFlag(flags.capped),
       exhaustedEngines: splitListFlag(flags.exhausted),
     });
+    if (route.status === 'blocked') { stderr(`Blocked: ${route.reason}`); return 1; }
 
     if (flags.json) {
       stdout(JSON.stringify(route, null, 2));
@@ -266,10 +267,10 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         const [, action, id, until] = positional;
         if (action === 'list') stdout(JSON.stringify(await listAccounts(file), null, 2));
         else if (action === 'cap') await capAccount(file, id, until);
-        else if (action === 'add') await addAccount(file, {
+        else if (action === 'add') { const warning = await addAccount(file, {
           id, provider: flags.provider, label: flags.label, role: flags.role, tier: flags.tier,
           surface: flags.surface, browser_profile: flags['browser-profile'],
-        });
+        }); if (warning) stderr(warning); }
         else throw new Error('Usage: mux accounts add|list|cap <id> [<until>]');
         return 0;
       }
@@ -368,6 +369,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         cappedEngines: splitListFlag(flags.capped),
         exhaustedEngines: splitListFlag(flags.exhausted),
       });
+      if (route.status === 'blocked') { stderr(`Blocked: ${route.reason}`); return 1; }
       const caps = resolveEffectiveCaps(envelope, routingConfig);
       stdout(`Route: ${route.spec} (${route.reason})`);
       stdout('---');

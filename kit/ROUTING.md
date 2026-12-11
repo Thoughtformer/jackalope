@@ -44,7 +44,8 @@ Fix     = { max_turns = 15, max_tool_calls = 40, max_minutes = 15 }
 Explore = { max_turns = 20, max_tool_calls = 50, max_minutes = 20 }
 Review  = { max_turns = 5,  max_tool_calls = 15, max_minutes = 10 }
 
-# Supported engines: codex and agy only (gemini CLI 0.68.0 is unsupported).
+# Any agent with an executable headless adapter (codex and agy built in).
+# Account caps match the account provider id to the engine id.
 [engines.codex]
 cmd = "codex"                   # flags: -m <model>, -c model_reasoning_effort="<effort>"
 tiers = [
