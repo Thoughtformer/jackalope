@@ -150,7 +150,7 @@ function killTree(child) {
   }
 }
 
-function launch(binary, args, { cwd, input, signal, timeout = 15000, onLine } = {}) {
+export function launch(binary, args, { cwd, input, signal, timeout = 15000, onLine } = {}) {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve({ code: null, reason: 'Provider run was canceled' });
     const child = spawn(binary, args, {
@@ -378,10 +378,11 @@ function quotaSummary(providerId, windows, now, selectedGroup, details = {}) {
 }
 
 const quotaCache = new Map();
-export async function readProviderQuota(providerId, { refresh = false, model = '' } = {}) {
+export async function readProviderQuota(providerId, { refresh = false, model = '', manifest: candidate, registry: candidateRegistry, launcher = launch } = {}) {
   const cacheKey = `${providerId}:${/^(claude-|gpt-oss)/.test(model)}`;
   const cached = quotaCache.get(cacheKey);
-  if (!refresh && cached && Date.now() - cached.at < 30000) return cached.result;
+  const candidateRead = candidate && providerId !== 'codex' && providerId !== 'gemini';
+  if (!candidateRead && !refresh && cached && Date.now() - cached.at < 30000) return cached.result;
   const read = async () => {
     const now = new Date();
     if (providerId === 'gemini') {
@@ -399,12 +400,12 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
         return decodeCodexQuota(providerId, data['account/rateLimits/read'], data['account/usage/read'], now);
       }
     } else {
-      const registry = loadTrustedRegistry();
-      const manifest = registry.byProviderId.get(providerId);
+      const registry = candidateRegistry ?? (candidate ? { binaryFor: () => candidate.binary } : loadTrustedRegistry());
+      const manifest = candidate ?? registry.byProviderId.get(providerId);
       if (manifest?.quota && manifest.source !== 'project') {
         const resolved = resolveProviderCommand(providerId, registry);
         if (resolved.command) {
-          const result = await launch(resolved.command, [...resolved.prefixArgs, ...manifest.quota.args], { timeout: 15000 });
+          const result = await launcher(resolved.command, [...resolved.prefixArgs, ...manifest.quota.args], { timeout: 15000 });
           if (result.code === 0) {
             const { quotaPathValue } = await import('./agent-registry.mjs');
             const payload = parseJson(result.stdout);
@@ -422,7 +423,7 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
     return quotaSummary(providerId, [], now, providerId);
   };
   const result = read();
-  quotaCache.set(cacheKey, { at: Date.now(), result });
+  if (!candidateRead) quotaCache.set(cacheKey, { at: Date.now(), result });
   return result;
 }
 

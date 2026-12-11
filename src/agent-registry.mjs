@@ -160,7 +160,15 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
 
   let rulesFile = null;
   let quota = null;
+  let fingerprint = null;
   if (source !== 'project') {
+    try {
+      if (raw.fingerprint !== undefined && raw.fingerprint !== null) {
+        const value = raw.fingerprint;
+        if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.version !== 'string' || value.version.length > 120 || typeof value.helpSha256 !== 'string' || !/^[a-fA-F0-9]{64}$/.test(value.helpSha256)) throw new Error('Invalid fingerprint.');
+        fingerprint = { version: value.version, helpSha256: value.helpSha256 };
+      }
+    } catch (error) { if (strict) throw error; onInvalid?.('fingerprint', error); }
     try {
       if (raw.rulesFile !== undefined) {
         if (typeof raw.rulesFile !== 'string' || !/^[A-Za-z0-9._-]{1,64}\.md$/.test(raw.rulesFile) || ['agents.md', 'gemini.md'].includes(raw.rulesFile.toLowerCase())) throw new Error('Invalid rulesFile.');
@@ -189,6 +197,7 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
     headless,
     rulesFile,
     quota,
+    fingerprint,
     source,
   };
 }
@@ -235,7 +244,7 @@ function readManifestDir(directory, target, invalid, { strict = false, allowHead
           if (parsed.headless != null || (parsed.binary !== undefined && manifest.binary !== existing.binary) || (parsed.providerId !== undefined && manifest.providerId !== existing.providerId)) {
             console.warn(`Ignoring execution fields in project agent "${manifest.id}".`);
           }
-          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, rulesFile: existing.rulesFile, quota: existing.quota, source: existing.source };
+          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, rulesFile: existing.rulesFile, quota: existing.quota, fingerprint: existing.fingerprint, source: existing.source };
         } else if (parsed.headless != null) {
           console.warn(`Ignoring headless block in project agent "${manifest.id}".`);
         }
