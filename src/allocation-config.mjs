@@ -118,6 +118,16 @@ function validateConfig(parsed, filePath, templates) {
     throw configError(filePath, 'parsed config must be an object');
   }
 
+  const tasks = {};
+  if (parsed.tasks !== undefined) {
+    if (!parsed.tasks || typeof parsed.tasks !== 'object' || Array.isArray(parsed.tasks)) throw configError(filePath, '[tasks] must be a table');
+    for (const [id, task] of Object.entries(parsed.tasks)) {
+      if (!/^[a-z][a-z0-9_]{0,31}$/.test(id) || VALID_TASKS.has(id)) throw configError(filePath, `invalid or built-in task id "${id}"`);
+      if (!task || typeof task !== 'object' || Array.isArray(task) || typeof task.label !== 'string' || task.label.length < 1 || task.label.length > 60) throw configError(filePath, `task "${id}" requires a label of 1-60 characters`);
+      tasks[id] = { label: task.label };
+    }
+  }
+  const validTasks = new Set([...VALID_TASKS, ...Object.keys(tasks)]);
   const rawSubs = parsed.subscription;
   if (!Array.isArray(rawSubs) || rawSubs.length === 0) {
     throw configError(filePath, 'must declare at least one [[subscription]]');
@@ -182,7 +192,7 @@ function validateConfig(parsed, filePath, templates) {
         throw configError(filePath, `surface "${surface.id}" ratings must be an inline table`);
       }
       for (const [task, rating] of Object.entries(surface.ratings)) {
-        if (!VALID_TASKS.has(task)) {
+        if (!validTasks.has(task)) {
           throw configError(filePath, `surface "${surface.id}" has unknown task key "${task}" in ratings`);
         }
         if (typeof rating !== 'string' || !Object.hasOwn(RATING_RANK, rating)) {
@@ -209,7 +219,7 @@ function validateConfig(parsed, filePath, templates) {
       throw configError(filePath, '[routes] must be a table');
     }
     for (const [task, order] of Object.entries(parsed.routes)) {
-      if (!VALID_TASKS.has(task)) {
+      if (!validTasks.has(task)) {
         throw configError(filePath, `unknown task key "${task}" in [routes]`);
       }
       if (!Array.isArray(order) || order.some((entry) => typeof entry !== 'string' || !ID_PATTERN.test(entry))) {
@@ -236,7 +246,7 @@ function validateConfig(parsed, filePath, templates) {
       roles[role] = { template: config.template, account_role: accountRole };
     }
   }
-  return { subscriptions, surfaces, explicitRoutes, packetRoles: roles };
+  return { subscriptions, surfaces, explicitRoutes, packetRoles: roles, tasks };
 }
 
 export function generateRoutes(config) {
@@ -248,7 +258,7 @@ export function generateRoutes(config) {
   const routes = {};
   const routeSources = {};
 
-  for (const task of Object.keys(taskRoutes)) {
+  for (const task of [...Object.keys(taskRoutes), ...Object.keys(config?.tasks ?? {})]) {
     if (Object.hasOwn(explicitRoutes, task)) {
       routes[task] = [...explicitRoutes[task]];
       routeSources[task] = 'routes table';
@@ -308,6 +318,7 @@ export function loadAllocation({ file, templates } = {}) {
 
   return {
     source: filePath,
+    tasks: validated.tasks,
     subscriptions: validated.subscriptions,
     surfaces: validated.surfaces,
     explicitRoutes: validated.explicitRoutes,

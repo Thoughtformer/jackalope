@@ -58,6 +58,14 @@ export const taskLabels = Object.fromEntries(Object.entries({
   launch: 'Launch preparation', conversation: 'Project chat',
 }));
 
+export function isKnownTask(task, allocation) {
+  return Object.hasOwn(taskRoutes, task) || Object.hasOwn(allocation?.tasks ?? {}, task);
+}
+
+export function taskLabelFor(task, allocation) {
+  return Object.hasOwn(taskLabels, task) ? taskLabels[task] : allocation?.tasks?.[task]?.label;
+}
+
 export const initialPreferences = {
   audible: false,
   autoSwitch: true,
@@ -69,12 +77,12 @@ export const initialPreferences = {
 };
 
 export function resolveTaskRoute(task, preferences, providerId, routes = taskRoutes) {
-  const knownTask = Object.hasOwn(taskRoutes, task);
+  const knownTask = Object.hasOwn(taskRoutes, task) || Object.hasOwn(routes, task);
   const specific = knownTask ? preferences.routes?.[task] : undefined;
   if (specific?.length) {
     return { order: specific, source: 'task' };
   }
-  const first = providerId || (knownTask ? (routes[task]?.[0] ?? taskRoutes[task][0]) : undefined);
+  const first = providerId || (knownTask ? (routes[task]?.[0] ?? taskRoutes[task]?.[0]) : undefined);
   if (!first) return null;
   if (Object.hasOwn(preferences.blankTaskRoutes ?? {}, first)) {
     return { order: [first, preferences.blankTaskRoutes[first]].filter(Boolean), source: 'blank task' };

@@ -15,7 +15,7 @@ import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { loadAllocation } from './allocation-config.mjs';
-import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
+import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
 
 const settled = new Set(['completed', 'verified']);
 const terminal = new Set([...settled, 'failed', 'cancelled', 'interrupted']);
@@ -334,7 +334,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   function newJob(current, input, extra = {}) {
     if (!findNote(current, input.noteId)) throw makeError(404, 'Source note not found');
     const task = input.task ?? 'implementation';
-    if (!Object.hasOwn(taskRoutes, task)) throw makeError(400, 'Unknown task');
+    if (!isKnownTask(task, allocation)) throw makeError(400, 'Unknown task');
     const priority = input.priority ?? current.preferences.defaultPriority;
     if (!['low', 'normal', 'high', 'urgent'].includes(priority)) throw makeError(400, 'Unknown priority');
     if (input.providerId && !providers.some((provider) => provider.id === input.providerId)) throw makeError(400, 'Unknown provider');
@@ -364,7 +364,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       id: randomUUID(), type: 'managed', noteId: input.noteId, task, priority, access, cwd, attachments, isolate, allowedPaths,
       providerId: input.providerId || null, providerPinned: Boolean(input.providerId),
       model: input.model || null, modelPinned: Boolean(input.model), effort: input.effort || null,
-      owner: input.owner ? text(input.owner, 'Owner', 80) : taskLabels[task],
+      owner: input.owner ? text(input.owner, 'Owner', 80) : taskLabelFor(task, allocation),
       parentId: input.parentId || null, requireSignoff: input.requireSignoff ?? current.preferences.requireSignoff,
       createdAt, updatedAt: createdAt, status: access === 'workspace' ? 'awaiting-approval' : 'queued',
       output: '', verification: null, signoff: null, handoff: null, sessionId: null, attempts: [], ...extra,
@@ -377,7 +377,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       job.skillIds = [...new Set(input.skillIds)];
     }
     current.jobs.push(job);
-    record(current, job.status, `${job.owner} assigned to ${taskLabels[task]}`, job);
+    record(current, job.status, `${job.owner} assigned to ${taskLabelFor(task, allocation)}`, job);
     return job;
   }
 
@@ -388,7 +388,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     const name = `${job.id}-${job.attempts.length}-${randomUUID().slice(0, 8)}.md`;
     const file = join(directory, name);
     const markdown = redact([
-      `# Handoff for ${taskLabels[job.task]}`, '',
+      `# Handoff for ${taskLabelFor(job.task, allocation)}`, '',
       `Job ${job.id} · ${timestamp()}`, `Owner ${job.owner}`, `Workspace ${job.worktree?.path ?? job.cwd}`,
       job.worktree ? `Branch ${job.worktree.branch}` : '',
       `From ${job.providerId ?? 'unassigned'} · To ${target ?? 'awaiting a provider'}`,
@@ -474,7 +474,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       item.id !== job.id && item.type !== 'chat' && item.output).slice(-4)
       .map((item) => `${item.id} · ${item.task} · ${item.status}\n${redact(item.output).slice(0, 1300)}\n${redact(item.verification?.output).slice(0, 500)}`).join('\n\n');
     return redact([
-      `Project workspace job ${job.id}. Role: ${job.owner}. Task: ${taskLabels[job.task]}.`,
+      `Project workspace job ${job.id}. Role: ${job.owner}. Task: ${taskLabelFor(job.task, allocation)}.`,
       job.access === 'read-only' ? 'Review or answer only. Do not modify files.' : 'Work only in the launched workspace and verify your changes.',
       job.allowedPaths?.length && `You own changes only within these repository paths: ${job.allowedPaths.join(', ')}. Do not commit changes.`,
       'Use only authorized targets for defensive review. External publication, changes to permissions, and spending require explicit approval.',
@@ -1119,7 +1119,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       case 'skills.save':
       case 'skills.create':
         return mutate((current) => {
-          if (!Object.hasOwn(taskRoutes, input.task)) throw makeError(400, 'Unknown skill task');
+          if (!isKnownTask(input.task, allocation)) throw makeError(400, 'Unknown skill task');
           const skill = input.id ? current.skills.find((item) => item.id === input.id) : null;
           if (input.id && !skill) throw makeError(404, 'Skill not found');
           const agents = input.agents ?? [];
@@ -1222,7 +1222,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
               if (field) { try { values[field[1]] = JSON.parse(field[2]); } catch { values[field[1]] = field[2]; } }
             }
             if (typeof values.name !== 'string' || !values.name.trim() || values.name.length > 100 ||
-                !Object.hasOwn(taskRoutes, values.task) || !match[2].trim() || match[2].trim().length > 8000) continue;
+                !isKnownTask(values.task, allocation) || !match[2].trim() || match[2].trim().length > 8000) continue;
             const skill = { id: randomUUID(), name: values.name, summary: String(values.description ?? '').slice(0, 160),
               task: values.task, text: match[2].trim(), agents: Array.isArray(values.agents) ? values.agents.filter((value) => typeof value === 'string') : [],
               status: 'installed', source: 'project-file', path: relativePath, createdAt: timestamp(), updatedAt: timestamp(), installedAt: timestamp() };
@@ -1386,7 +1386,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           if (values.routes && typeof values.routes === 'object') {
             current.preferences.routes ??= {};
             for (const [task, ids] of Object.entries(values.routes)) {
-              if (!Object.hasOwn(taskRoutes, task) || !Array.isArray(ids) || !ids.length ||
+              if (!isKnownTask(task, allocation) || !Array.isArray(ids) || !ids.length ||
                 ids.some((id) => !providers.some((provider) => provider.id === id))) throw makeError(400, 'Invalid task route');
               current.preferences.routes[task] = [...new Set(ids)];
             }

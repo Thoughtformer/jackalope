@@ -1,6 +1,9 @@
 # Default J.A.C.K.A.L.O.P.E. allocation and routing config.
 # Ratings scale: TOP > STRONG > FAIR > WEAK. NONE or missing = not eligible.
 # headroom scale: STRONG > FAIR > WEAK. Used only to break rating ties.
+# Custom task example:
+# [tasks]
+# copy_review = { label = "Copy review" }
 
 [[subscription]]
 id = "chatgpt-plus"

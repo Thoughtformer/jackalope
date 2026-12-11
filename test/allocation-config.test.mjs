@@ -7,9 +7,57 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateRoutes, loadAllocation } from '../src/allocation-config.mjs';
 import { initialPreferences, routeJob, taskRoutes } from '../src/workflows.mjs';
+import { createControl } from '../src/control.mjs';
+import { openStore } from '../src/store.mjs';
+import { rm } from 'node:fs/promises';
+import { taskLabelFor } from '../src/workflows.mjs';
 
 const cliPath = fileURLToPath(new URL('../bin/jackalope.mjs', import.meta.url));
 const defaultTomlPath = fileURLToPath(new URL('../kit/ALLOCATION.toml', import.meta.url));
+
+test('custom tasks route, create jobs, and accept skills', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'jackalope-custom-'));
+  const previous = process.env.MUX_HOME;
+  let control;
+  let base;
+  try {
+    const file = path.join(dir, 'allocation.toml');
+    writeFileSync(file, `[tasks]\ncopy_review = { label = "Copy review" }\nempty_task = { label = "Empty" }\n[[subscription]]\nid = "paid"\nlabel = "Paid"\ntier = "paid"\nheadroom = "STRONG"\n[[surface]]\nid = "codex"\nlabel = "Codex"\nkind = "cli"\nsubscription = "paid"\nratings = { copy_review = "TOP" }\n`);
+    process.env.MUX_HOME = dir;
+    const allocation = loadAllocation();
+    assert.deepEqual(allocation.routes.copy_review, ['codex']);
+    assert.deepEqual(allocation.routes.empty_task, []);
+    const cli = JSON.parse(execFileSync(process.execPath, [cliPath, 'routes', '--json', '--allocation', file], { encoding: 'utf8' }));
+    assert.deepEqual(cli.routes.copy_review, { order: ['codex'], source: 'ratings' });
+    base = openStore(':memory:');
+    control = createControl({ root: dir, stateDirectory: dir, base, adapters: { discoverProviders: async () => [] } });
+    const note = await control.handle('note.add', { text: 'Review copy' });
+    const skill = await control.handle('skills.create', { name: 'Copy', task: 'copy_review', text: 'Check copy.' });
+    await control.handle('skills.install', { id: skill.id });
+    const job = await control.handle('job.create', { noteId: note.id, task: 'copy_review', skillIds: [skill.id] });
+    assert.equal(job.owner, 'Copy review');
+    assert.deepEqual(job.skillIds, [skill.id]);
+  } finally {
+    if (control) await control.close();
+    if (base) base.close();
+    if (previous === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = previous;
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('custom task validation reports the allocation path', () => {
+  withTempDir((dir) => {
+    const file = path.join(dir, 'allocation.toml');
+    for (const entry of ['analysis = { label = "Collision" }', 'Bad = { label = "Invalid" }', 'missing = { other = "No label" }']) {
+      writeFileSync(file, `[tasks]\n${entry}\n`);
+      assert.throws(() => loadAllocation({ file }), (error) => error.message.includes(file));
+    }
+  });
+});
+
+test('custom task labels can use valid inherited-property names', () => {
+  assert.equal(taskLabelFor('constructor', { tasks: { constructor: { label: 'Constructor' } } }), 'Constructor');
+});
 
 function withTempDir(fn) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'jackalope-alloc-'));
