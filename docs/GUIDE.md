@@ -137,13 +137,49 @@ Drop a JSON file in `.jackalope/agents/` to add a terminal agent or override an 
 
 Argument arrays may total at most 40 strings, each at most 200 characters; placeholders are allowed only as described above. Optional top-level `models` lists model IDs; invalid entries are filtered. On Windows, supported npm `.cmd` shims are resolved to their Node entry point without a shell. Failed text-mode runs show the last stderr text, redacted for known secrets and limited to 500 characters. Compare only offers executable agents with workspace-write access.
 
+**Agent rules and quota.** A trusted manifest may set `rulesFile` to a bare Markdown filename matching `^[A-Za-z0-9._-]{1,64}\.md$`, except `AGENTS.md` and `GEMINI.md`. When its headless adapter is active, mux init and doctor manage that file with a block directing the agent to the shared `AGENTS.md`; content outside the block is preserved. The built-in Claude manifest names `CLAUDE.md`, but its shipped headless adapter is disabled. Project-layer `rulesFile` values are ignored.
+
+A trusted manifest may also define, for example, `"quota": { "args": ["status", "--json"], "jsonPath": "usage.remainingPercent", "resetPath": "usage.resetsAt" }`. Verify the command and output before adding it to the global manifest; no built-in manifest ships a quota command. `args` has at most 20 strings, each at most 200 characters. Each dot-path segment uses only letters, digits and underscores; `resetPath` is optional. The command runs the trusted binary with a 15-second timeout and must return JSON. A numeric 0–100 value at `jsonPath` is remaining percent; invalid output or values give unknown quota. A valid date string at `resetPath` supplies the reset time. Project-layer quota blocks are ignored. Native Codex and agy quota readers remain unchanged. Add a `cost_unit_weights` entry in `ROUTING.md` for each engine you add.
+
 Personal Google accounts, including Google AI Pro, can no longer sign in to Gemini CLI since 2026-06-18 (`IneligibleTierError`); Google AI Pro users should use Antigravity (`agy`). Gemini CLI also requires a trusted folder.
+
+### Workflow format v2
+
+Saved v2 workflows are Markdown files in the configured workflows folder (by default `.jackalope/workflows`). Front matter has `name`, `description`, and `format: jackalope-steps-v2`. Under `## Steps`, put one fenced `toml` block per step, containing exactly one single-line `step = { ... }` inline table. For example:
+
+````markdown
+---
+name: Review and implement
+description: Two reviews feed an implementation
+format: jackalope-steps-v2
+---
+
+## Steps
+
+```toml
+step = { id = "inspect", name = "Inspect", description = "Inspect the code", task = "analysis", access = "read-only", requires = [] }
+```
+
+```toml
+step = { id = "review", name = "Review", description = "Review the risks", task = "review", access = "read-only", requires = [] }
+```
+
+```toml
+step = { id = "implement", name = "Implement", description = "Apply the findings", task = "implementation", access = "workspace", requires = ["inspect", "review"], agent = "codex" }
+```
+````
+
+Each step has an `id` of 1–32 lowercase letters, digits or hyphens; a one-line `name` of 1–80 characters; a one-line `description` of 1–240 characters; and a known `task`. `access` defaults to `read-only`; `workspace` requires a task permitted by `canWrite` and runs in an isolated Git worktree with approval. `requires` defaults to an empty array and lists earlier step IDs. Independent read-only steps can run in parallel; dependent steps wait for prerequisites. Optional `agent` pins a provider ID; a pinned workspace agent must support workspace writes. Omit it to use routing.
+
+Validation identifies the step and rejects: no steps or more than 50; invalid or duplicate IDs; missing, multiline, or overlong names or descriptions; unknown tasks or access; a workspace task without write permission; a non-array or non-string `requires` list; unknown dependency IDs, cycles, or dependencies on later steps; unknown pinned agents or pinned agents without workspace-write support. Invalid or extra text outside the fenced TOML blocks, malformed TOML, and blocks without a single inline step table are also rejected. The existing v1 and plain Markdown workflow behavior is unchanged.
 
 ### Your subscriptions (`allocation.toml`)
 
 `jackalope routes [--json] [--allocation <file>]` prints the effective order and its source. An explicit `--allocation` wins. Otherwise the loader checks `$MUX_HOME/allocation.toml` when `MUX_HOME` is set, or `~/.mux/allocation.toml` when it is not; if that file is absent, it uses `kit/ALLOCATION.toml`. Setting `MUX_HOME` does not additionally check the home directory.
 
 Each `[[subscription]]` has a unique lowercase `id`, optional `label`, `tier` (`paid` or `free`) and `headroom` (`STRONG`, `FAIR`, `WEAK`). Each `[[surface]]` has a unique `id`, `subscription` referencing a subscription ID, `kind` (`cli` or `manual`), optional `label` and `url`, and an inline `ratings` table keyed by task names. IDs start with a lowercase letter or digit and contain only lowercase letters, digits and hyphens (maximum 48 characters). Ratings rank `TOP > STRONG > FAIR > WEAK`; `NONE` or a missing rating excludes the surface. Ties use higher headroom, then paid before free, then surface declaration order. Optional `[routes]` arrays override generated orders for named tasks.
+
+Optional `[tasks]` adds custom task types, for example `write_tests = { label = "Write tests", writes = true }`. An ID matches `^[a-z][a-z0-9_]{0,31}$` and cannot reuse a built-in task ID. `label` is required and has 1–60 characters; `writes` is an optional boolean, defaulting to false. `jackalope routes` lists custom tasks too. `canWrite` permits workspace writes for the built-in `implementation`, `scaffold`, and `frontend` tasks and custom tasks with `writes = true`.
 
 Optional `[packet_roles]` uses bare role keys and inline tables, for example `pitch = { template = "my-pitch", account_role = "pitcher" }`. Role keys use lowercase letters, digits and underscores, start with a letter, and are at most 32 characters. `account_role` is optional and defaults to the role key; it may also contain hyphens. The template must exist in `CHAT_PREAMBLES.md`. Defaults map `review` to `claude-review`/`reviewer`, `write` to `claude-writing`/`writer`, `scout` to `grok-scout`/`scout`, and `research` to `gemini-chat-request`/`researcher`. `mux packet <role>` selects an uncapped manual chat account with the mapped role; `--account <id>` narrows the selection. Provider-specific preferences fall back to generic preferences.
 

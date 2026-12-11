@@ -5,6 +5,10 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Trusted global agent registry layered between built-in and project manifests; project manifests cannot override trusted execution settings.
+- Custom allocation task types with optional workspace write permission and route listings.
+- `jackalope-steps-v2` workflows with dependencies, pinned agents, parallel read-only steps and isolated workspace steps.
+- Trusted per-agent managed rule files and optional user-configured JSON quota commands.
 - Configurable subscriptions, surfaces, ratings and task routes in `allocation.toml`, with a `jackalope routes` command.
 - Manifest-driven headless execution, executable workspace-write filtering in Compare, and redacted text-mode failure diagnostics.
 - Registry-based mux engine resolution, configurable account IDs and role-keyed manual chat packets with custom templates.
