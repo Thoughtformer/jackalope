@@ -14,6 +14,17 @@ const PLACEHOLDER_PATTERN = /\{[^}]*\}/;
 const MAX_HEADLESS_ARGS = 40;
 const MAX_ARG_LENGTH = 200;
 
+export function quotaPathValue(value, path) {
+  return path.split('.').reduce((current, key) => current != null && Object.hasOwn(Object(current), key) ? current[key] : undefined, value);
+}
+
+function validateQuota(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.args) || raw.args.length > 20 || raw.args.some((arg) => typeof arg !== 'string' || arg.length > 200)) throw new Error('Invalid quota args.');
+  const pathPattern = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/;
+  if (typeof raw.jsonPath !== 'string' || !pathPattern.test(raw.jsonPath) || (raw.resetPath !== undefined && (typeof raw.resetPath !== 'string' || !pathPattern.test(raw.resetPath)))) throw new Error('Invalid quota path.');
+  return { args: [...raw.args], jsonPath: raw.jsonPath, ...(raw.resetPath !== undefined ? { resetPath: raw.resetPath } : {}) };
+}
+
 function validateStringArray(value, field, allowedPlaceholder = null) {
   if (!Array.isArray(value)) throw new Error(`Headless field "${field}" must be an array of strings.`);
   const result = [];
@@ -142,6 +153,19 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
     }
   }
 
+  let rulesFile = null;
+  let quota = null;
+  if (source !== 'project') {
+    try {
+      if (raw.rulesFile !== undefined) {
+        if (typeof raw.rulesFile !== 'string' || !/^[A-Za-z0-9._-]{1,64}\.md$/.test(raw.rulesFile) || ['agents.md', 'gemini.md'].includes(raw.rulesFile.toLowerCase())) throw new Error('Invalid rulesFile.');
+        rulesFile = raw.rulesFile;
+      }
+    } catch (error) { if (strict) throw error; }
+    try { if (raw.quota !== undefined) quota = validateQuota(raw.quota); }
+    catch (error) { if (strict) throw error; }
+  }
+
   return {
     id,
     label,
@@ -158,6 +182,8 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
     url,
     models,
     headless,
+    rulesFile,
+    quota,
     source,
   };
 }
@@ -171,8 +197,9 @@ function readManifestDir(directory, target, { strict = false, allowHeadless = tr
       let manifest = validateAgentManifest(parsed, { strict, allowHeadless, source });
       if (source === 'project') {
         const existing = target.get(manifest.id);
-        const protectedAgent = existing && (existing.headless || ['codex', 'agy'].includes(existing.id));
-        const protectedProvider = !protectedAgent && [...target.values()].find((agent) => agent.id !== manifest.id && agent.providerId === manifest.providerId && (agent.headless || ['codex', 'agy'].includes(agent.id)));
+        const protectedAgent = existing && (existing.headless || existing.quota || ['codex', 'agy'].includes(existing.id));
+        const protectedProvider = !protectedAgent && [...target.values()].find((agent) => agent.id !== manifest.id && agent.providerId === manifest.providerId && (agent.headless || agent.quota || ['codex', 'agy'].includes(agent.id)));
+        if (parsed.rulesFile != null || parsed.quota != null) console.warn(`Ignoring rulesFile and quota fields in project agent "${manifest.id}".`);
         if (protectedProvider) {
           console.warn(`Ignoring project agent "${manifest.id}": providerId belongs to trusted agent "${protectedProvider.id}".`);
           continue;
@@ -182,7 +209,7 @@ function readManifestDir(directory, target, { strict = false, allowHeadless = tr
           if (parsed.headless != null || (parsed.binary !== undefined && manifest.binary !== existing.binary) || (parsed.providerId !== undefined && manifest.providerId !== existing.providerId)) {
             console.warn(`Ignoring execution fields in project agent "${manifest.id}".`);
           }
-          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, source: existing.source };
+          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, rulesFile: existing.rulesFile, quota: existing.quota, source: existing.source };
         } else if (parsed.headless != null) {
           console.warn(`Ignoring headless block in project agent "${manifest.id}".`);
         }

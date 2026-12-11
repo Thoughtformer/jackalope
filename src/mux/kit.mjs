@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadTrustedRegistry, isHeadlessActive } from '../agent-registry.mjs';
 
 export const KIT_FILES = [
   'AGENTS.md',
@@ -13,6 +14,13 @@ export const KIT_FILES = [
 ];
 
 export const MANAGED_FILES = ['AGENTS.md', 'GEMINI.md'];
+const EXTRA_TEMPLATE = '<!-- mux:managed v1 -->\nRead and follow AGENTS.md in this directory before doing anything else. It is the shared rule set for every agent on this project.\n<!-- /mux:managed -->\n';
+function managedFiles() {
+  return [...MANAGED_FILES, ...new Set(loadTrustedRegistry().agents.filter(isHeadlessActive).map((agent) => agent.rulesFile).filter(Boolean))];
+}
+async function templateFor(filename, kitDir) {
+  return MANAGED_FILES.includes(filename) ? fs.readFile(path.join(kitDir, filename), 'utf8') : EXTRA_TEMPLATE;
+}
 
 export const AGENT_SCAFFOLD_FILES = [
   { name: 'plan.md', content: '# Plan\n' },
@@ -179,8 +187,7 @@ export async function inspectManagedFile(projectDir, filename, {
   lock = undefined,
 } = {}) {
   const resolvedLock = lock === undefined ? await readLock(projectDir) : lock;
-  const templatePath = path.join(kitDir, filename);
-  const templateContent = await fs.readFile(templatePath, 'utf8');
+  const templateContent = await templateFor(filename, kitDir);
   const templateBlock = extractManagedBlock(templateContent);
   if (!templateBlock) {
     throw new Error(`Template ${filename} in ${kitDir} is missing managed markers`);
@@ -254,7 +261,7 @@ export async function inspectProject(projectDir, {
   const lock = await readLock(projectDir);
   const kitVersion = await readKitVersion(kitDir);
   const files = [];
-  for (const name of MANAGED_FILES) {
+  for (const name of managedFiles()) {
     files.push(await inspectManagedFile(projectDir, name, { kitDir, lock }));
   }
   return { projectDir, kitDir, kitVersion, lock, files };
@@ -377,13 +384,13 @@ export async function initProject(projectDir, {
   };
 
   const results = [];
-  for (const filename of MANAGED_FILES) {
+  for (const filename of managedFiles()) {
     const info = await inspectManagedFile(projectDir, filename, {
       kitDir,
       lock: existingLock,
     });
     if (info.state === 'missing') {
-      const templateContent = await fs.readFile(path.join(kitDir, filename), 'utf8');
+      const templateContent = await templateFor(filename, kitDir);
       await fs.writeFile(path.join(projectDir, filename), templateContent, 'utf8');
       lock.files[filename] = { block_sha256: info.templateSha256 };
       lock.kit_version = kitVersion;
@@ -423,6 +430,7 @@ export async function initProject(projectDir, {
   }
 
   const gitExclude = await updateGitExclude(projectDir, {
+    patterns: [...GIT_EXCLUDE_PATTERNS, ...managedFiles().filter((name) => !MANAGED_FILES.includes(name)).map((name) => `/${name}`)],
     ask,
     confirm: excludeFromGit,
   });

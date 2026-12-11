@@ -2,6 +2,7 @@
   "id": "claude",
   "label": "Claude",
   "providerId": "claude",
+  "rulesFile": "CLAUDE.md",
   "mode": "cli",
   "protocol": "pty",
   "binary": "claude",

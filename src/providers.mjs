@@ -388,6 +388,26 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
         ]);
         return decodeCodexQuota(providerId, data['account/rateLimits/read'], data['account/usage/read'], now);
       }
+    } else {
+      const registry = loadTrustedRegistry();
+      const manifest = registry.byProviderId.get(providerId);
+      if (manifest?.quota && manifest.source !== 'project') {
+        const resolved = resolveProviderCommand(providerId, registry);
+        if (resolved.command) {
+          const result = await launch(resolved.command, [...resolved.prefixArgs, ...manifest.quota.args], { timeout: 15000 });
+          if (result.code === 0) {
+            const { quotaPathValue } = await import('./agent-registry.mjs');
+            const payload = parseJson(result.stdout);
+            const remainingPercent = quotaPathValue(payload, manifest.quota.jsonPath);
+            if (validPercentage(remainingPercent)) {
+              const reset = manifest.quota.resetPath ? quotaPathValue(payload, manifest.quota.resetPath) : null;
+              const resetAt = typeof reset === 'string' && Number.isFinite(Date.parse(reset)) ? new Date(reset).toISOString() : null;
+              const windows = [{ id: providerId, group: providerId, label: manifest.label, durationMinutes: null, remainingPercent, resetAt }];
+              return { providerId, status: 'known', remainingPercent, windows, checkedAt: now.toISOString(), limitReached: remainingPercent === 0 };
+            }
+          }
+        }
+      }
     }
     return quotaSummary(providerId, [], now, providerId);
   };
