@@ -11,6 +11,8 @@ import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
 import { rm } from 'node:fs/promises';
 import { taskLabelFor } from '../src/workflows.mjs';
+import { canWrite } from '../src/allocation-config.mjs';
+import { readFileSync } from 'node:fs';
 
 const cliPath = fileURLToPath(new URL('../bin/jackalope.mjs', import.meta.url));
 const defaultTomlPath = fileURLToPath(new URL('../kit/ALLOCATION.toml', import.meta.url));
@@ -58,6 +60,23 @@ test('custom task validation reports the allocation path', () => {
 test('custom task labels can use valid inherited-property names', () => {
   assert.equal(taskLabelFor('constructor', { tasks: { constructor: { label: 'Constructor' } } }), 'Constructor');
 });
+
+test('custom task writes must be boolean and default to false', () => {
+  withTempDir((dir) => {
+    const file = path.join(dir, 'allocation.toml');
+    const config = readFileSync(defaultTomlPath, 'utf8');
+    for (const [value, expected] of [['true', true], ['false', false], ['', false]]) {
+      writeFileSync(file, config.replace('[routes]', `[tasks]\nwrite_tests = { label = "Write tests"${value ? `, writes = ${value}` : ''} }\n[routes]`));
+      const allocation = loadAllocation({ file });
+      assert.equal(canWrite('write_tests', allocation), expected);
+      assert.equal(canWrite('analysis', allocation), false);
+      assert.equal(canWrite('implementation', allocation), true);
+    }
+    writeFileSync(file, config.replace('[routes]', '[tasks]\nwrite_tests = { label = "Write tests", writes = "yes" }\n[routes]'));
+    assert.throws(() => loadAllocation({ file }), (error) => error.message.includes(file) && /writes must be a boolean/.test(error.message));
+  });
+});
+
 
 function withTempDir(fn) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'jackalope-alloc-'));

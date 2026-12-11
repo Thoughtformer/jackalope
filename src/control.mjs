@@ -14,7 +14,8 @@ import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
-import { loadAllocation } from './allocation-config.mjs';
+import { canWrite, loadAllocation } from './allocation-config.mjs';
+import { parseRoutingToml } from './mux/router.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
 
 const settled = new Set(['completed', 'verified']);
@@ -340,7 +341,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     if (input.providerId && !providers.some((provider) => provider.id === input.providerId)) throw makeError(400, 'Unknown provider');
     const access = input.access ?? 'read-only';
     if (!['read-only', 'workspace'].includes(access)) throw makeError(400, 'Unknown workspace access');
-    if (access === 'workspace' && !['implementation', 'scaffold', 'frontend'].includes(task)) {
+    if (access === 'workspace' && !canWrite(task, allocation)) {
       throw makeError(400, 'Workspace writes are for implementation tasks');
     }
     const cwd = input.cwd || '.';
@@ -924,23 +925,77 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         return job;
       }
       case 'workflow.save': {
+        if (input.metadata) return Object.fromEntries([...Object.keys(taskLabels), ...Object.keys(allocation.tasks ?? {})]
+          .map((task) => [task, { label: taskLabelFor(task, allocation), writes: canWrite(task, allocation) }]));
+        if (!providers.length) await refresh();
+        if (!Array.isArray(input.steps) || !input.steps.length) throw makeError(400, 'Step 1: Enter at least one workflow step');
+        if (input.steps.length > 50) throw makeError(400, 'Step 51: More than 50 steps');
+        const ids = new Set();
+        const steps = input.steps.map((step, index) => {
+          const title = `Step ${step?.id || index + 1}`;
+          const fail = (message) => { throw makeError(400, `${title}: ${message}`); };
+          if (typeof step?.id !== 'string' || !/^[a-z0-9-]{1,32}$/.test(step.id)) fail('Invalid id');
+          if (ids.has(step.id)) fail('Duplicate id');
+          ids.add(step.id);
+          let label, details;
+          try { label = oneLine(step.name, 'Task name', 80); details = oneLine(step.description, 'Task description', 240); }
+          catch (error) { fail(error.message); }
+          if (!isKnownTask(step.task, allocation)) fail('Unknown task');
+          const access = step.access ?? 'read-only';
+          if (!['read-only', 'workspace'].includes(access)) fail('Unknown access');
+          if (access === 'workspace' && !canWrite(step.task, allocation)) fail('Task cannot write; a custom task can opt in with writes = true');
+          const requires = step.requires ?? [];
+          if (!Array.isArray(requires) || requires.some((id) => typeof id !== 'string')) fail('Invalid requires list');
+          const agent = step.agent || null;
+          if (agent) {
+            const provider = providers.find((item) => item.id === agent);
+            const manifest = agentRegistry.byProviderId.get(agent);
+            if (!provider || !manifest) fail('Unknown pinned agent');
+            if (access === 'workspace' && (!provider.supportsWorkspaceWrite || !agentCapabilities(manifest).workspaceWrite)) fail('Pinned agent does not support workspace-write');
+          }
+          return { id: step.id, name: label, description: details, task: step.task, access, requires, ...(agent ? { agent } : {}) };
+        });
+        const byId = new Map(steps.map((step) => [step.id, step]));
+        for (const step of steps) for (const id of step.requires) if (!byId.has(id)) throw makeError(400, `Step ${step.id}: Unknown requires id ${id}`);
+        const visiting = new Set(), visited = new Set();
+        const visit = (step) => {
+          if (visiting.has(step.id)) throw makeError(400, `Step ${step.id}: Dependency cycle`);
+          if (visited.has(step.id)) return;
+          visiting.add(step.id);
+          for (const id of step.requires) visit(byId.get(id));
+          visiting.delete(step.id); visited.add(step.id);
+        };
+        for (const step of steps) visit(step);
+        const earlier = new Set();
+        for (const step of steps) {
+          for (const id of step.requires) if (!earlier.has(id)) throw makeError(400, `Step ${step.id}: Requires must name an earlier step: ${id}`);
+          earlier.add(step.id);
+        }
+        if (input.validateOnly) return steps;
         const name = oneLine(input.name, 'Workflow name', 100);
         const description = oneLine(input.description, 'Description', 240);
-        if (!Array.isArray(input.steps) || !input.steps.length || input.steps.length > 50) throw makeError(400, 'Enter 1 to 50 workflow steps');
-        const steps = input.steps.map((step, index) => {
-          const task = oneLine(step?.name, 'Task name', 80);
-          const details = oneLine(step?.description, 'Task description', 240);
-          const marker = `${index + 1}. `;
-          return marker + task + '\n' + ' '.repeat(marker.length) + details;
-        });
         const id = slug(name) + '.md';
-        saveMarkdown(workflowsFolder(), id, { name, description, format: 'jackalope-steps' }, ['## Steps', ...steps].join('\n'));
+        const blocks = steps.map((step) => '```toml\nstep = { ' + Object.entries(step).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(', ') + ' }\n```');
+        saveMarkdown(workflowsFolder(), id, { name, description, format: 'jackalope-steps-v2' }, ['## Steps', ...blocks].join('\n\n'));
         return { id };
       }
       case 'workflow.start': {
         const file = typeof input.workflowId === 'string' && /\.md$/i.test(input.workflowId)
           ? readMarkdown(workflowsFolder(), input.workflowId) : null;
+        let v2Steps;
+        if (file?.format === 'jackalope-steps-v2') {
+          const blocks = [...file.body.matchAll(/```toml\s*\r?\n([\s\S]*?)\r?\n```/g)];
+          if (!blocks.length || file.body.replace(/```toml\s*\r?\n[\s\S]*?\r?\n```/g, '').replace(/^## Steps\s*/, '').trim()) throw makeError(400, 'Step 1: Invalid TOML blocks');
+          const parsed = blocks.map((block, index) => {
+            try {
+              if (!/^[ \t]*step[ \t]*=[ \t]*\{[^\r\n]*\}[ \t]*$/.test(block[1])) throw new Error('Expected a single inline step table');
+              return parseRoutingToml(block[1]).step;
+            } catch (error) { throw makeError(400, `Step ${index + 1}: ${error.message}`); }
+          });
+          v2Steps = await handle('workflow.save', { steps: parsed, validateOnly: true });
+        }
         const workflow = file ? (() => {
+          if (v2Steps) return { steps: v2Steps.map((step) => ({ ...step, label: step.name })) };
           let steps = [{ label: file.name, description: file.body }];
           if (file.format === 'jackalope-steps') {
             const lines = file.body.split(/\r?\n/);
@@ -970,7 +1025,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           const workflowRunId = randomUUID();
           let parentId = null;
           return workflow.steps.map((step) => {
-            const item = newJob(current, { ...input, noteId, task: step.task, access: step.access, owner: step.label, parentId },
+            const item = newJob(current, { ...input, noteId, task: step.task, access: step.access, owner: step.label, parentId,
+              ...(v2Steps ? { providerId: step.agent || undefined, isolate: step.access === 'workspace' } : {}) },
               { workflowRunId, stepId: step.id, requires: step.requires, stepDescription: step.description });
             parentId ??= item.id;
             return item;

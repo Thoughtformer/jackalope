@@ -124,7 +124,8 @@ function validateConfig(parsed, filePath, templates) {
     for (const [id, task] of Object.entries(parsed.tasks)) {
       if (!/^[a-z][a-z0-9_]{0,31}$/.test(id) || VALID_TASKS.has(id)) throw configError(filePath, `invalid or built-in task id "${id}"`);
       if (!task || typeof task !== 'object' || Array.isArray(task) || typeof task.label !== 'string' || task.label.length < 1 || task.label.length > 60) throw configError(filePath, `task "${id}" requires a label of 1-60 characters`);
-      tasks[id] = { label: task.label };
+      if (task.writes !== undefined && typeof task.writes !== 'boolean') throw configError(filePath, `task "${id}" writes must be a boolean`);
+      tasks[id] = { label: task.label, writes: task.writes ?? false };
     }
   }
   const validTasks = new Set([...VALID_TASKS, ...Object.keys(tasks)]);
@@ -247,6 +248,11 @@ function validateConfig(parsed, filePath, templates) {
     }
   }
   return { subscriptions, surfaces, explicitRoutes, packetRoles: roles, tasks };
+}
+
+export function canWrite(task, allocation) {
+  return ['implementation', 'scaffold', 'frontend'].includes(task) ||
+    (Object.hasOwn(allocation?.tasks ?? {}, task) && allocation.tasks[task].writes === true);
 }
 
 export function generateRoutes(config) {

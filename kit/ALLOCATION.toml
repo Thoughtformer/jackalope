@@ -3,7 +3,7 @@
 # headroom scale: STRONG > FAIR > WEAK. Used only to break rating ties.
 # Custom task example:
 # [tasks]
-# copy_review = { label = "Copy review" }
+# write_tests = { label = "Write tests", writes = true }
 
 [[subscription]]
 id = "chatgpt-plus"
