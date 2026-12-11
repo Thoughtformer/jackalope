@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadAgentRegistry } from '../src/agent-registry.mjs';
+import { loadTrustedRegistry } from '../src/agent-registry.mjs';
 import { loadAllocation } from '../src/allocation-config.mjs';
 import { git, hasOwnRepository } from '../src/git-workspace.mjs';
 import { redactSecrets, scanSecrets } from '../src/guards.mjs';
@@ -70,7 +70,7 @@ async function main() {
   }
 
   if (command === 'agents') {
-    const registry = loadAgentRegistry({ userDir: join(stateDir, 'agents') });
+    const registry = loadTrustedRegistry({ stateDir });
     const list = registry.listPublic();
     if (flags.json) {
       console.log(JSON.stringify(list, null, 2));
@@ -113,7 +113,7 @@ async function main() {
 
   if (command === 'status') {
     const profile = loadProjectProfile(cwd);
-    const registry = loadAgentRegistry({ userDir: join(stateDir, 'agents') });
+    const registry = loadTrustedRegistry({ stateDir });
     const isGit = hasOwnRepository(cwd);
     const changes = isGit ? (git(cwd, ['status', '--porcelain=v1']).stdout || '').split(/\r?\n/).filter(Boolean).length : 0;
     const summary = {

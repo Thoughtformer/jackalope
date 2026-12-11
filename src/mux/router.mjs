@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { providerInvocation, readProviderQuota, runProvider } from '../providers.mjs';
-import { defaultAgentRegistry, isHeadlessActive } from '../agent-registry.mjs';
+import { loadTrustedRegistry, isHeadlessActive } from '../agent-registry.mjs';
 import {
   assertValidEnvelope,
   failureReportPath,
@@ -431,7 +431,7 @@ function checkEngineCap(engine, {
 
 export function selectRoute(envelope, routingConfig, options = {}) {
   assertValidEnvelope(envelope);
-  const registry = options.registry ?? defaultAgentRegistry;
+  const registry = options.registry ?? loadTrustedRegistry();
   const checked = (route) => {
     if (route.engine === 'chat') return route;
     try { mapEngineToProviderId(route.engine, registry); return route; }
@@ -504,7 +504,7 @@ export function selectRoute(envelope, routingConfig, options = {}) {
   };
 }
 
-export function mapEngineToProviderId(engine, registry = defaultAgentRegistry) {
+export function mapEngineToProviderId(engine, registry = loadTrustedRegistry()) {
   const manifest = registry.byId.get(engine);
   if (manifest && (engine === 'codex' || engine === 'agy' || isHeadlessActive(manifest))) return manifest.providerId;
   throw new Error(`Engine "${engine}" has no executable headless adapter; see GUIDE §5.2`);
@@ -519,7 +519,7 @@ export function resolveEffectiveCaps(envelope, routingConfig) {
   };
 }
 
-export function buildEngineInvocation(route, envelope, renderedPrompt, registry = defaultAgentRegistry) {
+export function buildEngineInvocation(route, envelope, renderedPrompt, registry = loadTrustedRegistry()) {
   const providerId = mapEngineToProviderId(route.engine, registry);
   const access = envelope.type === 'Explore' || envelope.type === 'Review'
     ? 'read-only'
@@ -593,7 +593,7 @@ export async function launchTask(envelope, {
   askQuota = null,
   writeLedger = true,
   maxDurationMs = null,
-  registry = defaultAgentRegistry,
+  registry = loadTrustedRegistry({ stateDir: path.join(projectDir, '.jackalope') }),
 } = {}) {
   assertValidEnvelope(envelope);
   const resolvedProjectDir = path.resolve(projectDir);

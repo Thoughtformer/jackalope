@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { CoreStream, kind } from './core-stream.mjs';
 import { browserSession } from './test-browser.mjs';
 import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './git-workspace.mjs';
-import { loadAgentRegistry } from './agent-registry.mjs';
+import { loadTrustedRegistry } from './agent-registry.mjs';
 import { detectedSkillAgents } from './control.mjs';
 import { redactSecrets, scanSecrets } from './guards.mjs';
 import { createAlertSoundStore } from './alert-sounds.mjs';
@@ -496,7 +496,7 @@ async function createPreview(path, directory, mode, entry) {
 export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
-  const agentRegistry = loadAgentRegistry({ userDir: join(stateDirectory, 'agents') });
+  const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
   const agentExit = agentRegistry.exitCommands;
   const previews = new Map();
   let closing = false;

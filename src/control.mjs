@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwnRepository, normalizeAllowedPaths } from './git-workspace.mjs';
-import { isHeadlessActive, loadAgentRegistry } from './agent-registry.mjs';
+import { isHeadlessActive, loadTrustedRegistry } from './agent-registry.mjs';
 import { resolveProviderCommand } from './providers.mjs';
 import { createRaceManager } from './race.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
@@ -125,7 +125,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   let discoveredProviders = [];
   const terminalProviders = new Map();
   const detectedProviders = new Map();
-  const agentRegistry = loadAgentRegistry({ userDir: join(stateDirectory, 'agents') });
+  const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
   const allocation = loadAllocation();
   const detectedLabels = agentRegistry.labels;
   function agentCapabilities(agent) {

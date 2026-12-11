@@ -22,6 +22,7 @@ import { formatLedgerSummary, readLedger, summarizeLedger } from './ledger.mjs';
 import { addAccount, capAccount, listAccounts } from './accounts.mjs';
 import { composePacket, importReply, parseChatTemplates, storePacket } from './handoff.mjs';
 import { loadAllocation } from '../allocation-config.mjs';
+import { loadTrustedRegistry } from '../agent-registry.mjs';
 import {
   defaultAccountsFile,
   launchTask,
@@ -216,6 +217,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     const routingConfig = await loadRoutingConfig({ kitDir, routingPath });
     const accounts = await readAccountsSafe(accountsFile);
     const route = selectRoute(envelope, routingConfig, {
+      registry: loadTrustedRegistry({ stateDir: path.join(cwd, '.jackalope') }),
       accounts,
       cappedEngines: splitListFlag(flags.capped),
       exhaustedEngines: splitListFlag(flags.exhausted),
@@ -368,6 +370,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     if (flags['dry-run']) {
       const accounts = await readAccountsSafe(accountsFile);
       const route = selectRoute(envelope, routingConfig, {
+        registry: loadTrustedRegistry({ stateDir: path.join(projectDir, '.jackalope') }),
         accounts,
         cappedEngines: splitListFlag(flags.capped),
         exhaustedEngines: splitListFlag(flags.exhausted),
@@ -381,6 +384,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     }
 
     const outcome = await launchTask(envelope, {
+      registry: loadTrustedRegistry({ stateDir: path.join(projectDir, '.jackalope') }),
       projectDir,
       routingConfig,
       kitDir,

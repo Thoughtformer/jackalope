@@ -94,7 +94,7 @@ require_verify_before_merge = true
 
 ### 5.2 Adding or overriding an agent
 
-Drop a JSON file in `.jackalope/agents/`. A file with the same `id` as a built-in replaces it.
+Drop a JSON file in `.jackalope/agents/` to add a terminal agent or override an existing agent's display fields. Trusted execution settings remain protected as described below.
 
 ```json
 {
@@ -121,7 +121,7 @@ Drop a JSON file in `.jackalope/agents/`. A file with the same `id` as a built-i
 
 `launchArgs` and `bannerPattern` are accepted in manifests but not yet used.
 
-**Headless execution.** The shipped Claude, Gemini CLI, Grok and Aider examples have `headless.enabled: false` and `headless.verified: false`. Check your installed `<binary> --help`, fill in the matching flags, and copy the manifest into the app-state `agents/` folder with both `enabled: true` and `verified: true`. The CLI's app-state folder is `.jackalope/agents/` under its working directory; the server uses `agents/` under its state directory. Built-in `agents/` and app-state manifests may supply headless blocks; project-repository manifests loaded as project sources cannot supply them.
+**Headless execution.** The shipped Claude, Gemini CLI, Grok and Aider examples have `headless.enabled: false` and `headless.verified: false`. Check your installed `<binary> --help`, fill in the matching flags, copy the manifest to `~/.mux/agents` (or `$MUX_HOME/agents`), and set `enabled: true` and `verified: true`. Only built-in and global manifests can supply headless blocks. Project manifests may add terminal-pane agents and override display fields, but cannot supply headless blocks or change the binary or provider ID of an agent whose headless or native Codex/agy execution comes from a trusted layer. Such execution fields are ignored with a warning.
 
 | `headless` field | Validated value and purpose |
 |---|---|
@@ -195,7 +195,7 @@ With no `[routes]`, the result is `research: gemini-web -> claude`, `implementat
 
 ### Mux engines and accounts
 
-Mux resolves engine IDs through an agent registry; an agent in that registry with an executable headless adapter can be an engine, with Codex and agy built in. The mux CLI currently uses the built-in registry; custom registries can be supplied through the router's programmatic injection seam, but app-state manifests are not loaded by the mux CLI. Mux account provider IDs and roles are free-form within their validation patterns; a role is required only for `chat-manual`. Caps match `account.provider` exactly to the engine ID. Add an entry for each added engine to `cost_unit_weights` in `ROUTING.md` for meaningful cost estimates.
+Mux resolves engine IDs through the same trusted registry; an agent in that registry with an executable headless adapter can be an engine, with Codex and agy built in. Mux account provider IDs and roles are free-form within their validation patterns; a role is required only for `chat-manual`. Caps match `account.provider` exactly to the engine ID. Add an entry for each added engine to `cost_unit_weights` in `ROUTING.md` for meaningful cost estimates.
 
 ### 5.3 Where Jackalope keeps things
 

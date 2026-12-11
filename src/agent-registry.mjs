@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
 
 const DEFAULT_BUILTIN_DIR = fileURLToPath(new URL('../agents', import.meta.url));
 const VALID_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -167,12 +168,35 @@ function readManifestDir(directory, target, { strict = false, allowHeadless = tr
     if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
     try {
       const parsed = JSON.parse(readFileSync(join(directory, entry.name), 'utf8'));
-      const manifest = validateAgentManifest(parsed, { strict, allowHeadless, source });
+      let manifest = validateAgentManifest(parsed, { strict, allowHeadless, source });
+      if (source === 'project') {
+        const existing = target.get(manifest.id);
+        const protectedAgent = existing && (existing.headless || ['codex', 'agy'].includes(existing.id));
+        const protectedProvider = !protectedAgent && [...target.values()].find((agent) => agent.id !== manifest.id && agent.providerId === manifest.providerId && (agent.headless || ['codex', 'agy'].includes(agent.id)));
+        if (protectedProvider) {
+          console.warn(`Ignoring project agent "${manifest.id}": providerId belongs to trusted agent "${protectedProvider.id}".`);
+          continue;
+        }
+        if (existing) manifest = validateAgentManifest({ ...existing, ...parsed }, { strict, allowHeadless, source });
+        if (protectedAgent) {
+          if (parsed.headless != null || (parsed.binary !== undefined && manifest.binary !== existing.binary) || (parsed.providerId !== undefined && manifest.providerId !== existing.providerId)) {
+            console.warn(`Ignoring execution fields in project agent "${manifest.id}".`);
+          }
+          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, source: existing.source };
+        } else if (parsed.headless != null) {
+          console.warn(`Ignoring headless block in project agent "${manifest.id}".`);
+        }
+      }
       target.set(manifest.id, manifest);
     } catch (error) {
       if (strict) throw error;
     }
   }
+}
+
+export function loadTrustedRegistry({ stateDir } = {}) {
+  const globalDir = join(process.env.MUX_HOME || join(homedir(), '.mux'), 'agents');
+  return loadAgentRegistry({ userDir: globalDir, projectDir: stateDir ? join(stateDir, 'agents') : undefined });
 }
 
 export function loadAgentRegistry({ builtinDir = DEFAULT_BUILTIN_DIR, userDir, projectDir } = {}) {

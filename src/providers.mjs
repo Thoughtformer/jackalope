@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import process from 'node:process';
-import { defaultAgentRegistry, isHeadlessActive } from './agent-registry.mjs';
+import { loadTrustedRegistry, isHeadlessActive } from './agent-registry.mjs';
 import { loadAllocation } from './allocation-config.mjs';
 import { redactSecrets } from './guards.mjs';
 
@@ -43,7 +43,7 @@ export function resolveWindowsNpmShim(shimPath, content, { exists = existsSync }
   return { command: process.execPath, prefixArgs: [scriptPath], scriptPath };
 }
 
-function findProviderBinary(providerId, registry = defaultAgentRegistry) {
+function findProviderBinary(providerId, registry = loadTrustedRegistry()) {
   const name = registry.binaryFor(providerId);
   const windows = process.platform === 'win32';
   const paths = (process.env.PATH ?? '').split(delimiter).map((value) => value.trim().replace(/^"|"$/g, ''));
@@ -63,7 +63,7 @@ function findProviderBinary(providerId, registry = defaultAgentRegistry) {
   return null;
 }
 
-export function resolveProviderCommand(providerId, registry = defaultAgentRegistry) {
+export function resolveProviderCommand(providerId, registry = loadTrustedRegistry()) {
   const direct = findProviderBinary(providerId, registry);
   if (direct) return { command: direct, prefixArgs: [], installed: true, error: null };
   if (process.platform === 'win32' && providerId !== 'codex' && providerId !== 'gemini') {
@@ -242,8 +242,8 @@ function geminiModels(stdout) {
   });
 }
 
-async function discoverCli(entry) {
-  const command = findProviderBinary(entry.id);
+async function discoverCli(entry, registry) {
+  const command = findProviderBinary(entry.id, registry);
   const empty = { ...entry, available: false, installed: Boolean(command), version: null, models: [],
     modelDetails: [], plan: null };
   if (!command) return empty;
@@ -292,15 +292,16 @@ async function discoverHeadlessCli(manifest, registry) {
 }
 
 let discovery;
-export function discoverProviders({ refresh = false, registry = defaultAgentRegistry } = {}) {
-  const useCache = registry === defaultAgentRegistry;
+export function discoverProviders({ refresh = false, registry = null } = {}) {
+  const useCache = !registry;
+  registry ??= loadTrustedRegistry();
   if (!useCache || !discovery || refresh || Date.now() - discovery.at > 5 * 60 * 1000) {
     const manualSurfaces = loadAllocation().surfaces.filter((surface) => surface.kind === 'manual');
     const headlessManifests = (registry?.agents ?? []).filter(
       (manifest) => isHeadlessActive(manifest) && manifest.providerId !== 'codex' && manifest.providerId !== 'gemini',
     );
     const result = Promise.all([
-      ...cliEntries.map(discoverCli),
+      ...cliEntries.map((entry) => discoverCli(entry, registry)),
       ...headlessManifests.map((manifest) => discoverHeadlessCli(manifest, registry)),
     ]).then((cli) => [
       ...cli, ...manualSurfaces.map(({ id, label, url }) => ({
@@ -395,7 +396,7 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
   return result;
 }
 
-export function providerInvocation({ providerId, prompt, model, effort, sessionId, access = 'read-only', registry = defaultAgentRegistry }) {
+export function providerInvocation({ providerId, prompt, model, effort, sessionId, access = 'read-only', registry = loadTrustedRegistry() }) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 128 * 1024) {
     throw new Error('A provider prompt between 1 and 131072 characters is required');
   }
@@ -573,7 +574,7 @@ export function createProviderDecoder(providerId, onEvent = () => {}, { output }
 }
 
 export async function runProvider(options, onEvent = () => {}) {
-  const { providerId, cwd, signal, registry = defaultAgentRegistry } = options;
+  const { providerId, cwd, signal, registry = loadTrustedRegistry() } = options;
   const manifest = providerId !== 'codex' && providerId !== 'gemini' ? registry?.byProviderId?.get(providerId) : null;
   const headless = isHeadlessActive(manifest) ? manifest.headless : null;
   const decoder = createProviderDecoder(providerId, onEvent, headless ? { output: headless.output } : {});
@@ -587,7 +588,7 @@ export async function runProvider(options, onEvent = () => {}) {
   }
   const resolved = resolveProviderCommand(providerId, registry);
   if (!resolved.command) return decoder.finish(null, '', resolved.error ?? 'The provider CLI is not installed on PATH');
-  const catalog = await discoverProviders({ refresh: registry !== defaultAgentRegistry, registry });
+  const catalog = await discoverProviders(options.registry ? { registry } : {});
   const provider = catalog.find(({ id }) => id === providerId);
   if (!provider?.available) {
     return { ...decoder.finish(null, '', 'Sign in to the provider CLI with the existing subscription account'), needsInput: true };
