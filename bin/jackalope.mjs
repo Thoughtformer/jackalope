@@ -39,7 +39,7 @@ function usage() {
     'Usage:',
     '  jackalope status [--json] [--cwd <dir>]      Show project profile, git status, and agent count',
     '  jackalope agents [--json] [--cwd <dir>]      List registered built-in + custom agents',
-    '  jackalope agents add <id> [--binary <name>] [--provider <id>] [--label <text>] [--from <file>] [--force] [--dry-run] [--no-write-probe]',
+    '  jackalope agents add <id> [--binary <name>] [--provider <id>] [--label <text>] [--from <file>] [--interactive] [--force] [--dry-run] [--no-write-probe]',
     '  jackalope agents doctor                       Check onboarded agents',
     '  jackalope routes [--json] [--allocation <f>] Show effective task routes and their source',
     '  jackalope verify [--cwd <dir>]               Run verify_command from jackalope.toml',
@@ -77,7 +77,7 @@ async function main() {
       const id = positional[1];
       const providerId = flags.provider ?? id;
       if (['codex', 'agy'].includes(id) || ['codex', 'gemini'].includes(providerId)) throw new Error('Built-in agent cannot be taken over');
-      const result = await addAgent({ id, binary: flags.binary ?? id, providerId, label: flags.label ?? id, from: flags.from, force: flags.force === true, dryRun: flags['dry-run'] === true, noWriteProbe: flags['no-write-probe'] === true });
+      const result = await addAgent({ id, binary: flags.binary ?? id, providerId, label: flags.label ?? id, from: flags.from, force: flags.force === true, dryRun: flags['dry-run'] === true, noWriteProbe: flags['no-write-probe'] === true, interactive: flags.interactive === true });
       if (result.file) console.log(`Wrote ${result.file}`);
       return;
     }

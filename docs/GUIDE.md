@@ -146,6 +146,18 @@ A trusted manifest may also define, for example, `"quota": { "args": ["status", 
 
 Personal Google accounts, including Google AI Pro, can no longer sign in to Gemini CLI since 2026-06-18 (`IneligibleTierError`); Google AI Pro users should use Antigravity (`agy`). Gemini CLI also requires a trusted folder.
 
+### Adding an agent
+
+Install the CLI, run it interactively once to sign in and trust the folder, then run `jackalope agents add <id> --interactive`. Use `--binary <name>` if its command differs from the id, and `--provider <id>` if its routing provider id differs. The command inspects the installed CLI's version and help, asks for its headless flags, and shows the proposed manifest before the probes. Shipped recipes are optional shortcuts; without a usable recipe the wizard opens in a terminal. For automation, `--from <file>` supplies a JSON manifest. `--dry-run` checks and prints it without probing or writing.
+
+The probes use a disposable Git repository and cost three small requests on the agent's account when workspace writes are enabled. P1 checks for a reply, P2 checks that workspace-write can create a file, and P3 checks that the same request cannot create it in read-only mode. These are practical checks, not a proof against every possible write. `--no-write-probe` skips P2 and P3 and leaves the agent read-only. If sign-in, approval, or folder trust is required, complete it interactively and rerun onboarding.
+
+Onboarded manifests live in `~/.mux/agents` (or `$MUX_HOME/agents`). Only built-in and global manifests can supply executable headless settings; project manifests cannot. Run `jackalope agents doctor` after CLI updates: it reports invalid manifests and marks changed fingerprints unverified. Re-onboard a changed CLI with `jackalope agents add <id> --force`.
+
+After onboarding, you may add a subscription surface. Ratings stay manual because only you can judge which tasks the agent should receive. Add, for example, `ratings = { review = "STRONG" }` to its surface and inspect `jackalope routes`. The suggested mux routing and cost weight are printed for you to paste; reinstalling may replace kit files.
+
+For an imaginary stdin CLI, run `jackalope agents add acme-cli --interactive`, choose `stdin`, and enter the flags shown by its help. For an imaginary argument CLI, run `jackalope agents add foo-agent --interactive`, choose `arg`, and enter a supported long prompt flag such as `--prompt`. These names and flags are examples; use the installed CLI's actual help.
+
 ### Workflow format v2
 
 Saved v2 workflows are Markdown files in the configured workflows folder (by default `.jackalope/workflows`). Front matter has `name`, `description`, and `format: jackalope-steps-v2`. Under `## Steps`, put one fenced `toml` block per step, containing exactly one single-line `step = { ... }` inline table. For example:

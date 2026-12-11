@@ -145,3 +145,61 @@ test('both fixture shapes reach generic provider invocation', async () => {
     if (arg) assert.equal(invocation.args.at(-1), '--input=hello world');
   }
 });
+
+test('wizard matches equivalent file configurations for both prompt modes and omits instruction questions', async () => {
+  const { interactiveWizard } = await import('../src/onboard.mjs');
+  const { validateAgentManifest } = await import('../src/agent-registry.mjs');
+  const { Readable, Writable } = await import('node:stream');
+  for (const arg of [false, true]) {
+    const answers = ['', arg ? 'arg' : 'stdin', ...(arg ? ['--input'] : []), '--start', '--safe', '--write', '--model', 'text', 'none', 'yes'];
+    let questions = '';
+    const output = new Writable({ write(chunk, _encoding, done) { questions += chunk.toString(); done(); } });
+    const wizard = await interactiveWizard({ id: 'wizard-fixture', binary: 'wizard-fixture', providerId: 'wizard-fixture', label: 'wizard-fixture', helpText: help, input: Readable.from([`${answers.join('\n')}\n`]), output });
+    const equivalent = { ...config(arg), id: 'wizard-fixture', binary: 'wizard-fixture', providerId: 'wizard-fixture', label: 'wizard-fixture' };
+    equivalent.headless.enabled = true; equivalent.headless.verified = true; equivalent.headless.timeoutMinutes = 10;
+    assert.deepEqual(validateAgentManifest(wizard, { source: 'user' }), validateAgentManifest(equivalent, { source: 'user' }));
+    assert.doesNotMatch(questions, /instruction|rules? file/i);
+  }
+});
+
+test('candidate detection finds options in different help shapes', async () => {
+  const { detectCandidates } = await import('../src/onboard.mjs');
+  assert.ok(detectCandidates('run --prompt --read-only --yes --model --json').prompt.includes('--prompt'));
+  assert.ok(detectCandidates('exec -p --permission-mode plan accept-edits -m --output-format').write.includes('accept-edits'));
+  assert.ok(detectCandidates('exec -p --permission-mode plan accept-edits -m --output-format').output.includes('--output-format'));
+});
+
+test('allocation append creates a subscription and surface and rolls back invalid additions', async () => {
+  const { appendSurface, loadAllocation } = await import('../src/allocation-config.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'onboard-allocation-'));
+  const previous = process.env.MUX_HOME;
+  process.env.MUX_HOME = dir;
+  try {
+    const result = appendSurface({ id: 'surface-fixture', label: 'Fixture', subscription: { id: 'subscription-fixture', tier: 'free', headroom: 'FAIR' } });
+    assert.ok(result.subscriptions.some((entry) => entry.id === 'subscription-fixture'));
+    assert.deepEqual(result.surfaces.find((entry) => entry.id === 'surface-fixture').ratings, {});
+    const file = join(dir, 'allocation.toml');
+    const before = await readFile(file, 'utf8');
+    assert.throws(() => appendSurface({ id: 'surface-fixture', subscription: 'subscription-fixture' }), /duplicate/);
+    assert.equal(await readFile(file, 'utf8'), before);
+    assert.ok(loadAllocation().surfaces.some((entry) => entry.id === 'surface-fixture'));
+  } finally {
+    if (previous === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = previous;
+    await cleanup(dir);
+  }
+});
+
+test('nonterminal without recipe reports candidates and guidance without writing', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'onboard-nonterminal-'));
+  const previous = process.env.MUX_HOME;
+  process.env.MUX_HOME = dir;
+  try {
+    const messages = [];
+    await assert.rejects(addAgent({ id: 'missing-recipe-fixture', launcher, resolver, input: { isTTY: false }, print: (message) => messages.push(message) }), /--interactive.*--from/);
+    assert.ok(messages.some((message) => message.includes('Detected candidates')));
+    await assert.rejects(readFile(join(dir, 'agents', 'missing-recipe-fixture.json')));
+  } finally {
+    if (previous === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = previous;
+    await cleanup(dir);
+  }
+});

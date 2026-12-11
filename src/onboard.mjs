@@ -3,9 +3,11 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, access, readdir } from 'node:f
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline/promises';
 import { git } from './git-workspace.mjs';
 import { isHeadlessActive, loadAgentRegistry, loadTrustedRegistry, validateAgentManifest } from './agent-registry.mjs';
 import { launch, readProviderQuota, resolveProviderCommand, runProvider } from './providers.mjs';
+import { appendSurface, loadAllocation } from './allocation-config.mjs';
 
 const examples = fileURLToPath(new URL('../agents/', import.meta.url));
 const globalDir = () => join(process.env.MUX_HOME || join(homedir(), '.mux'), 'agents');
@@ -33,6 +35,52 @@ export function checkRecipe(headless, helpText) {
     .filter((token) => token.startsWith('-')).map((token) => token.split('=')[0]);
   const advertised = new Set(helpText.match(/--[a-z0-9][a-z0-9-]*|--|-[a-z0-9]/gi) || []);
   return [...new Set(flags.filter((flag) => !advertised.has(flag)))];
+}
+
+export function detectCandidates(helpText) {
+  const groups = {
+    prompt: /(?:--print|--prompt|--message|-p|-m|\bexec\b|\brun\b|\bstdin\b)/gi,
+    read: /(?:--read-only|--sandbox|--approval-mode|--permission-mode|\bplan\b)/gi,
+    write: /(?:\bauto_edit\b|\baccept-edits\b|--yes|\bworkspace-write\b|\bfull-auto\b)/gi,
+    model: /(?:--model|-m)/gi,
+    output: /(?:--output-format|--json|-o)/gi,
+  };
+  return Object.fromEntries(Object.entries(groups).map(([key, pattern]) => [key, [...new Set(helpText.match(pattern) || [])]]));
+}
+
+export async function interactiveWizard({ id, binary, providerId, label, helpText, input = process.stdin, output = process.stdout }) {
+  const rl = createInterface({ input, terminal: false });
+  const lines = rl[Symbol.asyncIterator]();
+  const raw = { id, binary, providerId, label, headless: { enabled: true, verified: true, prompt: 'stdin', args: [], output: 'text', access: { 'read-only': [] }, model: [], resume: [], timeoutMinutes: 10 } };
+  const ask = async (question, apply) => {
+    for (;;) {
+      output.write(question);
+      const next = await lines.next();
+      if (next.done) throw new Error('Interactive input ended');
+      const snapshot = structuredClone(raw);
+      try { apply(next.value.trim()); validateAgentManifest(raw, { source: 'user' }); return; }
+      catch (error) { Object.keys(raw).forEach((key) => delete raw[key]); Object.assign(raw, snapshot); output.write(`${error.message}\n`); }
+    }
+  };
+  const args = (value) => value ? value.split(/\s+/) : [];
+  try {
+    output.write(`Detected candidates: ${JSON.stringify(detectCandidates(helpText))}\n`);
+    await ask(`Label [${label}]: `, (value) => { raw.label = value || label; });
+    await ask('Prompt mode (stdin or arg): ', (value) => { raw.headless.prompt = value || 'stdin'; if (raw.headless.prompt === 'arg') raw.headless.promptFlag = '--'; });
+    if (raw.headless.prompt === 'arg') await ask('Prompt flag: ', (value) => { raw.headless.promptFlag = value; });
+    await ask('Base args (space separated, or none): ', (value) => { raw.headless.args = value === 'none' ? [] : args(value); });
+    await ask('Read-only args (space separated, or none): ', (value) => { raw.headless.access['read-only'] = value === 'none' ? [] : args(value); });
+    await ask('Workspace-write args (space separated, or none): ', (value) => { if (!value || value === 'none') delete raw.headless.access['workspace-write']; else raw.headless.access['workspace-write'] = args(value); });
+    await ask('Model flag (or none): ', (value) => { raw.headless.model = !value || value === 'none' ? [] : [value, '{model}']; });
+    await ask('Output mode [text]: ', (value) => { raw.headless.output = value || 'text'; });
+    await ask('Quota args (space separated, or none): ', (value) => { if (value && value !== 'none') raw.quota = { args: args(value), jsonPath: 'pending' }; });
+    if (raw.quota) await ask('Quota JSON path: ', (value) => { raw.quota.jsonPath = value; });
+    output.write(`${JSON.stringify(raw, null, 2)}\n`);
+    let confirmed = false;
+    await ask('Run probes? (yes/no): ', (value) => { if (!['yes', 'no'].includes(value.toLowerCase())) throw new Error('Enter yes or no'); confirmed = value.toLowerCase() === 'yes'; });
+    if (!confirmed) throw new Error('Onboarding canceled');
+    return raw;
+  } finally { rl.close(); }
 }
 
 export async function runProbes({ manifest, runner = runProvider }) {
@@ -89,17 +137,25 @@ export async function writeTrustedManifest(manifest, { force = false } = {}) {
   return file;
 }
 
-export async function addAgent({ id, binary = id, providerId = id, label = id, from, force = false, dryRun = false, noWriteProbe = false, launcher, resolver, runner, quotaReader = readProviderQuota, print = console.log }) {
+export async function addAgent({ id, binary = id, providerId = id, label = id, from, force = false, dryRun = false, noWriteProbe = false, interactive = false, input = process.stdin, output = process.stdout, launcher, resolver, runner, quotaReader = readProviderQuota, print = console.log }) {
   if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id || '') || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(providerId || '') || !/^[a-zA-Z0-9._-]{1,64}$/.test(binary || '') || typeof label !== 'string' || !label.trim()) throw new Error('Invalid agent identity');
   const registry = loadTrustedRegistry();
   if (!force && [...loadAgentRegistry().agents, ...registry.agents].some((a) => a.id === id || a.providerId === providerId)) throw new Error('Agent or provider already exists; use --force');
   const fingerprint = await fingerprintAgent(binary, { launcher, resolver });
   let recipe;
-  try { recipe = JSON.parse(await readFile(from || join(examples, `${id}.json`), 'utf8')); }
-  catch (error) { if (from || error.code !== 'ENOENT') throw error; throw new Error('No recipe; provide --from <file>'); }
-  if (!recipe.headless) throw new Error('No usable headless configuration; provide --from <file>');
-  const missing = checkRecipe(recipe.headless, fingerprint.helpText);
-  if (missing.length) throw new Error(`Recipe flags missing from help: ${missing.join(', ')}`);
+  if (!interactive) {
+    try { recipe = JSON.parse(await readFile(from || join(examples, `${id}.json`), 'utf8')); }
+    catch (error) { if (from || error.code !== 'ENOENT') throw error; }
+  }
+  const missing = recipe?.headless ? checkRecipe(recipe.headless, fingerprint.helpText) : [];
+  if (interactive || !recipe?.headless || missing.length) {
+    if (!input.isTTY) {
+      print(`Detected candidates: ${JSON.stringify(detectCandidates(fingerprint.helpText))}`);
+      throw new Error(`${missing.length ? `Recipe flags missing from help: ${missing.join(', ')}. ` : ''}Rerun with --interactive in a terminal, or pass --from <file>`);
+    }
+    recipe = await interactiveWizard({ id, binary, providerId, label, helpText: fingerprint.helpText, input, output });
+    label = recipe.label;
+  }
   const raw = { ...recipe, id, binary, providerId, label, fingerprint: { version: fingerprint.version, helpSha256: fingerprint.helpSha256 }, headless: { ...recipe.headless, enabled: true, verified: true } };
   if (noWriteProbe) { raw.headless.access = { ...raw.headless.access }; delete raw.headless.access['workspace-write']; }
   const manifest = validateAgentManifest(raw, { source: 'user' });
@@ -115,6 +171,22 @@ export async function addAgent({ id, binary = id, providerId = id, label = id, f
     if (quota?.status !== 'known' || !Number.isFinite(quota.remainingPercent) || !(quota.remainingPercent >= 0 && quota.remainingPercent <= 100)) { delete raw.quota; print('Warning: quota check failed; quota configuration omitted'); }
   }
   const file = await writeTrustedManifest(raw, { force });
+  print(`Suggested ROUTING snippet (paste into your routing file; kit files may be replaced on reinstall):\n[engines.${id}]\ncmd = "${binary}"\ntiers = [{ name = "default", model = "your-model" }]\n# Add "${id}:default" to a route as an engine or overflow.\n# Add ${id} = 1.0 to cost_unit_weights.`);
+  if (input.isTTY) {
+    const rl = createInterface({ input, output });
+    try {
+      if (/^y(?:es)?$/i.test((await rl.question('Add an allocation surface? (yes/no): ')).trim())) {
+        const subId = (await rl.question('Subscription id: ')).trim();
+        const current = loadAllocation();
+        let subscription = { id: subId };
+        if (!current.subscriptions.some((entry) => entry.id === subId)) {
+          subscription = { id: subId, tier: (await rl.question('Tier (free/paid): ')).trim(), headroom: (await rl.question('Headroom (STRONG/FAIR/WEAK): ')).trim().toUpperCase() };
+        }
+        appendSurface({ id: providerId, subscription, label });
+        print('Add ratings before this agent receives work, for example: ratings = { review = "STRONG" }. Run jackalope routes to inspect routes.');
+      }
+    } finally { rl.close(); }
+  }
   return { manifest: raw, probes: result.probes, file };
 }
 

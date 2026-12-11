@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,31 @@ const HEADROOM_RANK = { STRONG: 3, FAIR: 2, WEAK: 1 };
 const RATING_RANK = { TOP: 4, STRONG: 3, FAIR: 2, WEAK: 1, NONE: 0 };
 const VALID_TASKS = new Set(Object.keys(taskRoutes));
 const DEFAULT_ALLOCATION_PATH = fileURLToPath(new URL('../kit/ALLOCATION.toml', import.meta.url));
+
+export function appendSurface({ id, subscription, label }) {
+  const directory = process.env.MUX_HOME || path.join(os.homedir(), '.mux');
+  const file = path.join(directory, 'allocation.toml');
+  const existed = existsSync(file);
+  const previous = existed ? readFileSync(file, 'utf8') : null;
+  const initial = previous ?? readFileSync(DEFAULT_ALLOCATION_PATH, 'utf8');
+  const sub = typeof subscription === 'string' ? { id: subscription } : subscription;
+  mkdirSync(directory, { recursive: true });
+  try {
+    writeFileSync(file, initial, 'utf8');
+    const current = loadAllocation({ file });
+    let addition = '';
+    if (!current.subscriptions.some((entry) => entry.id === sub?.id)) {
+      addition += `\n[[subscription]]\nid = ${JSON.stringify(sub?.id)}\nlabel = ${JSON.stringify(sub?.label || sub?.id)}\ntier = ${JSON.stringify(sub?.tier)}\nheadroom = ${JSON.stringify(sub?.headroom)}\n`;
+    }
+    addition += `\n[[surface]]\nid = ${JSON.stringify(id)}\nsubscription = ${JSON.stringify(sub?.id)}\nkind = "cli"\nlabel = ${JSON.stringify(label || id)}\n`;
+    writeFileSync(file, initial + addition, 'utf8');
+    return loadAllocation({ file });
+  } catch (error) {
+    if (existed) writeFileSync(file, previous, 'utf8');
+    else rmSync(file, { force: true });
+    throw error;
+  }
+}
 
 function configError(filePath, message) {
   return new Error(`Invalid allocation config (${filePath}): ${message}`);
