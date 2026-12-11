@@ -78,7 +78,7 @@ async function main() {
       const providerId = flags.provider ?? id;
       if (['codex', 'agy'].includes(id) || ['codex', 'gemini'].includes(providerId)) throw new Error('Built-in agent cannot be taken over');
       const result = await addAgent({ id, binary: flags.binary ?? id, providerId, label: flags.label ?? id, from: flags.from, force: flags.force === true, dryRun: flags['dry-run'] === true, noWriteProbe: flags['no-write-probe'] === true, interactive: flags.interactive === true });
-      if (result.file) console.log(`Wrote ${result.file}`);
+      if (result.file) { console.log(`Wrote ${result.file}`); console.log(result.rulesLine); }
       return;
     }
     if (positional[0] === 'doctor') { await doctorAgents(); return; }

@@ -5,6 +5,8 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `jackalope agents add` onboarding, interactive wizard, fingerprint and read/write enforcement probes, and `agents doctor` drift checks.
+- Automatic rule-file detection with a decoy and prompt fallback, allocation `appendSurface`, and invalid-manifest reporting.
 - Trusted global agent registry layered between built-in and project manifests; project manifests cannot override trusted execution settings.
 - Custom allocation task types with optional workspace write permission and route listings.
 - `jackalope-steps-v2` workflows with dependencies, pinned agents, parallel read-only steps and isolated workspace steps.

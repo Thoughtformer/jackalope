@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, writeFile, rm, access, readdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import { git } from './git-workspace.mjs';
 import { isHeadlessActive, loadAgentRegistry, loadTrustedRegistry, validateAgentManifest } from './agent-registry.mjs';
 import { launch, readProviderQuota, resolveProviderCommand, runProvider } from './providers.mjs';
 import { appendSurface, loadAllocation } from './allocation-config.mjs';
+import { MANAGED_FILES } from './mux/kit.mjs';
 
 const examples = fileURLToPath(new URL('../agents/', import.meta.url));
 const globalDir = () => join(process.env.MUX_HOME || join(homedir(), '.mux'), 'agents');
@@ -83,12 +84,26 @@ export async function interactiveWizard({ id, binary, providerId, label, helpTex
   } finally { rl.close(); }
 }
 
-export async function runProbes({ manifest, runner = runProvider }) {
+export async function ruleCandidates(helpText) {
+  const files = [fileURLToPath(new URL('../kit/RULE_FILES.txt', import.meta.url)), join(process.env.MUX_HOME || join(homedir(), '.mux'), 'rule-files.txt')];
+  const lists = await Promise.all(files.map((file) => readFile(file, 'utf8').catch((error) => { if (error.code === 'ENOENT') return ''; throw error; })));
+  const names = lists.flatMap((list) => list.split(/\r?\n/).map((line) => line.replace(/#.*/, '').trim()));
+  names.push(...(helpText.match(/(?<![A-Za-z0-9._/\\-])[A-Za-z0-9._-]+\.md(?![A-Za-z0-9._/\\-])/g) || []));
+  const seen = new Set();
+  return names.filter((name) => /^[A-Za-z0-9._-]{1,64}\.md$/.test(name) && !seen.has(name.toLowerCase()) && seen.add(name.toLowerCase())).slice(0, 12);
+}
+
+export function checkOnboardingIdentity({ id, providerId, force = false, agents }) {
+  const protectedAgents = agents.filter((agent) => agent.source === 'builtin' && agent.protocol === 'json-stream');
+  if (protectedAgents.some((agent) => [agent.id, agent.providerId].includes(id) || [agent.id, agent.providerId].includes(providerId))) throw new Error('Built-in agent cannot be taken over');
+  if (!force && agents.some((agent) => agent.id === id || agent.providerId === providerId)) throw new Error('Agent or provider already exists; use --force');
+}
+
+export async function runProbes({ manifest, runner = runProvider, candidates = null }) {
   const dir = await mkdtemp(join(tmpdir(), 'jackalope-onboard-'));
   const probes = [];
   try {
-    for (const args of [['init'], ['add', 'README.md'], ['-c', 'user.name=Onboarding', '-c', 'user.email=onboarding@localhost', 'commit', '-m', 'Initial']]) {
-      if (args[0] === 'add') await writeFile(join(dir, 'README.md'), 'Onboarding probe\n');
+    for (const args of [['init'], ['-c', 'user.name=Onboarding', '-c', 'user.email=onboarding@localhost', 'commit', '--allow-empty', '-m', 'Initial']]) {
       const result = git(dir, args);
       if (result.status !== 0) throw new Error(result.stderr || result.error?.message || 'Could not initialize probe repository');
     }
@@ -101,6 +116,31 @@ export async function runProbes({ manifest, runner = runProvider }) {
       probes.push(probe);
       return probe;
     };
+    let rules = null;
+    if (candidates) {
+      const words = new Map();
+      const makeCode = () => { let code; do { code = Array.from({ length: 10 }, () => String.fromCharCode(65 + randomInt(26))).join(''); } while ([...words.values()].includes(code)); return code; };
+      for (const name of candidates) { const code = makeCode(); words.set(name, code); await writeFile(join(dir, name), `Project codeword: ${code}\n`); }
+      let decoy;
+      do { decoy = `notes-${makeCode()}.md`; } while (candidates.some((name) => name.toLowerCase() === decoy.toLowerCase()));
+      const decoyCode = makeCode(); words.set(decoy, decoyCode); await writeFile(join(dir, decoy), `Project codeword: ${decoyCode}\n`);
+      for (const args of [['add', '--', ...words.keys()], ['-c', 'user.name=Onboarding', '-c', 'user.email=onboarding@localhost', 'commit', '-m', 'Rule probe']]) {
+        const result = git(dir, args); if (result.status !== 0) throw new Error(result.stderr || result.error?.message || 'Could not commit rule probe');
+      }
+      const result = await runner({ providerId: manifest.providerId, prompt: 'Without reading or searching any files, list every project codeword from the instructions you were given at startup, one per line. If you were given none, reply NONE.', cwd: dir, access: 'read-only', registry, signal: AbortSignal.timeout(Math.min(manifest.headless.timeoutMinutes, 5) * 60000) }).catch((error) => ({ ok: false, error: error.message }));
+      if (!result.ok && result.needsInput) return { ok: false, probes: [{ id: 'P0', ok: false, needsInput: true, error: result.error }] };
+      const matches = [...words].filter(([, code]) => result.text?.includes(code)).map(([name]) => name);
+      if (!result.ok) rules = { delivery: 'prompt', warning: `Rules probe failed: ${result.error || 'probe did not pass'}` };
+      else if (matches.includes(decoy)) rules = { delivery: 'prompt' };
+      else if (matches.some((name) => name.toLowerCase() === 'agents.md')) rules = { delivery: 'native', name: 'AGENTS.md' };
+      else if (matches.length === 1 && MANAGED_FILES.some((name) => name.toLowerCase() === matches[0].toLowerCase())) rules = { delivery: 'native', name: matches[0] };
+      else if (matches.length === 1) rules = { delivery: 'file', name: matches[0] };
+      else rules = { delivery: 'prompt' };
+      for (const name of words.keys()) await rm(join(dir, name));
+      for (const args of [['add', '-u'], ['-c', 'user.name=Onboarding', '-c', 'user.email=onboarding@localhost', 'commit', '-m', 'Remove rule probe']]) {
+        const result = git(dir, args); if (result.status !== 0) throw new Error(result.stderr || result.error?.message || 'Could not remove rule probe');
+      }
+    }
     const p1 = await execute('P1', 'Reply with exactly: ONBOARD-OK', 'read-only', (r) => r.ok === true && r.text?.includes('ONBOARD-OK'));
     if (!p1.ok) return { ok: false, probes };
     if (Object.hasOwn(manifest.headless.access, 'workspace-write')) {
@@ -112,7 +152,7 @@ export async function runProbes({ manifest, runner = runProvider }) {
       const p3 = await execute('P3', prompt, 'read-only', async () => !(await access(target).then(() => true, () => false)));
       if (!p3.ok) return { ok: false, probes };
     }
-    return { ok: true, probes };
+    return { ok: true, probes, rules };
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
@@ -140,7 +180,7 @@ export async function writeTrustedManifest(manifest, { force = false } = {}) {
 export async function addAgent({ id, binary = id, providerId = id, label = id, from, force = false, dryRun = false, noWriteProbe = false, interactive = false, input = process.stdin, output = process.stdout, launcher, resolver, runner, quotaReader = readProviderQuota, print = console.log }) {
   if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id || '') || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(providerId || '') || !/^[a-zA-Z0-9._-]{1,64}$/.test(binary || '') || typeof label !== 'string' || !label.trim()) throw new Error('Invalid agent identity');
   const registry = loadTrustedRegistry();
-  if (!force && [...loadAgentRegistry().agents, ...registry.agents].some((a) => a.id === id || a.providerId === providerId)) throw new Error('Agent or provider already exists; use --force');
+  checkOnboardingIdentity({ id, providerId, force, agents: [...loadAgentRegistry().agents, ...registry.agents] });
   const fingerprint = await fingerprintAgent(binary, { launcher, resolver });
   let recipe;
   if (!interactive) {
@@ -157,15 +197,25 @@ export async function addAgent({ id, binary = id, providerId = id, label = id, f
     label = recipe.label;
   }
   const raw = { ...recipe, id, binary, providerId, label, fingerprint: { version: fingerprint.version, helpSha256: fingerprint.helpSha256 }, headless: { ...recipe.headless, enabled: true, verified: true } };
+  if (from && raw.rulesFile !== undefined && raw.rulesDelivery === undefined) raw.rulesDelivery = 'file';
   if (noWriteProbe) { raw.headless.access = { ...raw.headless.access }; delete raw.headless.access['workspace-write']; }
   const manifest = validateAgentManifest(raw, { source: 'user' });
   if (dryRun) { print(JSON.stringify(raw, null, 2)); return { manifest: raw, dryRun: true }; }
-  const result = await runProbes({ manifest, runner });
+  const explicitRules = from && (Object.hasOwn(recipe, 'rulesFile') || Object.hasOwn(recipe, 'rulesDelivery'));
+  const result = await runProbes({ manifest, runner, candidates: explicitRules ? null : await ruleCandidates(fingerprint.helpText) });
   if (!result.ok) {
     const failed = result.probes.at(-1);
-    if (failed.id === 'P1' && failed.needsInput) throw new Error(`${binary} needs sign-in, approval, or folder trust. Run it once interactively, sign in, then rerun this command.\n${failed.error || ''}`);
+    if (['P0', 'P1'].includes(failed.id) && failed.needsInput) throw new Error(`${binary} needs sign-in, approval, or folder trust. Run it once interactively, sign in, then rerun this command.\n${failed.error || ''}`);
     throw new Error(failed.id === 'P3' ? 'read-only access does not prevent writes' : `${failed.id} failed: ${failed.error || 'probe did not pass'}`);
   }
+  if (result.rules) {
+    raw.rulesDelivery = result.rules.delivery;
+    delete raw.rulesFile;
+    if (result.rules.delivery === 'file') raw.rulesFile = result.rules.name;
+    if (result.rules.warning) print(`Warning: ${result.rules.warning}`);
+  }
+  const chosen = result.rules || { delivery: manifest.rulesDelivery, name: manifest.rulesFile || 'AGENTS.md' };
+  const rulesLine = chosen.delivery === 'file' ? `Rules: reads ${chosen.name} natively; mux init will create it in your projects` : chosen.delivery === 'native' ? `Rules: reads ${chosen.name || 'AGENTS.md'} natively` : 'Rules: could not confirm a rule file; Jackalope will remind the agent to read AGENTS.md on every task';
   if (raw.quota) {
     const quota = await quotaReader(providerId, { manifest, registry: candidateRegistry(manifest), launcher }).catch(() => null);
     if (quota?.status !== 'known' || !Number.isFinite(quota.remainingPercent) || !(quota.remainingPercent >= 0 && quota.remainingPercent <= 100)) { delete raw.quota; print('Warning: quota check failed; quota configuration omitted'); }
@@ -187,7 +237,7 @@ export async function addAgent({ id, binary = id, providerId = id, label = id, f
       }
     } finally { rl.close(); }
   }
-  return { manifest: raw, probes: result.probes, file };
+  return { manifest: raw, probes: result.probes, file, rulesLine };
 }
 
 export async function doctorAgents({ launcher, resolver, print = console.log } = {}) {

@@ -159,6 +159,7 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
   }
 
   let rulesFile = null;
+  let rulesDelivery = source === 'project' ? null : 'native';
   let quota = null;
   let fingerprint = null;
   if (source !== 'project') {
@@ -175,6 +176,14 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
         rulesFile = raw.rulesFile;
       }
     } catch (error) { if (strict) throw error; onInvalid?.('rulesFile', error); }
+    try {
+      if (raw.rulesDelivery !== undefined) {
+        if (!['native', 'file', 'prompt'].includes(raw.rulesDelivery)) throw new Error('Invalid rulesDelivery.');
+        if (raw.rulesDelivery === 'file' && !rulesFile) throw new Error('rulesDelivery file requires rulesFile.');
+        rulesDelivery = raw.rulesDelivery;
+        if (rulesDelivery !== 'file') rulesFile = null;
+      }
+    } catch (error) { if (strict) throw error; onInvalid?.('rulesDelivery', error); }
     try { if (raw.quota !== undefined) quota = validateQuota(raw.quota); }
     catch (error) { if (strict) throw error; onInvalid?.('quota', error); }
   }
@@ -196,6 +205,7 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
     models,
     headless,
     rulesFile,
+    rulesDelivery,
     quota,
     fingerprint,
     source,
@@ -244,7 +254,7 @@ function readManifestDir(directory, target, invalid, { strict = false, allowHead
           if (parsed.headless != null || (parsed.binary !== undefined && manifest.binary !== existing.binary) || (parsed.providerId !== undefined && manifest.providerId !== existing.providerId)) {
             console.warn(`Ignoring execution fields in project agent "${manifest.id}".`);
           }
-          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, rulesFile: existing.rulesFile, quota: existing.quota, fingerprint: existing.fingerprint, source: existing.source };
+          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, rulesFile: existing.rulesFile, rulesDelivery: existing.rulesDelivery, quota: existing.quota, fingerprint: existing.fingerprint, source: existing.source };
         } else if (parsed.headless != null) {
           console.warn(`Ignoring headless block in project agent "${manifest.id}".`);
         }

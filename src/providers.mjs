@@ -427,6 +427,8 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
   return result;
 }
 
+export function getProviderLauncher() { return launch; }
+
 export function providerInvocation({ providerId, prompt, model, effort, sessionId, access = 'read-only', registry = loadTrustedRegistry() }) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 128 * 1024) {
     throw new Error('A provider prompt between 1 and 131072 characters is required');
@@ -476,6 +478,7 @@ export function providerInvocation({ providerId, prompt, model, effort, sessionI
   if (sessionId && headless.resume.length) {
     for (const token of headless.resume) args.push(token === '{session}' ? sessionId : token);
   }
+  if (manifest.rulesDelivery === 'prompt') prompt = `Before anything else, read and follow AGENTS.md in the project root if it exists.\n\n${prompt}`;
   let input = prompt;
   if (headless.prompt === 'arg') {
     if (headless.promptFlag === '--') args.push('--', prompt);
