@@ -2,6 +2,13 @@
 
 All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
+## [Unreleased]
+
+### Added
+- Configurable subscriptions, surfaces, ratings and task routes in `allocation.toml`, with a `jackalope routes` command.
+- Manifest-driven headless execution, executable workspace-write filtering in Compare, and redacted text-mode failure diagnostics.
+- Registry-based mux engine resolution, configurable account IDs and role-keyed manual chat packets with custom templates.
+
 ## [0.1.0] — 2026-12-06
 
 ### Added

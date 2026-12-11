@@ -55,7 +55,7 @@ In browser mode the terminal prints a one-time `/auth?n=…` link. Open that lin
 
 **Compare agents.** Open a **Compare** pane (`Ctrl + P` → Compare):
 1. **Task prompt:** Describe the change you want each agent to make.
-2. **Agents (pick 2–4):** Use the four dropdowns (`Agent 1`–`Agent 4`, populated from `agents/*.json` and `.jackalope/agents/*.json`). Leave slots 3–4 on `None` for a 2-way compare, or pick up to 4 contenders.
+2. **Agents (pick 2–4):** The dropdowns offer agents with an executable headless adapter and workspace-write access. Leave slots 3–4 on `None` for a 2-way compare, or pick up to 4 contenders.
 3. **Verify command (optional):** Leave blank to automatically run the `verify_command` declared in your project's `jackalope.toml` (or skip verification if none is set). To override it for a single run, type a space-separated command such as `npm test`, `node --test test/router.test.mjs`, `pytest`, `cargo test`, or `go test ./...`.
 4. Click **Run Compare**. Each agent works in its own isolated Git worktree, then Jackalope runs the verify command inside each worktree (60 s timeout, no shell) and badges each card `VERIFY PASS` or `VERIFY FAIL (exit code)`. Inspect the side-by-side diffs, then click **Keep this one** on the winner (or **Discard** to delete all temporary worktrees).
 
@@ -113,13 +113,89 @@ Drop a JSON file in `.jackalope/agents/`. A file with the same `id` as a built-i
 | Field | Meaning |
 |---|---|
 | `id`, `label`, `providerId` | Identifiers and display name. |
-| `mode` | `cli` or `chat`. |
+| `mode` | `cli` or `manual`. |
 | `binary` | Executable name, found on your `PATH`. |
 | `exitCommand` | Text sent to ask the agent to quit. |
 | `resumePattern` | A regular expression a resume command must match exactly. Keep it strict: only letters, digits and `._:-` in the id part. |
 | `protocol` | Informational metadata (`pty`, `acp`). `acp` does not add a transport today; it only records what the agent speaks. |
 
 `launchArgs` and `bannerPattern` are accepted in manifests but not yet used.
+
+**Headless execution.** The shipped Claude, Gemini CLI, Grok and Aider examples have `headless.enabled: false` and `headless.verified: false`. Check your installed `<binary> --help`, fill in the matching flags, and copy the manifest into the app-state `agents/` folder with both `enabled: true` and `verified: true`. The CLI's app-state folder is `.jackalope/agents/` under its working directory; the server uses `agents/` under its state directory. Built-in `agents/` and app-state manifests may supply headless blocks; project-repository manifests loaded as project sources cannot supply them.
+
+| `headless` field | Validated value and purpose |
+|---|---|
+| `enabled` | Only `true` enables the adapter; default false. |
+| `verified` | `false` disables it; omitted defaults to true. Set true after checking flags. |
+| `prompt` | `stdin` (default) or `arg`. |
+| `output` | `text` (default), `codex-jsonl`, or `agy-jsonl`. |
+| `args` | Base argument array, default empty. |
+| `access` | Object with `read-only` argument array (default empty) and optional `workspace-write` argument array. The latter is required for workspace writes. |
+| `model`, `resume` | Argument arrays, default empty; the entire argument may be `{model}` or `{session}` respectively. |
+| `timeoutMinutes` | Number from 1 to 30, default 10. |
+| `_note` | Optional informational string. |
+
+Argument arrays may total at most 40 strings, each at most 200 characters; placeholders are allowed only as described above. Optional top-level `models` lists model IDs; invalid entries are filtered. On Windows, supported npm `.cmd` shims are resolved to their Node entry point without a shell. Failed text-mode runs show the last stderr text, redacted for known secrets and limited to 500 characters. Compare only offers executable agents with workspace-write access.
+
+Personal Google accounts, including Google AI Pro, can no longer sign in to Gemini CLI since 2026-06-18 (`IneligibleTierError`); Google AI Pro users should use Antigravity (`agy`). Gemini CLI also requires a trusted folder.
+
+### Your subscriptions (`allocation.toml`)
+
+`jackalope routes [--json] [--allocation <file>]` prints the effective order and its source. An explicit `--allocation` wins. Otherwise the loader checks `$MUX_HOME/allocation.toml` when `MUX_HOME` is set, or `~/.mux/allocation.toml` when it is not; if that file is absent, it uses `kit/ALLOCATION.toml`. Setting `MUX_HOME` does not additionally check the home directory.
+
+Each `[[subscription]]` has a unique lowercase `id`, optional `label`, `tier` (`paid` or `free`) and `headroom` (`STRONG`, `FAIR`, `WEAK`). Each `[[surface]]` has a unique `id`, `subscription` referencing a subscription ID, `kind` (`cli` or `manual`), optional `label` and `url`, and an inline `ratings` table keyed by task names. IDs start with a lowercase letter or digit and contain only lowercase letters, digits and hyphens (maximum 48 characters). Ratings rank `TOP > STRONG > FAIR > WEAK`; `NONE` or a missing rating excludes the surface. Ties use higher headroom, then paid before free, then surface declaration order. Optional `[routes]` arrays override generated orders for named tasks.
+
+Optional `[packet_roles]` uses bare role keys and inline tables, for example `pitch = { template = "my-pitch", account_role = "pitcher" }`. Role keys use lowercase letters, digits and underscores, start with a letter, and are at most 32 characters. `account_role` is optional and defaults to the role key; it may also contain hyphens. The template must exist in `CHAT_PREAMBLES.md`. Defaults map `review` to `claude-review`/`reviewer`, `write` to `claude-writing`/`writer`, `scout` to `grok-scout`/`scout`, and `research` to `gemini-chat-request`/`researcher`. `mux packet <role>` selects an uncapped manual chat account with the mapped role; `--account <id>` narrows the selection. Provider-specific preferences fall back to generic preferences.
+
+For example, this complete file describes Claude Pro CLI, Gemini free web chat, and Aider using a local Ollama model. Configure the actual CLIs and model separately; allocation is routing metadata.
+
+```toml
+[[subscription]]
+id = "claude-pro"
+label = "Claude Pro"
+tier = "paid"
+headroom = "FAIR"
+
+[[subscription]]
+id = "gemini-free"
+label = "Gemini Free"
+tier = "free"
+headroom = "WEAK"
+
+[[subscription]]
+id = "ollama-local"
+label = "Local Ollama"
+tier = "free"
+headroom = "STRONG"
+
+[[surface]]
+id = "claude"
+subscription = "claude-pro"
+kind = "cli"
+label = "Claude CLI"
+ratings = { implementation = "TOP", research = "STRONG", review = "TOP" }
+
+[[surface]]
+id = "gemini-web"
+subscription = "gemini-free"
+kind = "manual"
+label = "Gemini web"
+url = "https://gemini.google.com/app"
+ratings = { research = "TOP", review = "FAIR" }
+
+[[surface]]
+id = "aider"
+subscription = "ollama-local"
+kind = "cli"
+label = "Aider with local Ollama model"
+ratings = { implementation = "STRONG", review = "TOP" }
+```
+
+With no `[routes]`, the result is `research: gemini-web -> claude`, `implementation: claude -> aider`, and `review: aider -> claude -> gemini-web`; other task routes are empty. Aider wins the review tie on headroom.
+
+### Mux engines and accounts
+
+Mux resolves engine IDs through an agent registry; an agent in that registry with an executable headless adapter can be an engine, with Codex and agy built in. The mux CLI currently uses the built-in registry; custom registries can be supplied through the router's programmatic injection seam, but app-state manifests are not loaded by the mux CLI. Mux account provider IDs and roles are free-form within their validation patterns; a role is required only for `chat-manual`. Caps match `account.provider` exactly to the engine ID. Add an entry for each added engine to `cost_unit_weights` in `ROUTING.md` for meaningful cost estimates.
 
 ### 5.3 Where Jackalope keeps things
 
@@ -158,6 +234,7 @@ All rebindable in **Settings → Keybindings**.
 ```text
 jackalope status [--json] [--cwd <dir>]     Profile, git status, agent count
 jackalope agents [--json] [--cwd <dir>]     List built-in and custom agents
+jackalope routes [--json] [--allocation <file>]  Show effective task routes
 jackalope verify [--cwd <dir>]              Run verify_command from jackalope.toml
 jackalope handoff <file> [--out <path>]     Make a secret-redacted handoff packet
 jackalope guide [--json]                    Print path to docs/GUIDE.md
@@ -200,6 +277,7 @@ Then open `http://127.0.0.1:4177/status`. The server only accepts requests addre
 ## 8. For agents reading this file
 
 - Repository facts: Node ESM, zero npm runtime dependencies, tests with `npm test` (`node --test`).
+- Task routing comes from `allocation.toml`.
 - Do not edit: `.jackalope/`, `.git/`, `jackalope.toml` (unless the task says so), lockfiles, `.github/`, `public/vendor/`.
 - Before reporting done: run the project's `verify_command` (`jackalope verify`).
 - New files are scanned for secrets at commit time. Never write keys, tokens or `.env` content into the repository.

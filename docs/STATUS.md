@@ -11,6 +11,7 @@ Snapshot: 2026-12-06. For chronological change history, see git log (`git log --
 | Named layouts (Save / Load / Delete / Reset) & crash-safe storage | `src/workbench.mjs` (`fsyncSync`), `src/control.mjs`, `src/store.mjs`, `src/mux/accounts.mjs` (`withFileLock` + `fh.sync()`), `src/mux/router.mjs` (`EACCOUNT_PARSE`-only quarantine) | `test/workbench.test.mjs`, `test/store.test.mjs`, `test/mux-handoff.test.mjs` |
 | Config-driven Agent Registry | `agents/*.json` (6 built-in agents + `.jackalope/agents/*.json` overrides; `protocol` metadata + `acpRequest` helper), `src/agent-registry.mjs` | `test/agent-registry.test.mjs` |
 | Parallel Multi-Agent Compare (isolated worktrees) | `src/race.mjs` (isolated worktrees, startup `pruneOrphans()`), `public/pane-race.mjs` | `test/race.test.mjs` |
+| Config-driven routing and headless agents | `kit/ALLOCATION.toml`, `src/allocation-config.mjs`, `src/providers.mjs`, `src/mux/router.mjs`, `src/mux/handoff.mjs` | `test/allocation-config.test.mjs`, `test/headless-agents.test.mjs`, `test/mux-engines.test.mjs`, `test/packet-roles.test.mjs` |
 | Declarative Project Profiles (`jackalope.toml`) | `src/project-profile.mjs`, `jackalope.toml` (`verify_command`, `owned_paths`, `protected_paths`, `agents`, `layout`) | `test/project-profile.test.mjs` |
 | Real Verify Step & Merge Guards | `src/verify.mjs` (runs repo-root `verify_command` with process-tree timeout kill), `src/guards.mjs` (glob-aware `protected_paths`/`owned_paths`, secret scanning on tracked + untracked files, verify-before-merge), `src/git-workspace.mjs` (unified `isPrivateSegment`) | `test/verify.test.mjs`, `test/guards.test.mjs`, `test/control.test.mjs` |
 | Session Ledger Timeline with Replay | `src/ledger-timeline.mjs`, `public/pane-ledger.mjs` (searchable per-Range timeline, diffs, verify, quota) | `test/ledger-timeline.test.mjs` |
@@ -26,7 +27,7 @@ Snapshot: 2026-12-06. For chronological change history, see git log (`git log --
 ## 2. Power-User / Experimental
 - **Docked Web Chat Accounts & Compact Skins**: `desktop/WorkbenchHost.cs` + `browser-skin/` — docks managed Chrome/Edge profiles into chat panes. Provider DOM selectors in `browser-skin/` are subject to upstream web-UI changes; Original (unskinned) toggle is provided as fail-closed fallback.
 - **Mux Orchestration & Task Envelopes**: `src/mux/*` (`envelope.mjs`, `router.mjs`, `ledger.mjs`, `handoff.mjs`) — covered by unit tests (`npm test`), intended for advanced multi-agent workflows.
-- **Quota Tracking & Task Routing**: `src/control.mjs`, `src/providers.mjs` — tracks per-provider windows and routes/warns around caps via manual handoffs; users are responsible for complying with each provider's Terms of Service.
+- **Quota Tracking & Task Routing**: `src/control.mjs`, `src/providers.mjs`, `src/allocation-config.mjs` — tracks per-provider windows and uses allocation-configured routes and ratings with quota-aware selection and manual handoffs; users are responsible for complying with each provider's Terms of Service.
 
 ## 3. Legacy / Compatibility (Retained for Test Coverage)
 - **`/api/notes` and `/api/jobs` HTTP routes** (`src/server.mjs`): UI entry points were retired in favor of the tiling workbench; endpoints remain for backward compatibility and `test/workspace.test.mjs`.
