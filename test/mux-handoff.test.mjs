@@ -19,7 +19,7 @@ async function projectFixture(t) {
 
 test('reads all role and provider templates from the kit', () => {
   assert.deepEqual([...templates.keys()], [
-    'claude-preferences', 'claude-review', 'claude-writing', 'grok-preferences',
+    'claude-preferences', 'generic-preferences', 'claude-review', 'claude-writing', 'grok-preferences',
     'grok-scout', 'gemini-chat-preferences', 'gemini-chat-request',
   ]);
   assert.match(templates.get('claude-review'), /{{acceptance_output}}/);

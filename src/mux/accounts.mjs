@@ -36,7 +36,7 @@ export function addAccount(file, account) {
   const { id, provider, label, role, tier, surface, browser_profile, browser, color } = account;
   if (!/^[\w-]+$/.test(id ?? '') || !label ||
       !/^[a-z0-9][a-z0-9-]{0,47}$/.test(provider ?? '') ||
-      (role !== undefined && !/^[a-z][a-z0-9-]{0,31}$/.test(role)) ||
+      (role !== undefined && !/^[a-z][a-z0-9_-]{0,31}$/.test(role)) ||
       (surface === 'chat-manual' && !role) ||
       !['free', 'paid'].includes(tier) ||
       (browser !== undefined && !['brave', 'chrome', 'edge', 'embedded'].includes(browser)) ||

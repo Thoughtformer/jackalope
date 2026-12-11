@@ -11,6 +11,11 @@ Also usable as a persistent personal preference in Claude's settings.
 I'm on a limited free plan, so batch work into single replies. Don't ask clarifying questions unless the task is impossible without the answer; instead state your assumptions in one line and proceed. Keep answers as short as the task allows: findings first, no restating my input, no unrequested alternatives. For code, give diffs or only the changed functions, not whole files. Make the smallest change that fully solves the task; no extra abstractions, refactors, or features. Mention problems outside the scope in one line at the end instead of fixing them.
 ```
 
+## template: generic-preferences
+```text
+Batch work into single replies. Don't ask clarifying questions unless the task is impossible without the answer; instead state your assumptions in one line and proceed. Keep answers as short as the task allows: findings first, no restating my input, no unrequested alternatives. For code, give diffs or only the changed functions, not whole files. Make the smallest change that fully solves the task; no extra abstractions, refactors, or features. Mention problems outside the scope in one line at the end instead of fixing them.
+```
+
 ## template: claude-review
 ```text
 Role: reviewer. Another model wrote this; I want a second vendor's eyes.

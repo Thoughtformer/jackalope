@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseRoutingToml } from './mux/router.mjs';
 import { taskRoutes } from './workflows.mjs';
+import { packetRoles, parseChatTemplates } from './mux/handoff.mjs';
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const TIERS = new Set(['paid', 'free']);
@@ -112,7 +113,7 @@ export function resolveAllocationPath({ file } = {}) {
   return DEFAULT_ALLOCATION_PATH;
 }
 
-function validateConfig(parsed, filePath) {
+function validateConfig(parsed, filePath, templates) {
   if (!parsed || typeof parsed !== 'object') {
     throw configError(filePath, 'parsed config must be an object');
   }
@@ -218,7 +219,24 @@ function validateConfig(parsed, filePath) {
     }
   }
 
-  return { subscriptions, surfaces, explicitRoutes };
+  const roles = { ...packetRoles };
+  if (parsed.packet_roles !== undefined) {
+    if (!parsed.packet_roles || typeof parsed.packet_roles !== 'object' || Array.isArray(parsed.packet_roles)) {
+      throw configError(filePath, '[packet_roles] must be a table');
+    }
+    for (const [role, config] of Object.entries(parsed.packet_roles)) {
+      if (!/^[a-z][a-z0-9_]{0,31}$/.test(role)) throw configError(filePath, `invalid packet role "${role}"`);
+      if (!config || typeof config !== 'object' || Array.isArray(config) || typeof config.template !== 'string' || !templates.has(config.template)) {
+        throw configError(filePath, `unknown template for packet role "${role}"`);
+      }
+      const accountRole = config.account_role ?? role;
+      if (typeof accountRole !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(accountRole)) {
+        throw configError(filePath, `invalid account_role for packet role "${role}"`);
+      }
+      roles[role] = { template: config.template, account_role: accountRole };
+    }
+  }
+  return { subscriptions, surfaces, explicitRoutes, packetRoles: roles };
 }
 
 export function generateRoutes(config) {
@@ -262,7 +280,7 @@ export function generateRoutes(config) {
   return { routes, routeSources };
 }
 
-export function loadAllocation({ file } = {}) {
+export function loadAllocation({ file, templates } = {}) {
   const filePath = resolveAllocationPath({ file });
   let raw;
   try {
@@ -280,7 +298,12 @@ export function loadAllocation({ file } = {}) {
     throw configError(filePath, `malformed TOML: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  const validated = validateConfig(parsed, filePath);
+  if (parsed.packet_roles !== undefined && !templates) {
+    const userKit = path.join(process.env.MUX_HOME || path.join(os.homedir(), '.mux'), 'kit', 'CHAT_PREAMBLES.md');
+    const templateFile = existsSync(userKit) ? userKit : fileURLToPath(new URL('../kit/CHAT_PREAMBLES.md', import.meta.url));
+    templates = parseChatTemplates(readFileSync(templateFile, 'utf8'));
+  }
+  const validated = validateConfig(parsed, filePath, templates);
   const { routes, routeSources } = generateRoutes(validated);
 
   return {
@@ -288,6 +311,7 @@ export function loadAllocation({ file } = {}) {
     subscriptions: validated.subscriptions,
     surfaces: validated.surfaces,
     explicitRoutes: validated.explicitRoutes,
+    packetRoles: validated.packetRoles,
     routes,
     routeSources,
   };

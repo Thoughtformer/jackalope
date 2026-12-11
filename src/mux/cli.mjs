@@ -20,7 +20,8 @@ import {
 } from './envelope.mjs';
 import { formatLedgerSummary, readLedger, summarizeLedger } from './ledger.mjs';
 import { addAccount, capAccount, listAccounts } from './accounts.mjs';
-import { composePacket, importReply, packetRoles, parseChatTemplates, storePacket } from './handoff.mjs';
+import { composePacket, importReply, parseChatTemplates, storePacket } from './handoff.mjs';
+import { loadAllocation } from '../allocation-config.mjs';
 import {
   defaultAccountsFile,
   launchTask,
@@ -276,8 +277,17 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       }
 
       const role = positional[1];
-      const config = Object.hasOwn(packetRoles, role) ? packetRoles[role] : null;
-      if (!config) throw new Error('Usage: mux packet <review|write|scout|research> [--task ID] [--inputs FILE]');
+      const kitDir = flags['kit-dir'] ? path.resolve(cwd, flags['kit-dir']) : defaultKitStoreDir();
+      let templateFile = path.join(kitDir, 'CHAT_PREAMBLES.md');
+      const markdown = await fs.readFile(templateFile, 'utf8').catch((error) => {
+        if (error.code !== 'ENOENT' || flags['kit-dir']) throw error;
+        templateFile = path.join(defaultRepoKitDir(), 'CHAT_PREAMBLES.md');
+        return fs.readFile(templateFile, 'utf8');
+      });
+      const templates = parseChatTemplates(markdown);
+      const roles = loadAllocation({ file: flags.allocation ? path.resolve(cwd, flags.allocation) : undefined, templates }).packetRoles;
+      const config = Object.hasOwn(roles, role) ? roles[role] : null;
+      if (!config) throw new Error(`Unknown packet role: ${role ?? '(missing)'}`);
       if (flags.task !== undefined && !/^[\w-]+$/.test(flags.task)) throw new Error('Invalid task id');
       const inputs = flags.inputs ? JSON.parse(await fs.readFile(path.resolve(cwd, flags.inputs), 'utf8')) : {};
       const task = flags.task
@@ -285,20 +295,13 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         : { id: generateTaskId(role), goal: inputs.goal, own_only: [] };
       if (!/^[\w-]+$/.test(task.id ?? '')) throw new Error('Invalid task id');
       const accounts = await listAccounts(file);
-      const account = accounts.find((entry) => entry.surface === 'chat-manual' && entry.role === config.role
-        && entry.provider === config.provider && (!flags.account || entry.id === flags.account)
+      const account = accounts.find((entry) => entry.surface === 'chat-manual' && entry.role === config.account_role
+        && (!flags.account || entry.id === flags.account)
         && !(Date.parse(entry.capped_until) > Date.now()));
       if (!account || !/^[\w-]+$/.test(account.id)) throw new Error('No available account for this role');
-      const kitDir = flags['kit-dir'] ? path.resolve(cwd, flags['kit-dir']) : defaultKitStoreDir();
       const routingPath = flags.routing ? path.resolve(cwd, flags.routing) : null;
       const routing = await loadRoutingConfig({ kitDir, routingPath });
-      let templateFile = path.join(kitDir, 'CHAT_PREAMBLES.md');
-      const markdown = await fs.readFile(templateFile, 'utf8').catch((error) => {
-        if (error.code !== 'ENOENT' || flags['kit-dir']) throw error;
-        templateFile = path.join(defaultRepoKitDir(), 'CHAT_PREAMBLES.md');
-        return fs.readFile(templateFile, 'utf8');
-      });
-      const packet = composePacket(role, task, inputs, account, parseChatTemplates(markdown), routing.defaults.packet_max_chars);
+      const packet = composePacket(role, task, inputs, account, templates, routing.defaults.packet_max_chars, roles);
       const saved = await storePacket(project, task.id, account.id, packet.text);
       stdout(packet.text);
       stderr(`Packet: ${saved}`);
