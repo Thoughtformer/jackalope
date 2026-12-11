@@ -1,10 +1,12 @@
 const SECRET_RULES = [
   { kind: 'private-key', regex: /-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?-----END [^-]+PRIVATE KEY-----/g, replacement: '[private key removed]' },
   { kind: 'provider-key', regex: /\b(?:sk-(?:or-v1-|ant-|proj-)?|xai-|AIza|gh[pousr]_|github_pat_|sk_live_|rk_live_|xox[baprs]-)[A-Za-z0-9_-]{16,}\b/g, replacement: '[credential removed]' },
+  { kind: 'google-access-token', regex: /\bya29\.[A-Za-z0-9._-]{20,}/g, replacement: '[credential removed]' },
+  { kind: 'google-refresh-token', regex: /\b1\/\/[A-Za-z0-9_-]{20,}/g, replacement: '[credential removed]' },
   { kind: 'aws-key', regex: /\bAKIA[0-9A-Z]{16}\b/g, replacement: '[credential removed]' },
   { kind: 'bearer-token', regex: /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi, replacement: 'Bearer [credential removed]' },
   { kind: 'jwt', regex: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, replacement: '[credential removed]' },
-  { kind: 'secret-assignment', regex: /\b(?:api_key|apikey|secret_key|access_token|auth_token|password)\s*[:=]\s*(['"])[A-Za-z0-9._~+/=-]{16,}\1/gi, replacement: '[credential removed]' },
+  { kind: 'secret-assignment', regex: /\b(?:api_key|apikey|secret_key|access_token|auth_token|refresh_token|token|password)\s*[:=]\s*(?:'([A-Za-z0-9._~+/=-]{16,})'|"([A-Za-z0-9._~+/=-]{16,})"|[A-Za-z0-9._~+/=-]{16,})/gi, replacement: '[credential removed]' },
 ];
 
 export function redactSecrets(value) {

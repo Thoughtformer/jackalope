@@ -52,6 +52,9 @@ function validateHeadlessBlock(raw, agentId) {
   if (!VALID_HEADLESS_PROMPTS.has(prompt)) {
     throw new Error(`Agent "${agentId}" has invalid headless prompt mode: ${prompt}`);
   }
+  if (prompt === 'arg' && (typeof raw.promptFlag !== 'string' || !/^(?:--|--[a-z0-9][a-z0-9-]{0,40})$/.test(raw.promptFlag))) {
+    throw new Error(`Agent "${agentId}" has invalid headless promptFlag.`);
+  }
   const output = raw.output ?? 'text';
   if (!VALID_HEADLESS_OUTPUTS.has(output)) {
     throw new Error(`Agent "${agentId}" has invalid headless output mode: ${output}`);
@@ -92,6 +95,7 @@ function validateHeadlessBlock(raw, agentId) {
     enabled,
     verified,
     prompt,
+    ...(prompt === 'arg' ? { promptFlag: raw.promptFlag } : {}),
     args,
     output,
     access,

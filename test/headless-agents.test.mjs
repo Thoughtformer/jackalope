@@ -64,6 +64,7 @@ test('headless invocation builds stdin/arg prompts, access scopes, model/session
           enabled: true,
           verified: true,
           prompt: 'arg',
+          promptFlag: '--message',
           args: ['-q'],
           output: 'text',
           access: {
@@ -103,8 +104,8 @@ test('headless invocation builds stdin/arg prompts, access scopes, model/session
     access: 'read-only',
     registry,
   });
-  assert.deepEqual(argInv.args, ['-q', '--ro', argPrompt]);
-  assert.equal(argInv.args.at(-1), argPrompt);
+  assert.deepEqual(argInv.args, ['-q', '--ro', `--message=${argPrompt}`]);
+  assert.equal(argInv.args.at(-1), `--message=${argPrompt}`);
   assert.equal(argInv.input, '');
 
   // Read-only headless agent rejects workspace-write
@@ -224,7 +225,7 @@ test('text decoder reports redacted failure diagnostics and classifies Gemini er
   assert.equal(decode('UNSUPPORTED_CLIENT').needsInput, true);
   assert.equal(decode('sk-' + 'a'.repeat(32)).error, '[credential removed]');
   assert.equal(decode('   \n').error, 'The provider ended without reporting a completed turn');
-  assert.equal(decode('x'.repeat(600)).error.length, 500);
+  assert.equal(decode('auth failed '.repeat(50)).error.length, 500);
   assert.ok(decode(`${'x'.repeat(600)}\nlast diagnostic`).error.endsWith('last diagnostic'));
   assert.equal(decode('error authenticating', 0).needsInput, true);
 });

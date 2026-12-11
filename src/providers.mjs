@@ -14,6 +14,9 @@ const excludedEnvironment = new Set([
   'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY',
   'ANTIGRAVITY_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS',
   'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_QUOTA_PROJECT', 'JACKALOPE_API_TOKEN',
+  'XAI_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN',
+  'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'OPENROUTER_API_KEY', 'OPENAI_API_BASE',
+  'AZURE_OPENAI_API_KEY', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_BEARER_TOKEN_BEDROCK',
 ]);
 const cliEntries = [
   { id: 'codex', label: 'Codex', mode: 'cli', url: 'https://chatgpt.com/codex' },
@@ -88,9 +91,16 @@ export function resolveProviderCommand(providerId, registry = loadTrustedRegistr
   return { command: null, prefixArgs: [], installed: false, error: null };
 }
 
+export function filterProviderEnvironment(env) {
+  return Object.fromEntries(Object.entries(env)
+    .filter(([name]) => {
+      const upper = name.toUpperCase();
+      return upper.startsWith('OLLAMA_') || (!excludedEnvironment.has(upper) && !/(API_KEY|AUTH_TOKEN|ACCESS_TOKEN|OAUTH_TOKEN|SESSION_TOKEN|SECRET_ACCESS_KEY)$|BEARER_TOKEN/.test(upper));
+    }));
+}
+
 function providerEnvironment() {
-  return Object.fromEntries(Object.entries(process.env)
-    .filter(([name]) => !excludedEnvironment.has(name.toUpperCase())));
+  return filterProviderEnvironment(process.env);
 }
 
 function listenLines(stream, accept) {
@@ -467,7 +477,8 @@ export function providerInvocation({ providerId, prompt, model, effort, sessionI
   }
   let input = prompt;
   if (headless.prompt === 'arg') {
-    args.push(prompt);
+    if (headless.promptFlag === '--') args.push('--', prompt);
+    else args.push(`${headless.promptFlag}=${prompt}`);
     input = '';
   }
   return { args, input };
@@ -585,7 +596,7 @@ export function createProviderDecoder(providerId, onEvent = () => {}, { output }
         : needsInput ? 'The provider requires sign-in, input, or approval in its CLI'
           : 'The provider ended without reporting a completed turn';
       const textError = !ok && mode === 'text'
-        ? redactSecrets(diagnostics.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join(' | ')).slice(-500)
+        ? redactSecrets(diagnostics.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join(' | ')).replace(/[A-Za-z0-9_-]{40,}/g, '[credential removed]').slice(-500)
         : '';
       return { text, sessionId, usage, quotaLimited, needsInput, ok, exitCode,
         error: ok ? null : textError || reason || error || reasonFromState };

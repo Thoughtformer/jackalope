@@ -128,6 +128,7 @@ Drop a JSON file in `.jackalope/agents/` to add a terminal agent or override an 
 | `enabled` | Only `true` enables the adapter; default false. |
 | `verified` | `false` disables it; omitted defaults to true. Set true after checking flags. |
 | `prompt` | `stdin` (default) or `arg`. |
+| `promptFlag` | Required for `arg`: `--` or a long flag matching `^--[a-z0-9][a-z0-9-]{0,40}$`. The prompt follows `--` or is sent as one `--flag=prompt` argument. |
 | `output` | `text` (default), `codex-jsonl`, or `agy-jsonl`. |
 | `args` | Base argument array, default empty. |
 | `access` | Object with `read-only` argument array (default empty) and optional `workspace-write` argument array. The latter is required for workspace writes. |
@@ -136,6 +137,8 @@ Drop a JSON file in `.jackalope/agents/` to add a terminal agent or override an 
 | `_note` | Optional informational string. |
 
 Argument arrays may total at most 40 strings, each at most 200 characters; placeholders are allowed only as described above. Optional top-level `models` lists model IDs; invalid entries are filtered. On Windows, supported npm `.cmd` shims are resolved to their Node entry point without a shell. Failed text-mode runs show the last stderr text, redacted for known secrets and limited to 500 characters. Compare only offers executable agents with workspace-write access.
+
+Child processes have known credential and provider override variables removed, as well as names matching credential suffixes and `BEARER_TOKEN`; `OLLAMA_` variables are preserved.
 
 **Agent rules and quota.** A trusted manifest may set `rulesFile` to a bare Markdown filename matching `^[A-Za-z0-9._-]{1,64}\.md$`, except `AGENTS.md` and `GEMINI.md`. When its headless adapter is active, mux init and doctor manage that file with a block directing the agent to the shared `AGENTS.md`; content outside the block is preserved. The built-in Claude manifest names `CLAUDE.md`, but its shipped headless adapter is disabled. Project-layer `rulesFile` values are ignored.
 
