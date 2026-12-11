@@ -1,6 +1,6 @@
 # J.A.C.K.A.L.O.P.E. — Product Status
 
-Snapshot: 2026-12-06. For chronological change history, see git log (`git log --oneline`).
+Snapshot: 2026-12-11. For chronological change history, see git log (`git log --oneline`).
 
 ## 1. Core v1 (Shipped & Verified)
 | Feature | Implementation | Verification |
@@ -10,6 +10,7 @@ Snapshot: 2026-12-06. For chronological change history, see git log (`git log --
 | Tiling workbench, pane tree, undo/redo (20 steps) | `public/pane-tree.mjs`, `public/ui-tools.mjs` | `test/pane-tree.test.mjs`, `npm run test:ui` |
 | Named layouts (Save / Load / Delete / Reset) & crash-safe storage | `src/workbench.mjs` (`fsyncSync`), `src/control.mjs`, `src/store.mjs`, `src/mux/accounts.mjs` (`withFileLock` + `fh.sync()`), `src/mux/router.mjs` (`EACCOUNT_PARSE`-only quarantine) | `test/workbench.test.mjs`, `test/store.test.mjs`, `test/mux-handoff.test.mjs` |
 | Config-driven Agent Registry | `agents/*.json`, trusted global `~/.mux/agents` or `$MUX_HOME/agents`, and limited project overrides; `src/agent-registry.mjs`, `src/mux/kit.mjs` manage trusted rule files and quota settings | `test/agent-registry.test.mjs`, `test/agent-trust.test.mjs`, `test/agent-rules-quota.test.mjs` |
+| Agent onboarding and rule detection | `src/onboard.mjs`, `kit/RULE_FILES.txt`, `bin/jackalope.mjs` | `test/onboard.test.mjs`, `test/onboard-rules.test.mjs`, `test/onboard-windows.test.mjs` (provider runs are injected) |
 | Parallel Multi-Agent Compare (isolated worktrees) | `src/race.mjs` (isolated worktrees, startup `pruneOrphans()`), `public/pane-race.mjs` | `test/race.test.mjs` |
 | Config-driven routing and headless agents | `kit/ALLOCATION.toml`, `src/allocation-config.mjs` (custom tasks and write opt-in), `src/providers.mjs`, `src/mux/router.mjs`, `src/mux/handoff.mjs` | `test/allocation-config.test.mjs`, `test/headless-agents.test.mjs`, `test/mux-engines.test.mjs`, `test/packet-roles.test.mjs`, `test/agent-rules-quota.test.mjs` |
 | Workflow steps | `src/control.mjs`, `src/workflows.mjs` (v2 dependencies, pinned agents and isolated writes; legacy workflows) | `test/workflow-v2.test.mjs`, `test/control.test.mjs` |
@@ -23,7 +24,7 @@ Snapshot: 2026-12-06. For chronological change history, see git log (`git log --
 | Theme Editor (10 presets), Logo Chroma, Terminal ANSI mapping | `public/theme-editor.mjs`, `public/terminal-theme.mjs`, `public/style.css` | `test/theme-editor.test.mjs`, `npm run test:ui` |
 | Customizable Keybindings + conflict prompt | `public/keybindings.mjs`, `src/control.mjs` | `test/keybindings.test.mjs`, `npm run test:ui` |
 | Inline terminal image/GIF strip + lightbox | `src/server.mjs` (`/api/terminal-image`), `public/terminal-media.mjs` | `test/workspace.test.mjs` (token, `nosniff`, CSP, SVG attachment, `tmpdir` escape) |
-| Cross-platform CI workflow | `.github/workflows/ci.yml` (`windows-latest` full suite + `ubuntu-latest` `linux-core` headless/CLI suite, Node 24) | Local steps verified (`tsc` 13 modules, `build.ps1`, `npm test` 85/85, `test:ui`) |
+| Cross-platform CI workflow | `.github/workflows/ci.yml` (`windows-latest` full suite + `ubuntu-latest` `linux-core` headless/CLI suite, Node 24) | CI results are reported by the workflow; local Windows `npm test` passed 158 with 5 skipped on 2026-12-11. |
 
 ## 2. Power-User / Experimental
 - **Docked Web Chat Accounts & Compact Skins**: `desktop/WorkbenchHost.cs` + `browser-skin/` — docks managed Chrome/Edge profiles into chat panes. Provider DOM selectors in `browser-skin/` are subject to upstream web-UI changes; Original (unskinned) toggle is provided as fail-closed fallback.

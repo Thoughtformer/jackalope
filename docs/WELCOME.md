@@ -21,7 +21,7 @@ One window where your agents, your chat tabs and your project files sit side by 
 ## What makes it a little different
 
 - **Side by side.** Terminals, chats, files, changes and a live preview in one tiling layout you can save and reload.
-- **Compare before you commit.** Send one task to two to four agents, each in its own isolated copy of your project. Run your own tests on each result, then keep the winner.
+- **Compare before you commit.** Send one task to two to four executable agents with workspace-write access, each in its own isolated copy of your project. Run your own tests on each result, then keep the winner.
 - **Guard rails.** Protected files, secret detection and verify-before-merge help catch the mistakes that are easy to miss.
 - **Local and plain.** No account, no cloud service, and no third-party packages inside the app.
 

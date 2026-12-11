@@ -91,7 +91,7 @@ J.A.C.K.A.L.O.P.E. listens on `127.0.0.1` only, behind a per-launch session (`Ht
 J.A.C.K.A.L.O.P.E. launches official provider CLIs and docks your own local browser sessions using manual handoffs — it does not scrape APIs, automate web logins, or pool credentials. You are responsible for ensuring your account count, usage, and workflows comply with each AI provider's Terms of Service. Not affiliated with or endorsed by Anthropic, OpenAI, Google, xAI, or Microsoft.
 
 ## Documentation & Contact
-- [docs/GUIDE.md](docs/GUIDE.md) — Quick tutorial, `jackalope.toml` reference, CLI, and troubleshooting (`F1` in-app or `jackalope guide`)
+- [docs/GUIDE.md](docs/GUIDE.md) — Quick tutorial, `jackalope.toml` reference, CLI, and troubleshooting (`F1` in-app; `jackalope guide` prints its path)
 - [docs/STATUS.md](docs/STATUS.md), [docs/DECISIONS.md](docs/DECISIONS.md), [docs/STORAGE.md](docs/STORAGE.md)
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [LICENSE](LICENSE)
 - Contact: **thoughtformerstudio@proton.me** (Thoughtformer Studio Commons)
