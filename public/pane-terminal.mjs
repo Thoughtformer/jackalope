@@ -136,7 +136,7 @@ export function mountTerminalPane({
       }
     })();
   }, true);
-  const limited = element('p', 'Limited shell: install Herdr core (hc.exe) for a full terminal.', 'pane-chat-connection');
+  const limited = element('p', 'Limited shell: install Herdr core (hc) for a full terminal.', 'pane-chat-connection');
   limited.hidden = true;
   const target = { target: { kind: 'terminal', paneId: pane.id }, rangeId };
   const roleNotice = element('div', '', 'terminal-role');
