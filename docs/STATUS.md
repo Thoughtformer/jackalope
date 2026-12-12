@@ -24,7 +24,7 @@ Snapshot: 2026-12-11. For chronological change history, see git log (`git log --
 | Theme Editor (10 presets), Logo Chroma, Terminal ANSI mapping | `public/theme-editor.mjs`, `public/terminal-theme.mjs`, `public/style.css` | `test/theme-editor.test.mjs`, `npm run test:ui` |
 | Customizable Keybindings + conflict prompt | `public/keybindings.mjs`, `src/control.mjs` | `test/keybindings.test.mjs`, `npm run test:ui` |
 | Inline terminal image/GIF strip + lightbox | `src/server.mjs` (`/api/terminal-image`), `public/terminal-media.mjs` | `test/workspace.test.mjs` (token, `nosniff`, CSP, SVG attachment, `tmpdir` escape) |
-| Cross-platform CI workflow | `.github/workflows/ci.yml` (`windows-latest` full suite + `ubuntu-latest` `linux-core` headless/CLI suite, Node 24) | CI results are reported by the workflow; local Windows `npm test` passed 158 with 5 skipped on 2026-12-11. |
+| Cross-platform CI workflow | `.github/workflows/ci.yml` (`windows-latest` full suite + `ubuntu-latest` `linux-core` headless/CLI suite, Node 24); macOS is not covered by CI | CI results are reported by the workflow; local Windows `npm test` passed 158 with 5 skipped on 2026-12-11. |
 
 ## 2. Power-User / Experimental
 - **Docked Web Chat Accounts & Compact Skins**: `desktop/WorkbenchHost.cs` + `browser-skin/` — docks managed Chrome/Edge profiles into chat panes. Provider DOM selectors in `browser-skin/` are subject to upstream web-UI changes; Original (unskinned) toggle is provided as fail-closed fallback.
@@ -36,6 +36,8 @@ Snapshot: 2026-12-11. For chronological change history, see git log (`git log --
 - **Runtime integrity checker** (`src/check-baseline.mjs`): verifies zero-npm-dependency `package.json`, `src/allocation-data.json`, `kit/VERSION`, and vendored xterm (`npm run check:baseline`).
 
 ## 4. Known Non-Goals (Current Release)
-- Native desktop shell on macOS / Linux (browser-only loopback mode + headless `jackalope` CLI run cross-platform on Node >= 24 and are CI-tested on `ubuntu-latest`; native WebView2 shell is Windows 10/11 x64 only).
 - Full IDE language-server / AST code editor (Editor pane is intentionally a fast plain-text editor).
 - Code-signed MSI installer (currently distributed via `desktop/package-release.ps1` ZIP bundle).
+
+## 5. Roadmap (Planned, Not Yet Built)
+- Native desktop apps for Linux and macOS with a native window, docked chat panes, notifications and installers. The Windows-only native shell will be rebuilt in a cross-platform language; there is no committed date.

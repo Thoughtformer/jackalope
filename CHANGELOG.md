@@ -30,6 +30,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ### Security
 - Project manifests cannot supply trusted execution, quota, rule or fingerprint settings or replace protected execution identities; provider credentials are filtered from agent environments.
 
+### Documentation
+- Added platform-support tables covering browser and terminal limitations, and a roadmap for native Linux and macOS desktop apps.
+
 ## [0.1.0] — 2026-12-06
 
 ### Added

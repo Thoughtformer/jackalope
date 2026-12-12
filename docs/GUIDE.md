@@ -13,11 +13,11 @@ It runs on your machine. The server listens on `127.0.0.1` only.
 ## 2. Quick start
 
 **Requirements**
-- Windows 10/11 (x64) for the desktop app. Linux and macOS work in browser-only and command-line mode.
+- Windows 10/11 (x64) for the desktop app. Linux and macOS use the browser workbench and command-line tools; macOS is expected to work in the same modes but is not covered by CI.
 - Node.js 24 or newer (`node -v`).
 - PowerShell 7 on Windows (`pwsh -v`) for building from source and optional terminal process helpers.
-- Microsoft Edge WebView2 Runtime (included with Windows 11).
-- Optional: `hc.exe` (herdr-core) for full interactive terminals. Without it, Jackalope falls back to a simpler pipe shell.
+- Microsoft Edge WebView2 Runtime for the Windows desktop app (included with Windows 11).
+- Optional: install herdr-core for interactive terminals. Without it, the pipe shell accepts submitted commands only.
 
 **Launch**
 ```powershell
@@ -29,6 +29,22 @@ pwsh -NoProfile -File "desktop\Open JACKALOPE.ps1"
 npm start
 ```
 In browser mode the terminal prints a one-time `/auth?n=…` link. Open that link once to sign in.
+
+### Platform support
+
+| Feature | Windows | Linux / macOS |
+|---|---|---|
+| Command-line tools (`jackalope`, `mux`) | Yes, Node >= 24 | Yes, Node >= 24 |
+| Routing, allocation, agent onboarding, packets, workflows | CLI and browser workbench | CLI and browser workbench |
+| Workbench window | Native desktop app or browser | Browser (`jackalope serve`) |
+| Docked web chat panes | Desktop app only | No; open chats separately and copy and paste packets |
+| Interactive terminals | Install herdr-core; otherwise submitted commands only | Install herdr-core; otherwise submitted commands only |
+| File clipboard copy | Yes | No |
+| Native toasts and tray icon | Desktop app | No; browser notifications may be available |
+| Installer / release bundle | ZIP bundle | None; run from source |
+| Automated testing | `windows-latest` | `ubuntu-latest`; macOS not in CI |
+
+Per Herdr's documentation, its installers cover Linux and macOS, the macOS build is Apple silicon, and herdr-app on Linux needs a Vulkan driver. See the [roadmap](../README.md#roadmap--coming-soon) for planned native desktop apps.
 
 **First five minutes**
 1. Open a project folder. This creates a **Range**.
@@ -318,7 +334,7 @@ Then open `http://127.0.0.1:4177/status`. The server only accepts requests addre
 | App will not start | Check `node -v` is 24 or newer, and `pwsh -v` works on Windows. |
 | Windows warns about the app | The executable is unsigned. Choose "More info → Run anyway" if you trust the download. Verify the SHA-256 from the release page. |
 | Blank window | Install the WebView2 Runtime. |
-| Terminal is basic | `hc.exe` is not installed. The pipe-shell fallback works but is not a full terminal. |
+| Terminal is basic | Install herdr-core for a full terminal. On Linux/macOS, a terminal that only accepts submitted commands means herdr-core (`hc`) isn't installed. |
 | "Missing or invalid workspace token" | Open the one-time `/auth` link again, or restart the app. |
 | Port already in use | Pass `--port <n>` to `jackalope serve`. |
 | Commit fails with "Author identity unknown" | Set a git identity: `git config --global user.name "…"` and `git config --global user.email "…"`. |

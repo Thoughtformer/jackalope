@@ -6,7 +6,7 @@ A local, Windows-first control room for running and coordinating AI coding agent
 
 ## What It Does
 - **Unified Tiling Workbench**: Arrange Terminals, docked Web Chat accounts, Files, Editor, Changes, Log Editor (with expandable inline editor toggle), Parallel Compare, and Live Preview in one draggable, linkable, savable pane tree.
-- **Config-Driven Agent Registry (`agents/*.json`)**: Declarative JSON manifests for `codex`, `claude`, `gemini`, `agy`, `grok`, and `aider` — drop custom JSON files into `.jackalope/agents/` to add CLI agents (with `protocol` metadata and an `acpRequest` JSON-RPC helper) without editing source code.
+- **Config-Driven Agent Registry (`agents/*.json`)**: Built-in and trusted global manifests configure unattended agents; project manifests can add terminal-pane agents but cannot enable unattended execution or change a trusted agent's binary.
 - **Parallel Multi-Agent Compare & Merge Guards**: Dispatch one task to 2–4 agents in isolated Git worktrees, run your project's declared `jackalope.toml` `verify_command` per worktree, enforce glob-aware `protected_paths` / `owned_paths` / secret scanning / verify-before-merge, and apply the winning worktree in one click. Compare runs agents that have an executable headless adapter.
 - **Session Ledger, Headless CLI & Read-Only Status**: Searchable per-Range timeline (`Ledger` pane), headless `jackalope` CLI (`status`, `agents`, `verify`, `handoff`, `serve`), and a loopback-only read-only `/status` view (reachable remotely via SSH port forwarding, e.g. `ssh -L 4177:127.0.0.1:4177 <host>`).
 - **Range & Dogie Model**:
@@ -21,11 +21,11 @@ A local, Windows-first control room for running and coordinating AI coding agent
   - Customizable Keybindings in Settings with conflict detection.
 
 ## Prerequisites
-- **Windows 10/11 (x64)** for the full native desktop shell (Linux / macOS are supported in browser-only loopback + headless `jackalope` CLI mode on Node >= 24, verified by the `linux-core` CI job on `ubuntu-latest`)
+- **Windows 10/11 (x64)** for the native desktop shell. Linux and macOS use the browser workbench and command-line tools; Windows and Ubuntu are covered by CI, while macOS is expected to work in the same modes but is not covered by CI.
 - **Node.js >= 24** (`node -v`)
 - **PowerShell 7 (`pwsh`)** (`pwsh -v`) — Windows only; used for terminal process identity, desktop launcher, and build/release scripts
-- **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11)
-- *(Optional)* **`herdr-core` (`hc.exe`)** — an external ConPTY bridge binary for full interactive terminal emulation (automatically falls back to a pipe shell if absent)
+- **Microsoft Edge WebView2 Runtime** for the Windows desktop app (pre-installed on Windows 11)
+- *(Optional)* Install **herdr-core** for interactive terminals; otherwise the pipe shell accepts submitted commands only.
 
 ## Quick Start
 ```powershell
@@ -36,9 +36,26 @@ A local, Windows-first control room for running and coordinating AI coding agent
 # From source (Windows desktop):
 pwsh -NoProfile -File "desktop\Open JACKALOPE.ps1"
 
-# Or run the loopback web server directly in a browser (Windows / Linux / macOS):
+# Or run the loopback workbench in a browser (Windows / Linux / macOS):
 npm start
 ```
+Open the one-time authentication link printed in the terminal. `jackalope serve` also starts the browser workbench. Docked chats require the Windows desktop host; in a browser, open chats separately and use copy-and-paste packets.
+
+### Platform support
+
+| Feature | Windows | Linux / macOS |
+|---|---|---|
+| Command-line tools (`jackalope`, `mux`) | Yes, Node >= 24 | Yes, Node >= 24 |
+| Routing, allocation, agent onboarding, packets, workflows | CLI and browser workbench | CLI and browser workbench |
+| Workbench window | Native desktop app or browser | Browser (`jackalope serve`) |
+| Docked web chat panes | Desktop app only | No; open chats separately and copy and paste packets |
+| Interactive terminals | Install herdr-core; otherwise submitted commands only | Install herdr-core; otherwise submitted commands only |
+| File clipboard copy | Yes | No |
+| Native toasts and tray icon | Desktop app | No; browser notifications may be available |
+| Installer / release bundle | ZIP bundle | None; run from source |
+| Automated testing | `windows-latest` | `ubuntu-latest`; macOS not in CI |
+
+Per Herdr's documentation, its installers cover Linux and macOS, the macOS build is Apple silicon, and herdr-app on Linux needs a Vulkan driver.
 
 ## Default Keybindings
 All shortcuts can be rebound in **Settings → Keybindings**:
@@ -76,7 +93,7 @@ flowchart LR
   Server --> UI["public/*.mjs\n(13 Typed ESM Workbench Modules)"]
 ```
 
-- `agents/` — Declarative agent manifests (`codex.json`, `claude.json`, `gemini.json`, `agy.json`, `grok.json`, `aider.json`); user overrides in `.jackalope/agents/*.json`.
+- `agents/` — Built-in agent manifests; `~/.mux/agents/` holds trusted global manifests and `.jackalope/agents/` holds limited project manifests.
 - `src/server.mjs` — Loopback HTTP server (`127.0.0.1`), single-use `/auth` bootstrap → `HttpOnly; SameSite=Strict` session cookie (plus `X-Jackalope-Token` header), Host/Origin checks, CSP.
 - `src/workbench.mjs` — Scoped filesystem/editor/git-diff/changes, PTY/POSIX terminals, local preview server, atomic `fsync` JSON storage (`schemaVersion: 1` + `.bak` recovery).
 - `src/control.mjs`, `src/agent-registry.mjs`, `src/race.mjs`, `src/project-profile.mjs`, `src/verify.mjs`, `src/guards.mjs`, `src/ledger-timeline.mjs` — Config-driven agent registry (manifest metadata + `acpRequest` helper), parallel Git worktree compare, `jackalope.toml` profiles, real project verify with process-tree timeout kill, glob-aware merge/commit guards + secret scanning, searchable session ledger, quota routing, skills/workflows.
@@ -84,8 +101,13 @@ flowchart LR
 - `public/` — Zero-build ESM frontend: 13 `// @ts-check` modules (`pane-tree.mjs`, `pane-finder.mjs`, `pane-changes.mjs`, `pane-files.mjs`, `pane-terminal.mjs`, `pane-chat.mjs`, `pane-race.mjs`, `pane-ledger.mjs`, `status.mjs`, `keybindings.mjs`, `theme-editor.mjs`, `terminal-theme.mjs`, `terminal-media.mjs`), alongside unchecked entrypoints (`app.mjs`, `ui-tools.mjs`) and `style.css`.
 - `desktop/WorkbenchHost.cs` — WinForms + WebView2 desktop shell with docked browser profiles and foreground Explorer integration.
 
+## Roadmap / Coming soon
+Planned: native desktop apps for Linux and macOS with the same experience as the Windows app, including a native window, docked chat panes, notifications and installers. The Windows app uses Windows-only components, so the native shell will be rebuilt in a cross-platform language rather than ported. There is no committed date.
+
 ## Trust Model
 J.A.C.K.A.L.O.P.E. listens on `127.0.0.1` only, behind a per-launch session (`HttpOnly; SameSite=Strict` cookie or `X-Jackalope-Token`). Terminals and agents run with your OS user permissions. The Preview pane executes the project's own Node module, so only preview projects you trust. Merge and commit guards block protected paths, out-of-scope edits, failed verification, and obvious secrets — they are a safety net, not an OS sandbox.
+
+Unattended agent execution is enabled only by manifests in the built-in `agents/` folder or `~/.mux/agents`. Project folders can add terminal-pane agents but cannot enable unattended execution or change a trusted agent's binary. Provider credentials are stripped from agent environments.
 
 ## Provider Terms of Service & Affiliation
 J.A.C.K.A.L.O.P.E. launches official provider CLIs and docks your own local browser sessions using manual handoffs — it does not scrape APIs, automate web logins, or pool credentials. You are responsible for ensuring your account count, usage, and workflows comply with each AI provider's Terms of Service. Not affiliated with or endorsed by Anthropic, OpenAI, Google, xAI, or Microsoft.
