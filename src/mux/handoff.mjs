@@ -3,10 +3,10 @@ import path from 'node:path';
 import { generateTaskId, validateEnvelope } from './envelope.mjs';
 
 export const packetRoles = {
-  review: { template: 'claude-review', role: 'reviewer', provider: 'claude' },
-  write: { template: 'claude-writing', role: 'writer', provider: 'claude' },
-  scout: { template: 'grok-scout', role: 'scout', provider: 'grok' },
-  research: { template: 'gemini-chat-request', role: 'researcher', provider: 'gemini' },
+  review: { template: 'claude-review', account_role: 'reviewer' },
+  write: { template: 'claude-writing', account_role: 'writer' },
+  scout: { template: 'grok-scout', account_role: 'scout' },
+  research: { template: 'gemini-chat-request', account_role: 'researcher' },
 };
 
 export function parseChatTemplates(markdown) {
@@ -26,13 +26,13 @@ function trimDiff(diff, owned) {
   }).join('').trim();
 }
 
-export function composePacket(role, task, inputs, account, templates, maxChars) {
-  const config = packetRoles[role];
-  if (!config || account.provider !== config.provider || account.role !== config.role) {
+export function composePacket(role, task, inputs, account, templates, maxChars, roles = packetRoles) {
+  const config = Object.hasOwn(roles, role) ? roles[role] : null;
+  if (!config || account.role !== config.account_role) {
     throw new Error('Account does not support this packet role');
   }
   const preferencesId = account.provider === 'gemini' ? 'gemini-chat-preferences' : `${account.provider}-preferences`;
-  const preferences = templates.get(preferencesId);
+  const preferences = templates.get(preferencesId) ?? templates.get('generic-preferences');
   const template = templates.get(config.template);
   if (!preferences || !template) throw new Error('Required chat template is missing');
 

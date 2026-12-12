@@ -44,6 +44,9 @@ import {
   visitPanes,
 } from './pane-tree.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
+import { showPermissionBypassBadge } from './paste-guard.mjs';
+import { createAwayDigestController } from './away-digest.mjs';
+import { accumulateAgentTime, formatDuration, readAgentHours, showAgentHoursCounter, showDogieRunTime, summarizeLast7Days, writeAgentHours } from './run-time.mjs';
 import { findTextOffsets, selectTextareaMatch } from './terminal-media.mjs';
 export { syncTerminalTheme };
 import { createPaneFinder } from './pane-finder.mjs';
@@ -199,7 +202,7 @@ export function noticeLifetime(notice) {
   };
 }
 
-export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, onFiles, openFile, onRange, showWorkbench, pickFolder, openRoleTarget, assignedRole, copyRole, onAgentChange }) {
+export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, onFiles, openFile, onRange, showWorkbench, pickFolder, openRoleTarget, assignedRole, copyRole, onAgentChange, onAlert }) {
   const firstRange = { id: crypto.randomUUID(), root: '', layout: null };
   let data = { activeRange: firstRange.id, ranges: [firstRange] };
   let savedLayout;
@@ -245,6 +248,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   };
   for (const content of Object.values(contents)) parking.append(content);
   const leaves = new Map();
+  const awayDigest = createAwayDigestController({
+    onFocusPane(paneId) {
+      const leaf = leaves.get(paneId);
+      if (leaf?.pane) focusDogie({ pane: leaf.pane });
+    },
+  });
   const groupViews = new WeakMap();
   const native = window.chrome?.webview;
   let lastNativeLayout = '';
@@ -386,7 +395,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const slots = [];
     const update = document.getElementById('core-update');
     const overlay = update.hidden ? null : update.getBoundingClientRect();
-    if (!paneDrag?.active && !linkOrigin && !document.getElementById('routing-prompt')?.open && root.closest('.view') && !root.closest('.view').hidden &&
+    if (!paneDrag?.active && !linkOrigin && !document.querySelector('dialog[open]') && root.closest('.view') && !root.closest('.view').hidden &&
         document.getElementById('splash').hidden) {
       const surfaces = [...root.querySelectorAll('[data-native-chat]')];
       surfaces.sort((left, right) => Number(left.dataset.nativeChat === focused?.id) - Number(right.dataset.nativeChat === focused?.id));
@@ -430,6 +439,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     new ResizeObserver(scheduleNativeLayout).observe(document.getElementById('core-update'));
     new MutationObserver(scheduleNativeLayout).observe(root.closest('.view'), { attributes: true, attributeFilter: ['hidden'] });
     new MutationObserver(scheduleNativeLayout).observe(document.getElementById('splash'), { attributes: true, attributeFilter: ['hidden'] });
+    new MutationObserver(scheduleNativeLayout).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
     addEventListener('resize', scheduleNativeLayout);
     addEventListener('scroll', scheduleNativeLayout, true);
   }
@@ -451,6 +461,27 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (!ready || replayingHistory) return;
     layoutHistory.record(activeRange()?.id, layout);
   }
+  function reconcileLivePanes(node) {
+    if (!node) return node;
+    if (node.children) {
+      node.children = node.children.map(reconcileLivePanes);
+      return node;
+    }
+    if (node.tabs) {
+      node.tabs = node.tabs.map(reconcileLivePanes);
+      return node;
+    }
+    const leaf = leaves.get(node.id);
+    if (!leaf || leaf.pane === node || leaf.pane.kind !== node.kind) return node;
+    const live = leaf.pane;
+    if (node.collapsed) live.collapsed = true; else delete live.collapsed;
+    if (node.previousRatio !== undefined) live.previousRatio = node.previousRatio; else delete live.previousRatio;
+    if (node.linkGroup) live.linkGroup = node.linkGroup; else delete live.linkGroup;
+    if (node.account !== undefined) live.account = node.account; else delete live.account;
+    if (Array.isArray(node.accounts)) live.accounts = node.accounts; else delete live.accounts;
+    return live;
+  }
+  const paneSession = (pane) => leaves.get(pane?.id)?.pane?.session ?? pane?.session;
   function applyHistoryStep(delta) {
     if (!ready) return false;
     const next = layoutHistory.step(activeRange()?.id, layout, delta);
@@ -460,7 +491,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       zoomed = null;
       linkOrigin = undefined;
       clearLinkPreview();
-      layout = next;
+      layout = reconcileLivePanes(next);
       focused = activePane(layout);
       update();
       saveLayout();
@@ -545,9 +576,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const entries = [];
     visitPanes(layout, (pane) => {
       const leaf = leaves.get(pane.id);
-      const state = terminalAgents.get(pane.session);
+      const state = terminalAgents.get(paneSession(pane));
       if (leaf && state && (state.agent || includeShells)) entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
-        model: state.model, attention: state.attention, working: state.working, activity: state.activity });
+        model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), startedAt: state.startedAt || 0, activity: state.activity });
       for (const account of leaf?.accounts?.() ?? []) {
         entries.push({ pane, account: account.id, accountProvider: account.provider, agent: account.provider === 'chatgpt' ? 'codex' : account.provider, name: account.label, model: account.model, activity: chatActivity.get(account.id) });
       }
@@ -565,7 +596,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     };
     return dogieEntries({ includeShells: true }).flatMap((entry) => {
       const { pane, account, accountProvider, agent, name } = entry;
-      const id = account || pane.session;
+      const id = account || paneSession(pane);
       const kind = account ? 'account' : 'terminal';
       const providerIds = account ? chatProviders[accountProvider] ?? [accountProvider]
         : [agent === 'agy' ? 'gemini' : agent === 'gemini' ? 'gemini-cli' : agent].filter(Boolean);
@@ -593,8 +624,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const group = activeRange();
     const visible = workbenchVisible();
     const folder = group.root.split(/[\\/]/).filter(Boolean).at(-1) ?? group.name;
-    const display = entries.map(({ pane, account, name, agent, model, attention, working, activity }) => ({
-      pane, account, name, agent, model, needs: Boolean(attention),
+    const showYolo = showPermissionBypassBadge();
+    const showRuntime = showDogieRunTime();
+    const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, startedAt, activity }) => ({
+      pane, account, name, agent, model, needs: Boolean(attention), risky: Boolean(risky && showYolo),
+      startedAt: showRuntime && !account && startedAt ? startedAt : 0,
       running: Boolean(working && activity > Date.now() - 3000 && visible && leaves.get(pane.id).section.isConnected),
       age: age(activity), current: focused === pane && (!account || pane.account === account),
     }));
@@ -618,7 +652,18 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         if (entry.current) row.setAttribute('aria-current', 'true');
         const label = element('span', '', 'dogie-label');
         label.append(element('span', entry.name, 'dogie-name'));
+        if (entry.risky) {
+          const badge = element('span', 'YOLO', 'yolo-badge');
+          badge.dataset.tip = 'Launched with permission checks disabled';
+          badge.title = 'Launched with permission checks disabled';
+          label.append(badge);
+        }
         if (entry.model) label.append(element('span', entry.model, 'dogie-folder'));
+        if (entry.startedAt) {
+          const rt = element('span', `running ${formatDuration(Date.now() - entry.startedAt)}`, 'dogie-runtime');
+          rt.dataset.startedAt = String(entry.startedAt);
+          label.append(rt);
+        }
         const state = element('span', '', 'dogie-state');
         if (entry.needs) state.dataset.attention = '';
         row.dataset.tip = entry.name + ' · ' + group.root;
@@ -681,6 +726,47 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   setInterval(detectAgents, 2000);
   document.addEventListener('visibilitychange', renderAgentActivity);
   new MutationObserver(renderAgentActivity).observe(root.closest('.view'), { attributes: true, attributeFilter: ['hidden'] });
+
+  let agentHoursDays = readAgentHours();
+  let lastRuntimeTick = Date.now();
+  let agentHoursEl = null;
+  function syncAgentHoursDisplay(now = Date.now()) {
+    if (!showAgentHoursCounter()) {
+      agentHoursEl?.remove();
+      agentHoursEl = null;
+      return;
+    }
+    if (!agentHoursEl) {
+      agentHoursEl = element('span', '', 'agent-hours-counter');
+      agentHoursEl.id = 'agent-hours-counter';
+      const masthead = document.querySelector('.masthead');
+      if (masthead) masthead.append(agentHoursEl);
+    }
+    const { todayMs, tooltip } = summarizeLast7Days(agentHoursDays, now);
+    const nextText = `Agent time today ${formatDuration(todayMs)}`;
+    if (agentHoursEl.textContent !== nextText) agentHoursEl.textContent = nextText;
+    agentHoursEl.dataset.tip = tooltip;
+    agentHoursEl.title = tooltip;
+  }
+  syncAgentHoursDisplay();
+  setInterval(() => {
+    const now = Date.now();
+    if (document.hidden) { lastRuntimeTick = now; return; }
+    if (showDogieRunTime()) {
+      for (const el of dogies.querySelectorAll('.dogie-runtime[data-started-at]')) {
+        const started = Number(el.dataset.startedAt);
+        if (started > 0) el.textContent = `running ${formatDuration(now - started)}`;
+      }
+    }
+    let busyCount = 0;
+    for (const st of terminalAgents.values()) if (agentBusy(st)) busyCount += 1;
+    if (busyCount > 0) {
+      agentHoursDays = accumulateAgentTime(agentHoursDays, { now, lastTickAt: lastRuntimeTick, busyCount });
+      writeAgentHours(agentHoursDays);
+    }
+    lastRuntimeTick = now;
+    syncAgentHoursDisplay(now);
+  }, 1000);
 
 
   function selectRange(range) {
@@ -748,10 +834,13 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }));
 
   async function disposePane(pane, rangeId = data.activeRange) {
-    if (pane.kind === 'terminal' && pane.session) {
-      terminalAgents.delete(pane.session);
-      await post('tool.terminalStop', { id: pane.session, rangeId });
+    const session = paneSession(pane);
+    if (pane.kind === 'terminal' && session) {
+      terminalAgents.delete(session);
+      await post('tool.terminalStop', { id: session, rangeId });
       pane.session = null;
+      const livePane = leaves.get(pane.id)?.pane;
+      if (livePane) livePane.session = null;
     }
     const leaf = leaves.get(pane.id);
     leaf?.dispose?.();
@@ -900,7 +989,6 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const role = assignedRole(target);
     const options = [
       ['Open', open],
-      ['R', () => openRoleTarget(target)],
       ...(role ? [['Copy role', () => copyRole(role.instructions)]] : []),
       ['Rename', () => {
         const field = element('input');
@@ -927,11 +1015,6 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         return action();
       });
       if (label === 'Open') control.disabled = !account.browser_profile;
-      if (label === 'R') {
-        control.className = 'role-button';
-        control.title = 'Assign role';
-        control.setAttribute('aria-label', 'Assign role');
-      }
       menu.append(control);
     }
     presentMenu(event);
@@ -967,6 +1050,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
 
   function showMenu(event, pane) {
     beginMenu(event);
+    const contextActions = leaves.get(pane.id)?.contextActions?.(event) ?? [];
+    for (const [label, action] of contextActions) menu.append(button(label, action));
     const group = groupFor(pane);
     const target = group ?? pane;
     const types = element('div', 'Set pane to', 'pane-menu-label');
@@ -1425,7 +1510,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   });
 
   function tabTitle(pane) {
-    return agentLabels[terminalAgents.get(pane.session)?.agent] ?? pane.kind[0].toUpperCase() + pane.kind.slice(1);
+    return agentLabels[terminalAgents.get(paneSession(pane))?.agent] ?? pane.kind[0].toUpperCase() + pane.kind.slice(1);
   }
 
   function showTabMenu(event, group, pane) {
@@ -1561,6 +1646,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       renderAgent,
       renderDogies,
       notifyDesktop,
+      onTerminalAlert: (type, sessionId, paneId) => {
+        if (type === 'finished' || type === 'attention') awayDigest.record(type, sessionId, paneId);
+        onAlert?.(type, leaves.get(paneId)?.section ?? null);
+      },
+      availableTargets,
       store,
     });
   }
@@ -1641,8 +1731,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   function updateTabLabels(group) {
+    const showYolo = showPermissionBypassBadge();
     for (const { pane, select, title, attention, close } of groupViews.get(group) ?? []) {
-      const agent = terminalAgents.get(pane.session)?.agent;
+      const session = paneSession(pane);
+      const state = terminalAgents.get(session);
+      const agent = state?.agent;
       const name = tabTitle(pane);
       if (title.textContent !== name) {
         title.textContent = name;
@@ -1656,7 +1749,39 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         next.setAttribute('aria-hidden', 'true');
         mark.replaceWith(next);
       }
-      attention.hidden = !terminalAgents.get(pane.session)?.attention;
+      const existingYolo = select.querySelector('.yolo-badge');
+      if (state?.risky && showYolo) {
+        if (!existingYolo) {
+          const badge = element('span', 'YOLO', 'yolo-badge');
+          badge.dataset.tip = 'Launched with permission checks disabled';
+          badge.title = 'Launched with permission checks disabled';
+          title.after(badge);
+        }
+      } else {
+        existingYolo?.remove();
+      }
+      attention.hidden = !state?.attention;
+    }
+    const firstSelect = groupViews.get(group)?.[0]?.select;
+    const strip = firstSelect?.closest('.terminal-group-tabs');
+    if (strip) {
+      requestAnimationFrame(() => {
+        if (!strip.isConnected) return;
+        const tabs = [...strip.querySelectorAll('.group-tab')];
+        if (!tabs.length) return;
+        strip.style.removeProperty('--terminal-tab-width');
+        let maxW = 0;
+        for (const tab of tabs) {
+          const prevW = tab.style.width;
+          const prevFlex = tab.style.flex;
+          tab.style.flex = '0 0 auto';
+          tab.style.width = 'max-content';
+          maxW = Math.max(maxW, Math.ceil(tab.getBoundingClientRect().width));
+          tab.style.flex = prevFlex;
+          tab.style.width = prevW;
+        }
+        if (maxW > 0) strip.style.setProperty('--terminal-tab-width', `${maxW}px`);
+      });
     }
   }
 
@@ -1707,7 +1832,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       styleToggle(eye, Boolean(group.collapsed));
       const active = activePane(group);
       if (active?.kind === 'terminal') {
-        const st = terminalAgents.get(active.session);
+        const st = terminalAgents.get(paneSession(active));
         const track = createRunTrack(Boolean(agentBusy(st) && workbenchVisible()));
         header.append(strip, track, eye, linkButton(() => activePane(group)));
       } else {
@@ -2105,6 +2230,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       ];
     },
     refreshRoles() { for (const leaf of leaves.values()) leaf.updateRole?.(); },
+    refreshTimers() { renderDogies(); syncAgentHoursDisplay(); },
     add(kind) { addPane(newPane(kind)); }, openChatAccount(id) {
     showWorkbench();
     let firstChat;
@@ -2178,14 +2304,18 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       if (pane.kind === 'terminal' && pane.id && leaves.has(pane.id)) terminals.push(pane);
     });
     if (!terminals.length) return;
-    const idx = terminals.indexOf(focused);
+    const idx = terminals.findIndex((p) => p === focused || p.id === focused?.id);
     const next = terminals[(idx + 1) % terminals.length];
+    if (zoomedPaneId && zoomedPaneId !== next.id) {
+      zoomedPaneId = next.id;
+      applyZoom();
+    }
     focusTab(next, true);
   }, cycleActiveAgent() {
     if (!ready) return;
     const active = [];
     visitPanes(layout, (pane) => {
-      if (pane.kind === 'terminal' && terminalAgents.get(pane.session)?.agent) active.push(pane);
+      if (pane.kind === 'terminal' && terminalAgents.get(paneSession(pane))?.agent) active.push(pane);
       else if (pane.kind === 'chat' && pane.account) active.push(pane);
     });
     if (!active.length) return;

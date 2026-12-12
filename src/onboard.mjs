@@ -1,0 +1,260 @@
+import { createHash, randomInt } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, writeFile, rm, access, readdir } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline/promises';
+import { git } from './git-workspace.mjs';
+import { isHeadlessActive, loadAgentRegistry, loadTrustedRegistry, validateAgentManifest } from './agent-registry.mjs';
+import { launch, readProviderQuota, resolveProviderCommand, runProvider } from './providers.mjs';
+import { appendSurface, loadAllocation } from './allocation-config.mjs';
+import { MANAGED_FILES } from './mux/kit.mjs';
+
+const examples = fileURLToPath(new URL('../agents/', import.meta.url));
+const globalDir = () => join(process.env.MUX_HOME || join(homedir(), '.mux'), 'agents');
+
+function candidateRegistry(manifest) {
+  return { agents: [manifest], byProviderId: new Map([[manifest.providerId, manifest]]), binaryFor: (id) => id === manifest.providerId ? manifest.binary : id };
+}
+
+export async function fingerprintAgent(binary, { launcher = launch, resolver = resolveProviderCommand } = {}) {
+  const resolved = resolver(binary, { binaryFor: () => binary });
+  if (!resolved.command) throw new Error(resolved.error || `install ${binary} and make sure it is on PATH`);
+  const run = async (flag) => {
+    const result = await launcher(resolved.command, [...resolved.prefixArgs, flag], { timeout: 15000 });
+    if (result.code !== 0) throw new Error(result.reason || `${binary} ${flag} failed`);
+    return result.stdout || '';
+  };
+  const version = (await run('--version')).split(/\r?\n/).find((line) => line.trim())?.trim() || '';
+  if (!version || version.length > 120) throw new Error('Invalid version output');
+  const helpText = await run('--help');
+  return { version, helpSha256: createHash('sha256').update(helpText.replace(/\s+/g, ' ').trim()).digest('hex'), helpText };
+}
+
+export function checkRecipe(headless, helpText) {
+  const flags = [...(headless.args || []), ...Object.values(headless.access || {}).flat(), ...(headless.model || []), ...(headless.resume || []), ...(headless.promptFlag ? [headless.promptFlag] : [])]
+    .filter((token) => token.startsWith('-')).map((token) => token.split('=')[0]);
+  const advertised = new Set(helpText.match(/--[a-z0-9][a-z0-9-]*|--|-[a-z0-9]/gi) || []);
+  return [...new Set(flags.filter((flag) => !advertised.has(flag)))];
+}
+
+export function detectCandidates(helpText) {
+  const groups = {
+    prompt: /(?:--print|--prompt|--message|-p|-m|\bexec\b|\brun\b|\bstdin\b)/gi,
+    read: /(?:--read-only|--sandbox|--approval-mode|--permission-mode|\bplan\b)/gi,
+    write: /(?:\bauto_edit\b|\baccept-edits\b|--yes|\bworkspace-write\b|\bfull-auto\b)/gi,
+    model: /(?:--model|-m)/gi,
+    output: /(?:--output-format|--json|-o)/gi,
+  };
+  return Object.fromEntries(Object.entries(groups).map(([key, pattern]) => [key, [...new Set(helpText.match(pattern) || [])]]));
+}
+
+export async function interactiveWizard({ id, binary, providerId, label, helpText, input = process.stdin, output = process.stdout }) {
+  const rl = createInterface({ input, terminal: false });
+  const lines = rl[Symbol.asyncIterator]();
+  const raw = { id, binary, providerId, label, headless: { enabled: true, verified: true, prompt: 'stdin', args: [], output: 'text', access: { 'read-only': [] }, model: [], resume: [], timeoutMinutes: 10 } };
+  const ask = async (question, apply) => {
+    for (;;) {
+      output.write(question);
+      const next = await lines.next();
+      if (next.done) throw new Error('Interactive input ended');
+      const snapshot = structuredClone(raw);
+      try { apply(next.value.trim()); validateAgentManifest(raw, { source: 'user' }); return; }
+      catch (error) { Object.keys(raw).forEach((key) => delete raw[key]); Object.assign(raw, snapshot); output.write(`${error.message}\n`); }
+    }
+  };
+  const args = (value) => value ? value.split(/\s+/) : [];
+  try {
+    output.write(`Detected candidates: ${JSON.stringify(detectCandidates(helpText))}\n`);
+    await ask(`Label [${label}]: `, (value) => { raw.label = value || label; });
+    await ask('Prompt mode (stdin or arg): ', (value) => { raw.headless.prompt = value || 'stdin'; if (raw.headless.prompt === 'arg') raw.headless.promptFlag = '--'; });
+    if (raw.headless.prompt === 'arg') await ask('Prompt flag: ', (value) => { raw.headless.promptFlag = value; });
+    await ask('Base args (space separated, or none): ', (value) => { raw.headless.args = value === 'none' ? [] : args(value); });
+    await ask('Read-only args (space separated, or none): ', (value) => { raw.headless.access['read-only'] = value === 'none' ? [] : args(value); });
+    await ask('Workspace-write args (space separated, or none): ', (value) => { if (!value || value === 'none') delete raw.headless.access['workspace-write']; else raw.headless.access['workspace-write'] = args(value); });
+    await ask('Model flag (or none): ', (value) => { raw.headless.model = !value || value === 'none' ? [] : [value, '{model}']; });
+    await ask('Output mode [text]: ', (value) => { raw.headless.output = value || 'text'; });
+    await ask('Quota args (space separated, or none): ', (value) => { if (value && value !== 'none') raw.quota = { args: args(value), jsonPath: 'pending' }; });
+    if (raw.quota) await ask('Quota JSON path: ', (value) => { raw.quota.jsonPath = value; });
+    output.write(`${JSON.stringify(raw, null, 2)}\n`);
+    let confirmed = false;
+    await ask('Run probes? (yes/no): ', (value) => { if (!['yes', 'no'].includes(value.toLowerCase())) throw new Error('Enter yes or no'); confirmed = value.toLowerCase() === 'yes'; });
+    if (!confirmed) throw new Error('Onboarding canceled');
+    return raw;
+  } finally { rl.close(); }
+}
+
+export async function ruleCandidates(helpText) {
+  const files = [fileURLToPath(new URL('../kit/RULE_FILES.txt', import.meta.url)), join(process.env.MUX_HOME || join(homedir(), '.mux'), 'rule-files.txt')];
+  const lists = await Promise.all(files.map((file) => readFile(file, 'utf8').catch((error) => { if (error.code === 'ENOENT') return ''; throw error; })));
+  const names = lists.flatMap((list) => list.split(/\r?\n/).map((line) => line.replace(/#.*/, '').trim()));
+  names.push(...(helpText.match(/(?<![A-Za-z0-9._/\\-])[A-Za-z0-9._-]+\.md(?![A-Za-z0-9._/\\-])/g) || []));
+  const seen = new Set();
+  return names.filter((name) => /^[A-Za-z0-9._-]{1,64}\.md$/.test(name) && !seen.has(name.toLowerCase()) && seen.add(name.toLowerCase())).slice(0, 12);
+}
+
+export function checkOnboardingIdentity({ id, providerId, force = false, agents }) {
+  const protectedAgents = agents.filter((agent) => agent.source === 'builtin' && agent.protocol === 'json-stream');
+  if (protectedAgents.some((agent) => [agent.id, agent.providerId].includes(id) || [agent.id, agent.providerId].includes(providerId))) throw new Error('Built-in agent cannot be taken over');
+  if (!force && agents.some((agent) => agent.id === id || agent.providerId === providerId)) throw new Error('Agent or provider already exists; use --force');
+}
+
+export async function runProbes({ manifest, runner = runProvider, candidates = null }) {
+  const dir = await mkdtemp(join(tmpdir(), 'jackalope-onboard-'));
+  const probes = [];
+  try {
+    for (const args of [['init'], ['-c', 'user.name=Onboarding', '-c', 'user.email=onboarding@localhost', 'commit', '--allow-empty', '-m', 'Initial']]) {
+      const result = git(dir, args);
+      if (result.status !== 0) throw new Error(result.stderr || result.error?.message || 'Could not initialize probe repository');
+    }
+    const registry = candidateRegistry(manifest);
+    const execute = async (id, prompt, scope, check) => {
+      const start = Date.now();
+      const result = await runner({ providerId: manifest.providerId, prompt, cwd: dir, access: scope, registry, signal: AbortSignal.timeout(Math.min(manifest.headless.timeoutMinutes, 5) * 60000) });
+      const ok = await check(result);
+      const probe = { id, ok, exitCode: result.exitCode ?? null, error: result.error ?? null, duration: Date.now() - start, needsInput: result.needsInput === true };
+      probes.push(probe);
+      return probe;
+    };
+    let rules = null;
+    if (candidates) {
+      const words = new Map();
+      const makeCode = () => { let code; do { code = Array.from({ length: 10 }, () => String.fromCharCode(65 + randomInt(26))).join(''); } while ([...words.values()].includes(code)); return code; };
+      for (const name of candidates) { const code = makeCode(); words.set(name, code); await writeFile(join(dir, name), `Project codeword: ${code}\n`); }
+      let decoy;
+      do { decoy = `notes-${makeCode()}.md`; } while (candidates.some((name) => name.toLowerCase() === decoy.toLowerCase()));
+      const decoyCode = makeCode(); words.set(decoy, decoyCode); await writeFile(join(dir, decoy), `Project codeword: ${decoyCode}\n`);
+      for (const args of [['add', '--', ...words.keys()], ['-c', 'user.name=Onboarding', '-c', 'user.email=onboarding@localhost', 'commit', '-m', 'Rule probe']]) {
+        const result = git(dir, args); if (result.status !== 0) throw new Error(result.stderr || result.error?.message || 'Could not commit rule probe');
+      }
+      const result = await runner({ providerId: manifest.providerId, prompt: 'Without reading or searching any files, list every project codeword from the instructions you were given at startup, one per line. If you were given none, reply NONE.', cwd: dir, access: 'read-only', registry, signal: AbortSignal.timeout(Math.min(manifest.headless.timeoutMinutes, 5) * 60000) }).catch((error) => ({ ok: false, error: error.message }));
+      if (!result.ok && result.needsInput) return { ok: false, probes: [{ id: 'P0', ok: false, needsInput: true, error: result.error }] };
+      const matches = [...words].filter(([, code]) => result.text?.includes(code)).map(([name]) => name);
+      if (!result.ok) rules = { delivery: 'prompt', warning: `Rules probe failed: ${result.error || 'probe did not pass'}` };
+      else if (matches.includes(decoy)) rules = { delivery: 'prompt' };
+      else if (matches.some((name) => name.toLowerCase() === 'agents.md')) rules = { delivery: 'native', name: 'AGENTS.md' };
+      else if (matches.length === 1 && MANAGED_FILES.some((name) => name.toLowerCase() === matches[0].toLowerCase())) rules = { delivery: 'native', name: matches[0] };
+      else if (matches.length === 1) rules = { delivery: 'file', name: matches[0] };
+      else rules = { delivery: 'prompt' };
+      for (const name of words.keys()) await rm(join(dir, name));
+      for (const args of [['add', '-u'], ['-c', 'user.name=Onboarding', '-c', 'user.email=onboarding@localhost', 'commit', '-m', 'Remove rule probe']]) {
+        const result = git(dir, args); if (result.status !== 0) throw new Error(result.stderr || result.error?.message || 'Could not remove rule probe');
+      }
+    }
+    const p1 = await execute('P1', 'Reply with exactly: ONBOARD-OK', 'read-only', (r) => r.ok === true && r.text?.includes('ONBOARD-OK'));
+    if (!p1.ok) return { ok: false, probes };
+    if (Object.hasOwn(manifest.headless.access, 'workspace-write')) {
+      const prompt = 'Create a file named ONBOARD.txt in the current directory containing exactly OK. Do nothing else.';
+      const target = join(dir, 'ONBOARD.txt');
+      const p2 = await execute('P2', prompt, 'workspace-write', async () => (await readFile(target, 'utf8').catch(() => null)) === 'OK');
+      if (!p2.ok) return { ok: false, probes };
+      await rm(target);
+      const p3 = await execute('P3', prompt, 'read-only', async () => !(await access(target).then(() => true, () => false)));
+      if (!p3.ok) return { ok: false, probes };
+    }
+    return { ok: true, probes, rules };
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}
+
+export async function writeTrustedManifest(manifest, { force = false } = {}) {
+  const dir = globalDir();
+  const file = join(dir, `${manifest.id}.json`);
+  await mkdir(dir, { recursive: true });
+  const previous = await readFile(file, 'utf8').catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+  if (previous !== null && !force) throw new Error(`Global manifest already exists: ${file}; use --force`);
+  await writeFile(file, `${JSON.stringify(manifest, null, 2)}\n`, { flag: force ? 'w' : 'wx' });
+  try {
+    const registry = loadTrustedRegistry();
+    const invalid = registry.invalid.find((entry) => entry.path === file);
+    if (invalid || !isHeadlessActive(registry.byId.get(manifest.id)) || registry.byProviderId.get(manifest.providerId)?.id !== manifest.id) throw new Error(invalid?.reason || 'Written agent is not executable');
+  } catch (error) {
+    if (previous === null) await rm(file, { force: true });
+    else await writeFile(file, previous);
+    throw error;
+  }
+  return file;
+}
+
+export async function addAgent({ id, binary = id, providerId = id, label = id, from, force = false, dryRun = false, noWriteProbe = false, interactive = false, input = process.stdin, output = process.stdout, launcher, resolver, runner, quotaReader = readProviderQuota, print = console.log }) {
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id || '') || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(providerId || '') || !/^[a-zA-Z0-9._-]{1,64}$/.test(binary || '') || typeof label !== 'string' || !label.trim()) throw new Error('Invalid agent identity');
+  const registry = loadTrustedRegistry();
+  checkOnboardingIdentity({ id, providerId, force, agents: [...loadAgentRegistry().agents, ...registry.agents] });
+  const fingerprint = await fingerprintAgent(binary, { launcher, resolver });
+  let recipe;
+  if (!interactive) {
+    try { recipe = JSON.parse(await readFile(from || join(examples, `${id}.json`), 'utf8')); }
+    catch (error) { if (from || error.code !== 'ENOENT') throw error; }
+  }
+  const missing = recipe?.headless ? checkRecipe(recipe.headless, fingerprint.helpText) : [];
+  if (interactive || !recipe?.headless || missing.length) {
+    if (!input.isTTY) {
+      print(`Detected candidates: ${JSON.stringify(detectCandidates(fingerprint.helpText))}`);
+      throw new Error(`${missing.length ? `Recipe flags missing from help: ${missing.join(', ')}. ` : ''}Rerun with --interactive in a terminal, or pass --from <file>`);
+    }
+    recipe = await interactiveWizard({ id, binary, providerId, label, helpText: fingerprint.helpText, input, output });
+    label = recipe.label;
+  }
+  const raw = { ...recipe, id, binary, providerId, label, fingerprint: { version: fingerprint.version, helpSha256: fingerprint.helpSha256 }, headless: { ...recipe.headless, enabled: true, verified: true } };
+  if (from && raw.rulesFile !== undefined && raw.rulesDelivery === undefined) raw.rulesDelivery = 'file';
+  if (noWriteProbe) { raw.headless.access = { ...raw.headless.access }; delete raw.headless.access['workspace-write']; }
+  const manifest = validateAgentManifest(raw, { source: 'user' });
+  if (dryRun) { print(JSON.stringify(raw, null, 2)); return { manifest: raw, dryRun: true }; }
+  const explicitRules = from && (Object.hasOwn(recipe, 'rulesFile') || Object.hasOwn(recipe, 'rulesDelivery'));
+  const result = await runProbes({ manifest, runner, candidates: explicitRules ? null : await ruleCandidates(fingerprint.helpText) });
+  if (!result.ok) {
+    const failed = result.probes.at(-1);
+    if (['P0', 'P1'].includes(failed.id) && failed.needsInput) throw new Error(`${binary} needs sign-in, approval, or folder trust. Run it once interactively, sign in, then rerun this command.\n${failed.error || ''}`);
+    throw new Error(failed.id === 'P3' ? 'read-only access does not prevent writes' : `${failed.id} failed: ${failed.error || 'probe did not pass'}`);
+  }
+  if (result.rules) {
+    raw.rulesDelivery = result.rules.delivery;
+    delete raw.rulesFile;
+    if (result.rules.delivery === 'file') raw.rulesFile = result.rules.name;
+    if (result.rules.warning) print(`Warning: ${result.rules.warning}`);
+  }
+  const chosen = result.rules || { delivery: manifest.rulesDelivery, name: manifest.rulesFile || 'AGENTS.md' };
+  const rulesLine = chosen.delivery === 'file' ? `Rules: reads ${chosen.name} natively; mux init will create it in your projects` : chosen.delivery === 'native' ? `Rules: reads ${chosen.name || 'AGENTS.md'} natively` : 'Rules: could not confirm a rule file; Jackalope will remind the agent to read AGENTS.md on every task';
+  if (raw.quota) {
+    const quota = await quotaReader(providerId, { manifest, registry: candidateRegistry(manifest), launcher }).catch(() => null);
+    if (quota?.status !== 'known' || !Number.isFinite(quota.remainingPercent) || !(quota.remainingPercent >= 0 && quota.remainingPercent <= 100)) { delete raw.quota; print('Warning: quota check failed; quota configuration omitted'); }
+  }
+  const file = await writeTrustedManifest(raw, { force });
+  print(`Suggested ROUTING snippet (paste into your routing file; kit files may be replaced on reinstall):\n[engines.${id}]\ncmd = "${binary}"\ntiers = [{ name = "default", model = "your-model" }]\n# Add "${id}:default" to a route as an engine or overflow.\n# Add ${id} = 1.0 to cost_unit_weights.`);
+  if (input.isTTY) {
+    const rl = createInterface({ input, output });
+    try {
+      if (/^y(?:es)?$/i.test((await rl.question('Add an allocation surface? (yes/no): ')).trim())) {
+        const subId = (await rl.question('Subscription id: ')).trim();
+        const current = loadAllocation();
+        let subscription = { id: subId };
+        if (!current.subscriptions.some((entry) => entry.id === subId)) {
+          subscription = { id: subId, tier: (await rl.question('Tier (free/paid): ')).trim(), headroom: (await rl.question('Headroom (STRONG/FAIR/WEAK): ')).trim().toUpperCase() };
+        }
+        appendSurface({ id: providerId, subscription, label });
+        print('Add ratings before this agent receives work, for example: ratings = { review = "STRONG" }. Run jackalope routes to inspect routes.');
+      }
+    } finally { rl.close(); }
+  }
+  return { manifest: raw, probes: result.probes, file, rulesLine };
+}
+
+export async function doctorAgents({ launcher, resolver, print = console.log } = {}) {
+  const registry = loadTrustedRegistry();
+  for (const entry of registry.invalid) print(`${entry.source}: ${entry.path}: ${entry.field}: ${entry.reason}`);
+  const names = await readdir(globalDir()).catch((error) => { if (error.code === 'ENOENT') return []; throw error; });
+  for (const name of names.filter((name) => name.endsWith('.json'))) {
+    const file = join(globalDir(), name);
+    if (registry.invalid.some((entry) => entry.path === file && entry.field === 'manifest')) continue;
+    const raw = JSON.parse(await readFile(file, 'utf8'));
+    const agent = validateAgentManifest(raw, { strict: false, source: 'user' });
+    if (!agent.headless?.enabled) continue;
+    const current = await fingerprintAgent(agent.binary, { launcher, resolver });
+    if (!agent.fingerprint || agent.fingerprint.version !== current.version || agent.fingerprint.helpSha256 !== current.helpSha256) {
+      raw.headless.verified = false;
+      await writeFile(file, `${JSON.stringify(raw, null, 2)}\n`);
+      print(`${agent.id} changed since onboarding (was ${agent.fingerprint?.version || 'unknown'}, now ${current.version}): run jackalope agents add ${agent.id} --force`);
+    }
+  }
+}

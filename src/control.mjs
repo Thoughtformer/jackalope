@@ -6,14 +6,17 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwnRepository, normalizeAllowedPaths } from './git-workspace.mjs';
-import { loadAgentRegistry } from './agent-registry.mjs';
+import { isHeadlessActive, loadTrustedRegistry } from './agent-registry.mjs';
+import { resolveProviderCommand } from './providers.mjs';
 import { createRaceManager } from './race.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
-import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
+import { canWrite, loadAllocation } from './allocation-config.mjs';
+import { parseRoutingToml } from './mux/router.mjs';
+import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
 
 const settled = new Set(['completed', 'verified']);
 const terminal = new Set([...settled, 'failed', 'cancelled', 'interrupted']);
@@ -123,8 +126,23 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   let discoveredProviders = [];
   const terminalProviders = new Map();
   const detectedProviders = new Map();
-  const agentRegistry = loadAgentRegistry({ userDir: join(stateDirectory, 'agents') });
+  const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
+  const allocation = loadAllocation();
   const detectedLabels = agentRegistry.labels;
+  function agentCapabilities(agent) {
+    if (agent.id === 'codex' || agent.id === 'agy' || agent.providerId === 'codex' || agent.providerId === 'gemini') {
+      return { executable: true, workspaceWrite: true };
+    }
+    if (!isHeadlessActive(agent)) {
+      return { executable: false, workspaceWrite: false };
+    }
+    const workspaceWrite = Object.hasOwn(agent.headless.access, 'workspace-write');
+    const discovered = discoveredProviders.find((provider) => provider.id === agent.providerId);
+    const binaryFound = discovered
+      ? Boolean(discovered.available || discovered.installed)
+      : Boolean(resolveProviderCommand(agent.providerId, agentRegistry).command);
+    return { executable: binaryFound, workspaceWrite };
+  }
   const raceManager = createRaceManager({
     root,
     stateDirectory,
@@ -132,12 +150,30 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       if (!adapters?.runProvider) {
         return { ok: false, error: 'Provider execution adapter is unavailable.' };
       }
+      const resolvedProviderId = agentRegistry.providerIdFor(contender.providerId);
+      const agent = agentRegistry.byId.get(contender.providerId) ?? agentRegistry.byProviderId.get(resolvedProviderId);
+      const isBuiltIn = resolvedProviderId === 'codex' || resolvedProviderId === 'gemini';
+      if (!isBuiltIn) {
+        if (!agent || !isHeadlessActive(agent)) {
+          return {
+            ok: false,
+            error: `Agent "${contender.providerId}" is not executable for Compare (no enabled headless adapter). See GUIDE §5.2.`,
+          };
+        }
+        if (!Object.hasOwn(agent.headless.access, 'workspace-write')) {
+          return {
+            ok: false,
+            error: `Agent "${contender.providerId}" does not support workspace-write for Compare. See GUIDE §5.2.`,
+          };
+        }
+      }
       return adapters.runProvider({
-        providerId: agentRegistry.providerIdFor(contender.providerId),
+        providerId: resolvedProviderId,
         prompt,
         cwd: worktree,
         access: 'workspace-write',
         root: worktree,
+        registry: agentRegistry,
       });
     },
   });
@@ -299,13 +335,13 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   function newJob(current, input, extra = {}) {
     if (!findNote(current, input.noteId)) throw makeError(404, 'Source note not found');
     const task = input.task ?? 'implementation';
-    if (!Object.hasOwn(taskRoutes, task)) throw makeError(400, 'Unknown task');
+    if (!isKnownTask(task, allocation)) throw makeError(400, 'Unknown task');
     const priority = input.priority ?? current.preferences.defaultPriority;
     if (!['low', 'normal', 'high', 'urgent'].includes(priority)) throw makeError(400, 'Unknown priority');
     if (input.providerId && !providers.some((provider) => provider.id === input.providerId)) throw makeError(400, 'Unknown provider');
     const access = input.access ?? 'read-only';
     if (!['read-only', 'workspace'].includes(access)) throw makeError(400, 'Unknown workspace access');
-    if (access === 'workspace' && !['implementation', 'scaffold', 'frontend'].includes(task)) {
+    if (access === 'workspace' && !canWrite(task, allocation)) {
       throw makeError(400, 'Workspace writes are for implementation tasks');
     }
     const cwd = input.cwd || '.';
@@ -329,7 +365,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       id: randomUUID(), type: 'managed', noteId: input.noteId, task, priority, access, cwd, attachments, isolate, allowedPaths,
       providerId: input.providerId || null, providerPinned: Boolean(input.providerId),
       model: input.model || null, modelPinned: Boolean(input.model), effort: input.effort || null,
-      owner: input.owner ? text(input.owner, 'Owner', 80) : taskLabels[task],
+      owner: input.owner ? text(input.owner, 'Owner', 80) : taskLabelFor(task, allocation),
       parentId: input.parentId || null, requireSignoff: input.requireSignoff ?? current.preferences.requireSignoff,
       createdAt, updatedAt: createdAt, status: access === 'workspace' ? 'awaiting-approval' : 'queued',
       output: '', verification: null, signoff: null, handoff: null, sessionId: null, attempts: [], ...extra,
@@ -342,7 +378,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       job.skillIds = [...new Set(input.skillIds)];
     }
     current.jobs.push(job);
-    record(current, job.status, `${job.owner} assigned to ${taskLabels[task]}`, job);
+    record(current, job.status, `${job.owner} assigned to ${taskLabelFor(task, allocation)}`, job);
     return job;
   }
 
@@ -353,7 +389,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     const name = `${job.id}-${job.attempts.length}-${randomUUID().slice(0, 8)}.md`;
     const file = join(directory, name);
     const markdown = redact([
-      `# Handoff for ${taskLabels[job.task]}`, '',
+      `# Handoff for ${taskLabelFor(job.task, allocation)}`, '',
       `Job ${job.id} · ${timestamp()}`, `Owner ${job.owner}`, `Workspace ${job.worktree?.path ?? job.cwd}`,
       job.worktree ? `Branch ${job.worktree.branch}` : '',
       `From ${job.providerId ?? 'unassigned'} · To ${target ?? 'awaiting a provider'}`,
@@ -439,7 +475,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       item.id !== job.id && item.type !== 'chat' && item.output).slice(-4)
       .map((item) => `${item.id} · ${item.task} · ${item.status}\n${redact(item.output).slice(0, 1300)}\n${redact(item.verification?.output).slice(0, 500)}`).join('\n\n');
     return redact([
-      `Project workspace job ${job.id}. Role: ${job.owner}. Task: ${taskLabels[job.task]}.`,
+      `Project workspace job ${job.id}. Role: ${job.owner}. Task: ${taskLabelFor(job.task, allocation)}.`,
       job.access === 'read-only' ? 'Review or answer only. Do not modify files.' : 'Work only in the launched workspace and verify your changes.',
       job.allowedPaths?.length && `You own changes only within these repository paths: ${job.allowedPaths.join(', ')}. Do not commit changes.`,
       'Use only authorized targets for defensive review. External publication, changes to permissions, and spending require explicit approval.',
@@ -467,7 +503,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         throw makeError(409, 'A workspace writer is already running');
       }
       const priorProvider = job.providerId;
-      const route = routeJob(job, providers, current.observations, current.preferences, clock());
+      const route = routeJob(job, providers, current.observations, current.preferences, clock(), allocation.routes);
       if (!route) {
         checkpoint(current, job, 'No eligible provider with current access and headroom');
         transition(current, job, 'awaiting-handoff', 'No eligible provider. Work is preserved for reassignment.');
@@ -889,23 +925,77 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         return job;
       }
       case 'workflow.save': {
+        if (input.metadata) return Object.fromEntries([...Object.keys(taskLabels), ...Object.keys(allocation.tasks ?? {})]
+          .map((task) => [task, { label: taskLabelFor(task, allocation), writes: canWrite(task, allocation) }]));
+        if (!providers.length) await refresh();
+        if (!Array.isArray(input.steps) || !input.steps.length) throw makeError(400, 'Step 1: Enter at least one workflow step');
+        if (input.steps.length > 50) throw makeError(400, 'Step 51: More than 50 steps');
+        const ids = new Set();
+        const steps = input.steps.map((step, index) => {
+          const title = `Step ${step?.id || index + 1}`;
+          const fail = (message) => { throw makeError(400, `${title}: ${message}`); };
+          if (typeof step?.id !== 'string' || !/^[a-z0-9-]{1,32}$/.test(step.id)) fail('Invalid id');
+          if (ids.has(step.id)) fail('Duplicate id');
+          ids.add(step.id);
+          let label, details;
+          try { label = oneLine(step.name, 'Task name', 80); details = oneLine(step.description, 'Task description', 240); }
+          catch (error) { fail(error.message); }
+          if (!isKnownTask(step.task, allocation)) fail('Unknown task');
+          const access = step.access ?? 'read-only';
+          if (!['read-only', 'workspace'].includes(access)) fail('Unknown access');
+          if (access === 'workspace' && !canWrite(step.task, allocation)) fail('Task cannot write; a custom task can opt in with writes = true');
+          const requires = step.requires ?? [];
+          if (!Array.isArray(requires) || requires.some((id) => typeof id !== 'string')) fail('Invalid requires list');
+          const agent = step.agent || null;
+          if (agent) {
+            const provider = providers.find((item) => item.id === agent);
+            const manifest = agentRegistry.byProviderId.get(agent);
+            if (!provider || !manifest) fail('Unknown pinned agent');
+            if (access === 'workspace' && (!provider.supportsWorkspaceWrite || !agentCapabilities(manifest).workspaceWrite)) fail('Pinned agent does not support workspace-write');
+          }
+          return { id: step.id, name: label, description: details, task: step.task, access, requires, ...(agent ? { agent } : {}) };
+        });
+        const byId = new Map(steps.map((step) => [step.id, step]));
+        for (const step of steps) for (const id of step.requires) if (!byId.has(id)) throw makeError(400, `Step ${step.id}: Unknown requires id ${id}`);
+        const visiting = new Set(), visited = new Set();
+        const visit = (step) => {
+          if (visiting.has(step.id)) throw makeError(400, `Step ${step.id}: Dependency cycle`);
+          if (visited.has(step.id)) return;
+          visiting.add(step.id);
+          for (const id of step.requires) visit(byId.get(id));
+          visiting.delete(step.id); visited.add(step.id);
+        };
+        for (const step of steps) visit(step);
+        const earlier = new Set();
+        for (const step of steps) {
+          for (const id of step.requires) if (!earlier.has(id)) throw makeError(400, `Step ${step.id}: Requires must name an earlier step: ${id}`);
+          earlier.add(step.id);
+        }
+        if (input.validateOnly) return steps;
         const name = oneLine(input.name, 'Workflow name', 100);
         const description = oneLine(input.description, 'Description', 240);
-        if (!Array.isArray(input.steps) || !input.steps.length || input.steps.length > 50) throw makeError(400, 'Enter 1 to 50 workflow steps');
-        const steps = input.steps.map((step, index) => {
-          const task = oneLine(step?.name, 'Task name', 80);
-          const details = oneLine(step?.description, 'Task description', 240);
-          const marker = `${index + 1}. `;
-          return marker + task + '\n' + ' '.repeat(marker.length) + details;
-        });
         const id = slug(name) + '.md';
-        saveMarkdown(workflowsFolder(), id, { name, description, format: 'jackalope-steps' }, ['## Steps', ...steps].join('\n'));
+        const blocks = steps.map((step) => '```toml\nstep = { ' + Object.entries(step).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(', ') + ' }\n```');
+        saveMarkdown(workflowsFolder(), id, { name, description, format: 'jackalope-steps-v2' }, ['## Steps', ...blocks].join('\n\n'));
         return { id };
       }
       case 'workflow.start': {
         const file = typeof input.workflowId === 'string' && /\.md$/i.test(input.workflowId)
           ? readMarkdown(workflowsFolder(), input.workflowId) : null;
+        let v2Steps;
+        if (file?.format === 'jackalope-steps-v2') {
+          const blocks = [...file.body.matchAll(/```toml\s*\r?\n([\s\S]*?)\r?\n```/g)];
+          if (!blocks.length || file.body.replace(/```toml\s*\r?\n[\s\S]*?\r?\n```/g, '').replace(/^## Steps\s*/, '').trim()) throw makeError(400, 'Step 1: Invalid TOML blocks');
+          const parsed = blocks.map((block, index) => {
+            try {
+              if (!/^[ \t]*step[ \t]*=[ \t]*\{[^\r\n]*\}[ \t]*$/.test(block[1])) throw new Error('Expected a single inline step table');
+              return parseRoutingToml(block[1]).step;
+            } catch (error) { throw makeError(400, `Step ${index + 1}: ${error.message}`); }
+          });
+          v2Steps = await handle('workflow.save', { steps: parsed, validateOnly: true });
+        }
         const workflow = file ? (() => {
+          if (v2Steps) return { steps: v2Steps.map((step) => ({ ...step, label: step.name })) };
           let steps = [{ label: file.name, description: file.body }];
           if (file.format === 'jackalope-steps') {
             const lines = file.body.split(/\r?\n/);
@@ -935,7 +1025,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           const workflowRunId = randomUUID();
           let parentId = null;
           return workflow.steps.map((step) => {
-            const item = newJob(current, { ...input, noteId, task: step.task, access: step.access, owner: step.label, parentId },
+            const item = newJob(current, { ...input, noteId, task: step.task, access: step.access, owner: step.label, parentId,
+              ...(v2Steps ? { providerId: step.agent || undefined, isolate: step.access === 'workspace' } : {}) },
               { workflowRunId, stepId: step.id, requires: step.requires, stepDescription: step.description });
             parentId ??= item.id;
             return item;
@@ -1084,7 +1175,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       case 'skills.save':
       case 'skills.create':
         return mutate((current) => {
-          if (!Object.hasOwn(taskRoutes, input.task)) throw makeError(400, 'Unknown skill task');
+          if (!isKnownTask(input.task, allocation)) throw makeError(400, 'Unknown skill task');
           const skill = input.id ? current.skills.find((item) => item.id === input.id) : null;
           if (input.id && !skill) throw makeError(404, 'Skill not found');
           const agents = input.agents ?? [];
@@ -1187,7 +1278,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
               if (field) { try { values[field[1]] = JSON.parse(field[2]); } catch { values[field[1]] = field[2]; } }
             }
             if (typeof values.name !== 'string' || !values.name.trim() || values.name.length > 100 ||
-                !Object.hasOwn(taskRoutes, values.task) || !match[2].trim() || match[2].trim().length > 8000) continue;
+                !isKnownTask(values.task, allocation) || !match[2].trim() || match[2].trim().length > 8000) continue;
             const skill = { id: randomUUID(), name: values.name, summary: String(values.description ?? '').slice(0, 160),
               task: values.task, text: match[2].trim(), agents: Array.isArray(values.agents) ? values.agents.filter((value) => typeof value === 'string') : [],
               status: 'installed', source: 'project-file', path: relativePath, createdAt: timestamp(), updatedAt: timestamp(), installedAt: timestamp() };
@@ -1271,7 +1362,12 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           });
         });
       case 'agents.list':
-        return { agents: agentRegistry.listPublic() };
+        return {
+          agents: agentRegistry.listPublic().map((agent) => ({
+            ...agent,
+            ...agentCapabilities(agent),
+          })),
+        };
       case 'profile.load':
         return loadProjectProfile(root);
       case 'race.list':
@@ -1316,8 +1412,11 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             if (!isAbsolute(folder) || !statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw makeError(400, 'Choose an existing absolute workflows folder');
             current.preferences.workflowsFolder = folder;
           }
-          for (const key of ['audible', 'autoSwitch', 'desktopNotifications', 'requireSignoff', 'splash', 'terminalPredictions']) {
+          for (const key of ['audible', 'autoSwitch', 'desktopNotifications', 'requireSignoff', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter']) {
             if (typeof values[key] === 'boolean') current.preferences[key] = values[key];
+          }
+          if (Number.isInteger(values.riskyPasteLineThreshold) && values.riskyPasteLineThreshold >= 2 && values.riskyPasteLineThreshold <= 100) {
+            current.preferences.riskyPasteLineThreshold = values.riskyPasteLineThreshold;
           }
           if (typeof values.welcomeSeenVersion === 'string' && values.welcomeSeenVersion.length <= 32) {
             current.preferences.welcomeSeenVersion = values.welcomeSeenVersion;
@@ -1343,7 +1442,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           if (values.routes && typeof values.routes === 'object') {
             current.preferences.routes ??= {};
             for (const [task, ids] of Object.entries(values.routes)) {
-              if (!Object.hasOwn(taskRoutes, task) || !Array.isArray(ids) || !ids.length ||
+              if (!isKnownTask(task, allocation) || !Array.isArray(ids) || !ids.length ||
                 ids.some((id) => !providers.some((provider) => provider.id === id))) throw makeError(400, 'Invalid task route');
               current.preferences.routes[task] = [...new Set(ids)];
             }

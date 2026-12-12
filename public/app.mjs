@@ -1,6 +1,7 @@
 import { createWorkbenchPanes, createWorkbenchUi, defaultLogoChroma, logoChromaValue, noticeLifetime, setLogoChroma, startVersionHistory, syncTerminalTheme, versionHistoryMessage } from './ui-tools.mjs';
 import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
+import { createAlertController } from './alerts.mjs';
 
 const $ = (id) => document.getElementById(id);
 const list = (value) => Array.isArray(value) ? value : [];
@@ -244,15 +245,37 @@ let testToolsEnabled = localStorage.getItem('jackalope-test-tools') === 'true';
 function usageSettings(id) { return state.preferences.usageSettings?.[id] ?? {}; }
 function saveUsageSettings(id, settings) { return perform('preference.save', { preferences: { usageSettings: { [id]: settings } } }); }
 function measurable(entry) { return Number.isFinite(entry?.remaining) || entry?.limited || list(entry?.windows).some((window) => Number.isFinite(window.remainingPercent)); }
-function percentFor(entry, period) {
+function windowFor(entry, period) {
   const windows = list(entry?.windows).filter((w) => Number.isFinite(w.remainingPercent) && (period === 'day' ? w.durationMinutes <= 1440 : w.durationMinutes > 1440));
-  return windows.length ? Math.min(...windows.map((w) => w.remainingPercent)) : Number.isFinite(entry?.remaining) ? entry.remaining : entry?.limited ? 0 : null;
+  if (windows.length) {
+    const lowest = windows.reduce((best, w) => (w.remainingPercent < best.remainingPercent ? w : best), windows[0]);
+    return { percent: lowest.remainingPercent, resetAt: lowest.resetAt ?? null };
+  }
+  const percent = Number.isFinite(entry?.remaining) ? entry.remaining : entry?.limited ? 0 : null;
+  return { percent, resetAt: entry?.resetAt ?? null };
 }
-function usageBar(percent) {
+function percentFor(entry, period) {
+  return windowFor(entry, period).percent;
+}
+function usageBar(percent, { resetAt = null, showPercent = false } = {}) {
   if (!Number.isFinite(percent)) return item('span', '—');
-  const bar = item('span', null, 'usage-bar'); const n = Math.max(0, Math.min(100, percent));
-  bar.style.setProperty('--usage-color', `hsl(${Math.round(n * 1.2)} 70% ${30 + n * .18}%)`); bar.style.setProperty('--usage-width', `${n}%`);
-  bar.dataset.tip = `${percent}% remaining`; bar.setAttribute('aria-label', bar.dataset.tip); return bar;
+  const n = Math.max(0, Math.min(100, percent));
+  const formattedPct = `${n.toFixed(1)}%`;
+  const resetText = resetAt ? when(resetAt) : '';
+  const tip = resetText ? `${formattedPct} remaining · Resets ${resetText}` : `${formattedPct} remaining`;
+  const bar = item('span', null, 'usage-bar');
+  bar.style.setProperty('--usage-color', `hsl(${Math.round(n * 1.2)} 70% ${30 + n * .18}%)`);
+  bar.style.setProperty('--usage-width', `${n}%`);
+  bar.dataset.tip = tip;
+  bar.title = tip;
+  bar.setAttribute('aria-label', tip);
+  if (!showPercent) return bar;
+  const wrap = item('span', null, 'usage-bar-cell');
+  wrap.dataset.tip = tip;
+  wrap.title = tip;
+  const pct = item('span', formattedPct, 'usage-pct');
+  wrap.append(pct, bar);
+  return wrap;
 }
 function renderProviders() {
   setContent($('providers'), getProviders().filter((p) => p.mode === 'cli').map((provider) => {
@@ -282,7 +305,18 @@ function renderProviders() {
 }
 function renderUsage() {
   const table = item('table', null, 'usage-table'), head = item('tr'); for (const label of ['Provider', 'Today', 'This week']) head.append(item('th', label)); table.append(head);
-  for (const entry of state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && p.mode === 'cli'))) { const row = item('tr'); row.append(item('th', entry.label || entry.providerId)); for (const period of ['day','week']) { const cell = item('td'); cell.append(usageBar(percentFor(entry, period))); row.append(cell); } table.append(row); } $('usage').replaceChildren(table);
+  for (const entry of state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && p.mode === 'cli'))) {
+    const row = item('tr');
+    row.append(item('th', entry.label || entry.providerId));
+    for (const period of ['day', 'week']) {
+      const cell = item('td');
+      const { percent, resetAt } = windowFor(entry, period);
+      cell.append(usageBar(percent, { resetAt, showPercent: true }));
+      row.append(cell);
+    }
+    table.append(row);
+  }
+  $('usage').replaceChildren(table);
   updateDogieUsage();
   checkUsageAlerts();
 }
@@ -410,7 +444,10 @@ function queueUsageAlerts(alerts) {
   const alert = currentAlert;
   banner.hidden = !alert;
   if (!alert) return;
-  if (alert !== previousAlert) alertAttention(banner);
+  if (alert !== previousAlert) {
+    alertAttention(banner);
+    alertController.fireAlert('quota', banner);
+  }
   const handoff = button('Create handoff', () => {
     createUsageHandoff(alert);
     queueUsageAlerts([]);
@@ -885,6 +922,13 @@ function renderPreferences() {
   form.elements.namedItem('autoSwitch').checked = prefs.autoSwitch !== false;
   form.elements.namedItem('splash').checked = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
   form.elements.namedItem('terminalPredictions').checked = prefs.terminalPredictions ?? (localStorage.getItem('jackalope-terminal-predictions') === 'true');
+  form.elements.namedItem('warnSecretPaste').checked = prefs.warnSecretPaste ?? (localStorage.getItem('jackalope-warn-secret-paste') !== 'false');
+  form.elements.namedItem('warnRiskyPaste').checked = prefs.warnRiskyPaste ?? (localStorage.getItem('jackalope-warn-risky-paste') !== 'false');
+  form.elements.namedItem('riskyPasteLineThreshold').value = String(prefs.riskyPasteLineThreshold ?? (Number(localStorage.getItem('jackalope-risky-paste-lines')) || 6));
+  form.elements.namedItem('showPermissionBypassBadge').checked = prefs.showPermissionBypassBadge ?? (localStorage.getItem('jackalope-show-permission-bypass-badge') !== 'false');
+  form.elements.namedItem('showAwayDigest').checked = prefs.showAwayDigest ?? (localStorage.getItem('jackalope-away-digest') !== 'false');
+  form.elements.namedItem('showDogieRunTime').checked = prefs.showDogieRunTime ?? (localStorage.getItem('jackalope-show-dogie-runtime') === 'true');
+  form.elements.namedItem('showAgentHoursCounter').checked = prefs.showAgentHoursCounter ?? (localStorage.getItem('jackalope-show-agent-hours') === 'true');
   }
   setContent(testToolsProviders, getProviders().filter((provider) => provider.mode === 'cli').map((provider) => {
     const row = item('div', null, 'test-tools-provider');
@@ -1002,6 +1046,7 @@ function showView(name) {
   }
 }
 
+const alertController = createAlertController({ post, tell });
 const workbenchTools = createWorkbenchUi({ $, button, item, post, tell, showEditor: () => workbenchPanes.showEditor() });
 const workbenchPanes = createWorkbenchPanes({
   root: $('workbench-panes'), bindDrop: workbenchTools.bindDrop, chatAction: muxChatAction, post, tell,
@@ -1009,6 +1054,7 @@ const workbenchPanes = createWorkbenchPanes({
   onFiles: workbenchTools.open, openFile: workbenchTools.openFile, onRange: workbenchTools.setRange, showWorkbench: () => showView('workbench'),
   pickFolder: () => pick('pickFolder', { description: 'Choose a Range folder' }),
   onAgentChange: (session, agent) => { post('provider.detected', { session, agent }).then(refresh).catch((error) => tell(error.message, true)); },
+  onAlert: (type, paneEl) => alertController.fireAlert(type, paneEl),
 });
 new MutationObserver((records) => {
   if (records.some((record) => !record.target.closest?.('.dogie-usage'))) updateDogieUsage();
@@ -1244,6 +1290,7 @@ function validateCreate(form) {
   form.querySelector('[type="submit"]').disabled = !filled || !steps || !form.checkValidity();
 }
 
+let workflowTaskOptions = {};
 function addWorkflowStep() {
   const steps = $('workflow-steps');
   const row = item('li');
@@ -1256,6 +1303,30 @@ function addWorkflowStep() {
     label.append(input);
     fields.append(label);
   }
+  const addField = (name, element) => {
+    const label = item('label', name);
+    label.append(element); fields.append(label);
+    return element;
+  };
+  const id = addField('Step ID', item('input'));
+  id.dataset.field = 'id'; id.required = true; id.maxLength = 32;
+  id.pattern = '[a-z0-9-]{1,32}'; id.value = `step-${crypto.randomUUID().slice(0, 8)}`;
+  const task = addField('Task', item('select')); task.dataset.field = 'task';
+  for (const [key, info] of Object.entries(workflowTaskOptions)) {
+    const option = item('option', info.label); option.value = key; task.append(option);
+  }
+  const access = addField('Access', item('select')); access.dataset.field = 'access';
+  const readOnly = item('option', 'Read only'); readOnly.value = 'read-only'; access.append(readOnly);
+  const updateAccess = () => {
+    access.querySelector('[value="workspace"]')?.remove();
+    if (workflowTaskOptions[task.value]?.writes) {
+      const option = item('option', 'Workspace'); option.value = 'workspace'; access.append(option);
+    } else access.value = 'read-only';
+  };
+  task.addEventListener('change', updateAccess); updateAccess();
+  const requires = addField('Requires (earlier step IDs, comma separated)', item('input')); requires.dataset.field = 'requires';
+  const agent = addField('Agent (optional provider ID)', item('input')); agent.dataset.field = 'agent';
+  const error = item('div'); error.dataset.stepError = ''; error.setAttribute('role', 'alert'); fields.append(error);
   const controls = item('div', '', 'row');
   const move = (direction) => {
     const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
@@ -1277,7 +1348,11 @@ function addWorkflowStep() {
 
 for (const type of ['role', 'workflow']) {
   const form = $(`${type}-create`);
-  $(`${type}-new`).addEventListener('click', () => {
+  $(`${type}-new`).addEventListener('click', async () => {
+    if (type === 'workflow') {
+      try { workflowTaskOptions = await post('workflow.save', { metadata: true }); }
+      catch (error) { tell(error.message, true); return; }
+    }
     if (type === 'workflow' && !$('workflow-steps').children.length) addWorkflowStep();
     form.hidden = false;
     form.elements.namedItem('name').focus();
@@ -1297,9 +1372,22 @@ for (const type of ['role', 'workflow']) {
     const fields = Object.fromEntries(new FormData(form));
     if (type === 'workflow') fields.steps = [...$('workflow-steps').children].map((row) => {
       const [name, description] = [...row.querySelectorAll('input')].map(({ value }) => value);
-      return { name, description };
+      const value = (key) => row.querySelector(`[data-field="${key}"]`).value;
+      return { name, description, id: value('id'), task: value('task'), access: value('access'),
+        requires: value('requires').split(',').map((id) => id.trim()).filter(Boolean), agent: value('agent') || undefined };
     });
-    const saved = await perform(type === 'role' ? 'roles.save' : 'workflow.save', fields, { form });
+    let saved;
+    if (type === 'workflow') {
+      for (const row of $('workflow-steps').children) row.querySelector('[data-step-error]').textContent = '';
+      try { saved = await post('workflow.save', fields); await refresh(); }
+      catch (error) {
+        const named = /^Step ([^:]+):/.exec(error.message)?.[1];
+        const rows = [...$('workflow-steps').children];
+        const row = rows.find((item) => item.querySelector('[data-field="id"]').value === named) ?? rows[Number(named) - 1];
+        if (row) row.querySelector('[data-step-error]').textContent = error.message;
+        else tell(error.message, true);
+      }
+    } else saved = await perform('roles.save', fields, { form });
     if (saved) {
       close();
       if (type === 'role') await refreshRoles();
@@ -1384,8 +1472,8 @@ $('skill-form').addEventListener('submit', async (event) => {
 
 const preferencesForm = $('preferences-form');
 for (const [heading, names] of [
-  ['Display Settings', ['splash', 'terminalPredictions']],
-  ['Notification Settings', ['audible', 'desktopNotifications', 'autoSwitch']],
+  ['Display Settings', ['splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'showPermissionBypassBadge', 'showDogieRunTime', 'showAgentHoursCounter', 'riskyPasteLineThreshold']],
+  ['Notification Settings', ['audible', 'desktopNotifications', 'autoSwitch', 'showAwayDigest']],
   ['Chat Settings', ['chatBrowser']],
 ]) {
   const section = item('section', null, heading === 'Chat Settings' ? 'preferences-section chat-settings' : 'preferences-section');
@@ -1398,6 +1486,14 @@ const themeEditor = createThemeEditor({ item, button, pick, post, tell, defaultL
 function loadAppearance(prefs) {
   appearanceLoaded = true;
   localStorage.setItem('jackalope-terminal-predictions', String(prefs.terminalPredictions ?? (localStorage.getItem('jackalope-terminal-predictions') === 'true')));
+  localStorage.setItem('jackalope-warn-secret-paste', String(prefs.warnSecretPaste ?? (localStorage.getItem('jackalope-warn-secret-paste') !== 'false')));
+  localStorage.setItem('jackalope-warn-risky-paste', String(prefs.warnRiskyPaste ?? (localStorage.getItem('jackalope-warn-risky-paste') !== 'false')));
+  localStorage.setItem('jackalope-risky-paste-lines', String(prefs.riskyPasteLineThreshold ?? (Number(localStorage.getItem('jackalope-risky-paste-lines')) || 6)));
+  localStorage.setItem('jackalope-show-permission-bypass-badge', String(prefs.showPermissionBypassBadge ?? (localStorage.getItem('jackalope-show-permission-bypass-badge') !== 'false')));
+  localStorage.setItem('jackalope-away-digest', String(prefs.showAwayDigest ?? (localStorage.getItem('jackalope-away-digest') !== 'false')));
+  localStorage.setItem('jackalope-show-dogie-runtime', String(prefs.showDogieRunTime ?? (localStorage.getItem('jackalope-show-dogie-runtime') === 'true')));
+  localStorage.setItem('jackalope-show-agent-hours', String(prefs.showAgentHoursCounter ?? (localStorage.getItem('jackalope-show-agent-hours') === 'true')));
+  workbenchPanes.refreshTimers();
   localStorage.setItem('jackalope-desktop-notifications', String(prefs.desktopNotifications ?? (localStorage.getItem('jackalope-desktop-notifications') !== 'false')));
   const splash = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
   localStorage.setItem('jackalope-splash', String(splash));
@@ -1427,6 +1523,7 @@ function loadAppearance(prefs) {
   } else $('splash').hidden = true;
   checkFirstRunWelcome(prefs);
 }
+$('preferences-form').append(alertController.createSettingsSection());
 $('preferences-form').append(themeEditor.element);
 
 const testToolsToggle = item('input'); testToolsToggle.type = 'checkbox'; testToolsToggle.checked = testToolsEnabled;
@@ -1441,7 +1538,7 @@ testToolsToggle.addEventListener('change', () => {
   testToolsProviders.hidden = !testToolsEnabled;
 });
 $('preferences-form').append(testToolsSection);
-$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
+$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
 $('preferences-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -1450,8 +1547,11 @@ $('preferences-form').addEventListener('submit', async (event) => {
   if (checked('desktopNotifications') && !window.chrome?.webview && typeof Notification !== 'undefined' && Notification.permission === 'default') {
     Notification.requestPermission().catch(() => {});
   }
+  const rawLineThreshold = Number(form.elements.namedItem('riskyPasteLineThreshold').value);
+  const riskyPasteLineThreshold = Number.isInteger(rawLineThreshold) && rawLineThreshold >= 2 && rawLineThreshold <= 100 ? rawLineThreshold : 6;
   const preferences = {
     audible: checked('audible'), desktopNotifications: checked('desktopNotifications'), autoSwitch: checked('autoSwitch'), splash: checked('splash'), terminalPredictions: checked('terminalPredictions'),
+    warnSecretPaste: checked('warnSecretPaste'), warnRiskyPaste: checked('warnRiskyPaste'), riskyPasteLineThreshold, showPermissionBypassBadge: checked('showPermissionBypassBadge'), showAwayDigest: checked('showAwayDigest'), showDogieRunTime: checked('showDogieRunTime'), showAgentHoursCounter: checked('showAgentHoursCounter'),
     chatBrowser: form.elements.namedItem('chatBrowser').value,
   };
   const changedBrowser = preferences.chatBrowser !== (state.preferences.chatBrowser ?? 'default');
@@ -1460,6 +1560,14 @@ $('preferences-form').addEventListener('submit', async (event) => {
     preferencesDirty = false;
     localStorage.setItem('jackalope-splash', String(preferences.splash));
     localStorage.setItem('jackalope-terminal-predictions', String(preferences.terminalPredictions));
+    localStorage.setItem('jackalope-warn-secret-paste', String(preferences.warnSecretPaste));
+    localStorage.setItem('jackalope-warn-risky-paste', String(preferences.warnRiskyPaste));
+    localStorage.setItem('jackalope-risky-paste-lines', String(preferences.riskyPasteLineThreshold));
+    localStorage.setItem('jackalope-show-permission-bypass-badge', String(preferences.showPermissionBypassBadge));
+    localStorage.setItem('jackalope-away-digest', String(preferences.showAwayDigest));
+    localStorage.setItem('jackalope-show-dogie-runtime', String(preferences.showDogieRunTime));
+    localStorage.setItem('jackalope-show-agent-hours', String(preferences.showAgentHoursCounter));
+    workbenchPanes.refreshTimers();
     localStorage.setItem('jackalope-desktop-notifications', String(preferences.desktopNotifications));
     if (changedBrowser) workbenchPanes.changeChatBrowser();
   }

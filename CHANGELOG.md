@@ -2,6 +2,37 @@
 
 All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
+## [Unreleased]
+
+### Added
+- `jackalope agents add` onboarding, interactive wizard, fingerprint and read/write enforcement probes, and `agents doctor` drift checks.
+- Automatic rule-file detection with a decoy and prompt fallback, allocation `appendSurface`, and invalid-manifest reporting.
+- Trusted global agent registry layered between built-in and project manifests; project manifests cannot override trusted execution settings.
+- Custom allocation task types with optional workspace write permission and route listings.
+- `jackalope-steps-v2` workflows with dependencies, pinned agents, parallel read-only steps and isolated workspace steps.
+- Trusted per-agent managed rule files and optional user-configured JSON quota commands.
+- Configurable subscriptions, surfaces, ratings and task routes in `allocation.toml`, with a `jackalope routes` command.
+- Manifest-driven headless execution, executable workspace-write filtering in Compare, and redacted text-mode failure diagnostics.
+- Registry-based mux engine resolution, configurable account IDs and role-keyed manual chat packets with custom templates.
+- Terminal secret-paste confirmation, permission-bypass badges, context actions, redacted scrollback export, away digest, alert sounds and flashes, and daily agent-time counters.
+- Full-color agent logos, dialog transitions, file paste and drop, and confirmation before opening outside the Range.
+
+### Changed
+- Compare offers executable agents with workspace-write access; task routes and capabilities follow the configured allocation.
+- Agent quota, rule-file delivery and fingerprints are configurable in trusted manifests, with doctor reporting drift and invalid entries.
+
+### Fixed
+- Text-mode agent failures include redacted diagnostics, and onboarding reports failed probes and interactive sign-in requirements.
+- Protected built-in identities and generic provider invocation preserve their intended launch bindings.
+- Dogies synchronize after layout undo and redo; terminal filename actions open Explorer within the Range.
+- Launcher console flashes, duplicate Range menu entry, chat overlays, tab cycling and sizing, and usage-bar metrics were corrected.
+
+### Security
+- Project manifests cannot supply trusted execution, quota, rule or fingerprint settings or replace protected execution identities; provider credentials are filtered from agent environments.
+
+### Documentation
+- Added platform-support tables covering browser and terminal limitations, and a roadmap for native Linux and macOS desktop apps.
+
 ## [0.1.0] — 2026-12-06
 
 ### Added

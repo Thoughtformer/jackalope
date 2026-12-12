@@ -3,7 +3,8 @@
 import { Terminal } from './vendor/xterm.mjs';
 import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
-import { extractImagePaths, showTerminalImageLightbox } from './terminal-media.mjs';
+import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, normalizeTerminalCandidate, normalizeTerminalUrl, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
+import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
 
 /**
  * @param {{
@@ -34,6 +35,8 @@ import { extractImagePaths, showTerminalImageLightbox } from './terminal-media.m
  *   renderAgent: (leaf: any) => void,
  *   renderDogies: () => void,
  *   notifyDesktop: (title: string, body: string, level?: string) => void,
+ *   onTerminalAlert?: (type: 'finished' | 'attention', sessionId: string, paneId: string) => void,
+ *   availableTargets?: (opts?: any) => any[],
  *   store: () => void,
  * }} deps
  */
@@ -65,6 +68,8 @@ export function mountTerminalPane({
   renderAgent,
   renderDogies,
   notifyDesktop,
+  onTerminalAlert,
+  availableTargets,
   store,
 }) {
   /** @type {any} */
@@ -94,7 +99,44 @@ export function mountTerminalPane({
   };
   const observer = new ResizeObserver(queueResize);
   observer.observe(output);
-  const limited = element('p', 'Limited shell: install Herdr core (hc.exe) for a full terminal.', 'pane-chat-connection');
+  output.addEventListener('paste', (event) => {
+    if (!terminal || !pane.session) return;
+    if ((event.clipboardData?.files?.length ?? 0) > 0) return;
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (!text) return;
+    const settings = readPasteGuardSettings();
+    if (!settings.warnSecrets && !settings.warnRisky) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const sessionId = pane.session;
+    const hasAgent = Boolean(terminalAgents.get(sessionId)?.agent);
+    safe(async () => {
+      let secretKinds = [];
+      if (settings.warnSecrets && text.length <= 256 * 1024) {
+        try {
+          const scanned = await post('tool.scanText', { text });
+          if (Array.isArray(scanned?.kinds)) secretKinds = scanned.kinds;
+        } catch {}
+      }
+      const analysis = analyzePaste(text, {
+        hasAgent,
+        lineThreshold: settings.lineThreshold,
+        secretKinds,
+        warnSecrets: settings.warnSecrets,
+        warnRisky: settings.warnRisky,
+      });
+      if (!analysis.secrets.length && !analysis.risky.length) {
+        if (terminal && pane.session === sessionId) terminal.paste(text);
+        return;
+      }
+      const ok = await confirmRiskyPaste(analysis);
+      if (ok && terminal && pane.session === sessionId) {
+        terminal.focus();
+        terminal.paste(text);
+      }
+    })();
+  }, true);
+  const limited = element('p', 'Limited shell: install Herdr core (hc) for a full terminal.', 'pane-chat-connection');
   limited.hidden = true;
   const target = { target: { kind: 'terminal', paneId: pane.id }, rangeId };
   const roleNotice = element('div', '', 'terminal-role');
@@ -260,6 +302,7 @@ export function mountTerminalPane({
     if (endingAgent) {
       onAgentChange(pane.session, null);
       notifyDesktop(`${agentLabels[endingAgent] ?? endingAgent} finished`, 'Agent terminal session completed.', 'info');
+      onTerminalAlert?.('finished', pane.session, pane.id);
     }
     terminalAgents.delete(pane.session);
     pane.session = null;
@@ -336,6 +379,12 @@ export function mountTerminalPane({
       theme: buildTerminalTheme(),
     });
     const untrackTerminal = openTerminal(terminal, output);
+    terminal.attachCustomKeyEventHandler((/** @type {KeyboardEvent} */ event) => {
+      if (event.type === 'keydown' && event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'v') {
+        return false;
+      }
+      return true;
+    });
     const origDispose = terminal.dispose.bind(terminal);
     terminal.dispose = () => { untrackTerminal(); origDispose(); };
     queueResize();
@@ -348,6 +397,7 @@ export function mountTerminalPane({
         renderDogies();
         if (!wasAttention && state.agent) {
           notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
+          onTerminalAlert?.('attention', pane.session, pane.id);
         }
       }
     });
@@ -387,6 +437,8 @@ export function mountTerminalPane({
     const state = terminalAgents.get(pane.session);
     if (!state || state.agent === agent) return;
     state.agent = agent;
+    state.startedAt = agent ? (state.startedAt || Date.now()) : 0;
+    if (!agent) state.risky = false;
     onAgentChange(pane.session, agent ?? null);
     if (pane.session) safe(() => post('tool.terminalAgent', { id: pane.session, agent: agent ?? null }))();
     renderAgent(leaf);
@@ -397,7 +449,16 @@ export function mountTerminalPane({
     for (const character of text.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|O.)/g, '')) {
       if (character === '\r' || character === '\n') {
         const hint = command.trimStart().match(/^(codex|claude|gemini|agy|grok)(?:\.exe)?(?=\s|$)/i)?.[1]?.toLowerCase();
-        if (hint) { agentHint = hint; setAgent(hint); }
+        if (hint) {
+          // Note: permission modes toggled interactively inside the agent TUI cannot be detected here.
+          const risky = hasPermissionBypassFlag(command);
+          const state = terminalAgents.get(pane.session);
+          if (state) state.risky = risky;
+          agentHint = hint;
+          setAgent(hint);
+          renderAgent(leaf);
+          renderDogies();
+        }
         command = '';
       } else if (character === '\x7f' || character === '\b') {
         command = command.slice(0, -1);
@@ -425,6 +486,7 @@ export function mountTerminalPane({
       state.attention = true;
       if (!wasAttention) {
         notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
+        onTerminalAlert?.('attention', pane.session, pane.id);
       }
     }
     if (state) state.processing = Boolean(state.agent && !state.attention && processingPattern.test(prompt));
@@ -457,6 +519,113 @@ export function mountTerminalPane({
     },
     clear() { terminal?.clearSelection(); },
   };
+  /** @param {MouseEvent} event */
+  function terminalLineAtEvent(event) {
+    if (!terminal) return null;
+    const screen = output.querySelector('.xterm-screen') ?? output;
+    if (!(event.target instanceof Node) || !output.contains(event.target)) return null;
+    const cell = terminal._core?._renderService?.dimensions?.css?.cell;
+    if (!cell?.width || !cell?.height) return null;
+    const rect = screen.getBoundingClientRect();
+    const col = Math.floor((event.clientX - rect.left) / cell.width);
+    const row = Math.floor((event.clientY - rect.top) / cell.height);
+    if (col < 0 || row < 0 || col >= terminal.cols || row >= terminal.rows) return null;
+    const buf = terminal.buffer.active;
+    const targetRow = buf.viewportY + row;
+    const line = buf.getLine(targetRow);
+    if (!line) return null;
+    let startRow = targetRow;
+    while (startRow > 0 && buf.getLine(startRow)?.isWrapped) startRow -= 1;
+    let endRow = targetRow;
+    while (endRow + 1 < buf.length && buf.getLine(endRow + 1)?.isWrapped) endRow += 1;
+    let combined = '';
+    let offsetCol = col;
+    for (let r = startRow; r <= endRow; r += 1) {
+      const segment = buf.getLine(r)?.translateToString(r === endRow) ?? '';
+      if (r < targetRow) offsetCol += segment.length;
+      combined += segment;
+    }
+    return { line: combined, col: offsetCol };
+  }
+  /** @param {MouseEvent} event */
+  function urlCandidateAtEvent(event) {
+    if (!terminal) return null;
+    if (terminal.hasSelection?.()) {
+      const joined = terminal.getSelection().replace(/\r?\n\s*/g, '');
+      const selected = normalizeTerminalUrl(joined);
+      if (selected) return selected;
+    }
+    const loc = terminalLineAtEvent(event);
+    return loc ? extractTerminalUrlCandidate(loc.line, loc.col) : null;
+  }
+  /** @param {MouseEvent} event */
+  function fileCandidateAtEvent(event) {
+    if (!terminal) return null;
+    if (terminal.hasSelection?.()) {
+      const joined = terminal.getSelection().replace(/\r?\n\s*/g, '');
+      const selected = normalizeTerminalCandidate(joined);
+      if (selected) return selected;
+    }
+    const loc = terminalLineAtEvent(event);
+    return loc ? extractTerminalFileCandidate(loc.line, loc.col) : null;
+  }
+  leaf.contextActions = (/** @type {MouseEvent} */ event) => {
+    const url = urlCandidateAtEvent(event);
+    if (url) {
+      let host = url;
+      try { host = new URL(url).host; } catch {}
+      return [
+        [`Open ${host} in browser`, () => post('tool.openExternal', { url })],
+        ['Copy link', async () => { await navigator.clipboard.writeText(url); tell('Link copied.'); }],
+      ];
+    }
+    const candidate = fileCandidateAtEvent(event);
+    if (!candidate) return [];
+    const shortName = candidate.split(/[\\/]/).filter(Boolean).pop() ?? candidate;
+    const label = shortName.length > 36 ? shortName.slice(0, 33) + '...' : shortName;
+    /** @type {Array<[string, () => any]>} */
+    const actions = [
+      [`Open "${label}" in Explorer`, () => openInExplorer(post, { path: candidate, rangeId, select: true, fromTerminal: true })],
+      ['Copy path', async () => {
+        const res = await post('tool.resolveTerminalFile', { path: candidate, rangeId });
+        await navigator.clipboard.writeText(res.display);
+        tell(`Copied ${res.display}`);
+      }],
+      ['Copy full path', async () => {
+        const res = await post('tool.resolveTerminalFile', { path: candidate, rangeId });
+        await navigator.clipboard.writeText(res.fullPath);
+        tell('Copied full path.');
+      }],
+    ];
+    const targets = (availableTargets?.({ exclude: pane.session ? [pane.session] : [], rangeId }) ?? [])
+      .filter((t) => t.kind === 'terminal')
+      .slice(0, 6);
+    for (const t of targets) {
+      actions.push([`Send path to ${t.label}`, async () => {
+        const res = await post('tool.resolveTerminalFile', { path: candidate, rangeId });
+        const text = /\s/.test(res.display) ? `"${res.display}"` : res.display;
+        await post('tool.terminalInput', { id: t.id, text, submit: false });
+        tell(`Sent path to ${t.label}.`);
+      }]);
+    }
+    return actions;
+  };
+  leaf.actions = [['Save scrollback…', async () => {
+    if (!pane.session) { tell('Start a terminal session first.', true); return; }
+    const res = await post('tool.terminalExport', { id: pane.session, rangeId });
+    const agent = terminalAgents.get(pane.session)?.agent || 'shell';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const blob = new Blob([res.text ?? ''], { type: 'text/plain;charset=utf-8' });
+    const href = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = `terminal-${agent}-${stamp}.txt`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+    tell(`Saved. ${res.redactions ?? 0} secrets redacted (best-effort — review before sharing)`);
+  }]];
   leaf.focus = () => terminal ? terminal.focus() : section.focus();
   leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;
   leaf.resize = queueResize;

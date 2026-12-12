@@ -2,12 +2,14 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadAgentRegistry } from '../src/agent-registry.mjs';
+import { loadTrustedRegistry } from '../src/agent-registry.mjs';
+import { loadAllocation } from '../src/allocation-config.mjs';
 import { git, hasOwnRepository } from '../src/git-workspace.mjs';
 import { redactSecrets, scanSecrets } from '../src/guards.mjs';
 import { loadProjectProfile } from '../src/project-profile.mjs';
 import { startWorkspace } from '../src/server.mjs';
 import { runProjectVerify } from '../src/verify.mjs';
+import { addAgent, doctorAgents } from '../src/onboard.mjs';
 
 function parseFlags(argv) {
   const flags = {};
@@ -37,6 +39,9 @@ function usage() {
     'Usage:',
     '  jackalope status [--json] [--cwd <dir>]      Show project profile, git status, and agent count',
     '  jackalope agents [--json] [--cwd <dir>]      List registered built-in + custom agents',
+    '  jackalope agents add <id> [--binary <name>] [--provider <id>] [--label <text>] [--from <file>] [--interactive] [--force] [--dry-run] [--no-write-probe]',
+    '  jackalope agents doctor                       Check onboarded agents',
+    '  jackalope routes [--json] [--allocation <f>] Show effective task routes and their source',
     '  jackalope verify [--cwd <dir>]               Run verify_command from jackalope.toml',
     '  jackalope handoff <file> [--out <path>]      Produce a secret-redacted handoff packet',
     '  jackalope guide [--json]                     Print the path to docs/GUIDE.md',
@@ -68,7 +73,16 @@ async function main() {
   }
 
   if (command === 'agents') {
-    const registry = loadAgentRegistry({ userDir: join(stateDir, 'agents') });
+    if (positional[0] === 'add') {
+      const id = positional[1];
+      const providerId = flags.provider ?? id;
+      if (['codex', 'agy'].includes(id) || ['codex', 'gemini'].includes(providerId)) throw new Error('Built-in agent cannot be taken over');
+      const result = await addAgent({ id, binary: flags.binary ?? id, providerId, label: flags.label ?? id, from: flags.from, force: flags.force === true, dryRun: flags['dry-run'] === true, noWriteProbe: flags['no-write-probe'] === true, interactive: flags.interactive === true });
+      if (result.file) { console.log(`Wrote ${result.file}`); console.log(result.rulesLine); }
+      return;
+    }
+    if (positional[0] === 'doctor') { await doctorAgents(); return; }
+    const registry = loadTrustedRegistry({ stateDir });
     const list = registry.listPublic();
     if (flags.json) {
       console.log(JSON.stringify(list, null, 2));
@@ -77,12 +91,46 @@ async function main() {
         console.log(`${a.id.padEnd(10)} ${a.protocol.padEnd(12)} ${a.binary.padEnd(10)} ${a.label}`);
       }
     }
+    if (registry.invalid.length) {
+      const print = flags.json ? console.error : console.log;
+      print('Invalid manifests:');
+      for (const entry of registry.invalid) print(`${entry.source}: ${entry.path}: ${entry.field}: ${entry.reason}`);
+    }
+    return;
+  }
+
+  if (command === 'routes') {
+    if (flags.allocation === true) {
+      console.error('Usage: jackalope routes [--json] [--allocation <file>]');
+      process.exitCode = 1;
+      return;
+    }
+    const allocation = loadAllocation(typeof flags.allocation === 'string'
+      ? { file: resolve(cwd, flags.allocation) }
+      : {});
+    if (flags.json) {
+      console.log(JSON.stringify({
+        source: allocation.source,
+        routes: Object.fromEntries(
+          Object.entries(allocation.routes).map(([task, order]) => [
+            task,
+            { order, source: allocation.routeSources[task] },
+          ]),
+        ),
+      }, null, 2));
+    } else {
+      console.log(`Config: ${allocation.source}`);
+      for (const [task, order] of Object.entries(allocation.routes)) {
+        const list = order.length ? order.join(' -> ') : '(none)';
+        console.log(`${task.padEnd(16)} ${list.padEnd(54)} (${allocation.routeSources[task]})`);
+      }
+    }
     return;
   }
 
   if (command === 'status') {
     const profile = loadProjectProfile(cwd);
-    const registry = loadAgentRegistry({ userDir: join(stateDir, 'agents') });
+    const registry = loadTrustedRegistry({ stateDir });
     const isGit = hasOwnRepository(cwd);
     const changes = isGit ? (git(cwd, ['status', '--porcelain=v1']).stdout || '').split(/\r?\n/).filter(Boolean).length : 0;
     const summary = {

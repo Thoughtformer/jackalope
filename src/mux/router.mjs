@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { providerInvocation, readProviderQuota, runProvider } from '../providers.mjs';
+import { loadTrustedRegistry, isHeadlessActive } from '../agent-registry.mjs';
 import {
   assertValidEnvelope,
   failureReportPath,
@@ -430,18 +431,24 @@ function checkEngineCap(engine, {
 
 export function selectRoute(envelope, routingConfig, options = {}) {
   assertValidEnvelope(envelope);
+  const registry = options.registry ?? loadTrustedRegistry();
+  const checked = (route) => {
+    if (route.engine === 'chat') return route;
+    try { mapEngineToProviderId(route.engine, registry); return route; }
+    catch (error) { return { ...route, status: 'blocked', reason: error.message }; }
+  };
 
   if (envelope.route) {
     const parsed = parseRouteSpec(envelope.route);
     const resolved = resolveTierSpec(routingConfig, parsed.engine, parsed.tier);
-    return {
+    return checked({
       ...resolved,
       spec: `${resolved.engine}:${resolved.tier}`,
       attempt: parsed.attempt,
       signal: null,
       switched: false,
       reason: 'explicit envelope.route',
-    };
+    });
   }
 
   const { signal, reason: signalReason } = classifyEnvelope(envelope);
@@ -449,14 +456,14 @@ export function selectRoute(envelope, routingConfig, options = {}) {
   if (preRouteSpec) {
     const parsed = parseRouteSpec(preRouteSpec);
     const resolved = resolveTierSpec(routingConfig, parsed.engine, parsed.tier);
-    return {
+    return checked({
       ...resolved,
       spec: `${resolved.engine}:${resolved.tier}`,
       attempt: 1,
       signal,
       switched: false,
       reason: `pre_route.${signal} (${signalReason})`,
-    };
+    });
   }
 
   const candidates = routingConfig?.routes?.[envelope.type];
@@ -465,18 +472,25 @@ export function selectRoute(envelope, routingConfig, options = {}) {
   }
 
   const primaryParsed = parseRouteSpec(candidates[0]);
+  const primaryError = checked({ engine: primaryParsed.engine });
+  if (primaryError.status === 'blocked') return primaryError;
   const capStatus = checkEngineCap(primaryParsed.engine, options);
+  let skippedOverflow = '';
   if (capStatus.capped && candidates[1]) {
     const overflowParsed = parseRouteSpec(candidates[1]);
-    const resolved = resolveTierSpec(routingConfig, overflowParsed.engine, overflowParsed.tier);
-    return {
-      ...resolved,
-      spec: `${resolved.engine}:${resolved.tier}`,
-      attempt: 1,
-      signal,
-      switched: true,
-      reason: `overflow to ${resolved.engine}:${resolved.tier} because ${primaryParsed.engine} is ${capStatus.reason}`,
-    };
+    const overflowCheck = checked({ engine: overflowParsed.engine });
+    if (overflowCheck.status === 'blocked') skippedOverflow = `; skipped overflow: ${overflowCheck.reason}`;
+    else {
+      const resolved = resolveTierSpec(routingConfig, overflowParsed.engine, overflowParsed.tier);
+      return {
+        ...resolved,
+        spec: `${resolved.engine}:${resolved.tier}`,
+        attempt: 1,
+        signal,
+        switched: true,
+        reason: `overflow to ${resolved.engine}:${resolved.tier} because ${primaryParsed.engine} is ${capStatus.reason}`,
+      };
+    }
   }
 
   const resolved = resolveTierSpec(routingConfig, primaryParsed.engine, primaryParsed.tier);
@@ -486,14 +500,14 @@ export function selectRoute(envelope, routingConfig, options = {}) {
     attempt: 1,
     signal,
     switched: false,
-    reason: `routes.${envelope.type}[0] (signal: ${signal}, ${signalReason})`,
+    reason: `routes.${envelope.type}[0] (signal: ${signal}, ${signalReason})${skippedOverflow}`,
   };
 }
 
-export function mapEngineToProviderId(engine) {
-  if (engine === 'codex') return 'codex';
-  if (engine === 'agy') return 'gemini';
-  throw new Error(`Unsupported CLI engine: ${engine}`);
+export function mapEngineToProviderId(engine, registry = loadTrustedRegistry()) {
+  const manifest = registry.byId.get(engine);
+  if (manifest && (engine === 'codex' || engine === 'agy' || isHeadlessActive(manifest))) return manifest.providerId;
+  throw new Error(`Engine "${engine}" has no executable headless adapter; see GUIDE §5.2`);
 }
 
 export function resolveEffectiveCaps(envelope, routingConfig) {
@@ -505,8 +519,8 @@ export function resolveEffectiveCaps(envelope, routingConfig) {
   };
 }
 
-export function buildEngineInvocation(route, envelope, renderedPrompt) {
-  const providerId = mapEngineToProviderId(route.engine);
+export function buildEngineInvocation(route, envelope, renderedPrompt, registry = loadTrustedRegistry()) {
+  const providerId = mapEngineToProviderId(route.engine, registry);
   const access = envelope.type === 'Explore' || envelope.type === 'Review'
     ? 'read-only'
     : 'workspace-write';
@@ -516,6 +530,7 @@ export function buildEngineInvocation(route, envelope, renderedPrompt) {
     model: route.model || undefined,
     effort: route.effort || undefined,
     access,
+    registry,
   });
   return {
     providerId,
@@ -578,6 +593,7 @@ export async function launchTask(envelope, {
   askQuota = null,
   writeLedger = true,
   maxDurationMs = null,
+  registry = loadTrustedRegistry({ stateDir: path.join(projectDir, '.jackalope') }),
 } = {}) {
   assertValidEnvelope(envelope);
   const resolvedProjectDir = path.resolve(projectDir);
@@ -603,7 +619,9 @@ export async function launchTask(envelope, {
     cappedEngines,
     exhaustedEngines,
     now: currentNow,
+    registry,
   });
+  if (route.status === 'blocked') return { status: 'blocked', reason: route.reason, route };
 
   const coldRetryAllowed = Boolean(config?.defaults?.cold_retry);
   if (!coldRetryAllowed && (envelope.parent || route.attempt > 1)) {
@@ -639,7 +657,7 @@ export async function launchTask(envelope, {
     };
   }
 
-  const invocation = buildEngineInvocation(route, envelope, prompt);
+  const invocation = buildEngineInvocation(route, envelope, prompt, registry);
   const quotaBefore = await readQuotaPercentSafe(invocation.providerId, route.model, quotaReader);
 
   const controller = new AbortController();
@@ -677,6 +695,7 @@ export async function launchTask(envelope, {
         access: invocation.access,
         args: invocation.args,
         input: invocation.input,
+        registry,
       },
       (event) => {
         if (typeof onEvent === 'function') onEvent(event);

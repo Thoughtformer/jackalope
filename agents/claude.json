@@ -2,6 +2,7 @@
   "id": "claude",
   "label": "Claude",
   "providerId": "claude",
+  "rulesFile": "CLAUDE.md",
   "mode": "cli",
   "protocol": "pty",
   "binary": "claude",
@@ -9,5 +10,17 @@
   "exitCommand": "/exit",
   "resumePattern": "^claude (?:--resume|-r) [A-Za-z0-9._:-]+$",
   "bannerPattern": "Claude Code",
-  "url": "https://claude.ai/new"
+  "url": "https://claude.ai/new",
+  "headless": {
+    "enabled": false,
+    "verified": false,
+    "_note": "claude was not installed on this machine when generated, so args are empty. Confirm flags against `claude --help` for your installed version, then copy this manifest to the user agents folder with enabled: true and verified: true.",
+    "prompt": "stdin",
+    "args": [],
+    "output": "text",
+    "access": {
+      "read-only": []
+    },
+    "timeoutMinutes": 10
+  }
 }

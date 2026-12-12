@@ -123,6 +123,128 @@ export function extractImagePaths(text) {
   return found;
 }
 
+const KNOWN_EXTENSIONLESS_FILES = new Set([
+  'makefile', 'dockerfile', 'license', 'licence', 'readme', 'changelog',
+  'contributing', 'authors', 'notice', 'gemfile', 'rakefile', 'procfile',
+  'brewfile', 'justfile', 'vagrantfile', 'cmakelists',
+]);
+
+/**
+ * Strip quotes, markdown wrappers, file:/// scheme, and :line(:col) / #L... suffixes.
+ * @param {string} raw
+ * @returns {string | null}
+ */
+export function normalizeTerminalCandidate(raw) {
+  if (typeof raw !== 'string') return null;
+  let token = raw.trim();
+  if (!token || token.length > 1024 || /[\r\n\0]/.test(token)) return null;
+  token = token.replace(/^["'`(<[{]+/, '').replace(/["'`)>\]}.,;!?]+$/, '');
+  if (/^https?:\/\//i.test(token)) return null;
+  if (/^file:\/\/\//i.test(token)) {
+    try { token = decodeURIComponent(token.replace(/^file:\/\/\//i, '')); } catch { return null; }
+  }
+  token = token.replace(/#L\d+(?:-L?\d+)?$/i, '');
+  token = token.replace(/:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/, '');
+  token = token.replace(/[:.,;!?]+$/, '');
+  if (!token || token === '.' || token === '..') return null;
+  const base = token.split(/[\\/]/).filter(Boolean).pop() ?? '';
+  if (!base) return null;
+  const hasSlash = /[\\/]/.test(token);
+  const hasExt = /^.+\.[a-z0-9]{1,12}$/i.test(base) && !/^\d+\.\d+(?:\.\d+)*$/.test(base);
+  const isKnown = KNOWN_EXTENSIONLESS_FILES.has(base.toLowerCase());
+  if (!hasSlash && !hasExt && !isKnown) return null;
+  return token;
+}
+
+/**
+ * Extract a file path or filename at the given 0-based column in a terminal line.
+ * @param {string} line
+ * @param {number} col
+ * @returns {string | null}
+ */
+export function extractTerminalFileCandidate(line, col) {
+  if (typeof line !== 'string' || !line.length || !Number.isInteger(col) || col < 0 || col >= line.length) return null;
+  // 1. Check if cursor is inside a properly paired quoted span (by parity, left-to-right).
+  for (const quote of ['"', "'", '`']) {
+    let open = -1;
+    for (let i = 0; i < line.length; i += 1) {
+      if (line[i] !== quote) continue;
+      if (open === -1) {
+        open = i;
+      } else {
+        if (col > open && col < i) {
+          const normalized = normalizeTerminalCandidate(line.slice(open + 1, i));
+          if (normalized) return normalized;
+        }
+        open = -1;
+      }
+    }
+  }
+  // 2. Expand around cursor over path-compatible token characters.
+  /** @param {string} ch */
+  const isTokenChar = (ch) => !/[\s"'`<>|*?()[\]{}]/.test(ch);
+  let anchor = col;
+  if (!isTokenChar(line[anchor])) {
+    if (anchor > 0 && isTokenChar(line[anchor - 1])) anchor -= 1;
+    else return null;
+  }
+  let left = anchor;
+  while (left > 0 && isTokenChar(line[left - 1])) left -= 1;
+  let right = anchor + 1;
+  while (right < line.length && isTokenChar(line[right])) right += 1;
+  return normalizeTerminalCandidate(line.slice(left, right));
+}
+
+/**
+ * Validate and normalize an HTTP/HTTPS URL candidate from terminal text.
+ * Rejects non-http(s) schemes, embedded credentials, whitespace, and control chars.
+ * @param {string} raw
+ * @returns {string | null}
+ */
+export function normalizeTerminalUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  let token = raw.trim();
+  if (!token || token.length > 2048 || /[\s\x00-\x1f\x7f]/.test(token)) return null;
+  token = token.replace(/^["'`(<[{]+/, '').replace(/["'`>\]}.,;:!?]+$/, '');
+  while (token.endsWith(')')) {
+    const opens = (token.match(/\(/g) ?? []).length;
+    const closes = (token.match(/\)/g) ?? []).length;
+    if (closes > opens) token = token.slice(0, -1);
+    else break;
+  }
+  token = token.replace(/[.,;:!?'"}\]]+$/, '');
+  if (!/^https?:\/\//i.test(token)) return null;
+  try {
+    const parsed = new URL(token);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname || parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extract an HTTP/HTTPS URL at the given 0-based column in a terminal line.
+ * @param {string} line
+ * @param {number} col
+ * @returns {string | null}
+ */
+export function extractTerminalUrlCandidate(line, col) {
+  if (typeof line !== 'string' || !line.length || !Number.isInteger(col) || col < 0 || col >= line.length) return null;
+  /** @param {string} ch */
+  const isUrlChar = (ch) => !/[\s"'`<>]/.test(ch);
+  let anchor = col;
+  if (!isUrlChar(line[anchor])) {
+    if (anchor > 0 && isUrlChar(line[anchor - 1])) anchor -= 1;
+    else return null;
+  }
+  let left = anchor;
+  while (left > 0 && isUrlChar(line[left - 1])) left -= 1;
+  let right = anchor + 1;
+  while (right < line.length && isUrlChar(line[right])) right += 1;
+  return normalizeTerminalUrl(line.slice(left, right));
+}
+
 /** @type {HTMLDialogElement | undefined} */
 let mediaLightbox;
 /**
@@ -179,15 +301,67 @@ export function showTerminalImageLightbox(url, rawPath, name) {
   if (!lightbox.open) lightbox.showModal();
 }
 
+/** @type {HTMLDialogElement | undefined} */
+let outsideRangeDialog;
+/** @param {string} targetPath */
+function confirmOutsideRange(targetPath) {
+  return new Promise((resolve) => {
+    if (!outsideRangeDialog) {
+      outsideRangeDialog = document.createElement('dialog');
+      outsideRangeDialog.className = 'routing-prompt layout-confirm-dialog';
+      document.body.append(outsideRangeDialog);
+    }
+    const dialog = outsideRangeDialog;
+    dialog.replaceChildren();
+    const msg = document.createElement('p');
+    msg.textContent = 'This file is outside of your project range, are you sure you want to proceed?';
+    const pathEl = document.createElement('p');
+    pathEl.className = 'meta';
+    pathEl.textContent = targetPath;
+    const actions = document.createElement('div');
+    actions.className = 'row';
+    /** @param {boolean} answer */
+    const finish = (answer) => {
+      if (dialog.open) dialog.close();
+      resolve(answer);
+    };
+    const yesBtn = document.createElement('button');
+    yesBtn.type = 'button';
+    yesBtn.className = 'primary';
+    yesBtn.textContent = 'YES';
+    yesBtn.addEventListener('click', () => finish(true));
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = 'CANCEL';
+    cancelBtn.addEventListener('click', () => finish(false));
+    actions.append(yesBtn, cancelBtn);
+    dialog.append(msg, pathEl, actions);
+    dialog.oncancel = (event) => { event.preventDefault(); finish(false); };
+    dialog.showModal();
+    cancelBtn.focus();
+  });
+}
+
 /**
  * @param {(action: string, payload?: any) => Promise<any>} post
  * @param {Record<string, any>} params
  */
 export async function openInExplorer(post, params) {
   const nativeHost = /** @type {any} */ (window).chrome?.webview;
-  const res = await post('tool.openExplorer', { ...params, native: Boolean(nativeHost) });
-  if (nativeHost && res?.fullPath) {
-    nativeHost.postMessage({ action: 'explorer.open', fullPath: res.fullPath, select: Boolean(res.select) });
+  try {
+    const res = await post('tool.openExplorer', { ...params, native: Boolean(nativeHost) });
+    if (nativeHost && res?.fullPath) {
+      nativeHost.postMessage({ action: 'explorer.open', fullPath: res.fullPath, select: Boolean(res.select) });
+    }
+  } catch (err) {
+    const error = /** @type {any} */ (err);
+    if (params.fromTerminal && error?.status === 403 && /outside this Range/i.test(String(error.message))) {
+      const ok = await confirmOutsideRange(String(params.path ?? ''));
+      if (!ok) return;
+      await post('tool.openExplorer', { ...params, allowOutside: true, native: false });
+      return;
+    }
+    throw err;
   }
 }
 

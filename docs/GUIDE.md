@@ -13,11 +13,11 @@ It runs on your machine. The server listens on `127.0.0.1` only.
 ## 2. Quick start
 
 **Requirements**
-- Windows 10/11 (x64) for the desktop app. Linux and macOS work in browser-only and command-line mode.
+- Windows 10/11 (x64) for the desktop app. Linux and macOS use the browser workbench and command-line tools; macOS is expected to work in the same modes but is not covered by CI.
 - Node.js 24 or newer (`node -v`).
 - PowerShell 7 on Windows (`pwsh -v`) for building from source and optional terminal process helpers.
-- Microsoft Edge WebView2 Runtime (included with Windows 11).
-- Optional: `hc.exe` (herdr-core) for full interactive terminals. Without it, Jackalope falls back to a simpler pipe shell.
+- Microsoft Edge WebView2 Runtime for the Windows desktop app (included with Windows 11).
+- Optional: install herdr-core for interactive terminals. Without it, the pipe shell accepts submitted commands only.
 
 **Launch**
 ```powershell
@@ -29,6 +29,22 @@ pwsh -NoProfile -File "desktop\Open JACKALOPE.ps1"
 npm start
 ```
 In browser mode the terminal prints a one-time `/auth?n=…` link. Open that link once to sign in.
+
+### Platform support
+
+| Feature | Windows | Linux / macOS |
+|---|---|---|
+| Command-line tools (`jackalope`, `mux`) | Yes, Node >= 24 | Yes, Node >= 24 |
+| Routing, allocation, agent onboarding, packets, workflows | CLI and browser workbench | CLI and browser workbench |
+| Workbench window | Native desktop app or browser | Browser (`jackalope serve`) |
+| Docked web chat panes | Desktop app only | No; open chats separately and copy and paste packets |
+| Interactive terminals | Install herdr-core; otherwise submitted commands only | Install herdr-core; otherwise submitted commands only |
+| File clipboard copy | Yes | No |
+| Native toasts and tray icon | Desktop app | No; browser notifications may be available |
+| Installer / release bundle | ZIP bundle | None; run from source |
+| Automated testing | `windows-latest` | `ubuntu-latest`; macOS not in CI |
+
+Per Herdr's documentation, its installers cover Linux and macOS, the macOS build is Apple silicon, and herdr-app on Linux needs a Vulkan driver. See the [roadmap](../README.md#roadmap--coming-soon) for planned native desktop apps.
 
 **First five minutes**
 1. Open a project folder. This creates a **Range**.
@@ -55,7 +71,7 @@ In browser mode the terminal prints a one-time `/auth?n=…` link. Open that lin
 
 **Compare agents.** Open a **Compare** pane (`Ctrl + P` → Compare):
 1. **Task prompt:** Describe the change you want each agent to make.
-2. **Agents (pick 2–4):** Use the four dropdowns (`Agent 1`–`Agent 4`, populated from `agents/*.json` and `.jackalope/agents/*.json`). Leave slots 3–4 on `None` for a 2-way compare, or pick up to 4 contenders.
+2. **Agents (pick 2–4):** The dropdowns offer agents with an executable headless adapter and workspace-write access. Leave slots 3–4 on `None` for a 2-way compare, or pick up to 4 contenders.
 3. **Verify command (optional):** Leave blank to automatically run the `verify_command` declared in your project's `jackalope.toml` (or skip verification if none is set). To override it for a single run, type a space-separated command such as `npm test`, `node --test test/router.test.mjs`, `pytest`, `cargo test`, or `go test ./...`.
 4. Click **Run Compare**. Each agent works in its own isolated Git worktree, then Jackalope runs the verify command inside each worktree (60 s timeout, no shell) and badges each card `VERIFY PASS` or `VERIFY FAIL (exit code)`. Inspect the side-by-side diffs, then click **Keep this one** on the winner (or **Discard** to delete all temporary worktrees).
 
@@ -94,7 +110,7 @@ require_verify_before_merge = true
 
 ### 5.2 Adding or overriding an agent
 
-Drop a JSON file in `.jackalope/agents/`. A file with the same `id` as a built-in replaces it.
+Drop a JSON file in `.jackalope/agents/` to add a terminal agent or override an existing agent's display fields. Trusted execution settings remain protected as described below.
 
 ```json
 {
@@ -113,13 +129,140 @@ Drop a JSON file in `.jackalope/agents/`. A file with the same `id` as a built-i
 | Field | Meaning |
 |---|---|
 | `id`, `label`, `providerId` | Identifiers and display name. |
-| `mode` | `cli` or `chat`. |
+| `mode` | `cli` or `manual`. |
 | `binary` | Executable name, found on your `PATH`. |
 | `exitCommand` | Text sent to ask the agent to quit. |
 | `resumePattern` | A regular expression a resume command must match exactly. Keep it strict: only letters, digits and `._:-` in the id part. |
 | `protocol` | Informational metadata (`pty`, `acp`). `acp` does not add a transport today; it only records what the agent speaks. |
 
 `launchArgs` and `bannerPattern` are accepted in manifests but not yet used.
+
+**Headless execution.** The shipped Claude, Gemini CLI, Grok and Aider examples have `headless.enabled: false` and `headless.verified: false`. Check your installed `<binary> --help`, fill in the matching flags, copy the manifest to `~/.mux/agents` (or `$MUX_HOME/agents`), and set `enabled: true` and `verified: true`. Only built-in and global manifests can supply headless blocks. Project manifests may add terminal-pane agents and override display fields, but cannot supply headless blocks or change the binary or provider ID of an agent whose headless or native Codex/agy execution comes from a trusted layer. Such execution fields are ignored with a warning.
+
+| `headless` field | Validated value and purpose |
+|---|---|
+| `enabled` | Only `true` enables the adapter; default false. |
+| `verified` | `false` disables it; omitted defaults to true. Set true after checking flags. |
+| `prompt` | `stdin` (default) or `arg`. |
+| `promptFlag` | Required for `arg`: `--` or a long flag matching `^--[a-z0-9][a-z0-9-]{0,40}$`. The prompt follows `--` or is sent as one `--flag=prompt` argument. |
+| `output` | `text` (default), `codex-jsonl`, or `agy-jsonl`. |
+| `args` | Base argument array, default empty. |
+| `access` | Object with `read-only` argument array (default empty) and optional `workspace-write` argument array. The latter is required for workspace writes. |
+| `model`, `resume` | Argument arrays, default empty; the entire argument may be `{model}` or `{session}` respectively. |
+| `timeoutMinutes` | Number from 1 to 30, default 10. |
+| `_note` | Optional informational string. |
+
+Argument arrays may total at most 40 strings, each at most 200 characters; placeholders are allowed only as described above. Optional top-level `models` lists model IDs; invalid entries are filtered. On Windows, supported npm `.cmd` shims are resolved to their Node entry point without a shell. Failed text-mode runs show the last stderr text, redacted for known secrets and limited to 500 characters. Compare only offers executable agents with workspace-write access.
+
+Child processes have known credential and provider override variables removed, as well as names matching credential suffixes and `BEARER_TOKEN`; `OLLAMA_` variables are preserved.
+
+**Agent rules and quota.** A trusted manifest may set `rulesFile` to a bare Markdown filename matching `^[A-Za-z0-9._-]{1,64}\.md$`, except `AGENTS.md` and `GEMINI.md`. When its headless adapter is active, mux init and doctor manage that file with a block directing the agent to the shared `AGENTS.md`; content outside the block is preserved. The built-in Claude manifest names `CLAUDE.md`, but its shipped headless adapter is disabled. Project-layer `rulesFile` values are ignored.
+
+A trusted manifest may also define, for example, `"quota": { "args": ["status", "--json"], "jsonPath": "usage.remainingPercent", "resetPath": "usage.resetsAt" }`. Verify the command and output before adding it to the global manifest; no built-in manifest ships a quota command. `args` has at most 20 strings, each at most 200 characters. Each dot-path segment uses only letters, digits and underscores; `resetPath` is optional. The command runs the trusted binary with a 15-second timeout and must return JSON. A numeric 0–100 value at `jsonPath` is remaining percent; invalid output or values give unknown quota. A valid date string at `resetPath` supplies the reset time. Project-layer quota blocks are ignored. Native Codex and agy quota readers remain unchanged. Add a `cost_unit_weights` entry in `ROUTING.md` for each engine you add.
+
+Personal Google accounts, including Google AI Pro, can no longer sign in to Gemini CLI since 2026-06-18 (`IneligibleTierError`); Google AI Pro users should use Antigravity (`agy`). Gemini CLI also requires a trusted folder.
+
+### Adding an agent
+
+Install the CLI, run it interactively once to sign in and trust the folder, then run `jackalope agents add <id> --interactive`. Use `--binary <name>` if its command differs from the id, and `--provider <id>` if its routing provider id differs. The command inspects the installed CLI's version and help, asks for its headless flags, and shows the proposed manifest before the probes. Shipped recipes are optional shortcuts; without a usable recipe the wizard opens in a terminal. For automation, `--from <file>` supplies a JSON manifest. `--dry-run` checks and prints it without probing or writing.
+
+The probes use a disposable Git repository and cost four small requests when workspace writes are enabled, or two with `--no-write-probe`. First, a codeword probe puts unique codewords in candidate rule files and asks what instructions were loaded at startup. A decoy detects whether the agent explored the folder instead. A confirmed shared rule file uses native delivery; a confirmed other file is managed by mux init; an inconclusive result falls back to a reminder to read AGENTS.md on every task. Add more candidate filenames, one per line, to `~/.mux/rule-files.txt` (or `$MUX_HOME/rule-files.txt`); lines may contain `#` comments. P1 checks for a reply, P2 checks that workspace-write can create a file, and P3 checks that the same request cannot create it in read-only mode. These are practical checks, not a proof against every possible write. `--no-write-probe` skips P2 and P3 and leaves the agent read-only. If sign-in, approval, or folder trust is required, complete it interactively and rerun onboarding.
+
+Onboarded manifests live in `~/.mux/agents` (or `$MUX_HOME/agents`). Unattended agent execution is enabled only by manifests in the built-in folder or `~/.mux/agents` (never from a project folder), onboarding probes run in a throwaway repository, and provider credentials are stripped from agent environments. Run `jackalope agents doctor` after CLI updates: it reports invalid manifests and marks changed fingerprints unverified. Re-onboard a changed CLI with `jackalope agents add <id> --force`.
+
+After onboarding, you may add a subscription surface. Ratings stay manual because only you can judge which tasks the agent should receive. Add, for example, `ratings = { review = "STRONG" }` to its surface and inspect `jackalope routes`. The suggested mux routing and cost weight are printed for you to paste; reinstalling may replace kit files.
+
+For an imaginary stdin CLI, run `jackalope agents add acme-cli --interactive`, choose `stdin`, and enter the flags shown by its help. For an imaginary argument CLI, run `jackalope agents add foo-agent --interactive`, choose `arg`, and enter a supported long prompt flag such as `--prompt`. These names and flags are examples; use the installed CLI's actual help.
+
+### Workflow format v2
+
+Saved v2 workflows are Markdown files in the configured workflows folder (by default `.jackalope/workflows`). Front matter has `name`, `description`, and `format: jackalope-steps-v2`. Under `## Steps`, put one fenced `toml` block per step, containing exactly one single-line `step = { ... }` inline table. For example:
+
+````markdown
+---
+name: Review and implement
+description: Two reviews feed an implementation
+format: jackalope-steps-v2
+---
+
+## Steps
+
+```toml
+step = { id = "inspect", name = "Inspect", description = "Inspect the code", task = "analysis", access = "read-only", requires = [] }
+```
+
+```toml
+step = { id = "review", name = "Review", description = "Review the risks", task = "review", access = "read-only", requires = [] }
+```
+
+```toml
+step = { id = "implement", name = "Implement", description = "Apply the findings", task = "implementation", access = "workspace", requires = ["inspect", "review"], agent = "codex" }
+```
+````
+
+Each step has an `id` of 1–32 lowercase letters, digits or hyphens; a one-line `name` of 1–80 characters; a one-line `description` of 1–240 characters; and a known `task`. `access` defaults to `read-only`; `workspace` requires a task permitted by `canWrite` and runs in an isolated Git worktree with approval. `requires` defaults to an empty array and lists earlier step IDs. Independent read-only steps can run in parallel; dependent steps wait for prerequisites. Optional `agent` pins a provider ID; a pinned workspace agent must support workspace writes. Omit it to use routing.
+
+Validation identifies the step and rejects: no steps or more than 50; invalid or duplicate IDs; missing, multiline, or overlong names or descriptions; unknown tasks or access; a workspace task without write permission; a non-array or non-string `requires` list; unknown dependency IDs, cycles, or dependencies on later steps; unknown pinned agents or pinned agents without workspace-write support. Invalid or extra text outside the fenced TOML blocks, malformed TOML, and blocks without a single inline step table are also rejected. The existing v1 and plain Markdown workflow behavior is unchanged.
+
+### Your subscriptions (`allocation.toml`)
+
+`jackalope routes [--json] [--allocation <file>]` prints the effective order and its source. An explicit `--allocation` wins. Otherwise the loader checks `$MUX_HOME/allocation.toml` when `MUX_HOME` is set, or `~/.mux/allocation.toml` when it is not; if that file is absent, it uses `kit/ALLOCATION.toml`. Setting `MUX_HOME` does not additionally check the home directory.
+
+Each `[[subscription]]` has a unique lowercase `id`, optional `label`, `tier` (`paid` or `free`) and `headroom` (`STRONG`, `FAIR`, `WEAK`). Each `[[surface]]` has a unique `id`, `subscription` referencing a subscription ID, `kind` (`cli` or `manual`), optional `label` and `url`, and an inline `ratings` table keyed by task names. IDs start with a lowercase letter or digit and contain only lowercase letters, digits and hyphens (maximum 48 characters). Ratings rank `TOP > STRONG > FAIR > WEAK`; `NONE` or a missing rating excludes the surface. Ties use higher headroom, then paid before free, then surface declaration order. Optional `[routes]` arrays override generated orders for named tasks.
+
+Optional `[tasks]` adds custom task types, for example `write_tests = { label = "Write tests", writes = true }`. An ID matches `^[a-z][a-z0-9_]{0,31}$` and cannot reuse a built-in task ID. `label` is required and has 1–60 characters; `writes` is an optional boolean, defaulting to false. `jackalope routes` lists custom tasks too. `canWrite` permits workspace writes for the built-in `implementation`, `scaffold`, and `frontend` tasks and custom tasks with `writes = true`.
+
+Optional `[packet_roles]` uses bare role keys and inline tables, for example `pitch = { template = "my-pitch", account_role = "pitcher" }`. Role keys use lowercase letters, digits and underscores, start with a letter, and are at most 32 characters. `account_role` is optional and defaults to the role key; it may also contain hyphens. The template must exist in `CHAT_PREAMBLES.md`. Defaults map `review` to `claude-review`/`reviewer`, `write` to `claude-writing`/`writer`, `scout` to `grok-scout`/`scout`, and `research` to `gemini-chat-request`/`researcher`. `mux packet <role>` selects an uncapped manual chat account with the mapped role; `--account <id>` narrows the selection. Provider-specific preferences fall back to generic preferences.
+
+For example, this complete file describes Claude Pro CLI, Gemini free web chat, and Aider using a local Ollama model. Configure the actual CLIs and model separately; allocation is routing metadata.
+
+```toml
+[[subscription]]
+id = "claude-pro"
+label = "Claude Pro"
+tier = "paid"
+headroom = "FAIR"
+
+[[subscription]]
+id = "gemini-free"
+label = "Gemini Free"
+tier = "free"
+headroom = "WEAK"
+
+[[subscription]]
+id = "ollama-local"
+label = "Local Ollama"
+tier = "free"
+headroom = "STRONG"
+
+[[surface]]
+id = "claude"
+subscription = "claude-pro"
+kind = "cli"
+label = "Claude CLI"
+ratings = { implementation = "TOP", research = "STRONG", review = "TOP" }
+
+[[surface]]
+id = "gemini-web"
+subscription = "gemini-free"
+kind = "manual"
+label = "Gemini web"
+url = "https://gemini.google.com/app"
+ratings = { research = "TOP", review = "FAIR" }
+
+[[surface]]
+id = "aider"
+subscription = "ollama-local"
+kind = "cli"
+label = "Aider with local Ollama model"
+ratings = { implementation = "STRONG", review = "TOP" }
+```
+
+With no `[routes]`, the result is `research: gemini-web -> claude`, `implementation: claude -> aider`, and `review: aider -> claude -> gemini-web`; other task routes are empty. Aider wins the review tie on headroom.
+
+### Mux engines and accounts
+
+Mux resolves engine IDs through the same trusted registry; an agent in that registry with an executable headless adapter can be an engine, with Codex and agy built in. Mux account provider IDs and roles are free-form within their validation patterns; a role is required only for `chat-manual`. Caps match `account.provider` exactly to the engine ID. Add an entry for each added engine to `cost_unit_weights` in `ROUTING.md` for meaningful cost estimates.
 
 ### 5.3 Where Jackalope keeps things
 
@@ -158,6 +301,7 @@ All rebindable in **Settings → Keybindings**.
 ```text
 jackalope status [--json] [--cwd <dir>]     Profile, git status, agent count
 jackalope agents [--json] [--cwd <dir>]     List built-in and custom agents
+jackalope routes [--json] [--allocation <file>]  Show effective task routes
 jackalope verify [--cwd <dir>]              Run verify_command from jackalope.toml
 jackalope handoff <file> [--out <path>]     Make a secret-redacted handoff packet
 jackalope guide [--json]                    Print path to docs/GUIDE.md
@@ -190,7 +334,7 @@ Then open `http://127.0.0.1:4177/status`. The server only accepts requests addre
 | App will not start | Check `node -v` is 24 or newer, and `pwsh -v` works on Windows. |
 | Windows warns about the app | The executable is unsigned. Choose "More info → Run anyway" if you trust the download. Verify the SHA-256 from the release page. |
 | Blank window | Install the WebView2 Runtime. |
-| Terminal is basic | `hc.exe` is not installed. The pipe-shell fallback works but is not a full terminal. |
+| Terminal is basic | Install herdr-core for a full terminal. On Linux/macOS, a terminal that only accepts submitted commands means herdr-core (`hc`) isn't installed. |
 | "Missing or invalid workspace token" | Open the one-time `/auth` link again, or restart the app. |
 | Port already in use | Pass `--port <n>` to `jackalope serve`. |
 | Commit fails with "Author identity unknown" | Set a git identity: `git config --global user.name "…"` and `git config --global user.email "…"`. |
@@ -200,6 +344,7 @@ Then open `http://127.0.0.1:4177/status`. The server only accepts requests addre
 ## 8. For agents reading this file
 
 - Repository facts: Node ESM, zero npm runtime dependencies, tests with `npm test` (`node --test`).
+- Task routing comes from `allocation.toml`.
 - Do not edit: `.jackalope/`, `.git/`, `jackalope.toml` (unless the task says so), lockfiles, `.github/`, `public/vendor/`.
 - Before reporting done: run the project's `verify_command` (`jackalope verify`).
 - New files are scanned for secrets at commit time. Never write keys, tokens or `.env` content into the repository.

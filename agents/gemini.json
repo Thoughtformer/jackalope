@@ -8,5 +8,20 @@
   "launchArgs": [],
   "exitCommand": "/quit",
   "bannerPattern": "Gemini CLI",
-  "url": "https://gemini.google.com/app"
+  "url": "https://gemini.google.com/app",
+  "headless": {
+    "enabled": false,
+    "verified": false,
+    "_note": "Personal Google accounts, including Google AI Pro, can no longer sign in to Gemini CLI (Google change, 2026-06-18). Use Antigravity (agy) instead. Gemini CLI still works with Gemini Code Assist Standard/Enterprise, or with an API key, but Jackalope deliberately strips API keys from provider environments. Gemini CLI also requires the folder to be trusted; trust it interactively rather than adding --skip-trust.",
+    "prompt": "stdin",
+    "args": ["-p", "", "-o", "text"],
+    "output": "text",
+    "access": {
+      "read-only": ["--approval-mode", "plan"],
+      "workspace-write": ["--approval-mode", "auto_edit"]
+    },
+    "model": ["--model", "{model}"],
+    "resume": ["--resume", "{session}"],
+    "timeoutMinutes": 10
+  }
 }

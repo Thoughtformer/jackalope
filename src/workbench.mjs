@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, watch } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, watch } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -11,8 +11,10 @@ import { promisify } from 'node:util';
 import { CoreStream, kind } from './core-stream.mjs';
 import { browserSession } from './test-browser.mjs';
 import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './git-workspace.mjs';
-import { loadAgentRegistry } from './agent-registry.mjs';
+import { loadTrustedRegistry } from './agent-registry.mjs';
 import { detectedSkillAgents } from './control.mjs';
+import { redactSecrets, scanSecrets } from './guards.mjs';
+import { createAlertSoundStore } from './alert-sounds.mjs';
 
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
@@ -39,6 +41,43 @@ const keyBytes = new Map([
 
 function fault(statusCode, message) {
   return Object.assign(new Error(message), { statusCode });
+}
+
+const TERMINAL_ESCAPE_SEQ = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c|(?=\x1b)|$)|(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[\s\S]*?(?:\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[\s\S]?|[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f]/g;
+
+export function stripTerminalEscapes(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(TERMINAL_ESCAPE_SEQ, '');
+}
+
+export function redactExportedScrollback(raw) {
+  const stripped = stripTerminalEscapes(raw);
+  let redactions = 0;
+  const lines = stripped.split('\n').map((line) => {
+    const hits = scanSecrets(line);
+    if (!hits.length) return line;
+    redactions += hits.length;
+    return redactSecrets(line);
+  });
+  let text = lines.join('\n');
+  const multiHits = scanSecrets(text);
+  if (multiHits.length) {
+    redactions += multiHits.length;
+    text = redactSecrets(text);
+  }
+  return { text, redactions };
+}
+
+export function validateExternalUrl(url) {
+  if (typeof url !== 'string' || !url || url.length > 2048 || /[\s\x00-\x1f\x7f]/.test(url)) {
+    throw fault(400, 'Provide a valid HTTP or HTTPS URL.');
+  }
+  let parsed;
+  try { parsed = new URL(url); } catch { throw fault(400, 'Provide a valid HTTP or HTTPS URL.'); }
+  if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password) {
+    throw fault(400, 'Only http:// and https:// URLs without credentials can be opened.');
+  }
+  return parsed.href;
 }
 
 function validateTerminalSize(cols, rows) {
@@ -86,7 +125,7 @@ function scoped(root, requested = '', { create = false } = {}) {
 
 function shellIdentity(pid) {
   if (!windows || !Number.isSafeInteger(pid) || pid <= 0) return Promise.resolve(null);
-  return execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  return execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
     "(Get-Process -Id " + pid + " -ErrorAction Stop).StartTime.ToUniversalTime().Ticks.ToString()"],
     { timeout: 1500, windowsHide: true })
     .then(({ stdout }) => /^\d+$/.test(stdout.trim()) ? { pid, ticks: stdout.trim() } : null)
@@ -96,9 +135,9 @@ function shellIdentity(pid) {
 async function killOwnedPid(identity) {
   if (!identity) return;
   const { pid, ticks } = identity;
-  await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
     "$shellProcess = Get-Process -Id " + pid + " -ErrorAction SilentlyContinue; " +
-    "if ($shellProcess -and $shellProcess.StartTime.ToUniversalTime().Ticks -eq " + ticks + ") { taskkill.exe /PID " + pid + " /T /F }"],
+    "if ($shellProcess -and $shellProcess.StartTime.ToUniversalTime().Ticks -eq " + ticks + ") { Stop-Process -Id " + pid + " -Force -ErrorAction SilentlyContinue }"],
     { timeout: 1500, windowsHide: true });
 }
 
@@ -457,7 +496,7 @@ async function createPreview(path, directory, mode, entry) {
 export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
-  const agentRegistry = loadAgentRegistry({ userDir: join(stateDirectory, 'agents') });
+  const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
   const agentExit = agentRegistry.exitCommands;
   const previews = new Map();
   let closing = false;
@@ -465,6 +504,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
   const firstSeen = new Map();
   const layoutFile = join(stateDirectory, 'layout.json');
   const savedLayoutsFile = join(stateDirectory, 'saved-layouts.json');
+  const alertSoundStore = createAlertSoundStore(stateDirectory);
   const registeredRanges = new Map();
   const layoutRevisions = new Map();
   const pendingTerminals = new Set();
@@ -612,6 +652,91 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       }
     }
     return { path: file.display };
+  }
+
+  function resolveTerminalFilePath(baseRoot, path, { allowOutside = false } = {}) {
+    if (typeof path !== 'string' || !path.trim() || path.length > 2048 || /[\x00-\x1f\x7f]/.test(path)) {
+      throw fault(400, 'Choose a valid file path.');
+    }
+    let candidate = path.trim();
+    if (/^file:\/\/\//i.test(candidate)) {
+      try {
+        const decoded = decodeURIComponent(candidate.replace(/^file:\/\//i, ''));
+        candidate = windows && /^\/[A-Za-z]:/.test(decoded) ? decoded.slice(1) : decoded;
+      } catch { throw fault(400, 'Invalid file URL.'); }
+    }
+    candidate = candidate.replace(/#L\d+(?:-L?\d+)?$/i, '').replace(/:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/, '');
+    let resolvedPath;
+    if (isAbsolute(candidate) || /^[A-Za-z]:/.test(candidate)) {
+      if (/^\\\\[?.]\\/.test(candidate) || (windows && /^[A-Za-z]:(?![\\/])/.test(candidate))) {
+        throw fault(403, 'Path is outside this Range.');
+      }
+      const abs = resolve(candidate);
+      let rel;
+      if (within(baseRoot, abs)) {
+        rel = relative(baseRoot, abs);
+      } else if (windows && abs.toLowerCase().startsWith(baseRoot.toLowerCase() + '\\')) {
+        rel = abs.slice(baseRoot.length + 1);
+      } else if (windows && abs.toLowerCase() === baseRoot.toLowerCase()) {
+        rel = '';
+      } else if (allowOutside === true) {
+        const parts = abs.replace(/^[A-Za-z]:[\\/]/, '').split(/[\\/]/).filter(Boolean);
+        if (!parts.length || parts.some((p) => /[<>:"|?*\x00-\x1f]|[. ]$/.test(p) || /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(p))) {
+          throw fault(403, 'This path is protected.');
+        }
+        let st;
+        try { st = lstatSync(abs); } catch { throw fault(404, 'Path does not exist.'); }
+        if (st.isSymbolicLink()) throw fault(403, 'Linked paths are protected.');
+        return { fullPath: abs, display: abs, isDir: st.isDirectory(), outside: true };
+      } else {
+        throw fault(403, 'Path is outside this Range.');
+      }
+      resolvedPath = rel.replaceAll('\\', '/');
+    } else {
+      resolvedPath = candidate.replace(/^(?:\.[\\/])+/, '').replaceAll('\\', '/');
+    }
+    try {
+      const file = scoped(baseRoot, resolvedPath);
+      return { fullPath: file.path, display: file.display, isDir: file.stat.isDirectory(), outside: false };
+    } catch (err) {
+      if (err.statusCode !== 404 || !resolvedPath) throw err;
+      const wanted = resolvedPath.replace(/^\/+|\/+$/g, '').toLowerCase();
+      let matched = null;
+      if (wanted) {
+        const queue = [{ relDir: '', depth: 0 }];
+        let visited = 0;
+        while (queue.length && !matched && visited < 10000) {
+          const { relDir, depth } = queue.shift();
+          const dir = relDir ? join(baseRoot, relDir) : baseRoot;
+          const batch = [];
+          let handle;
+          try {
+            handle = opendirSync(dir);
+            let dirent;
+            while ((dirent = handle.readSync()) !== null) {
+              if (++visited > 10000) break;
+              if (!fileSegment(dirent.name) || dirent.name === 'node_modules') continue;
+              if (!dirent.isDirectory() && !dirent.isFile()) continue;
+              batch.push({ name: dirent.name, isDir: dirent.isDirectory() });
+            }
+          } catch { continue; }
+          finally { try { handle?.closeSync(); } catch {} }
+          batch.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+          for (const entry of batch) {
+            const entryRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+            const lower = entryRel.toLowerCase();
+            if (lower === wanted || lower.endsWith('/' + wanted)) {
+              matched = entryRel;
+              break;
+            }
+            if (entry.isDir && depth < 12) queue.push({ relDir: entryRel, depth: depth + 1 });
+          }
+        }
+      }
+      if (!matched) throw fault(404, `File "${resolvedPath}" was not found in this Range.`);
+      const file = scoped(baseRoot, matched);
+      return { fullPath: file.path, display: file.display, isDir: file.stat.isDirectory(), outside: false };
+    }
   }
 
   let updateCheckedAt = 0;
@@ -816,26 +941,57 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       if (!folder.stat.isDirectory()) throw fault(400, 'Choose an upload folder.');
       return writeWorkspaceFile(rangeRoot(rangeId), [folder.display, name].filter(Boolean).join('/'), bytes);
     },
-    'tool.openExplorer': async ({ path = '', rangeId, jobId, select = false, native = false }) => {
+    'tool.resolveTerminalFile': ({ path = '', rangeId }) => {
+      const resolved = resolveTerminalFilePath(rangeRoot(rangeId), path, { allowOutside: false });
+      return { display: resolved.display, fullPath: resolved.fullPath };
+    },
+    'tool.openExternal': async ({ url }) => {
+      const href = validateExternalUrl(url);
+      let bin, args;
+      if (windows) {
+        bin = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'rundll32.exe');
+        args = ['url.dll,FileProtocolHandler', href];
+      } else if (process.platform === 'darwin') {
+        bin = 'open';
+        args = [href];
+      } else {
+        bin = 'xdg-open';
+        args = [href];
+      }
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
+      await once(child, 'spawn');
+      child.unref();
+      return { url: href, opened: true };
+    },
+    'tool.openExplorer': async ({ path = '', rangeId, jobId, select = false, native = false, fromTerminal = false, allowOutside = false }) => {
       const baseRoot = jobId ? changeRoot(rangeId, jobId) : rangeRoot(rangeId);
-      let targetPath, display, isDir;
-      try {
-        const file = scoped(baseRoot, path);
-        targetPath = file.path;
-        display = file.display;
-        isDir = file.stat.isDirectory();
-      } catch (err) {
-        if (err.statusCode === 404 && path) {
-          const parentRel = path.split('/').slice(0, -1).join('/');
-          const parent = scoped(baseRoot, parentRel);
-          targetPath = parent.path;
-          display = parent.display;
-          isDir = true;
-          select = false;
-        } else throw err;
+      let targetPath, display, isDir, outsideTarget = false;
+      if (fromTerminal) {
+        select = true;
+        const resolved = resolveTerminalFilePath(baseRoot, path, { allowOutside });
+        targetPath = resolved.fullPath;
+        display = resolved.display;
+        isDir = resolved.isDir;
+        outsideTarget = resolved.outside;
+      } else {
+        try {
+          const file = scoped(baseRoot, path);
+          targetPath = file.path;
+          display = file.display;
+          isDir = file.stat.isDirectory();
+        } catch (err) {
+          if (err.statusCode === 404 && path) {
+            const parentRel = path.split('/').slice(0, -1).join('/');
+            const parent = scoped(baseRoot, parentRel);
+            targetPath = parent.path;
+            display = parent.display;
+            isDir = true;
+            select = false;
+          } else throw err;
+        }
       }
       const useSelect = Boolean(select || !isDir);
-      if (windows && native) return { path: display, fullPath: targetPath, select: useSelect, opened: true };
+      if (windows && native && !outsideTarget) return { path: display, fullPath: targetPath, select: useSelect, opened: true };
       let bin, args;
       if (windows) {
         bin = 'explorer.exe';
@@ -872,6 +1028,73 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       });
       return { path: file.display, copied: true };
     },
+    'tool.scanText': ({ text }) => {
+      if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > 256 * 1024) {
+        throw fault(400, 'Text to scan must be a string up to 256 KiB.');
+      }
+      const hits = scanSecrets(text);
+      return { kinds: [...new Set(hits.map((hit) => hit.kind))], count: hits.length };
+    },
+    'tool.pasteFiles': async ({ path = '', rangeId }) => {
+      if (!windows) return { paths: [] };
+      const baseRoot = rangeRoot(rangeId);
+      const folder = scoped(baseRoot, path);
+      if (!folder.stat.isDirectory()) throw fault(400, 'Choose an upload folder.');
+      const rawPaths = await new Promise((resolvePaste, rejectPaste) => {
+        const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+        const proc = spawn(existsSync(exe) ? exe : 'powershell.exe', [
+          '-NoProfile', '-NonInteractive', '-STA', '-WindowStyle', 'Hidden',
+          '-Command', '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $files = Get-Clipboard -Format FileDropList -ErrorAction SilentlyContinue; if ($files) { $files | ForEach-Object { $_.FullName } }',
+        ], {
+          stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+          env: sanitizedEnv(),
+        });
+        let out = '';
+        let err = '';
+        proc.stdout.setEncoding('utf8');
+        proc.stdout.on('data', (d) => { out += d; });
+        proc.stderr.on('data', (d) => { err += d.toString(); });
+        proc.once('error', rejectPaste);
+        proc.once('close', (code) => code === 0 ? resolvePaste(out) : rejectPaste(fault(500, err.trim() || 'Could not read clipboard files.')));
+      });
+      const items = rawPaths.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 20);
+      const pasted = [];
+      for (const sourcePath of items) {
+        let stat;
+        try { stat = lstatSync(sourcePath); } catch { continue; }
+        if (!stat.isFile() || stat.isSymbolicLink()) continue;
+        const abs = resolve(sourcePath);
+        let inRangeRel = null;
+        if (within(baseRoot, abs)) inRangeRel = relative(baseRoot, abs).replaceAll('\\', '/');
+        else if (abs.toLowerCase().startsWith(baseRoot.toLowerCase() + '\\')) inRangeRel = abs.slice(baseRoot.length + 1).replaceAll('\\', '/');
+        if (inRangeRel !== null) {
+          try {
+            const existing = scoped(baseRoot, inRangeRel);
+            if (existing.stat.isFile()) { pasted.push(existing.display); continue; }
+          } catch {}
+        }
+        if (stat.size > fileLimit) throw fault(413, 'Uploads are limited to 1 MiB.');
+        const baseName = basename(abs);
+        if (!baseName || !fileSegment(baseName)) throw fault(400, 'Choose a valid upload filename.');
+        const bytes = await readFile(abs);
+        const dot = baseName.lastIndexOf('.');
+        const hasExt = dot > 0 && dot < baseName.length - 1;
+        const stem = hasExt ? baseName.slice(0, dot) : baseName;
+        const ext = hasExt ? baseName.slice(dot) : '';
+        let saved = null;
+        for (let attempt = 0; attempt <= 50; attempt += 1) {
+          const name = attempt === 0 ? baseName : `${stem} (${attempt})${ext}`;
+          try {
+            saved = await writeWorkspaceFile(baseRoot, [folder.display, name].filter(Boolean).join('/'), bytes);
+            break;
+          } catch (err) {
+            if (err.statusCode !== 409 || attempt === 50) throw err;
+          }
+        }
+        if (saved) pasted.push(saved.path);
+      }
+      return { paths: pasted };
+    },
     'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28 }) => {
       validateTerminalSize(cols, rows);
       if (resume !== undefined && (typeof resume !== 'string' || resume.length > 4096 || !agentRegistry.matchesResume(resume))) throw fault(400, 'Invalid resume command.');
@@ -903,6 +1126,14 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
     'tool.terminalRead': ({ id, offset, tail }) => {
       const session = item(sessions, id, 'Terminal');
       return { ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)), active: session.active, format: session.format, state: terminalState(session), lastOutputAt: session.log.lastOutputAt, resume: session.log.resume };
+    },
+    'tool.terminalExport': ({ id, rangeId }) => {
+      rangeRoot(rangeId);
+      const session = item(sessions, id, 'Terminal');
+      if (rangeId !== undefined && session.rangeId !== undefined && rangeId !== session.rangeId) {
+        throw fault(404, 'Terminal is not in this Range.');
+      }
+      return redactExportedScrollback(session.log.tail(512 * 1024));
     },
     'tool.terminalInput': ({ id, text, submit = false }) => {
       const session = item(sessions, id, 'Terminal');
@@ -967,6 +1198,10 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       save(savedLayoutsFile, { layouts });
       return { layouts };
     },
+    'tool.alertSoundSet': (input) => alertSoundStore.set(input),
+    'tool.alertSoundGet': (input) => alertSoundStore.get(input),
+    'tool.alertSoundDelete': (input) => alertSoundStore.delete(input),
+    'tool.alertSoundList': () => alertSoundStore.list(),
     'tool.previewStart': async ({ path = '', mode = 'static', trusted = false, rangeId }) => {
       if (previews.size + startingPreview >= 4) throw fault(409, 'Close a preview before opening another.');
       if (!['static', 'node'].includes(mode)) throw fault(400, 'Choose static or Node preview mode.');
@@ -1080,7 +1315,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       const options = { cwd: workspace, timeout: 6000, maxBuffer: 128000, windowsHide: true };
       try {
         const result = windows && command === 'wrangler'
-          ? await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', '& wrangler --version; exit $LASTEXITCODE'], options)
+          ? await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', '& wrangler --version; exit $LASTEXITCODE'], options)
           : await execute(command, argv, options);
         return { available: true, ok: true, output: result.stdout.trim() };
       } catch (error) {

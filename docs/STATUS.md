@@ -1,6 +1,6 @@
 # J.A.C.K.A.L.O.P.E. — Product Status
 
-Snapshot: 2026-12-06. For chronological change history, see git log (`git log --oneline`).
+Snapshot: 2026-12-11. For chronological change history, see git log (`git log --oneline`).
 
 ## 1. Core v1 (Shipped & Verified)
 | Feature | Implementation | Verification |
@@ -9,8 +9,11 @@ Snapshot: 2026-12-06. For chronological change history, see git log (`git log --
 | Desktop host (`Jackalope.Desktop.exe`) | `desktop/WorkbenchHost.cs` (self-launching WinForms + WebView2, maximized full-screen windowed launch, `NotifyIcon` toast alerts, authenticated `OpenChat`), `desktop/build.ps1`, `desktop/package-release.ps1` | `test/desktop-host.test.mjs`, builds & auto-prunes cleanly |
 | Tiling workbench, pane tree, undo/redo (20 steps) | `public/pane-tree.mjs`, `public/ui-tools.mjs` | `test/pane-tree.test.mjs`, `npm run test:ui` |
 | Named layouts (Save / Load / Delete / Reset) & crash-safe storage | `src/workbench.mjs` (`fsyncSync`), `src/control.mjs`, `src/store.mjs`, `src/mux/accounts.mjs` (`withFileLock` + `fh.sync()`), `src/mux/router.mjs` (`EACCOUNT_PARSE`-only quarantine) | `test/workbench.test.mjs`, `test/store.test.mjs`, `test/mux-handoff.test.mjs` |
-| Config-driven Agent Registry | `agents/*.json` (6 built-in agents + `.jackalope/agents/*.json` overrides; `protocol` metadata + `acpRequest` helper), `src/agent-registry.mjs` | `test/agent-registry.test.mjs` |
+| Config-driven Agent Registry | `agents/*.json`, trusted global `~/.mux/agents` or `$MUX_HOME/agents`, and limited project overrides; `src/agent-registry.mjs`, `src/mux/kit.mjs` manage trusted rule files and quota settings | `test/agent-registry.test.mjs`, `test/agent-trust.test.mjs`, `test/agent-rules-quota.test.mjs` |
+| Agent onboarding and rule detection | `src/onboard.mjs`, `kit/RULE_FILES.txt`, `bin/jackalope.mjs` | `test/onboard.test.mjs`, `test/onboard-rules.test.mjs`, `test/onboard-windows.test.mjs` (provider runs are injected) |
 | Parallel Multi-Agent Compare (isolated worktrees) | `src/race.mjs` (isolated worktrees, startup `pruneOrphans()`), `public/pane-race.mjs` | `test/race.test.mjs` |
+| Config-driven routing and headless agents | `kit/ALLOCATION.toml`, `src/allocation-config.mjs` (custom tasks and write opt-in), `src/providers.mjs`, `src/mux/router.mjs`, `src/mux/handoff.mjs` | `test/allocation-config.test.mjs`, `test/headless-agents.test.mjs`, `test/mux-engines.test.mjs`, `test/packet-roles.test.mjs`, `test/agent-rules-quota.test.mjs` |
+| Workflow steps | `src/control.mjs`, `src/workflows.mjs` (v2 dependencies, pinned agents and isolated writes; legacy workflows) | `test/workflow-v2.test.mjs`, `test/control.test.mjs` |
 | Declarative Project Profiles (`jackalope.toml`) | `src/project-profile.mjs`, `jackalope.toml` (`verify_command`, `owned_paths`, `protected_paths`, `agents`, `layout`) | `test/project-profile.test.mjs` |
 | Real Verify Step & Merge Guards | `src/verify.mjs` (runs repo-root `verify_command` with process-tree timeout kill), `src/guards.mjs` (glob-aware `protected_paths`/`owned_paths`, secret scanning on tracked + untracked files, verify-before-merge), `src/git-workspace.mjs` (unified `isPrivateSegment`) | `test/verify.test.mjs`, `test/guards.test.mjs`, `test/control.test.mjs` |
 | Session Ledger Timeline with Replay | `src/ledger-timeline.mjs`, `public/pane-ledger.mjs` (searchable per-Range timeline, diffs, verify, quota) | `test/ledger-timeline.test.mjs` |
@@ -21,18 +24,20 @@ Snapshot: 2026-12-06. For chronological change history, see git log (`git log --
 | Theme Editor (10 presets), Logo Chroma, Terminal ANSI mapping | `public/theme-editor.mjs`, `public/terminal-theme.mjs`, `public/style.css` | `test/theme-editor.test.mjs`, `npm run test:ui` |
 | Customizable Keybindings + conflict prompt | `public/keybindings.mjs`, `src/control.mjs` | `test/keybindings.test.mjs`, `npm run test:ui` |
 | Inline terminal image/GIF strip + lightbox | `src/server.mjs` (`/api/terminal-image`), `public/terminal-media.mjs` | `test/workspace.test.mjs` (token, `nosniff`, CSP, SVG attachment, `tmpdir` escape) |
-| Cross-platform CI workflow | `.github/workflows/ci.yml` (`windows-latest` full suite + `ubuntu-latest` `linux-core` headless/CLI suite, Node 24) | Local steps verified (`tsc` 13 modules, `build.ps1`, `npm test` 85/85, `test:ui`) |
+| Cross-platform CI workflow | `.github/workflows/ci.yml` (`windows-latest` full suite + `ubuntu-latest` `linux-core` headless/CLI suite, Node 24); macOS is not covered by CI | CI results are reported by the workflow; local Windows `npm test` passed 158 with 5 skipped on 2026-12-11. |
 
 ## 2. Power-User / Experimental
 - **Docked Web Chat Accounts & Compact Skins**: `desktop/WorkbenchHost.cs` + `browser-skin/` — docks managed Chrome/Edge profiles into chat panes. Provider DOM selectors in `browser-skin/` are subject to upstream web-UI changes; Original (unskinned) toggle is provided as fail-closed fallback.
 - **Mux Orchestration & Task Envelopes**: `src/mux/*` (`envelope.mjs`, `router.mjs`, `ledger.mjs`, `handoff.mjs`) — covered by unit tests (`npm test`), intended for advanced multi-agent workflows.
-- **Quota Tracking & Task Routing**: `src/control.mjs`, `src/providers.mjs` — tracks per-provider windows and routes/warns around caps via manual handoffs; users are responsible for complying with each provider's Terms of Service.
+- **Quota Tracking & Task Routing**: `src/control.mjs`, `src/providers.mjs`, `src/allocation-config.mjs` — tracks per-provider windows and uses allocation-configured routes and ratings with quota-aware selection and manual handoffs; users are responsible for complying with each provider's Terms of Service.
 
 ## 3. Legacy / Compatibility (Retained for Test Coverage)
 - **`/api/notes` and `/api/jobs` HTTP routes** (`src/server.mjs`): UI entry points were retired in favor of the tiling workbench; endpoints remain for backward compatibility and `test/workspace.test.mjs`.
 - **Runtime integrity checker** (`src/check-baseline.mjs`): verifies zero-npm-dependency `package.json`, `src/allocation-data.json`, `kit/VERSION`, and vendored xterm (`npm run check:baseline`).
 
 ## 4. Known Non-Goals (Current Release)
-- Native desktop shell on macOS / Linux (browser-only loopback mode + headless `jackalope` CLI run cross-platform on Node >= 24 and are CI-tested on `ubuntu-latest`; native WebView2 shell is Windows 10/11 x64 only).
 - Full IDE language-server / AST code editor (Editor pane is intentionally a fast plain-text editor).
 - Code-signed MSI installer (currently distributed via `desktop/package-release.ps1` ZIP bundle).
+
+## 5. Roadmap (Planned, Not Yet Built)
+- Native desktop apps for Linux and macOS with a native window, docked chat panes, notifications and installers. The Windows-only native shell will be rebuilt in a cross-platform language; there is no committed date.
