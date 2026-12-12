@@ -181,6 +181,7 @@ export function extractTerminalFileCandidate(line, col) {
     }
   }
   // 2. Expand around cursor over path-compatible token characters.
+  /** @param {string} ch */
   const isTokenChar = (ch) => !/[\s"'`<>|*?()[\]{}]/.test(ch);
   let anchor = col;
   if (!isTokenChar(line[anchor])) {
@@ -230,6 +231,7 @@ export function normalizeTerminalUrl(raw) {
  */
 export function extractTerminalUrlCandidate(line, col) {
   if (typeof line !== 'string' || !line.length || !Number.isInteger(col) || col < 0 || col >= line.length) return null;
+  /** @param {string} ch */
   const isUrlChar = (ch) => !/[\s"'`<>]/.test(ch);
   let anchor = col;
   if (!isUrlChar(line[anchor])) {

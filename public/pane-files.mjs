@@ -329,7 +329,7 @@ export function createWorkbenchUi({ $, button, item, post, tell, showEditor }) {
           const res = await post('tool.pasteFiles', { path: '', rangeId: id });
           if (id !== rangeId || !Array.isArray(res?.paths) || !res.paths.length) return;
           for (const pastedPath of res.paths) await acceptPath(target, pastedPath, insertTerminalPath);
-        })();
+        });
       }
     }, true);
   }
