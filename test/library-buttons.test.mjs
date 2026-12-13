@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
 
-test('Library screen uses the shared .btn button system and 32px/28px control heights', () => {
+test('Library screen uses the shared .btn button system at original 28px/22px sizes with no primary fill', () => {
   const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
 
@@ -33,12 +33,14 @@ test('Library screen uses the shared .btn button system and 32px/28px control he
     assert.match(tagMatch[0], /\bbtn-icon\b/, `Icon button #${iconId} must use .btn-icon`);
   }
 
-  assert.match(css, /\.btn\s*\{[^}]*height:\s*32px;/s);
-  assert.match(css, /\.btn\.btn-compact\s*\{[^}]*height:\s*28px;/s);
-  assert.match(css, /\.btn\.btn-icon\s*\{[^}]*width:\s*32px;/s);
+  assert.match(css, /\.btn\s*\{[^}]*height:\s*28px;/s);
+  assert.match(css, /\.btn\.btn-compact\s*\{[^}]*height:\s*22px;/s);
+  assert.match(css, /\.btn\.btn-icon\s*\{[^}]*width:\s*28px;/s);
+  assert.equal(/\.btn-primary\b/.test(css), false, 'No .btn-primary accent fill on Library buttons');
+  assert.equal(/\bbtn-primary\b/.test(html), false, 'No .btn-primary class in Library markup');
 });
 
-test('Library buttons and inline inputs/selects have equal computed 32px heights, aligned right edges, and no horizontal scroll at 900px', { skip: process.platform !== 'win32' }, async () => {
+test('Library buttons and inline inputs/selects have equal computed 28px heights, aligned right edges, and no horizontal scroll at 900px', { skip: process.platform !== 'win32' }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jackalope-lib-btns-'));
   const workspaceRoot = join(dir, 'workspace');
   const stateDirectory = join(dir, 'state');
@@ -85,14 +87,14 @@ test('Library buttons and inline inputs/selects have equal computed 32px heights
 
     for (const b of metrics1280.buttons) {
       assert.equal(b.hasBtn, true, `${b.id} must have .btn class`);
-      assert.equal(b.height, 32, `${b.id} height should be 32px, got ${b.height}px`);
+      assert.equal(b.height, 28, `${b.id} height should be 28px, got ${b.height}px`);
     }
     for (const iconId of ['skill-import', 'skill-export', 'skill-sort']) {
       const b = metrics1280.buttons.find((item) => item.id === iconId);
-      assert.equal(b.width, 32, `Icon button ${iconId} should be 32px square, got ${b.width}px`);
+      assert.equal(b.width, 28, `Icon button ${iconId} should be 28px square, got ${b.width}px`);
     }
     for (const c of metrics1280.controls) {
-      assert.equal(c.height, 32, `Control ${c.sel} height should match 32px buttons, got ${c.height}px`);
+      assert.equal(c.height, 28, `Control ${c.sel} height should match 28px buttons, got ${c.height}px`);
     }
     const rightEdges = ['workflow-new', 'role-new', 'skill-export', 'workflow-start', 'workflow-folder-save']
       .map((id) => metrics1280.buttons.find((b) => b.id === id).right);

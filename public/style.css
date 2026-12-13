@@ -52,15 +52,15 @@ button:disabled { opacity: .54; cursor: default; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--line-strong);
+  gap: 5px;
+  height: 28px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--surface-raised);
   color: var(--ink);
-  font: 600 12px/1 var(--body);
+  font: 500 12px/1 var(--body);
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
@@ -68,16 +68,9 @@ button:disabled { opacity: .54; cursor: default; }
 .btn:not(:disabled):hover { border-color: var(--phosphor); }
 .btn:focus-visible { outline: 2px solid var(--phosphor); outline-offset: 2px; }
 .btn:disabled { opacity: .54; cursor: default; }
-.btn-primary {
-  background: var(--phosphor);
-  border-color: var(--phosphor);
-  color: var(--phosphor-ink);
-  font-weight: 700;
-}
-.btn-primary:not(:disabled):hover { background: var(--phosphor-bright); border-color: var(--phosphor-bright); }
-.btn.btn-icon { width: 32px; height: 32px; min-height: 32px; padding: 0; }
-.btn.btn-compact { height: 28px; min-height: 28px; padding: 0 10px; }
-.btn.btn-icon.btn-compact { width: 28px; height: 28px; min-height: 28px; padding: 0; }
+.btn.btn-icon { width: 28px; height: 28px; min-height: 28px; padding: 0; }
+.btn.btn-compact { height: 22px; min-height: 22px; padding: 0 6px; font-weight: 400; }
+.btn.btn-icon.btn-compact { width: 22px; height: 22px; min-height: 22px; padding: 0; }
 a { color: var(--phosphor); text-underline-offset: 3px; }
 
 input:not([type="checkbox"]), select, textarea {
@@ -774,12 +767,12 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 #view-library > .library-skills { grid-area: 3 / 1 / 4 / -1; display: grid; grid-template-columns: subgrid; grid-template-rows: auto minmax(65px, 1fr); min-height: 0; }
 .library-skill-controls { grid-column: 1; min-width: 0; max-height: 36vh; overflow: auto; }
 .library-skill-controls .skill-filters { flex-wrap: wrap; }
-.skills-workflow, .skills-header, .skill-filters { display: flex; align-items: center; gap: 8px; min-height: 44px; border-bottom: 1px solid var(--line); padding: 6px 10px; }
+.skills-workflow, .skills-header, .skill-filters { display: flex; align-items: center; gap: 6px; min-height: 28px; border-bottom: 1px solid var(--line); padding: 2px 6px; }
 .library-create { margin-left: auto; }
 .skills-header .btn-icon { padding: 0; }
 .library-list { padding: 0; }
-.library-list .empty { margin: 5px 10px; }
-.library-location { color: var(--muted); padding: 4px 10px; overflow-wrap: anywhere; }
+.library-list .empty { margin: 5px 6px; }
+.library-location { color: var(--muted); padding: 4px 6px; overflow-wrap: anywhere; }
 #role-target[hidden] { display: none; }
 #role-target:not([hidden]) { flex-wrap: wrap; }
 #role-target > span { margin-right: auto; }
@@ -792,11 +785,11 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .library-workflows > :not(.workflow-scroll) { flex-shrink: 0; }
 .workflow-scroll { min-height: 0; overflow: auto; }
 #view-library > .library-jobs { grid-area: 1 / 2 / 3 / 3; }
-.library-job { padding: 6px 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.library-job .skills-header { flex-wrap: wrap; padding: 0; min-height: 32px; border: 0; }
+.library-job { padding: 5px 6px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.library-job .skills-header { flex-wrap: wrap; padding: 0; min-height: 28px; border: 0; }
 .library-job .library-location { padding: 0; }
-.skills-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.skill-filters input, .skill-filters select, .skills-workflow select, .skills-header select { height: 32px; min-height: 32px; font-size: 12px; padding: 0 8px; border-radius: 5px; }
+.skills-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.skill-filters input, .skill-filters select, .skills-workflow select, .skills-header select { height: 28px; min-height: 28px; font-size: 12px; padding: 2px 5px; border-radius: 5px; }
 .skill-filters input { flex: 1 1 120px; min-width: 0; }
 .skill-filters select { flex: 0 1 auto; min-width: 0; }
 #skills { grid-area: 2 / 1; min-height: 0; max-height: none; gap: 0; padding: 0; overflow: auto; scrollbar-gutter: stable; }
@@ -804,12 +797,12 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 #skills .skill-row[aria-current="true"] { background: var(--phosphor-dim); box-shadow: inset 2px 0 var(--phosphor); }
 #skills button.skill-name { background: transparent; border: 0; color: inherit; font: inherit; padding: 0; min-height: 0; text-align: left; }
 #skills button.skill-name:focus-visible { outline-offset: 1px; }
-.skill-row { min-height: 36px; display: flex; align-items: center; gap: 8px; margin: 0; border-bottom: 1px solid var(--line); padding: 4px 10px; }
+.skill-row { height: 28px; display: flex; align-items: center; gap: 5px; margin: 0; border-bottom: 1px solid var(--line); padding: 0 6px; }
 .skill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .skill-source-chip { color: var(--muted); font-size: 11px; white-space: nowrap; flex-shrink: 0; }
 .skill-installed { color: var(--muted); font-size: 11px; white-space: nowrap; text-align: right; width: 100%; }
-.skill-install { width: 84px; flex: 0 0 84px; margin-left: auto; display: flex; align-items: center; justify-content: flex-end; }
-.skill-install .btn { width: 100%; }
+.skill-install { width: 72px; flex: 0 0 72px; margin-left: auto; display: flex; align-items: center; justify-content: flex-end; }
+.skill-install button { height: 22px; min-height: 22px; padding: 0 6px; font-size: 12px; }
 #skills .empty { margin: 0; padding: 6px; text-align: left; }
 #skill-detail { grid-area: 2 / 2; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 8px 14px; }
 #skill-info h3, #skill-info h4 { margin: 0 0 6px; }
@@ -948,10 +941,10 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .chroma-wheel:focus-within { outline: 2px solid var(--phosphor); outline-offset: 3px; }
 .chroma-wheel input[type="color"] { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; cursor: pointer; }
 .theme-editor textarea { min-height: 60px; }
-.workflow-folder-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
-.workflow-folder-row label { display: flex; flex: 1 1 180px; min-width: 0; align-items: center; gap: 8px; white-space: nowrap; }
-.workflow-folder-row input { flex: 1; min-width: 0; height: 32px; min-height: 32px; padding: 0 8px; font-size: 12px; border-radius: 5px; }
-.workflow-folder-row .row { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
+.workflow-folder-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; padding: 2px 6px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.workflow-folder-row label { display: flex; flex: 1 1 180px; min-width: 0; align-items: center; gap: 6px; white-space: nowrap; }
+.workflow-folder-row input { flex: 1; min-width: 0; height: 28px; min-height: 28px; padding: 2px 5px; font-size: 12px; border-radius: 5px; }
+.workflow-folder-row .row { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; }
 @media (max-width: 710px) { #preferences-form { grid-template-columns: minmax(0, 1fr); } }
 
 .terminal-media-strip {
