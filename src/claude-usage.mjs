@@ -1,6 +1,6 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 export const CLAUDE_LOCAL_USAGE_NOTE = 'tokens used here (not your plan limit)';
 export const CLAUDE_MANUAL_USAGE_HINT = 'Plan usage: type /usage inside Claude Code';
@@ -12,6 +12,144 @@ const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const CACHE_TTL_MS = 30_000;
 
 let cachedReading = null;
+
+export function defaultClaudeRateLimitsPath() {
+  return join(process.env.MUX_HOME || join(homedir(), '.mux'), 'claude-rate-limits.json');
+}
+
+function parseRateLimitWindow(raw, { id, label, durationMinutes, now }) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const used = raw.used_percentage;
+  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0) return null;
+  const resetsAtSec = raw.resets_at;
+  let resetAt = null;
+  if (resetsAtSec !== undefined && resetsAtSec !== null) {
+    if (typeof resetsAtSec !== 'number' || !Number.isFinite(resetsAtSec) || resetsAtSec <= 0) return null;
+    const resetMs = resetsAtSec * 1000;
+    // Ignore windows whose resets_at is already in the past
+    if (resetMs <= now) return null;
+    resetAt = new Date(resetMs).toISOString();
+  }
+  const remainingPercent = Number(Math.max(0, Math.min(100, 100 - used)).toFixed(1));
+  return {
+    id,
+    group: 'claude',
+    label,
+    durationMinutes,
+    remainingPercent,
+    resetAt,
+  };
+}
+
+/**
+ * Parse official Claude Code statusLine stdin JSON rate_limits fields:
+ * - rate_limits.five_hour.{used_percentage, resets_at}
+ * - rate_limits.seven_day.{used_percentage, resets_at}
+ * resets_at is Unix epoch seconds. Every field is optional; expired windows are ignored.
+ */
+export function parseClaudeRateLimits(payload, { now = Date.now(), providerId = 'claude-code' } = {}) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const rateLimits = payload.rate_limits;
+  if (!rateLimits || typeof rateLimits !== 'object' || Array.isArray(rateLimits)) return null;
+
+  const windows = [];
+  const fiveHour = parseRateLimitWindow(rateLimits.five_hour, {
+    id: 'five_hour',
+    label: '5-hour',
+    durationMinutes: 300,
+    now,
+  });
+  if (fiveHour) windows.push(fiveHour);
+
+  const sevenDay = parseRateLimitWindow(rateLimits.seven_day, {
+    id: 'seven_day',
+    label: '7-day',
+    durationMinutes: 10_080,
+    now,
+  });
+  if (sevenDay) windows.push(sevenDay);
+
+  if (!windows.length) return null;
+  const remainingPercent = Math.min(...windows.map((w) => w.remainingPercent));
+  return {
+    providerId,
+    status: 'known',
+    remainingPercent,
+    windows,
+    checkedAt: typeof payload.observedAt === 'string' && Number.isFinite(Date.parse(payload.observedAt))
+      ? payload.observedAt
+      : new Date(now).toISOString(),
+    limitReached: remainingPercent === 0,
+  };
+}
+
+function sanitizeRateLimitWindow(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const used = raw.used_percentage;
+  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0) return null;
+  const out = { used_percentage: used };
+  if (typeof raw.resets_at === 'number' && Number.isFinite(raw.resets_at) && raw.resets_at > 0) {
+    out.resets_at = raw.resets_at;
+  }
+  return out;
+}
+
+/**
+ * Persist ONLY rate_limits.{five_hour, seven_day} from Claude Code statusLine stdin JSON
+ * to an atomic snapshot file, and return a compact status line string for stdout.
+ */
+export function writeClaudeRateLimitsSnapshot(payload, { file = defaultClaudeRateLimitsPath(), now = Date.now() } = {}) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return '';
+  const fiveHour = sanitizeRateLimitWindow(payload.rate_limits?.five_hour);
+  const sevenDay = sanitizeRateLimitWindow(payload.rate_limits?.seven_day);
+
+  if (fiveHour || sevenDay) {
+    const snapshot = {
+      observedAt: new Date(now).toISOString(),
+      rate_limits: {
+        ...(fiveHour ? { five_hour: fiveHour } : {}),
+        ...(sevenDay ? { seven_day: sevenDay } : {}),
+      },
+    };
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.${now}.tmp`;
+    writeFileSync(tmp, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+    renameSync(tmp, file);
+  }
+
+  const model = typeof payload.model?.display_name === 'string' ? payload.model.display_name.trim() : '';
+  const parts = [];
+  if (fiveHour) parts.push(`5h: ${Math.round(fiveHour.used_percentage)}%`);
+  if (sevenDay) parts.push(`7d: ${Math.round(sevenDay.used_percentage)}%`);
+  if (model && parts.length) return `[${model}] | ${parts.join(' ')}`;
+  if (parts.length) return parts.join(' ');
+  return model ? `[${model}]` : '';
+}
+
+/**
+ * Read cached Claude Code rate_limits snapshot written by the opt-in statusLine command.
+ * Returns null silently if missing, corrupt, or all windows have expired resets_at.
+ */
+export function readClaudeRateLimits({
+  file = defaultClaudeRateLimitsPath(),
+  now = Date.now(),
+  providerId = 'claude-code',
+  readFile = readFileSync,
+} = {}) {
+  let raw;
+  try {
+    raw = readFile(file, 'utf8');
+  } catch {
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  return parseClaudeRateLimits(parsed, { now, providerId });
+}
 
 export function isClaudeProviderId(providerId) {
   return providerId === 'claude-code' || providerId === 'claude';
