@@ -9,6 +9,15 @@
   "exitCommand": "/quit",
   "bannerPattern": "Gemini CLI",
   "url": "https://gemini.google.com/app",
+  "autoApprove": {
+    "enabled": true,
+    "verified": true,
+    "args": ["--approval-mode", "yolo"]
+  },
+  "needsYouPatterns": [
+    "Do you trust this folder\\?",
+    "Allow execution of"
+  ],
   "headless": {
     "enabled": false,
     "verified": false,

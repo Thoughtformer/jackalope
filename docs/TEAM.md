@@ -39,35 +39,50 @@ Works with any mix of CLI agents, with or without `hc` (herdr-core).
 ```
 
 ### 2. Builder implements and writes `.agent/results/<id>.md` (<= 15 lines)
+A Builder receiving `.agent/tasks/<id>.md` from the Planner counts as already planned and implements directly inside `owned_paths` (plan-first still applies when there is no task file). Add the git trailer `Agent: <id>` to commits.
 ```markdown
 # Result <id>
 - Changed: `src/foo.mjs` (+18/-4), `test/foo.test.mjs` (+24/-0)
 - Verify: `node --test test/foo.test.mjs` -> 4 pass, 0 fail
 - Open issues: none
+- prompts: none
 ```
 
 ### 3. Planner checks cheaply
 - Read `.agent/results/<id>.md` and run `git diff --stat` (inspect specific hunks only if needed).
 - Accept and hand off to Reviewer/merge, or send back a short fix note (<= 10 lines).
 
-## Cross-Pane Delivery
+## Cross-Pane Delivery (Visible Terminals Only)
 
 ### With `hc` (herdr-core)
-If `hc` is installed, the Planner can launch and message a Builder pane directly:
+Every agent works in its own visible terminal tab in the project folder, named `<project>-<agent>`. The Planner **never** starts hidden background sessions with `hc run --bg`.
 
 ```sh
-# Start an interactive builder in the background (pass --no-daemon for Codex)
-hc run --bg --name builder-1 --cwd /path/to/worktree codex --no-daemon "Read .agent/tasks/<id>.md and implement it within owned_paths. Write .agent/results/<id>.md (max 15 lines), then report with: hc send $HC_TERMINAL_ID 'Done: .agent/results/<id>.md'"
+# 1. Find the target agent's visible terminal (by name or matching cwd + agent)
+hc ls
 
-# Wait without polling or sleeping
-hc wait builder-1
-# Or wait for all child panes:
-hc wait --children all
+# 2. If the target terminal is missing, print this exact marker line and STOP:
+#    NEEDS PANE: <agent>
+#    Jackalope detects it, marks the Planner as Needs you, and offers to open the tab.
 
-# Send a follow-up fix note or inspect recent output if needed
-hc send builder-1 "Fix the failing assertion in test/foo.test.mjs and re-run verify."
-hc read --lines 100 builder-1
+# 3. Delegate to the visible terminal
+hc send myproj-codex "Read .agent/tasks/<id>.md and implement it within owned_paths. Write .agent/results/<id>.md (max 15 lines, include prompts:), add trailer Agent: codex to commits."
+
+# 4. If the pasted note did not submit, send Enter explicitly
+hc keys myproj-codex enter
+
+# 5. Always inspect the target terminal right after sending
+hc read myproj-codex
+# If the Builder shows a trust or permission prompt, STOP and tell the user to answer it.
+# Never approve prompts yourself and never use `hc send --force`.
+
+# 6. Wait without polling or sleeping
+hc wait myproj-codex
 ```
+
+## Activity Record
+Per project, Jackalope appends observable events to `.jackalope/activity.jsonl` (git-ignored): terminal opened/closed, approval mode changes, workflow starts, task handoffs, results received, needs-you prompts shown/answered (event only, never prompt text or typed answers), owned-path file changes from git status snapshots, and commits carrying the `Agent: <id>` trailer.
+Jackalope does **not** record prompts, replies, secrets, file contents, or individual tool calls inside an agent unless that agent offers hooks. For live detail, watch each agent's visible terminal tab and scrollback.
 
 ### Without `hc` (file-based / Jackalope handoff)
 - Leave `.agent/tasks/<id>.md` in the workspace and tell the user to run the Builder pane (or use Jackalope's handoff checkpoint / chat packet for manual web chats).

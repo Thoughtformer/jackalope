@@ -106,6 +106,52 @@ function validateHeadlessBlock(raw, agentId) {
   };
 }
 
+function validateAutoApprove(raw, agentId) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`Agent "${agentId}" autoApprove block must be an object.`);
+  }
+  const enabled = raw.enabled === true;
+  const verified = raw.verified === true;
+  const args = raw.args === undefined ? [] : validateStringArray(raw.args, 'autoApprove.args');
+  if (args.length > 10) throw new Error(`Agent "${agentId}" autoApprove.args exceeds 10 entries.`);
+  if (enabled && (!verified || args.length === 0)) {
+    throw new Error(`Agent "${agentId}" autoApprove requires verified: true and non-empty args when enabled.`);
+  }
+  const reason = typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason.trim().slice(0, 200) : undefined;
+  return {
+    enabled: Boolean(enabled && verified && args.length > 0),
+    verified,
+    args,
+    ...(reason ? { reason } : {}),
+  };
+}
+
+function validateNeedsYouPatterns(raw, agentId) {
+  if (!Array.isArray(raw) || raw.length > 20) {
+    throw new Error(`Agent "${agentId}" needsYouPatterns must be an array of at most 20 patterns.`);
+  }
+  const patterns = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || !item || item.length > 200) {
+      throw new Error(`Agent "${agentId}" needsYouPatterns entries must be non-empty strings up to 200 chars.`);
+    }
+    new RegExp(item, 'i');
+    patterns.push(item);
+  }
+  return patterns;
+}
+
+export function isAutoApproveAvailable(manifest) {
+  return Boolean(
+    manifest?.autoApprove
+    && manifest.autoApprove.enabled === true
+    && manifest.autoApprove.verified === true
+    && Array.isArray(manifest.autoApprove.args)
+    && manifest.autoApprove.args.length > 0
+    && manifest.source !== 'project',
+  );
+}
+
 export function isHeadlessActive(manifest) {
   return Boolean(
     manifest?.headless
@@ -163,7 +209,19 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
   let quota = null;
   let fingerprint = null;
   let readOnlyEnforcement = null;
+  let autoApprove = null;
+  let needsYouPatterns = [];
   if (source !== 'project') {
+    try {
+      if (raw.autoApprove !== undefined && raw.autoApprove !== null) {
+        autoApprove = validateAutoApprove(raw.autoApprove, id);
+      }
+    } catch (error) { if (strict) throw error; onInvalid?.('autoApprove', error); }
+    try {
+      if (raw.needsYouPatterns !== undefined && raw.needsYouPatterns !== null) {
+        needsYouPatterns = validateNeedsYouPatterns(raw.needsYouPatterns, id);
+      }
+    } catch (error) { if (strict) throw error; onInvalid?.('needsYouPatterns', error); }
     try {
       if (raw.fingerprint !== undefined && raw.fingerprint !== null) {
         const value = raw.fingerprint;
@@ -216,6 +274,8 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
     quota,
     fingerprint,
     readOnlyEnforcement,
+    autoApprove,
+    needsYouPatterns,
     source,
   };
 }
@@ -262,7 +322,7 @@ function readManifestDir(directory, target, invalid, { strict = false, allowHead
           if (parsed.headless != null || (parsed.binary !== undefined && manifest.binary !== existing.binary) || (parsed.providerId !== undefined && manifest.providerId !== existing.providerId)) {
             console.warn(`Ignoring execution fields in project agent "${manifest.id}".`);
           }
-          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, rulesFile: existing.rulesFile, rulesDelivery: existing.rulesDelivery, quota: existing.quota, fingerprint: existing.fingerprint, readOnlyEnforcement: existing.readOnlyEnforcement, source: existing.source };
+          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, autoApprove: existing.autoApprove, needsYouPatterns: existing.needsYouPatterns, rulesFile: existing.rulesFile, rulesDelivery: existing.rulesDelivery, quota: existing.quota, fingerprint: existing.fingerprint, readOnlyEnforcement: existing.readOnlyEnforcement, source: existing.source };
         } else if (parsed.headless != null) {
           console.warn(`Ignoring headless block in project agent "${manifest.id}".`);
         }

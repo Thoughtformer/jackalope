@@ -9,5 +9,17 @@
   "exitCommand": "/exit",
   "resumePattern": "^codex resume [A-Za-z0-9._:-]+$",
   "bannerPattern": "OpenAI Codex",
-  "url": "https://chatgpt.com/codex"
+  "url": "https://chatgpt.com/codex",
+  "autoApprove": {
+    "enabled": true,
+    "verified": true,
+    "args": ["-a", "never", "-s", "workspace-write"]
+  },
+  "needsYouPatterns": [
+    "Do you trust the contents of this directory\\?",
+    "Working with untrusted contents comes with higher risk",
+    "Would you like to run the following command\\?",
+    "Would you like to make the following edits\\?",
+    "1\\.\\s*Yes,\\s*(?:continue|proceed)"
+  ]
 }

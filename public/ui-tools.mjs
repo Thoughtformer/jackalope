@@ -26,6 +26,7 @@ document.addEventListener('pointerout', (event) => {
 });
 import {
   activePane,
+  addAgentTabsToLayout,
   cloneCleanLayout,
   collapse,
   createLayoutHistory,
@@ -43,6 +44,13 @@ import {
   unlinkPane as unlinkPaneIn,
   visitPanes,
 } from './pane-tree.mjs';
+import {
+  confirmAutoApproveDialog,
+  confirmProjectSetupDialog,
+  openAgentTerminalsDialog,
+  showActivityDialog,
+  workflowRequirementsDialog,
+} from './agent-dialogs.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
 import { createAwayDigestController } from './away-digest.mjs';
@@ -202,7 +210,7 @@ export function noticeLifetime(notice) {
   };
 }
 
-export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, onFiles, openFile, onRange, showWorkbench, pickFolder, openRoleTarget, assignedRole, copyRole, onAgentChange, onAlert }) {
+export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, onFiles, openFile, onRange, showWorkbench, pickFolder, openRoleTarget, assignedRole, copyRole, onAgentChange, onAlert, getReadyAgents, onOpenAccounts }) {
   const firstRange = { id: crypto.randomUUID(), root: '', layout: null };
   let data = { activeRange: firstRange.id, ranges: [firstRange] };
   let savedLayout;
@@ -218,6 +226,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   let chatAccounts;
   const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok' };
   const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/ };
+  const agentNeedsYouPatterns = {};
+  const agentManifestMap = new Map();
   const attentionPattern = /(approve|allow|confirm|\[y\/n\]|\(y\/n\)|press enter|needs? your|waiting for)/i;
   const processingPattern = /([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|esc to interrupt|ctrl\+c to (?:cancel|interrupt)|\b(?:thinking|working|processing|searching|running|analyzing|planning)\b(?:\.{2,3}|…))/i;
   const agentBusy = (state) => Boolean(state?.agent && !state.attention && (
@@ -578,7 +588,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       const leaf = leaves.get(pane.id);
       const state = terminalAgents.get(paneSession(pane));
       if (leaf && state && (state.agent || includeShells)) entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
-        model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), startedAt: state.startedAt || 0, activity: state.activity });
+        model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
       for (const account of leaf?.accounts?.() ?? []) {
         entries.push({ pane, account: account.id, accountProvider: account.provider, agent: account.provider === 'chatgpt' ? 'codex' : account.provider, name: account.label, model: account.model, activity: chatActivity.get(account.id) });
       }
@@ -626,8 +636,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const folder = group.root.split(/[\\/]/).filter(Boolean).at(-1) ?? group.name;
     const showYolo = showPermissionBypassBadge();
     const showRuntime = showDogieRunTime();
-    const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, startedAt, activity }) => ({
-      pane, account, name, agent, model, needs: Boolean(attention), risky: Boolean(risky && showYolo),
+    const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, approvalMode, startedAt, activity }) => ({
+      pane, account, name, agent, model, needs: Boolean(attention), risky: Boolean(risky && showYolo), autoApprove: approvalMode === 'auto',
       startedAt: showRuntime && !account && startedAt ? startedAt : 0,
       running: Boolean(working && activity > Date.now() - 3000 && visible && leaves.get(pane.id).section.isConnected),
       age: age(activity), current: focused === pane && (!account || pane.account === account),
@@ -657,6 +667,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           badge.dataset.tip = 'Launched with permission checks disabled';
           badge.title = 'Launched with permission checks disabled';
           label.append(badge);
+        }
+        if (entry.autoApprove) {
+          const autoBadge = element('span', 'AUTO', 'yolo-badge auto-approve-badge');
+          autoBadge.dataset.tip = 'Auto-approve enabled in this project';
+          autoBadge.title = 'Auto-approve enabled in this project';
+          label.append(autoBadge);
         }
         if (entry.model) label.append(element('span', entry.model, 'dogie-folder'));
         if (entry.startedAt) {
@@ -790,6 +806,30 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       control.append(element('span', '', 'state-mark'), element('span', range.name));
       control.addEventListener('contextmenu', (event) => {
         beginMenu(event);
+        const setupStatusRow = element('div', 'Team rules: checking…', 'pane-menu-label');
+        menu.append(setupStatusRow);
+        const setupBtn = button('Set up team rules', async () => {
+          const res = await post('tool.projectSetupRun', { rangeId: range.id, consent: true });
+          if (res?.setUp) tell(`Team rules set up for ${range.name}.`);
+        });
+        setupBtn.hidden = true;
+        menu.append(setupBtn);
+        safe(async () => {
+          const status = await post('tool.projectSetupStatus', { rangeId: range.id });
+          setupStatusRow.textContent = status?.setUp ? 'Team rules: set up' : 'Team rules: not set up';
+          setupBtn.hidden = Boolean(status?.setUp);
+        })();
+        menu.append(button('Open agent terminals', () => {
+          selectRange(range);
+          return promptOpenAgentTerminals(range, { ignoreDontAsk: true });
+        }));
+        menu.append(button('Activity', () => showActivityDialog({
+          folderName: range.name,
+          rangeId: range.id,
+          post,
+          tell,
+          agentLabels,
+        })));
         menu.append(button('Rename', async () => {
           const name = window.prompt('Range name', range.name)?.trim();
           if (!name) return;
@@ -831,6 +871,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     rangeForm.reset();
     toggleRangeForm(false);
     selectRange(range);
+    await onboardRangeProject(range);
   }));
 
   async function disposePane(pane, rangeId = data.activeRange) {
@@ -1102,6 +1143,28 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       });
       move.disabled = groups.length === 0;
       menu.append(move);
+    }
+    const paneAgent = terminalAgents.get(paneSession(pane))?.agent;
+    if (pane.kind === 'terminal' && paneAgent) {
+      const range = activeRange();
+      const manifest = agentManifestMap.get(paneAgent);
+      const currentMode = terminalAgents.get(paneSession(pane))?.approvalMode ?? 'ask';
+      menu.append(element('div', 'Approval mode', 'pane-menu-label'));
+      menu.append(button(currentMode === 'ask' ? '✓ Ask me' : 'Ask me', async () => {
+        await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'ask', confirmed: true });
+        tell(`${agentLabels[paneAgent] ?? paneAgent}: Ask me (applies on next terminal start).`);
+      }));
+      if (manifest?.autoApproveAvailable) {
+        menu.append(button(currentMode === 'auto' ? '✓ Auto-approve in this project' : 'Auto-approve in this project', async () => {
+          const ok = await confirmAutoApproveDialog(agentLabels[paneAgent] ?? paneAgent, range.name);
+          if (!ok) return;
+          await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'auto', confirmed: true });
+          tell(`${agentLabels[paneAgent] ?? paneAgent}: Auto-approve enabled (applies on next terminal start).`);
+        }));
+      } else {
+        const unavailable = element('div', `Auto-approve unavailable (${manifest?.autoApprove?.reason || 'unverified CLI'})`, 'pane-menu-label');
+        menu.append(unavailable);
+      }
     }
     menu.append(button('Close pane', () => closePane(pane)));
     const layoutLabel = element('div', 'Layouts', 'pane-menu-label');
@@ -1524,6 +1587,28 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       zoomed = null;
       focusTab(pane);
     }));
+    const paneAgent = terminalAgents.get(paneSession(pane))?.agent;
+    if (pane.kind === 'terminal' && paneAgent) {
+      const range = activeRange();
+      const manifest = agentManifestMap.get(paneAgent);
+      const currentMode = terminalAgents.get(paneSession(pane))?.approvalMode ?? 'ask';
+      menu.append(element('div', 'Approval mode', 'pane-menu-label'));
+      menu.append(button(currentMode === 'ask' ? '✓ Ask me' : 'Ask me', async () => {
+        await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'ask', confirmed: true });
+        tell(`${agentLabels[paneAgent] ?? paneAgent}: Ask me (applies on next terminal start).`);
+      }));
+      if (manifest?.autoApproveAvailable) {
+        menu.append(button(currentMode === 'auto' ? '✓ Auto-approve in this project' : 'Auto-approve in this project', async () => {
+          const ok = await confirmAutoApproveDialog(agentLabels[paneAgent] ?? paneAgent, range.name);
+          if (!ok) return;
+          await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'auto', confirmed: true });
+          tell(`${agentLabels[paneAgent] ?? paneAgent}: Auto-approve enabled (applies on next terminal start).`);
+        }));
+      } else {
+        const unavailable = element('div', `Auto-approve unavailable (${manifest?.autoApprove?.reason || 'unverified CLI'})`, 'pane-menu-label');
+        menu.append(unavailable);
+      }
+    }
     menu.append(button('Close pane', () => closePane(pane)));
     const layoutLabel = element('div', 'Layouts', 'pane-menu-label');
     menu.append(layoutLabel);
@@ -1587,8 +1672,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     return mark;
   }
 
-  function startShell(rangeId, resume, size) {
-    return post('tool.terminalStart', { path: '', rangeId, predictions: predictionsEnabled(), resume, ...size });
+  function startShell(rangeId, resume, size, options = {}) {
+    return post('tool.terminalStart', { path: '', rangeId, predictions: predictionsEnabled(), resume, ...size, ...options });
   }
 
   function shellPlaceholder(start) {
@@ -1638,6 +1723,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       terminalAgents,
       agentLabels,
       agentBanners,
+      agentNeedsYouPatterns,
       attentionPattern,
       processingPattern,
       focusTab,
@@ -1649,6 +1735,13 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       onTerminalAlert: (type, sessionId, paneId) => {
         if (type === 'finished' || type === 'attention') awayDigest.record(type, sessionId, paneId);
         onAlert?.(type, leaves.get(paneId)?.section ?? null);
+      },
+      onNeedsPane: (agentId) => {
+        void promptMissingAgentPane(agentId);
+      },
+      onNeedsYouEvent: (kind, agentId, paneName) => {
+        const eventType = kind === 'answered' ? 'needs_you.answered' : 'needs_you.shown';
+        post('tool.activityRecord', { rangeId, agentId: agentId ?? '', paneName, eventType }).catch(() => {});
       },
       availableTargets,
       store,
@@ -1749,7 +1842,18 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         next.setAttribute('aria-hidden', 'true');
         mark.replaceWith(next);
       }
-      const existingYolo = select.querySelector('.yolo-badge');
+      const existingAuto = select.querySelector('.auto-approve-badge');
+      if (state?.approvalMode === 'auto') {
+        if (!existingAuto) {
+          const badge = element('span', 'AUTO', 'yolo-badge auto-approve-badge');
+          badge.dataset.tip = 'Auto-approve enabled in this project';
+          badge.title = 'Auto-approve enabled in this project';
+          title.after(badge);
+        }
+      } else {
+        existingAuto?.remove();
+      }
+      const existingYolo = select.querySelector('.yolo-badge:not(.auto-approve-badge)');
       if (state?.risky && showYolo) {
         if (!existingYolo) {
           const badge = element('span', 'YOLO', 'yolo-badge');
@@ -2207,8 +2311,185 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
   }
 
+  async function loadAgentManifests() {
+    try {
+      const res = await post('tool.agentManifests');
+      for (const manifest of res?.agents ?? []) {
+        agentManifestMap.set(manifest.id, manifest);
+        if (manifest.label) agentLabels[manifest.id] = manifest.label;
+        if (Array.isArray(manifest.needsYouPatterns) && manifest.needsYouPatterns.length) {
+          agentNeedsYouPatterns[manifest.id] = manifest.needsYouPatterns.flatMap((pat) => {
+            try { return [new RegExp(pat, 'i')]; } catch { return []; }
+          });
+        }
+      }
+    } catch {}
+  }
+
+  function getOpenAgentTerminals() {
+    const open = [];
+    visitPanes(layout, (pane) => {
+      if (pane.kind !== 'terminal') return;
+      const session = paneSession(pane);
+      const state = session ? terminalAgents.get(session) : null;
+      if (state?.agent) {
+        open.push({ id: session, agent: state.agent, paneId: pane.id, approvalMode: state.approvalMode ?? 'ask' });
+      }
+    });
+    return open;
+  }
+
+  async function waitForTerminalReady(sessionId, timeoutMs = 15000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const res = await post('tool.terminalRead', { id: sessionId, tail: true }).catch(() => null);
+      if (!res) break;
+      if (!res.active) return { ok: false, reason: 'Terminal exited before becoming ready.' };
+      if (res.output && res.output.trim().length > 0 && res.lastOutputAt) {
+        return { ok: true };
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return { ok: false, reason: 'Timed out waiting for agent terminal prompt.' };
+  }
+
+  async function openAgentTabs(agentsToOpen, { preferredAgentId = null, waitReady = true } = {}) {
+    if (!ready || !Array.isArray(agentsToOpen) || !agentsToOpen.length) return { ok: true, opened: [] };
+    const range = activeRange();
+    showWorkbench();
+    const open = getOpenAgentTerminals();
+    const preferredPaneId = preferredAgentId
+      ? (open.find((t) => t.agent === preferredAgentId)?.paneId ?? null)
+      : null;
+    const existingAgentPaneIds = open.map((t) => t.paneId);
+
+    const newPanes = agentsToOpen.map(() => newPane('terminal'));
+    const placed = addAgentTabsToLayout(layout, newPanes, { preferredPaneId, existingAgentPaneIds });
+    layout = placed.layout;
+    range.layout = layout;
+    update();
+
+    const opened = [];
+    for (let i = 0; i < agentsToOpen.length; i += 1) {
+      const item = agentsToOpen[i];
+      const pane = newPanes[i];
+      const leaf = leaves.get(pane.id);
+      if (!leaf?.start) continue;
+      if (item.approvalMode === 'auto') {
+        await post('tool.projectApprovalSet', { rangeId: range.id, agentId: item.id, mode: 'auto', confirmed: true }).catch(() => {});
+      }
+      const session = await leaf.start(undefined, { agent: item.id, approvalMode: item.approvalMode ?? 'ask' });
+      if (session?.id && waitReady) {
+        const readyCheck = await waitForTerminalReady(session.id);
+        if (!readyCheck.ok) {
+          tell(`${agentLabels[item.id] ?? item.id}: ${readyCheck.reason}`, true);
+          return { ok: false, failedAgent: item.id, reason: readyCheck.reason, opened };
+        }
+      }
+      if (session?.id) opened.push({ id: session.id, agent: item.id, paneId: pane.id });
+    }
+    renderDogies();
+    return { ok: true, opened };
+  }
+
+  async function promptOpenAgentTerminals(range = activeRange(), { ignoreDontAsk = false } = {}) {
+    if (!range) return;
+    const settings = await post('tool.projectSettingsGet', { rangeId: range.id }).catch(() => ({ approvalModes: {}, dontAskOpenTerminals: false }));
+    if (!ignoreDontAsk && settings.dontAskOpenTerminals) return;
+    const readyList = (typeof getReadyAgents === 'function' ? getReadyAgents() : [])
+      .map((a) => {
+        const m = agentManifestMap.get(a.id);
+        return {
+          id: a.id,
+          label: m?.label || a.label || agentLabels[a.id] || a.id,
+          autoApproveAvailable: Boolean(m?.autoApproveAvailable),
+          autoApproveReason: m?.autoApprove?.reason ?? null,
+        };
+      });
+    const openSet = new Set(getOpenAgentTerminals().map((t) => t.agent));
+    const missingReady = readyList.filter((a) => !openSet.has(a.id));
+    if (!missingReady.length) {
+      if (ignoreDontAsk) tell('All ready agents already have terminals open in this folder.');
+      return;
+    }
+    const result = await openAgentTerminalsDialog({
+      folderName: range.name,
+      agents: missingReady,
+      approvalModes: settings.approvalModes ?? {},
+    });
+    if (result.dontAskAgain) {
+      await post('tool.projectSettingsSave', { rangeId: range.id, dontAskOpenTerminals: true }).catch(() => {});
+    }
+    if (!result.confirmed || !result.selected.length) return;
+    await openAgentTabs(result.selected, { waitReady: false });
+  }
+
+  async function onboardRangeProject(range) {
+    if (!range) return;
+    try {
+      const status = await post('tool.projectSetupStatus', { rangeId: range.id });
+      if (!status?.setUp) {
+        const consent = await confirmProjectSetupDialog(range.name);
+        if (consent) {
+          await post('tool.projectSetupRun', { rangeId: range.id, consent: true });
+          tell(`Team rules set up for ${range.name}.`);
+        }
+      }
+    } catch (error) {
+      tell(error instanceof Error ? error.message : String(error), true);
+    }
+    await promptOpenAgentTerminals(range, { ignoreDontAsk: false });
+  }
+
+  async function promptMissingAgentPane(agentId) {
+    const range = activeRange();
+    if (!range || !agentId) return;
+    const open = getOpenAgentTerminals();
+    if (open.some((t) => t.agent === agentId)) return;
+    const settings = await post('tool.projectSettingsGet', { rangeId: range.id }).catch(() => ({ approvalModes: {} }));
+    const manifest = agentManifestMap.get(agentId);
+    const readyIds = new Set((typeof getReadyAgents === 'function' ? getReadyAgents() : []).map((a) => a.id));
+    const isReady = Boolean(manifest && readyIds.has(agentId));
+    const requirements = {
+      folderName: range.name,
+      canStart: isReady,
+      agents: [{
+        id: agentId,
+        label: manifest?.label || agentLabels[agentId] || agentId,
+        status: /** @type {'not-open' | 'unready'} */ (isReady ? 'not-open' : 'unready'),
+        message: isReady ? undefined : `needs an agent you haven't set up: ${manifest?.label || agentId}`,
+        autoApproveAvailable: Boolean(manifest?.autoApproveAvailable),
+        autoApproveReason: manifest?.autoApprove?.reason ?? null,
+      }],
+      missing: isReady ? [{ id: agentId, label: manifest?.label || agentId }] : [],
+      unready: isReady ? [] : [{ id: agentId, label: manifest?.label || agentId, message: `needs an agent you haven't set up: ${manifest?.label || agentId}` }],
+    };
+    const prompt = {
+      title: 'Before this workflow can run',
+      summary: `This workflow needs ${manifest?.label || agentId} in ${range.name}.`,
+      question: isReady
+        ? `Open the 1 missing terminal as a tab in ${open.length ? 'your existing agent terminal' : 'a new terminal pane'}?`
+        : '',
+      primaryLabel: isReady ? 'Open 1 tab and start' : '',
+      cancelLabel: 'Cancel',
+    };
+    const choice = await workflowRequirementsDialog({
+      requirements,
+      prompt,
+      approvalModes: settings.approvalModes ?? {},
+      onOpenAccounts,
+    });
+    if (!choice.confirmed || !isReady) return;
+    await openAgentTabs([{ id: agentId, approvalMode: choice.approvalModes[agentId] ?? 'ask' }], { waitReady: true });
+  }
+
   return { addChatAccount, accountMenu, accountTarget, roleButton, paneMark, showEditor,
   syncNativeLayout,
+  getActiveRange() { return ready ? activeRange() : null; },
+  getOpenAgentTerminals,
+  openAgentTabs,
+  promptOpenAgentTerminals,
+  promptMissingAgentPane,
   availableProviders(options) {
     return availableTargets(options).map(({ entry, ...target }) => target);
   }, focusFallback(target, rangeId) {
@@ -2370,6 +2651,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       }
       layout = activeRange().layout ?? newPane('empty');
       ready = true;
+      await loadAgentManifests();
       for (const range of data.ranges) {
         if (!valid.includes(range)) continue;
         visitPanes(range.layout, (pane) => { if (pane.kind === 'terminal') renderPane(pane, range); });
