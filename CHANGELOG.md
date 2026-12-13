@@ -4,6 +4,8 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
 ### Added
 - Library shows a Start button beside the Workflow dropdown and a Jobs section with per-job approval.
 - `jackalope agents add` onboarding, interactive wizard, fingerprint and read/write enforcement probes, and `agents doctor` drift checks.

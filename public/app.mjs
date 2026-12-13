@@ -1876,7 +1876,7 @@ function renderMarkdown(container, markdown) {
   }
 }
 
-let docVersion = '0.1.0';
+let docVersion = '0.2.0';
 let welcomeChecked = false;
 async function openDocDialog(kind) {
   const dialog = $(kind === 'welcome' ? 'welcome-dialog' : 'guide-dialog');
@@ -1932,7 +1932,7 @@ async function checkFirstRunWelcome(prefs) {
     const res = await fetch('/api/docs/welcome');
     if (!res.ok) return;
     const data = await res.json();
-    docVersion = data.version || '0.1.0';
+    docVersion = data.version || '0.2.0';
     const seen = prefs?.welcomeSeenVersion || localStorage.getItem('jackalope-welcome-seen');
     if (seen === docVersion) return;
     const show = () => {

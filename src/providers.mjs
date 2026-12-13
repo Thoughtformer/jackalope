@@ -226,7 +226,7 @@ function codexRead(binary, requests) {
       if (received === requests.length) stop();
     });
     write({ id: 0, method: 'initialize', params: {
-      clientInfo: { name: 'jackalope', title: 'J.A.C.K.A.L.O.P.E.', version: '0.1.0' },
+      clientInfo: { name: 'jackalope', title: 'J.A.C.K.A.L.O.P.E.', version: '0.2.0' },
     } });
   });
 }
