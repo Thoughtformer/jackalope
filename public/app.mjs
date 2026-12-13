@@ -713,45 +713,48 @@ function syncWorkflowStart() {
 
 /** @param {string} id */
 async function startWorkflow(id) {
-  const activeRange = workbenchPanes.getActiveRange?.();
-  const openTerminals = workbenchPanes.getOpenAgentTerminals?.() ?? [];
+  const hasWorkbench = typeof workbenchPanes !== 'undefined' && typeof post === 'function';
+  const activeRange = hasWorkbench ? workbenchPanes.getActiveRange?.() : null;
+  const openTerminals = hasWorkbench ? (workbenchPanes.getOpenAgentTerminals?.() ?? []) : [];
   const projectRoot = activeRange?.root || '';
   const hasExistingAgentPane = openTerminals.length > 0;
-  try {
-    const req = await post('workflow.requirements', {
-      workflowId: id,
-      openTerminals,
-      projectRoot,
-      hasExistingAgentPane,
-    });
-    if (req?.needsPrompt) {
-      const settings = activeRange?.id
-        ? await post('tool.projectSettingsGet', { rangeId: activeRange.id }).catch(() => ({ approvalModes: {} }))
-        : { approvalModes: {} };
-      const choice = await workflowRequirementsDialog({
-        requirements: req,
-        prompt: req.prompt,
-        approvalModes: settings.approvalModes ?? {},
-        onOpenAccounts: () => showView('providers'),
+  if (hasWorkbench) {
+    try {
+      const req = await post('workflow.requirements', {
+        workflowId: id,
+        openTerminals,
+        projectRoot,
+        hasExistingAgentPane,
       });
-      if (!choice.confirmed || !req.canStart) return false;
-      const toOpen = (req.missing ?? []).map((agent) => ({
-        id: agent.id,
-        approvalMode: choice.approvalModes[agent.id] ?? 'ask',
-      }));
-      if (toOpen.length) {
-        const opened = await workbenchPanes.openAgentTabs(toOpen, {
-          preferredAgentId: req.plannerAgentId ?? null,
-          waitReady: true,
+      if (req?.needsPrompt) {
+        const settings = activeRange?.id
+          ? await post('tool.projectSettingsGet', { rangeId: activeRange.id }).catch(() => ({ approvalModes: {} }))
+          : { approvalModes: {} };
+        const choice = await workflowRequirementsDialog({
+          requirements: req,
+          prompt: req.prompt,
+          approvalModes: settings.approvalModes ?? {},
+          onOpenAccounts: () => showView('providers'),
         });
-        if (!opened?.ok) return false;
+        if (!choice.confirmed || !req.canStart) return false;
+        const toOpen = (req.missing ?? []).map((agent) => ({
+          id: agent.id,
+          approvalMode: choice.approvalModes[agent.id] ?? 'ask',
+        }));
+        if (toOpen.length) {
+          const opened = await workbenchPanes.openAgentTabs(toOpen, {
+            preferredAgentId: req.plannerAgentId ?? null,
+            waitReady: true,
+          });
+          if (!opened?.ok) return false;
+        }
       }
+    } catch (error) {
+      tell(error instanceof Error ? error.message : String(error), true);
+      return false;
     }
-  } catch (error) {
-    tell(error instanceof Error ? error.message : String(error), true);
-    return false;
   }
-  return perform('workflow.start', { workflowId: id, projectRoot }, { success: 'Workflow started.' });
+  return perform('workflow.start', projectRoot ? { workflowId: id, projectRoot } : { workflowId: id }, { success: 'Workflow started.' });
 }
 
 /** @param {string} jobId */
