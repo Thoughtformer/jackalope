@@ -360,9 +360,14 @@ function renderProviders() {
     show.checked = Boolean(usageSettings(provider.id).showUnderAgent);
     show.addEventListener('change', () => {
       if (isClaudeLocal) {
+        const slState = usage?.localUsage?.statusLine?.state;
         if (show.checked) {
-          show.checked = false;
-          openClaudeUsageConsent(provider.id, show);
+          if (slState === 'live' || slState === 'waiting') {
+            void saveUsageSettings(provider.id, { showUnderAgent: true });
+          } else {
+            show.checked = false;
+            openClaudeUsageConsent(provider.id, show);
+          }
         } else {
           void perform('claude.statusline.disable', { providerId: provider.id });
         }

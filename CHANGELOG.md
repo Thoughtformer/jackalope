@@ -14,6 +14,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - Redesigned **Accounts → Agents** into compact, aligned single-row lists (**Your agents**, **Add an agent**, and a collapsed **More agents** disclosure) with one status pill per row (`Ready`, `Needs sign-in`, `Check failed`, `Disabled`, `Not set up`, or `Not installed`), a `...` actions menu (closing on `Escape` and outside click), expandable `Details` toggles for long notes, deduplicated entries across sections (reconciling `claude` and `claude-code` into one Claude Code row), and exclusion of non-runnable web-chat placeholder manifests such as Grok.
 
 ### Fixed
+- Claude Code statusLine usage snapshots (`~/.mux/claude-rate-limits.json`) are now read directly on every `/api/control` snapshot poll and row state (`Live`/`Waiting`/`Stale`/`Blocked`/`Off`) reflects `settings.json` directly instead of staying `Off` or falling back to local tokens until restart/refresh.
 - Accounts > Agents catalog cards now show true per-agent state (`Not installed`, `Installed - not set up`, `Ready`, or `Disabled`, plus `Built in` for Codex/Antigravity) based on binary detection and manifest verification, reconciling `claude-code` and `claude` manifests instead of marking unverified or uninstalled built-in entries as "Already added".
 
 ### Security

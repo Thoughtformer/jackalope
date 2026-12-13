@@ -165,6 +165,7 @@ test('Claude Code local usage is opt-in (off by default) via showUnderAgent and 
       ],
       readProviderQuota: async () => ({ status: 'unknown' }),
       claudeSettingsFile: join(root, 'claude-settings.json'),
+      claudeRateLimitsFile: join(root, 'claude-rate-limits.json'),
       readClaudeLocalUsage: () => {
         readCalls += 1;
         return mockReading;
@@ -619,6 +620,7 @@ test('claude.statusline control actions enforce consent:true, reconcile duplicat
       readProviderQuota: async () => ({ status: 'unknown' }),
       readClaudeLocalUsage: () => null,
       claudeSettingsFile: settingsFile,
+      claudeRateLimitsFile: join(root, 'claude-rate-limits.json'),
     },
   });
 
@@ -766,4 +768,89 @@ test('claude.statusline control actions enforce consent:true, reconcile duplicat
   fns.renderProviders();
   assert.ok(allText(containers.providers).includes('Blocked'));
   assert.ok(allText(containers.providers).includes(CLAUDE_FOREIGN_STATUSLINE_MSG));
+});
+
+test('snapshot immediately picks up newly written claude-rate-limits.json without provider.refresh and reflects Live/Waiting state even when showUnderAgent is false', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jackalope-claude-live-snap-'));
+  const workspaceRoot = join(root, 'workspace');
+  const stateDirectory = join(root, 'state');
+  const settingsFile = join(root, '.claude', 'settings.json');
+  const rateLimitsFile = join(root, 'claude-rate-limits.json');
+  await mkdir(workspaceRoot, { recursive: true });
+  await mkdir(stateDirectory, { recursive: true });
+
+  const ws = await startWorkspace({
+    port: 0,
+    workspaceRoot,
+    stateDirectory,
+    adapters: {
+      discoverProviders: async () => [
+        { id: 'claude-code', label: 'Claude Code', mode: 'cli', installed: true, available: true, version: '2.1.346' },
+      ],
+      readProviderQuota: async () => ({ status: 'unknown' }),
+      readClaudeLocalUsage: () => ({
+        kind: 'local-tokens',
+        todayTokens: 249_000,
+        weekTokens: 249_000,
+        todayTurns: 5,
+        weekTurns: 5,
+        note: CLAUDE_LOCAL_USAGE_NOTE,
+        checkedAt: new Date().toISOString(),
+      }),
+      claudeSettingsFile: settingsFile,
+      claudeRateLimitsFile: rateLimitsFile,
+    },
+  });
+
+  const post = (action, fields = {}) => fetch(`${ws.origin}/api/control`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: ws.origin, 'x-jackalope-token': ws.token },
+    body: JSON.stringify({ action, ...fields }),
+  });
+  const snap = async () => (await fetch(`${ws.origin}/api/control`, { headers: { 'x-jackalope-token': ws.token } })).json();
+
+  try {
+    await post('provider.refresh', {});
+
+    // Enable statusLine -> Waiting (no snapshot yet, local token fallback present)
+    await post('claude.statusline.enable', { providerId: 'claude-code', consent: true });
+    const s1 = (await snap()).usage.find((u) => u.providerId === 'claude-code');
+    assert.equal(s1.localUsage.statusLine.state, 'waiting');
+    assert.equal(s1.remaining, null);
+    assert.equal(s1.localUsage.todayTokens, 249_000);
+
+    // Simulate Claude Code running jackalope claude-statusline AFTER startup (no provider.refresh!)
+    const nowSec = Math.floor(Date.now() / 1000);
+    writeClaudeRateLimitsSnapshot({
+      model: { display_name: 'Opus 5.5' },
+      rate_limits: {
+        five_hour: { used_percentage: 44, resets_at: nowSec + 3600 },
+        seven_day: { used_percentage: 7, resets_at: nowSec + 86400 * 5 },
+      },
+    }, { file: rateLimitsFile });
+
+    // Next snapshot poll IMMEDIATELY surfaces real 5-hour (56%) and 7-day (93%) bars + Live state
+    const s2 = (await snap()).usage.find((u) => u.providerId === 'claude-code');
+    assert.equal(s2.remaining, 56);
+    assert.equal(s2.windows.length, 2);
+    assert.equal(s2.windows[0].remainingPercent, 56);
+    assert.equal(s2.windows[1].remainingPercent, 93);
+    assert.equal(s2.localUsage.statusLine.state, 'live');
+    assert.equal(typeof s2.localUsage.statusLine.lastSeenMinutes, 'number');
+
+    // Even if showUnderAgent is toggled off in preferences while our statusLine is still in settings.json,
+    // row state remains Live (Off ONLY when our statusLine entry is absent)
+    await post('preference.save', { preferences: { usageSettings: { 'claude-code': { showUnderAgent: false } } } });
+    const s3 = (await snap()).usage.find((u) => u.providerId === 'claude-code');
+    assert.equal(s3.localUsage.statusLine.state, 'live');
+    assert.equal(s3.remaining, 56);
+
+    // Removing our statusLine transitions state to Off
+    await post('claude.statusline.disable', { providerId: 'claude-code' });
+    const s4 = (await snap()).usage.find((u) => u.providerId === 'claude-code');
+    assert.equal(s4.localUsage.statusLine.state, 'off');
+  } finally {
+    await ws.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  }
 });

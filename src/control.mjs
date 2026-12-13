@@ -29,6 +29,7 @@ import {
   inspectClaudeStatusLine,
   isClaudeProviderId,
   readClaudeLocalUsage,
+  readClaudeRateLimits,
 } from './claude-usage.mjs';
 
 const settled = new Set(['completed', 'verified']);
@@ -1938,18 +1939,45 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         jobs: [...legacy.jobs.map((job) => ({ ...job, type: 'baseline' })), ...current.jobs],
         providers, workflows: workflowFiles, tasks: taskLabels, skills: current.skills, preferences: { ...current.preferences, workflowsFolder: folder },
         usage: providers.map((provider) => {
-          const baseUsage = usageView(provider, current.jobs, current.observations[provider.id], clock());
+          const nowMs = clock();
           const manifest = agentRegistry.byProviderId.get(provider.id) ?? agentRegistry.byId.get(provider.id);
+          const isTrustedClaude = isClaudeProviderId(provider.id) && manifest?.source !== 'project';
+          let effectiveObservation = current.observations[provider.id];
           let localUsage;
-          if (isClaudeProviderId(provider.id) && manifest?.source !== 'project') {
-            const nowMs = clock();
+          if (isTrustedClaude) {
             const enabled = Boolean(current.preferences.usageSettings?.[provider.id]?.showUnderAgent);
+            const liveRateLimits = (adapters.readClaudeRateLimits ?? readClaudeRateLimits)({
+              now: nowMs,
+              providerId: provider.id,
+              ...(adapters.claudeRateLimitsFile ? { file: adapters.claudeRateLimitsFile } : {}),
+            });
+            if (liveRateLimits && liveRateLimits.status === 'known' && liveRateLimits.windows.length > 0) {
+              const resets = liveRateLimits.windows
+                .map((window) => window.resetAt)
+                .filter((date) => date && Date.parse(date) > nowMs)
+                .sort();
+              const checkedMs = Date.parse(liveRateLimits.checkedAt);
+              const observedAt = Number.isFinite(checkedMs)
+                ? new Date(Math.min(checkedMs, nowMs)).toISOString()
+                : new Date(nowMs).toISOString();
+              effectiveObservation = {
+                remaining: liveRateLimits.remainingPercent ?? null,
+                limited: Boolean(liveRateLimits.limitReached),
+                resetsAt: resets.at(-1) ?? null,
+                observedAt,
+                source: 'provider',
+                windows: liveRateLimits.windows,
+              };
+            }
             const inspected = (adapters.inspectClaudeStatusLine ?? inspectClaudeStatusLine)({
               ...(adapters.claudeSettingsFile ? { settingsFile: adapters.claudeSettingsFile } : {}),
               ...(adapters.claudeCliPath ? { cliPath: adapters.claudeCliPath } : {}),
             });
-            const obs = current.observations[provider.id];
-            const hasLiveQuota = Boolean(obs && currentUsage(obs, nowMs) && (Number.isFinite(obs.remaining) || obs.limited || (obs.windows?.length ?? 0) > 0));
+            const hasLiveQuota = Boolean(
+              effectiveObservation
+              && currentUsage(effectiveObservation, nowMs)
+              && (Number.isFinite(effectiveObservation.remaining) || effectiveObservation.limited || (effectiveObservation.windows?.length ?? 0) > 0),
+            );
             let statusLineState = 'off';
             let statusLineReason = null;
             let lastSeenMinutes = null;
@@ -1961,10 +1989,10 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
               statusLineReason = 'Claude Code settings.json contains invalid JSON.';
             } else if (inspected.kind === 'ours' && inspected.stale) {
               statusLineState = 'stale';
-            } else if (enabled && inspected.kind === 'ours') {
+            } else if (inspected.kind === 'ours') {
               if (hasLiveQuota) {
                 statusLineState = 'live';
-                const observedMs = Date.parse(obs.observedAt);
+                const observedMs = Date.parse(effectiveObservation.observedAt);
                 lastSeenMinutes = Number.isFinite(observedMs) ? Math.max(0, Math.floor((nowMs - observedMs) / 60_000)) : 0;
               } else {
                 statusLineState = 'waiting';
@@ -2009,10 +2037,11 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
               }
             }
           }
+          const baseUsage = usageView(provider, current.jobs, effectiveObservation, nowMs);
           return {
             ...baseUsage,
             ...(localUsage ? { localUsage } : {}),
-            blocked: providerUsageBlocked(provider.id, current.observations[provider.id], current.preferences, clock()),
+            blocked: providerUsageBlocked(provider.id, effectiveObservation, current.preferences, nowMs),
           };
         }),
         events: current.events.slice(-150),
