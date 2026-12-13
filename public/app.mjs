@@ -5,7 +5,7 @@ import { createAlertController } from './alerts.mjs';
 
 const $ = (id) => document.getElementById(id);
 const list = (value) => Array.isArray(value) ? value : [];
-const state = { providers: [], workflows: [], skills: [], usage: [], preferences: {}, tasks: {}, chatBrowsers: [] };
+const state = { providers: [], workflows: [], jobs: [], skills: [], usage: [], preferences: {}, tasks: {}, chatBrowsers: [] };
 let selectedView = 'workbench';
 let refreshSequence = 0;
 let audio;
@@ -499,14 +499,65 @@ function updateDogieUsage() {
 }
 
 function renderWorkflows() {
-  updateSelect($('workflows'), list(state.workflows), { placeholder: 'Select a workflow' });
+  updateSelect(workflowSelect, list(state.workflows), { placeholder: 'Select a workflow' });
+  syncWorkflowStart();
   $('workflow-location').textContent = state.preferences.workflowsFolder ? `Save to ${state.preferences.workflowsFolder}` : '';
   setContent($('workflow-library-list'), list(state.workflows).map(({ id, name, label, description }) =>
     libraryRow(name || label, description, [button('Start', () => startWorkflow(id), { key: `workflow-${id}` })])), 'No workflows.');
 }
 
+function syncWorkflowStart() {
+  workflowStart.disabled = !workflowSelect.value;
+}
+
+/** @param {string} id */
 function startWorkflow(id) {
   return perform('workflow.start', { workflowId: id }, { success: 'Workflow started.' });
+}
+
+/** @param {string} jobId */
+async function approveJob(jobId) {
+  const approved = await perform('job.approve', { jobId });
+  if (approved) await perform('job.run', { jobId });
+}
+
+/**
+ * @typedef {{
+ *   id: string, type: string, task: string, status: string, access: string,
+ *   createdAt: string, providerId?: string, isolate?: boolean,
+ *   approvedAt?: string, stepId?: string, stepDescription?: string,
+ *   cwd?: string, worktree?: { path: string }
+ * }} LibraryJob
+ */
+
+function renderJobs() {
+  const jobs = /** @type {LibraryJob[]} */ (list(state.jobs));
+  const rows = jobs.filter((job) => job.type === 'managed').reverse()
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+    .map((job) => {
+      const row = item('article', undefined, 'library-job');
+      const heading = item('header', undefined, 'skills-header');
+      const task = state.tasks[job.task] || job.task;
+      const status = job.status === 'queued' && job.approvedAt ? 'queued · approved' : job.status;
+      heading.append(item('b', job.stepId ? job.stepId + ' · ' + task : task), item('span', status, 'badge'));
+      if (job.status === 'awaiting-approval') {
+        const approve = /** @type {HTMLButtonElement} */ (button('Approve', async () => {
+          approve.disabled = true;
+          try { await approveJob(job.id); }
+          finally { approve.disabled = false; }
+        }, { variant: 'primary', key: 'approve-job-' + job.id }));
+        heading.append(approve);
+      }
+      const provider = getProviders().find(({ id }) => id === job.providerId)?.label || job.providerId || 'Assigned at dispatch';
+      const target = job.worktree?.path || job.cwd;
+      const details = ['Agent: ' + provider, 'Access: ' + job.access,
+        job.isolate ? 'Isolated worktree' : 'Not isolated',
+        target ? 'Target: ' + (target === '.' ? 'Project root' : target) : ''].filter(Boolean);
+      row.append(heading, item('div', details.join(' · '), 'library-location'));
+      if (job.stepDescription) row.append(item('div', job.stepDescription));
+      return row;
+    });
+  setContent(jobList, rows, 'No jobs.');
 }
 
 function libraryRow(name, description, controls) {
@@ -977,6 +1028,7 @@ function render() {
   renderProviders();
   renderUsage();
   renderWorkflows();
+  renderJobs();
   renderRefreshedSkills();
   renderPreferences();
   renderStatus();
@@ -1074,9 +1126,28 @@ function pick(kind, options = {}) {
     native.postMessage({ type: `dialog.${kind}`, id, ...options });
   });
 }
+const workflowSelect = /** @type {HTMLSelectElement} */ ($('workflows'));
+const workflowStart = /** @type {HTMLButtonElement} */ (button('Start', () => {
+  if (workflowSelect.value) return startWorkflow(workflowSelect.value);
+}, { variant: 'primary', disabled: true }));
+workflowStart.id = 'workflow-start';
+const workflowControls = workflowSelect.closest('.skills-workflow');
+const workflowSection = workflowControls.closest('section');
+const workflowScroll = item('div', '', 'workflow-scroll');
 const workflowFolderForm = $('workflow-folder-form');
-$('workflows').closest('.skills-workflow').after(workflowFolderForm);
 workflowFolderForm.classList.add('workflow-folder-row');
+workflowScroll.append($('workflow-create'), workflowFolderForm, $('workflow-preview'), $('workflow-library-list'));
+workflowControls.append(workflowStart);
+workflowSection.classList.add('library-workflows');
+workflowSection.append(workflowScroll);
+
+const jobSection = item('section', undefined, 'library-jobs');
+jobSection.setAttribute('aria-label', 'Jobs');
+const jobHeader = item('header', undefined, 'skills-header');
+jobHeader.append(item('b', 'Jobs'));
+const jobList = item('div', undefined, 'library-list');
+jobSection.append(jobHeader, jobList);
+$('library-roles').after(jobSection);
 $('workflow-folder-choose').addEventListener('click', async () => {
   const paths = await pick('pickFolder', { description: 'Choose the workflows folder' });
   if (paths.length) { $('workflow-folder-form').elements.namedItem('folder').value = paths[0]; workflowFolderDirty = true; }
@@ -1085,17 +1156,17 @@ $('workflow-folder-form').elements.namedItem('folder').addEventListener('input',
 $('workflow-folder-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const saved = await perform('preference.save', { preferences: { workflowsFolder: event.currentTarget.elements.namedItem('folder').value } }, { form: event.currentTarget, success: 'Workflows folder saved.' });
-  if (saved) { workflowFolderDirty = false; $('workflows').value = ''; $('workflow-preview').hidden = true; }
+  if (saved) { workflowFolderDirty = false; workflowSelect.value = ''; syncWorkflowStart(); $('workflow-preview').hidden = true; }
 });
-$('workflows').addEventListener('change', async (event) => {
-  const select = event.currentTarget;
-  const name = select.value;
+workflowSelect.addEventListener('change', async () => {
+  syncWorkflowStart();
+  const name = workflowSelect.value;
   const preview = $('workflow-preview');
   preview.hidden = true;
   if (!name) return;
   try {
     const content = await post('workflow.read', { name });
-    if (select.value === name) { preview.textContent = content; preview.hidden = false; }
+    if (workflowSelect.value === name) { preview.textContent = content; preview.hidden = false; }
   } catch (error) { tell(error.message, true); }
 });
 if (native) updatePill.querySelector('a').addEventListener('click', (event) => {

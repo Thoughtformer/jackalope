@@ -153,6 +153,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     } else if (result.gitExclude.reason === 'declined') {
       stdout('.git/info/exclude: skipped (declined)');
     }
+    stdout('Note: agents following AGENTS.md write .agent/plan.md and .agent/checkpoint.md. If this project uses jackalope.toml, include .agent/** in owned_paths so those writes are not flagged by the merge guards.');
     return 0;
   }
 

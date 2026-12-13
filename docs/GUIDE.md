@@ -104,7 +104,7 @@ require_verify_before_merge = true
 | `verify_command` | array of strings | The command that proves a result is good. Run without a shell, 60 s limit, process tree killed on timeout. Up to 20 items. |
 | `agents` | array of strings | Preferred agents for this project. Up to 12. |
 | `protected_paths` | array of paths or globs | Additional files agents may not change in a merged result. **Setting this adds to the built-in defaults** (`.github/`, `jackalope.toml`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`), which always stay protected. |
-| `owned_paths` | array of paths or globs | If set, a merged result may only change files inside these paths. |
+| `owned_paths` | array of paths or globs | If set, a merged result may only change files inside these paths. Include `.agent/**` when agents following `AGENTS.md` write `.agent/plan.md` or `.agent/checkpoint.md`. |
 | `require_verify_before_merge` | boolean | If `true`, a result must pass `verify_command` before it can be kept. |
 | `layout` | string | Name of a saved layout to open with this project. |
 
@@ -177,6 +177,8 @@ After onboarding, you may add a subscription surface. Ratings stay manual becaus
 For an imaginary stdin CLI, run `jackalope agents add acme-cli --interactive`, choose `stdin`, and enter the flags shown by its help. For an imaginary argument CLI, run `jackalope agents add foo-agent --interactive`, choose `arg`, and enter a supported long prompt flag such as `--prompt`. These names and flags are examples; use the installed CLI's actual help.
 
 ### Workflow format v2
+
+In **Library > Workflows**, select a workflow and click **Start** beside the dropdown. The adjacent **Jobs** section shows the latest jobs first, with the task or workflow step, status, agent, access, isolation, and target folder when available. Click **Approve** on a job awaiting approval to authorize its access and request a run. If the run request fails, Jackalope displays the server error and the approved job stays visible.
 
 Saved v2 workflows are Markdown files in the configured workflows folder (by default `.jackalope/workflows`). Front matter has `name`, `description`, and `format: jackalope-steps-v2`. Under `## Steps`, put one fenced `toml` block per step, containing exactly one single-line `step = { ... }` inline table. For example:
 
