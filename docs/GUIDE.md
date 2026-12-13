@@ -396,6 +396,7 @@ Then open `http://127.0.0.1:4177/status`. The server only accepts requests addre
 - New files are scanned for secrets at commit time. Never write keys, tokens or `.env` content into the repository.
 - Resume commands must match the agent's `resumePattern` exactly. Do not append shell operators.
 - State lives in `.jackalope/`. It is private to the app.
+- For multi-agent roles, the seeded `Plan > Build > Verify > Review` workflow, and file-based / `hc` delegation, see [docs/TEAM.md](TEAM.md).
 
 ## 9. Feedback
 

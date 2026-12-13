@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTrustedRegistry, isHeadlessActive } from '../agent-registry.mjs';
+import { loadProjectProfile } from '../project-profile.mjs';
 
 export const KIT_FILES = [
   'AGENTS.md',
@@ -370,6 +371,17 @@ export async function updateGitExclude(projectDir, {
   return { updated: true, reason: 'added', added: missing };
 }
 
+function applyProjectOwnedPaths(content, projectDir) {
+  let profile;
+  try { profile = loadProjectProfile(projectDir); } catch { return content; }
+  if (!profile?.found || !profile.ownedPaths?.length) return content;
+  const formatted = profile.ownedPaths.map((entry) => `\`${entry}\``).join(', ');
+  return content.replace(
+    '- Builder owned paths: [configure `owned_paths` in `jackalope.toml`]',
+    `- Builder owned paths: ${formatted}`,
+  );
+}
+
 export async function initProject(projectDir, {
   kitDir = defaultKitStoreDir(),
   projectsFile = undefined,
@@ -390,7 +402,10 @@ export async function initProject(projectDir, {
       lock: existingLock,
     });
     if (info.state === 'missing') {
-      const templateContent = await templateFor(filename, kitDir);
+      let templateContent = await templateFor(filename, kitDir);
+      if (filename === 'AGENTS.md') {
+        templateContent = applyProjectOwnedPaths(templateContent, projectDir);
+      }
       await fs.writeFile(path.join(projectDir, filename), templateContent, 'utf8');
       lock.files[filename] = { block_sha256: info.templateSha256 };
       lock.kit_version = kitVersion;
@@ -410,6 +425,8 @@ export async function initProject(projectDir, {
 
   const agentDir = path.join(projectDir, '.agent');
   await fs.mkdir(agentDir, { recursive: true });
+  await fs.mkdir(path.join(agentDir, 'tasks'), { recursive: true });
+  await fs.mkdir(path.join(agentDir, 'results'), { recursive: true });
   const scaffold = [];
   for (const item of AGENT_SCAFFOLD_FILES) {
     const targetPath = path.join(agentDir, item.name);

@@ -19,6 +19,7 @@ import { canWrite, loadAllocation, updateAgentAllocation } from './allocation-co
 import { disableAgent, loadAgentCatalog, onboardAgent, redactAndCap } from './onboard.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
+import { seedStarterTemplates } from './starter-templates.mjs';
 import {
   CLAUDE_FOREIGN_STATUSLINE_MSG,
   CLAUDE_LOCAL_USAGE_NOTE,
@@ -372,6 +373,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   const rolesFolder = join(stateDirectory, 'roles');
   const localSkillsFolder = join(stateDirectory, 'skills');
   const workflowsFolder = (current = state()) => current.preferences.workflowsFolder || join(stateDirectory, 'workflows');
+  seedStarterTemplates({ stateDirectory, rolesFolder, workflowsFolder: workflowsFolder() });
 
   function markdownFiles(folder) {
     try {

@@ -30,6 +30,12 @@ Do not loop or retry beyond this.
 ## Sessions
 - Plan in one session (write .agent/plan.md); implement in a fresh session that reads it.
 - At a phase boundary write .agent/checkpoint.md: diff summary, verified facts, next action.
+
+## Team & delegation
+- Roles: **Planner/Checker** (plans tasks, checks results, tiny fixes <= 10 lines only; never implements features), **Builder** (implements inside `owned_paths` on its own branch/worktree), **Reviewer** (read-only diff check against acceptance criteria, max 8 findings). Keep always-on skills minimal.
+- Delegation protocol: Planner writes `.agent/tasks/<id>.md` (goal, acceptance criteria, owned paths, verify command, max effort/size, branch name). Builder edits only inside `owned_paths` and writes `.agent/results/<id>.md` (<= 15 lines: what changed, test result, open issues). Planner reads only `.agent/results/<id>.md` and `git diff --stat` (plus specific hunks if needed), then accepts or sends a short fix note.
+- Delivery: if `hc` (herdr-core) is available, start/message builders with `hc run --bg`, `hc send`, `hc wait`, `hc read` (see `docs/TEAM.md`); otherwise leave `.agent/tasks/<id>.md` and let the user or Jackalope handoff trigger the builder.
+- Communication: Reply to the user tersely. When writing a task or prompt for another agent, write it in full clear sentences.
 <!-- /mux:managed -->
 
 ## Project (edit freely; mux never overwrites below this line)
@@ -40,8 +46,11 @@ Do not loop or retry beyond this.
 - lint: [cmd]
 - build: [cmd]
 
+### File ownership (jackalope.toml owned_paths)
+- Builder owned paths: [configure `owned_paths` in `jackalope.toml`]
+
 ### Project boundaries
 - Never edit: [lockfiles, generated/, .env*, migrations unless asked]
 
 ### Notes
-- J.A.C.K.A.L.O.P.E. user & agent reference: `docs/GUIDE.md` (run `jackalope guide` for the install path).
+- J.A.C.K.A.L.O.P.E. user & agent reference: `docs/GUIDE.md` (run `jackalope guide` for the install path); team workflow: `docs/TEAM.md`.

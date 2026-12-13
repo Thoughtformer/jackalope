@@ -114,6 +114,7 @@ J.A.C.K.A.L.O.P.E. launches official provider CLIs and docks your own local brow
 
 ## Documentation & Contact
 - [docs/GUIDE.md](docs/GUIDE.md) — Quick tutorial, `jackalope.toml` reference, CLI, and troubleshooting (`F1` in-app; `jackalope guide` prints its path)
+- [docs/TEAM.md](docs/TEAM.md) — Starter team roles, `Plan > Build > Verify > Review` workflow, and file-based / `hc` delegation protocol
 - [docs/STATUS.md](docs/STATUS.md), [docs/DECISIONS.md](docs/DECISIONS.md), [docs/STORAGE.md](docs/STORAGE.md)
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [LICENSE](LICENSE)
 - Contact: **thoughtformerstudio@proton.me** (Thoughtformer Studio Commons)
