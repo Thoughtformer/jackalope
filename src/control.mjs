@@ -20,6 +20,8 @@ import { disableAgent, loadAgentCatalog, onboardAgent, redactAndCap } from './on
 import { parseRoutingToml } from './mux/router.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
 import { seedStarterTemplates } from './starter-templates.mjs';
+import { computeWorkflowRequirements, formatRequirementsPrompt } from './workflow-requirements.mjs';
+import { appendActivity } from './activity-record.mjs';
 import {
   CLAUDE_FOREIGN_STATUSLINE_MSG,
   CLAUDE_LOCAL_USAGE_NOTE,
@@ -947,7 +949,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       void (pending ? pending.then(() => refresh()) : refresh()).catch(() => {});
       return providers;
     }
-    if (['job.create', 'chat.ask', 'workflow.start', 'job.run'].includes(action) && providers.length === 0) await refresh();
+    if (['job.create', 'chat.ask', 'workflow.start', 'workflow.requirements', 'job.run'].includes(action) && providers.length === 0) await refresh();
     switch (action) {
       case 'git.commit': {
         let ranges;
@@ -1162,10 +1164,64 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         if (input.validateOnly) return steps;
         const name = oneLine(input.name, 'Workflow name', 100);
         const description = oneLine(input.description, 'Description', 240);
-        const id = slug(name) + '.md';
+        let id = slug(name) + '.md';
+        if (input.fromShippedStarter && id === 'plan-build-verify-review.md') {
+          id = 'plan-build-verify-review-copy.md';
+        }
         const blocks = steps.map((step) => '```toml\nstep = { ' + Object.entries(step).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(', ') + ' }\n```');
         saveMarkdown(workflowsFolder(), id, { name, description, format: 'jackalope-steps-v2' }, ['## Steps', ...blocks].join('\n\n'));
-        return { id };
+        return { id, folder: workflowsFolder() };
+      }
+      case 'workflow.requirements': {
+        const file = typeof input.workflowId === 'string' && /\.md$/i.test(input.workflowId)
+          ? readMarkdown(workflowsFolder(), input.workflowId) : null;
+        let v2Steps;
+        if (file?.format === 'jackalope-steps-v2') {
+          const blocks = [...file.body.matchAll(/```toml\s*\r?\n([\s\S]*?)\r?\n```/g)];
+          if (blocks.length) {
+            const parsed = blocks.map((block, index) => {
+              try {
+                if (!/^[ \t]*step[ \t]*=[ \t]*\{[^\r\n]*\}[ \t]*$/.test(block[1])) throw new Error('Expected a single inline step table');
+                return parseRoutingToml(block[1]).step;
+              } catch (error) { throw makeError(400, `Step ${index + 1}: ${error.message}`); }
+            });
+            v2Steps = await handle('workflow.save', { steps: parsed, validateOnly: true });
+          }
+        }
+        const workflow = file ? (() => {
+          if (v2Steps) return { id: input.workflowId, name: file.name, steps: v2Steps.map((step) => ({ ...step, label: step.name })) };
+          return {
+            id: input.workflowId,
+            name: file.name,
+            steps: [{ id: '0', label: file.name, task: Object.hasOwn(taskLabels, file.name) ? file.name : 'analysis', access: 'read-only', requires: [] }],
+          };
+        })() : workflows.find((item) => item.id === input.workflowId);
+        if (!workflow) throw makeError(404, 'Workflow not found');
+
+        const registry = loadTrustedRegistry({ stateDir: stateDirectory });
+        const readyAgentIds = new Set();
+        for (const provider of providers) {
+          if (provider.available && provider.mode === 'cli') {
+            const mapped = registry.byProviderId.get(provider.id)?.id ?? provider.id;
+            readyAgentIds.add(mapped);
+          }
+        }
+        const openTerminals = Array.isArray(input.openTerminals) ? input.openTerminals : [];
+        const projectRoot = typeof input.projectRoot === 'string' && input.projectRoot ? input.projectRoot : root;
+        const req = computeWorkflowRequirements({
+          workflow,
+          allocation,
+          preferences: state().preferences,
+          registry,
+          readyAgentIds,
+          openTerminals,
+          projectRoot,
+        });
+        const hasExistingAgentPane = Boolean(input.hasExistingAgentPane);
+        return {
+          ...req,
+          prompt: formatRequirementsPrompt(req, { hasExistingAgentPane }),
+        };
       }
       case 'workflow.start': {
         const file = typeof input.workflowId === 'string' && /\.md$/i.test(input.workflowId)
@@ -1221,6 +1277,15 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           });
         });
         pump();
+        try {
+          const targetRoot = typeof input.projectRoot === 'string' && input.projectRoot ? input.projectRoot : root;
+          appendActivity(targetRoot, {
+            agentId: '',
+            paneName: '',
+            eventType: 'workflow.started',
+            detail: `Started workflow ${file?.name || workflow.label || input.workflowId}`,
+          });
+        } catch {}
         return run;
       }
       case 'roles.list': {

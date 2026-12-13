@@ -216,6 +216,61 @@ export function cloneCleanLayout(node) {
   return walk(node);
 }
 
+/**
+ * Add new agent terminal panes as tabs in an existing agent terminal group
+ * (preferring preferredPaneId, otherwise the first pane in existingAgentPaneIds).
+ * If no agent terminal pane exists, opens one new pane group with all newPanes as tabs.
+ *
+ * @param {PaneNode | null | undefined} root
+ * @param {PaneNode[]} newPanes
+ * @param {{ preferredPaneId?: string | null, existingAgentPaneIds?: string[] }} [options]
+ * @returns {{ layout: PaneNode, targetGroup: PaneNode }}
+ */
+export function addAgentTabsToLayout(root, newPanes, { preferredPaneId = null, existingAgentPaneIds = [] } = {}) {
+  if (!Array.isArray(newPanes) || newPanes.length === 0) {
+    const current = root ?? newPane('empty');
+    return { layout: current, targetGroup: current };
+  }
+
+  /** @param {string | null | undefined} paneId */
+  const findGroupContainingPaneId = (paneId) => {
+    if (!paneId || !root) return undefined;
+    /** @type {PaneNode | undefined} */
+    let foundPane;
+    visitPanes(root, (pane) => { if (pane.id === paneId) foundPane = pane; });
+    return foundPane ? groupFor(foundPane, root) : undefined;
+  };
+
+  let targetGroup = findGroupContainingPaneId(preferredPaneId);
+  if (!targetGroup) {
+    for (const id of existingAgentPaneIds) {
+      targetGroup = findGroupContainingPaneId(id);
+      if (targetGroup) break;
+    }
+  }
+
+  if (targetGroup && Array.isArray(targetGroup.tabs)) {
+    for (const pane of newPanes) targetGroup.tabs.push(pane);
+    targetGroup.active = newPanes[0].id;
+    return { layout: /** @type {PaneNode} */ (root), targetGroup };
+  }
+
+  const group = paneGroup(newPanes[0]);
+  for (let i = 1; i < newPanes.length; i += 1) {
+    group.tabs?.push(newPanes[i]);
+  }
+  group.active = newPanes[0].id;
+
+  if (!root || root.kind === 'empty') {
+    return { layout: group, targetGroup: group };
+  }
+
+  return {
+    layout: { direction: 'right', ratio: 50, children: [root, group] },
+    targetGroup: group,
+  };
+}
+
 /** @param {number} [maxSteps] */
 export function createLayoutHistory(maxSteps = 20) {
   /** @type {Map<string, { stack: string[], index: number }>} */

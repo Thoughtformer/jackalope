@@ -9,6 +9,12 @@
   "exitCommand": "/exit",
   "bannerPattern": "Aider v",
   "url": "https://aider.chat/",
+  "autoApprove": {
+    "enabled": false,
+    "verified": false,
+    "args": [],
+    "reason": "aider CLI was not installed on this machine when manifests were verified; no verified auto-approve flag."
+  },
   "headless": {
     "enabled": false,
     "verified": false,

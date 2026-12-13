@@ -2,6 +2,7 @@ import { createWorkbenchPanes, createWorkbenchUi, defaultLogoChroma, logoChromaV
 import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController } from './alerts.mjs';
+import { workflowRequirementsDialog } from './agent-dialogs.mjs';
 
 const $ = (id) => document.getElementById(id);
 const list = (value) => Array.isArray(value) ? value : [];
@@ -675,21 +676,85 @@ function updateDogieUsage() {
   }
 }
 
+function workflowDisplayLabel(entry) {
+  if (entry.id === 'plan-build-verify-review.md') {
+    return 'Recommended: Plan > Build > Verify > Review';
+  }
+  return entry.name || entry.label || entry.id;
+}
+
 function renderWorkflows() {
-  updateSelect(workflowSelect, list(state.workflows), { placeholder: 'Select a workflow' });
+  const displayWorkflows = list(state.workflows).map((wf) => ({
+    ...wf,
+    label: workflowDisplayLabel(wf),
+  }));
+  updateSelect(workflowSelect, displayWorkflows, { placeholder: 'Select a workflow' });
   syncWorkflowStart();
-  $('workflow-location').textContent = state.preferences.workflowsFolder ? `Save to ${state.preferences.workflowsFolder}` : '';
-  setContent($('workflow-library-list'), list(state.workflows).map(({ id, name, label, description }) =>
-    libraryRow(name || label, description, [button('Start', () => startWorkflow(id), { key: `workflow-${id}`, variant: 'btn btn-compact' })])), 'No workflows.');
+  const isStarter = workflowSelect.value === 'plan-build-verify-review.md';
+  $('workflow-location').textContent = isStarter
+    ? 'Editable example — your first edit saves a copy into your workflows folder.'
+    : (state.preferences.workflowsFolder ? `Save to ${state.preferences.workflowsFolder}` : '');
+  setContent($('workflow-library-list'), list(state.workflows).map((wf) =>
+    libraryRow(
+      workflowDisplayLabel(wf),
+      wf.id === 'plan-build-verify-review.md'
+        ? `${wf.description || ''} (Editable example — first edit saves a personal copy.)`.trim()
+        : wf.description,
+      [button('Start', () => startWorkflow(wf.id), { key: `workflow-${wf.id}`, variant: 'btn btn-compact' })],
+    )), 'No workflows.');
 }
 
 function syncWorkflowStart() {
   workflowStart.disabled = !workflowSelect.value;
+  if (workflowSelect.value === 'plan-build-verify-review.md') {
+    $('workflow-location').textContent = 'Editable example — your first edit saves a copy into your workflows folder.';
+  }
 }
 
 /** @param {string} id */
-function startWorkflow(id) {
-  return perform('workflow.start', { workflowId: id }, { success: 'Workflow started.' });
+async function startWorkflow(id) {
+  const hasWorkbench = typeof workbenchPanes !== 'undefined' && typeof post === 'function';
+  const activeRange = hasWorkbench ? workbenchPanes.getActiveRange?.() : null;
+  const openTerminals = hasWorkbench ? (workbenchPanes.getOpenAgentTerminals?.() ?? []) : [];
+  const projectRoot = activeRange?.root || '';
+  const hasExistingAgentPane = openTerminals.length > 0;
+  if (hasWorkbench) {
+    try {
+      const req = await post('workflow.requirements', {
+        workflowId: id,
+        openTerminals,
+        projectRoot,
+        hasExistingAgentPane,
+      });
+      if (req?.needsPrompt) {
+        const settings = activeRange?.id
+          ? await post('tool.projectSettingsGet', { rangeId: activeRange.id }).catch(() => ({ approvalModes: {} }))
+          : { approvalModes: {} };
+        const choice = await workflowRequirementsDialog({
+          requirements: req,
+          prompt: req.prompt,
+          approvalModes: settings.approvalModes ?? {},
+          onOpenAccounts: () => showView('providers'),
+        });
+        if (!choice.confirmed || !req.canStart) return false;
+        const toOpen = (req.missing ?? []).map((agent) => ({
+          id: agent.id,
+          approvalMode: choice.approvalModes[agent.id] ?? 'ask',
+        }));
+        if (toOpen.length) {
+          const opened = await workbenchPanes.openAgentTabs(toOpen, {
+            preferredAgentId: req.plannerAgentId ?? null,
+            waitReady: true,
+          });
+          if (!opened?.ok) return false;
+        }
+      }
+    } catch (error) {
+      tell(error instanceof Error ? error.message : String(error), true);
+      return false;
+    }
+  }
+  return perform('workflow.start', projectRoot ? { workflowId: id, projectRoot } : { workflowId: id }, { success: 'Workflow started.' });
 }
 
 /** @param {string} jobId */
@@ -1285,6 +1350,11 @@ const workbenchPanes = createWorkbenchPanes({
   pickFolder: () => pick('pickFolder', { description: 'Choose a Range folder' }),
   onAgentChange: (session, agent) => { post('provider.detected', { session, agent }).then(refresh).catch((error) => tell(error.message, true)); },
   onAlert: (type, paneEl) => alertController.fireAlert(type, paneEl),
+  getReadyAgents: () => getProviders().filter((p) => p.available && p.mode === 'cli').map((p) => ({
+    id: p.id === 'gemini' ? 'agy' : p.id === 'gemini-cli' ? 'gemini' : p.id,
+    label: p.label,
+  })),
+  onOpenAccounts: () => showView('providers'),
 });
 new MutationObserver((records) => {
   if (records.some((record) => !record.target.closest?.('.dogie-usage'))) updateDogieUsage();

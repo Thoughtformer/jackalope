@@ -11,6 +11,18 @@
   "resumePattern": "^claude (?:--resume|-r) [A-Za-z0-9._:-]+$",
   "bannerPattern": "Claude Code",
   "url": "https://claude.ai/new",
+  "autoApprove": {
+    "enabled": true,
+    "verified": true,
+    "args": ["--dangerously-skip-permissions"]
+  },
+  "needsYouPatterns": [
+    "Do you trust the files in this folder\\?",
+    "Quick safety check: Is this a project you created or one you trust\\?",
+    "Yes, I trust this folder",
+    "Do you want to proceed\\?",
+    "Allow (?:once|for this session|tool)"
+  ],
   "headless": {
     "enabled": false,
     "verified": false,

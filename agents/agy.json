@@ -8,5 +8,16 @@
   "launchArgs": [],
   "exitCommand": "/quit",
   "bannerPattern": "Antigravity",
-  "url": "https://antigravity.google/"
+  "url": "https://antigravity.google/",
+  "autoApprove": {
+    "enabled": true,
+    "verified": true,
+    "args": ["--dangerously-skip-permissions"]
+  },
+  "needsYouPatterns": [
+    "Do you trust this workspace\\?",
+    "Allow this command\\?",
+    "Approve tool call",
+    "Run command\\?"
+  ]
 }

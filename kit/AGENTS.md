@@ -29,12 +29,18 @@ Do not loop or retry beyond this.
 
 ## Sessions
 - Plan in one session (write .agent/plan.md); implement in a fresh session that reads it.
+- Task-file rule: a Builder whose work comes from a task file `.agent/tasks/<id>.md` written by the Planner counts as planned and implements directly inside its `owned_paths`. Plan-first still applies when there is no task file.
 - At a phase boundary write .agent/checkpoint.md: diff summary, verified facts, next action.
 
 ## Team & delegation
 - Roles: **Planner/Checker** (plans tasks, checks results, tiny fixes <= 10 lines only; never implements features), **Builder** (implements inside `owned_paths` on its own branch/worktree), **Reviewer** (read-only diff check against acceptance criteria, max 8 findings). Keep always-on skills minimal.
-- Delegation protocol: Planner writes `.agent/tasks/<id>.md` (goal, acceptance criteria, owned paths, verify command, max effort/size, branch name). Builder edits only inside `owned_paths` and writes `.agent/results/<id>.md` (<= 15 lines: what changed, test result, open issues). Planner reads only `.agent/results/<id>.md` and `git diff --stat` (plus specific hunks if needed), then accepts or sends a short fix note.
-- Delivery: if `hc` (herdr-core) is available, start/message builders with `hc run --bg`, `hc send`, `hc wait`, `hc read` (see `docs/TEAM.md`); otherwise leave `.agent/tasks/<id>.md` and let the user or Jackalope handoff trigger the builder.
+- Delegation protocol: Planner writes `.agent/tasks/<id>.md` (goal, acceptance criteria, owned paths, verify command, max effort/size, branch name). Builder edits only inside `owned_paths`, adds the git commit trailer `Agent: <id>` to commits, and writes `.agent/results/<id>.md` (<= 15 lines: what changed, test result, open issues, and `prompts:` listing any trust/permission prompt that appeared or `prompts: none`). Planner reads only `.agent/results/<id>.md` and `git diff --stat` (plus specific hunks if needed), then accepts or sends a short fix note.
+- Visible terminals (`hc`): Every agent works in its own visible terminal in the project folder; NEVER start hidden background sessions with `hc run --bg`.
+  1. Find the target agent's terminal with `hc ls` (by name `<project>-<agent>` or matching cwd + agent).
+  2. If the target terminal does not exist, print one line `NEEDS PANE: <agent>` and STOP (Jackalope will prompt the user to open it).
+  3. Delegate with `hc send <target> "<message>"`. If the sent note does not submit, press Enter via `hc keys <target> enter`.
+  4. Always run `hc read <target>` after sending. If the builder shows a trust or permission prompt, STOP and tell the user to answer it — never approve prompts yourself and never use `hc send --force`.
+  5. Wait for completion with `hc wait <target>` (never sleep-poll).
 - Communication: Reply to the user tersely. When writing a task or prompt for another agent, write it in full clear sentences.
 <!-- /mux:managed -->
 
@@ -53,4 +59,4 @@ Do not loop or retry beyond this.
 - Never edit: [lockfiles, generated/, .env*, migrations unless asked]
 
 ### Notes
-- J.A.C.K.A.L.O.P.E. user & agent reference: `docs/GUIDE.md` (run `jackalope guide` for the install path); team workflow: `docs/TEAM.md`.
+- Add project-specific conventions, environment notes, and constraints here.

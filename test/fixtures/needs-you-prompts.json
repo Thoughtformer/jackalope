@@ -1,0 +1,33 @@
+{
+  "codex": {
+    "prompts": [
+      "You are in C:\\Projects\\demo\n\nDo you trust the contents of this directory? Working with untrusted contents comes with higher risk of prompt injection.\n\n› 1. Yes, continue\n  2. No, quit\n\nPress enter to continue",
+      "Would you like to run the following command?\n$ npm test\n\n› 1. Yes, proceed\n  2. No, cancel",
+      "Would you like to make the following edits?\nsrc/app.mjs (+4/-1)\n\n› 1. Yes, proceed\n  2. No"
+    ],
+    "nonPrompts": [
+      "OpenAI Codex (v0.1.0)\nReady for your next request.\n>",
+      "Completed 4 tests in 120ms. All checks green."
+    ]
+  },
+  "claude": {
+    "prompts": [
+      "Quick safety check: Is this a project you created or one you trust?\n\nDo you trust the files in this folder?\nC:\\Projects\\demo\n\n› 1. Yes, I trust this folder\n  2. No, exit",
+      "Bash(git status)\nDo you want to proceed?\n› 1. Allow once\n  2. Allow for this session\n  3. Deny"
+    ],
+    "nonPrompts": [
+      "Claude Code v1.0.0\n>",
+      "Updated src/index.mjs and ran targeted tests."
+    ]
+  },
+  "agy": {
+    "prompts": [
+      "Do you trust this workspace?\nC:\\Projects\\demo\n\n[Yes] [No]",
+      "Approve tool call: run_command\nAllow this command?\n$ node --test test/foo.test.mjs"
+    ],
+    "nonPrompts": [
+      "Antigravity ready.\n>",
+      "Finished reviewing diff: 0 findings."
+    ]
+  }
+}

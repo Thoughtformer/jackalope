@@ -11,7 +11,10 @@ import { promisify } from 'node:util';
 import { CoreStream, kind } from './core-stream.mjs';
 import { browserSession } from './test-browser.mjs';
 import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './git-workspace.mjs';
-import { loadTrustedRegistry } from './agent-registry.mjs';
+import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mjs';
+import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
+import { inspectProjectSetup, runProjectSetup } from './project-setup.mjs';
+import { predictableTerminalName } from './workflow-requirements.mjs';
 import { detectedSkillAgents } from './control.mjs';
 import { redactSecrets, scanSecrets } from './guards.mjs';
 import { createAlertSoundStore } from './alert-sounds.mjs';
@@ -214,8 +217,10 @@ function callHerdr(argv) {
     .then(({ stdout }) => JSON.parse(stdout));
 }
 
-async function startHerdrTerminal(root, shell, args, log, cols, rows) {
-  const name = `jk-${randomUUID().slice(0, 12)}`;
+async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminalName } = {}) {
+  const name = typeof terminalName === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(terminalName)
+    ? terminalName
+    : `jk-${randomUUID().slice(0, 12)}`;
   const target = await callHerdr(['run', '--bg', '--json', '--no-parent', '--no-notify', '--name', name, '--cwd', root, '--', shell, ...args]);
   const address = target.address;
   if (typeof address !== 'string' || !/^t[a-z0-9]+$/i.test(address)) throw new Error('Herdr did not return an owned local terminal.');
@@ -504,6 +509,59 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
   const firstSeen = new Map();
   const layoutFile = join(stateDirectory, 'layout.json');
   const savedLayoutsFile = join(stateDirectory, 'saved-layouts.json');
+  const projectSettingsFile = join(stateDirectory, 'project-settings.json');
+
+  function normalizeProjectKey(dir) {
+    const resolved = resolve(dir || workspace);
+    return windows ? resolved.toLowerCase() : resolved;
+  }
+
+  function readAllProjectSettings() {
+    const data = readSaved(projectSettingsFile, { projects: {} });
+    return data && typeof data === 'object' && data.projects && typeof data.projects === 'object' ? data.projects : {};
+  }
+
+  function getProjectSettings(projectRoot) {
+    const all = readAllProjectSettings();
+    const entry = all[normalizeProjectKey(projectRoot)] ?? {};
+    return {
+      approvalModes: entry.approvalModes && typeof entry.approvalModes === 'object' ? { ...entry.approvalModes } : {},
+      dontAskOpenTerminals: Boolean(entry.dontAskOpenTerminals),
+    };
+  }
+
+  function saveProjectSettings(projectRoot, patch) {
+    const all = readAllProjectSettings();
+    const key = normalizeProjectKey(projectRoot);
+    const current = getProjectSettings(projectRoot);
+    const next = {
+      ...current,
+      ...patch,
+      approvalModes: patch.approvalModes ? { ...current.approvalModes, ...patch.approvalModes } : current.approvalModes,
+    };
+    all[key] = next;
+    save(projectSettingsFile, { projects: all });
+    return next;
+  }
+
+  function quotePowerShellArg(arg) {
+    return `'${String(arg).replaceAll("'", "''")}'`;
+  }
+
+  function quotePosixArg(arg) {
+    return `'${String(arg).replaceAll("'", "'\\''")}'`;
+  }
+
+  function buildAgentLaunchLine(manifest, approvalMode) {
+    const args = [...(manifest.launchArgs ?? [])];
+    if (approvalMode === 'auto' && isAutoApproveAvailable(manifest)) {
+      args.push(...manifest.autoApprove.args);
+    }
+    if (windows) {
+      return [manifest.binary, ...args.map(quotePowerShellArg)].join(' ');
+    }
+    return [manifest.binary, ...args.map(quotePosixArg)].join(' ');
+  }
   const alertSoundStore = createAlertSoundStore(stateDirectory);
   const registeredRanges = new Map();
   const layoutRevisions = new Map();
@@ -1095,12 +1153,116 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       }
       return { paths: pasted };
     },
-    'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28 }) => {
+    'tool.agentManifests': () => {
+      const reg = loadTrustedRegistry({ stateDir: stateDirectory });
+      return {
+        agents: reg.listPublic().map((a) => ({
+          ...a,
+          autoApproveAvailable: isAutoApproveAvailable(a),
+        })),
+      };
+    },
+    'tool.openTerminals': ({ rangeId }) => {
+      const root = rangeRoot(rangeId);
+      return {
+        root,
+        terminals: [...sessions.values()]
+          .filter((s) => s.active && (rangeId === undefined || s.rangeId === rangeId))
+          .map((s) => ({
+            id: s.id,
+            agent: s.agent ?? null,
+            terminalName: s.terminalName ?? null,
+            approvalMode: s.approvalMode ?? 'ask',
+            active: s.active,
+          })),
+      };
+    },
+    'tool.projectSettingsGet': ({ rangeId }) => {
+      const root = rangeRoot(rangeId);
+      return { root, ...getProjectSettings(root) };
+    },
+    'tool.projectSettingsSave': ({ rangeId, dontAskOpenTerminals }) => {
+      const root = rangeRoot(rangeId);
+      const patch = {};
+      if (typeof dontAskOpenTerminals === 'boolean') patch.dontAskOpenTerminals = dontAskOpenTerminals;
+      return { root, ...saveProjectSettings(root, patch) };
+    },
+    'tool.projectApprovalSet': ({ rangeId, agentId, mode, confirmed = false }) => {
+      const root = rangeRoot(rangeId);
+      const id = typeof agentId === 'string' ? agentId.trim().toLowerCase() : '';
+      const reg = loadTrustedRegistry({ stateDir: stateDirectory });
+      const manifest = reg.byId.get(id);
+      if (!manifest || manifest.source === 'project') throw fault(400, 'Unknown or untrusted agent.');
+      if (mode !== 'ask' && mode !== 'auto') throw fault(400, 'Approval mode must be "ask" or "auto".');
+      if (mode === 'auto') {
+        if (!isAutoApproveAvailable(manifest)) {
+          throw fault(400, manifest.autoApprove?.reason || `Auto-approve is not available for ${manifest.label}.`);
+        }
+        if (confirmed !== true) {
+          throw fault(400, 'Explicit confirmation is required to enable auto-approve in this project.');
+        }
+      }
+      const saved = saveProjectSettings(root, { approvalModes: { [id]: mode } });
+      try {
+        appendActivity(root, {
+          agentId: id,
+          paneName: '',
+          eventType: 'approval.changed',
+          detail: mode === 'auto' ? 'Auto-approve in this project enabled (applies on next terminal start)' : 'Switched to Ask me (applies on next terminal start)',
+        });
+      } catch {}
+      return { root, agentId: id, mode, ...saved };
+    },
+    'tool.projectSetupStatus': async ({ rangeId }) => {
+      const root = rangeRoot(rangeId);
+      return inspectProjectSetup(root);
+    },
+    'tool.projectSetupRun': async ({ rangeId, consent }) => {
+      const root = rangeRoot(rangeId);
+      return runProjectSetup(root, { consent: consent === true });
+    },
+    'tool.activityList': ({ rangeId, agentId = '', limit = 200 }) => {
+      const root = rangeRoot(rangeId);
+      return {
+        root,
+        entries: readActivity(root, { agentId, limit }),
+        commits: scanAgentCommits(root, { limit: 30 }),
+        note: ACTIVITY_RECORD_NOTE,
+      };
+    },
+    'tool.activityRecord': ({ rangeId, agentId = '', paneName = '', eventType, detail = '' }) => {
+      const root = rangeRoot(rangeId);
+      try {
+        const record = appendActivity(root, { agentId, paneName, eventType, detail });
+        return { recorded: true, record };
+      } catch (error) {
+        throw fault(400, error.message);
+      }
+    },
+    'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28, agent, terminalName, approvalMode }) => {
       validateTerminalSize(cols, rows);
       if (resume !== undefined && (typeof resume !== 'string' || resume.length > 4096 || !agentRegistry.matchesResume(resume))) throw fault(400, 'Invalid resume command.');
 
       const folder = scoped(rangeRoot(rangeId), path);
       if (!folder.stat.isDirectory()) throw fault(400, 'Choose a terminal folder.');
+
+      let manifest = null;
+      let effectiveMode = 'ask';
+      let resolvedName = typeof terminalName === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(terminalName) ? terminalName : undefined;
+      if (agent !== undefined && agent !== null && agent !== '') {
+        const reg = loadTrustedRegistry({ stateDir: stateDirectory });
+        const normalizedId = String(agent).trim().toLowerCase();
+        manifest = reg.byId.get(normalizedId);
+        if (!manifest || manifest.source === 'project') throw fault(400, `Unknown or untrusted agent: ${agent}`);
+        const settings = getProjectSettings(folder.path);
+        const requestedMode = approvalMode ?? settings.approvalModes?.[normalizedId] ?? 'ask';
+        effectiveMode = requestedMode === 'auto' && isAutoApproveAvailable(manifest) ? 'auto' : 'ask';
+        if (!resolvedName) {
+          const activeNames = new Set([...sessions.values()].filter((s) => s.active && s.terminalName).map((s) => s.terminalName));
+          resolvedName = predictableTerminalName(folder.path, normalizedId, activeNames);
+        }
+      }
+
       const posixShell = process.env.SHELL && isAbsolute(process.env.SHELL) && existsSync(process.env.SHELL) ? process.env.SHELL : '/bin/sh';
       const shell = windows ? 'pwsh.exe' : posixShell;
       const args = windows ? ['-NoLogo', '-NoProfile'] : [];
@@ -1109,12 +1271,47 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
         : args;
       const log = sessionLog(true);
       const starting = (async () => {
-        const session = await startHerdrTerminal(folder.path, shell, interactiveArgs, log, cols, rows).catch(() =>
+        const session = await startHerdrTerminal(folder.path, shell, interactiveArgs, log, cols, rows, { terminalName: resolvedName }).catch(() =>
           startPipeTerminal(folder.path, shell, args, log));
         const id = randomUUID();
-        sessions.set(id, Object.assign(session, { id, rangeId, path: folder.display, shell, lastInputAt: 0 }));
-        if (resume && !closing && session.active) session.input(resume);
-        return { id, path: folder.display, shell, transport: session.transport, format: session.format, state: 'idle' };
+        sessions.set(id, Object.assign(session, {
+          id,
+          rangeId,
+          projectRoot: folder.path,
+          path: folder.display,
+          shell,
+          agent: manifest?.id,
+          terminalName: resolvedName,
+          approvalMode: effectiveMode,
+          lastInputAt: 0,
+        }));
+        if (manifest && !closing && session.active) {
+          const launchLine = buildAgentLaunchLine(manifest, effectiveMode);
+          session.input(`${launchLine}\r`);
+        } else if (resume && !closing && session.active) {
+          session.input(resume);
+        }
+        try {
+          appendActivity(folder.path, {
+            agentId: manifest?.id ?? '',
+            paneName: resolvedName ?? '',
+            eventType: 'terminal.opened',
+            detail: manifest
+              ? `Opened ${manifest.label} terminal (${effectiveMode === 'auto' ? 'Auto-approve' : 'Ask me'})`
+              : 'Opened shell terminal',
+          });
+        } catch {}
+        return {
+          id,
+          path: folder.display,
+          shell,
+          agent: manifest?.id ?? null,
+          terminalName: resolvedName ?? null,
+          approvalMode: effectiveMode,
+          transport: session.transport,
+          format: session.format,
+          state: 'idle',
+        };
       })();
       pendingTerminals.add(starting);
       try { return await starting; }
@@ -1165,6 +1362,14 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       if (session) {
         await session.stop();
         sessions.delete(id);
+        try {
+          appendActivity(session.projectRoot || rangeRoot(rangeId), {
+            agentId: session.agent ?? '',
+            paneName: session.terminalName ?? '',
+            eventType: 'terminal.closed',
+            detail: session.agent ? `Closed ${session.agent} terminal` : 'Closed shell terminal',
+          });
+        } catch {}
       }
       return { stopped: true };
     },
