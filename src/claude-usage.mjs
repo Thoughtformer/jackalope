@@ -349,10 +349,10 @@ export function writeClaudeRateLimitsSnapshot(payload, { file = defaultClaudeRat
 
   const model = typeof payload.model?.display_name === 'string' ? payload.model.display_name.trim() : '';
   const parts = [];
-  if (fiveHour) parts.push(`5h: ${Math.round(fiveHour.used_percentage)}%`);
-  if (sevenDay) parts.push(`7d: ${Math.round(sevenDay.used_percentage)}%`);
-  if (model && parts.length) return `[${model}] | ${parts.join(' ')}`;
-  if (parts.length) return parts.join(' ');
+  if (fiveHour) parts.push(`5h used ${Math.round(fiveHour.used_percentage)}%`);
+  if (sevenDay) parts.push(`7d used ${Math.round(sevenDay.used_percentage)}%`);
+  if (model && parts.length) return `[${model}] | ${parts.join(' | ')}`;
+  if (parts.length) return parts.join(' | ');
   return model ? `[${model}]` : '';
 }
 
