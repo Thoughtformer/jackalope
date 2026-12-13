@@ -680,7 +680,7 @@ function renderWorkflows() {
   syncWorkflowStart();
   $('workflow-location').textContent = state.preferences.workflowsFolder ? `Save to ${state.preferences.workflowsFolder}` : '';
   setContent($('workflow-library-list'), list(state.workflows).map(({ id, name, label, description }) =>
-    libraryRow(name || label, description, [button('Start', () => startWorkflow(id), { key: `workflow-${id}`, variant: 'btn btn-primary btn-compact' })])), 'No workflows.');
+    libraryRow(name || label, description, [button('Start', () => startWorkflow(id), { key: `workflow-${id}`, variant: 'btn btn-compact' })])), 'No workflows.');
 }
 
 function syncWorkflowStart() {
@@ -722,7 +722,7 @@ function renderJobs() {
           approve.disabled = true;
           try { await approveJob(job.id); }
           finally { approve.disabled = false; }
-        }, { variant: 'btn btn-primary btn-compact primary', key: 'approve-job-' + job.id }));
+        }, { variant: 'btn btn-compact', key: 'approve-job-' + job.id }));
         heading.append(approve);
       }
       const provider = getProviders().find(({ id }) => id === job.providerId)?.label || job.providerId || 'Assigned at dispatch';
@@ -887,7 +887,7 @@ function renderSkills() {
           selectSkill(key);
           showSkillInstall(record.skill, record.eligible);
         }
-      }, { variant: 'btn btn-primary btn-compact' });
+      }, { variant: 'btn btn-compact' });
       column.append(marker, install);
       row.append(name, sourceChip, column);
       record = { row, name, marker, sourceChip, install };
@@ -1307,7 +1307,7 @@ function pick(kind, options = {}) {
 const workflowSelect = /** @type {HTMLSelectElement} */ ($('workflows'));
 const workflowStart = /** @type {HTMLButtonElement} */ (button('Start', () => {
   if (workflowSelect.value) return startWorkflow(workflowSelect.value);
-}, { variant: 'btn btn-primary primary', disabled: true }));
+}, { variant: 'btn', disabled: true }));
 workflowStart.id = 'workflow-start';
 const workflowControls = workflowSelect.closest('.skills-workflow');
 const workflowSection = workflowControls.closest('section');
