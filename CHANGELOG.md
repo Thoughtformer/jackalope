@@ -11,6 +11,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - One-click in-app agent onboarding (**Accounts → Agents → Add**) with a consent dialog, live phase progress (find, install, sign in, verify, save), shipped and user agent catalogs, routing preset/placement controls, re-verification, and non-destructive disable (`<id>.json.disabled`).
 
 ### Changed
+- Moved Library `+ Create` buttons beside the Workflows, Roles, and Skills section titles using a shared `--library-title-slot` width so all three align in one left column at compact `22px` Install-button size, keeping Skills import/export icon buttons `22x22` on the right edge.
 - Restored original compact Library button sizes (`28px` row/header controls, `22px` Skills `Install` buttons) and understated dark styling (removing `.btn-primary` accent fills on `Install`, `Save`, and `Start`) while keeping aligned right edges and the fixed-width `Installed` column.
 - Unified Library screen buttons and inline controls onto a shared `.btn` system (`32px` standard, `28px` compact for list rows; default, `.btn-primary`, and `.btn-icon` variants), aligning section headers, Workflow/Folder rows, and a fixed-width Skills `Install`/`Installed` right column with no horizontal scroll down to `900px`.
 - Launch splash now plays in full on the very first launch, then skips immediately on any mouse click or key press on subsequent launches (remembered in `localStorage` inside `try/catch`) and skips automatically when `prefers-reduced-motion` is enabled.

@@ -67,39 +67,56 @@ test('Library buttons and inline inputs/selects have equal computed 28px heights
     await wait('!document.getElementById("view-library").hidden', 'library visible');
 
     const metrics1280 = await evaluate(`(() => {
-      const btnIds = ['workflow-new', 'role-new', 'skill-new', 'skill-import', 'skill-export', 'workflow-start', 'workflow-folder-choose', 'skill-sort'];
-      const buttons = btnIds.map((id) => {
-        const el = document.getElementById(id);
+      const read = (el, id) => {
         const r = el.getBoundingClientRect();
-        return { id, hasBtn: el.classList.contains('btn'), height: Math.round(r.height), width: Math.round(r.width), right: Math.round(r.right) };
-      });
-      const saveBtn = document.querySelector('#workflow-folder-form button[type="submit"]');
-      const saveRect = saveBtn.getBoundingClientRect();
-      buttons.push({ id: 'workflow-folder-save', hasBtn: saveBtn.classList.contains('btn'), height: Math.round(saveRect.height), width: Math.round(saveRect.width), right: Math.round(saveRect.right) });
-
+        return { id, hasBtn: el.classList.contains('btn'), height: Math.round(r.height), width: Math.round(r.width), left: Math.round(r.left), right: Math.round(r.right) };
+      };
+      const createBtns = ['workflow-new', 'role-new', 'skill-new'].map((id) => read(document.getElementById(id), id));
+      const headerIcons = ['skill-import', 'skill-export'].map((id) => read(document.getElementById(id), id));
+      const rowBtns = [
+        read(document.getElementById('workflow-start'), 'workflow-start'),
+        read(document.getElementById('workflow-folder-choose'), 'workflow-folder-choose'),
+        read(document.querySelector('#workflow-folder-form button[type="submit"]'), 'workflow-folder-save'),
+        read(document.getElementById('skill-sort'), 'skill-sort'),
+      ];
       const controlSelectors = ['#workflows', '#workflow-folder-form input[name="folder"]', '#skill-search', '#skill-source', '#skill-filter', '#skill-agent-filter'];
       const controls = controlSelectors.map((sel) => {
         const el = document.querySelector(sel);
         return { sel, height: Math.round(el.getBoundingClientRect().height) };
       });
-      return { buttons, controls, overflowX: document.documentElement.scrollWidth > window.innerWidth };
+      return { createBtns, headerIcons, rowBtns, controls, overflowX: document.documentElement.scrollWidth > window.innerWidth };
     })()`);
 
-    for (const b of metrics1280.buttons) {
+    // "+ Create" buttons sit left beside titles, aligned to one x column, at compact 22px height
+    for (const b of metrics1280.createBtns) {
+      assert.equal(b.hasBtn, true, `${b.id} must have .btn class`);
+      assert.equal(b.height, 22, `${b.id} height should be compact 22px, got ${b.height}px`);
+    }
+    const createLefts = metrics1280.createBtns.map((b) => b.left);
+    assert.ok(Math.max(...createLefts) - Math.min(...createLefts) <= 1, `Expected all "+ Create" buttons at same x, got ${JSON.stringify(createLefts)}`);
+
+    // Skills header import/export icon buttons match 22x22 square on the right edge
+    for (const b of metrics1280.headerIcons) {
+      assert.equal(b.hasBtn, true, `${b.id} must have .btn class`);
+      assert.equal(b.height, 22, `${b.id} height should be 22px, got ${b.height}px`);
+      assert.equal(b.width, 22, `${b.id} width should be 22px square, got ${b.width}px`);
+    }
+
+    // Row buttons and inline inputs/selects stay at original 28px height
+    for (const b of metrics1280.rowBtns) {
       assert.equal(b.hasBtn, true, `${b.id} must have .btn class`);
       assert.equal(b.height, 28, `${b.id} height should be 28px, got ${b.height}px`);
     }
-    for (const iconId of ['skill-import', 'skill-export', 'skill-sort']) {
-      const b = metrics1280.buttons.find((item) => item.id === iconId);
-      assert.equal(b.width, 28, `Icon button ${iconId} should be 28px square, got ${b.width}px`);
-    }
+    assert.equal(metrics1280.rowBtns.find((b) => b.id === 'skill-sort').width, 28);
     for (const c of metrics1280.controls) {
       assert.equal(c.height, 28, `Control ${c.sel} height should match 28px buttons, got ${c.height}px`);
     }
-    const rightEdges = ['workflow-new', 'role-new', 'skill-export', 'workflow-start', 'workflow-folder-save']
-      .map((id) => metrics1280.buttons.find((b) => b.id === id).right);
-    const maxDiff = Math.max(...rightEdges) - Math.min(...rightEdges);
-    assert.ok(maxDiff <= 2, `Expected aligned right edges across Library headers/rows, got ${JSON.stringify(rightEdges)}`);
+    const rightEdges = [
+      metrics1280.headerIcons.find((b) => b.id === 'skill-export').right,
+      metrics1280.rowBtns.find((b) => b.id === 'workflow-start').right,
+      metrics1280.rowBtns.find((b) => b.id === 'workflow-folder-save').right,
+    ];
+    assert.ok(Math.max(...rightEdges) - Math.min(...rightEdges) <= 2, `Expected aligned right edges, got ${JSON.stringify(rightEdges)}`);
     assert.equal(metrics1280.overflowX, false);
 
     // Check 900px width: no horizontal overflow

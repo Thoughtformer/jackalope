@@ -767,8 +767,10 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 #view-library > .library-skills { grid-area: 3 / 1 / 4 / -1; display: grid; grid-template-columns: subgrid; grid-template-rows: auto minmax(65px, 1fr); min-height: 0; }
 .library-skill-controls { grid-column: 1; min-width: 0; max-height: 36vh; overflow: auto; }
 .library-skill-controls .skill-filters { flex-wrap: wrap; }
-.skills-workflow, .skills-header, .skill-filters { display: flex; align-items: center; gap: 6px; min-height: 28px; border-bottom: 1px solid var(--line); padding: 2px 6px; }
-.library-create { margin-left: auto; }
+#view-library { --library-title-slot: 9.5ch; }
+.skills-workflow, .skills-header, .skill-filters { display: flex; align-items: center; gap: 8px; min-height: 28px; border-bottom: 1px solid var(--line); padding: 2px 6px; }
+.library-section-title { flex: 0 0 var(--library-title-slot); min-width: var(--library-title-slot); white-space: nowrap; }
+.library-create { margin-left: 0; }
 .skills-header .btn-icon { padding: 0; }
 .library-list { padding: 0; }
 .library-list .empty { margin: 5px 6px; }
