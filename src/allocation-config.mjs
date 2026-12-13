@@ -118,6 +118,31 @@ export function serializeAllocationToml(config) {
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
+export function writeAllocationProfileAtomic(filePath, content, { now = new Date(), templates } = {}) {
+  const targetFile = path.resolve(filePath);
+  const text = String(content ?? '');
+  validateTomlSyntax(text, targetFile);
+  let parsed;
+  try {
+    parsed = parseRoutingToml(text);
+  } catch (error) {
+    throw configError(targetFile, `malformed TOML: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const existed = existsSync(targetFile);
+  const previous = existed ? readFileSync(targetFile, 'utf8') : null;
+  const backupPath = existed ? backupAllocationFile(targetFile, now) : null;
+
+  try {
+    atomicWriteFileSync(targetFile, text);
+    const allocation = loadAllocation({ file: targetFile, templates });
+    return { allocation, file: targetFile, backupPath };
+  } catch (error) {
+    if (existed && previous !== null) atomicWriteFileSync(targetFile, previous);
+    else rmSync(targetFile, { force: true });
+    throw error;
+  }
+}
+
 function mutateAllocationAtomically(transform, { file, validateAfterWrite } = {}) {
   const directory = process.env.MUX_HOME || path.join(os.homedir(), '.mux');
   const targetFile = file ? path.resolve(file) : path.join(directory, 'allocation.toml');
