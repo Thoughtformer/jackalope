@@ -2,6 +2,17 @@
 import { renderDiffLines } from './terminal-media.mjs';
 
 /**
+ * @typedef {{
+ *   ok: boolean | null,
+ *   exitCode: number | null,
+ *   durationMs: number | null,
+ *   text: string | null,
+ *   needsInput: boolean | null,
+ *   quotaLimited: boolean | null,
+ * }} RunDiagnostics
+ */
+
+/**
  * @param {{
  *   section: HTMLElement,
  *   element: (tag: string, text?: string, className?: string) => HTMLElement,
@@ -149,6 +160,25 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
         if (c.diff) renderDiffLines(diffPre, c.diff + (c.truncated ? '\n[Diff truncated]' : ''));
         else diffPre.textContent = 'No file changes.';
         col.append(diffPre);
+
+        const diagnostics = /** @type {RunDiagnostics | null | undefined} */ (c.diagnostics);
+        if (!c.diff && diagnostics?.text) {
+          col.append(element('p', 'Agent finished without editing files; open Agent output to see its reply.', 'race-stat'));
+        }
+        const output = element('details');
+        const status = [
+          diagnostics?.ok == null ? 'Run status unavailable' : diagnostics.ok ? 'Run succeeded' : 'Run failed',
+          'Exit code: ' + (diagnostics?.exitCode ?? 'unknown'),
+          'Duration: ' + (diagnostics?.durationMs == null ? 'unknown' : diagnostics.durationMs + ' ms'),
+          'Needs sign-in or input: ' + (diagnostics?.needsInput == null ? 'unknown' : diagnostics.needsInput ? 'yes' : 'no'),
+          'Quota limited: ' + (diagnostics?.quotaLimited == null ? 'unknown' : diagnostics.quotaLimited ? 'yes' : 'no'),
+        ];
+        output.append(
+          element('summary', 'Agent output', 'race-stat'),
+          element('p', status.join(' · '), 'race-stat'),
+          element('pre', diagnostics?.text || 'No agent reply available.', 'tools-body race-diff'),
+        );
+        col.append(output);
         grid.append(col);
       }
       card.append(grid);
