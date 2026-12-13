@@ -19,24 +19,31 @@ function normalizeAgentCandidate(raw, registry) {
   if (!VALID_AGENT_ID_RE.test(trimmed)) {
     return { raw: raw.trim(), id: null, unsafe: true };
   }
-  if (registry?.byId?.has(trimmed)) {
-    return { raw: raw.trim(), id: trimmed, unsafe: false };
-  }
+  // Allocation routes use providerId (e.g. "gemini" -> agy, "gemini-cli" -> gemini).
+  // Check byProviderId before byId so "gemini" resolves to Antigravity (agy), not Gemini CLI.
   const byProvider = registry?.byProviderId?.get(trimmed);
   if (byProvider) {
     return { raw: raw.trim(), id: byProvider.id, unsafe: false };
+  }
+  if (registry?.byId?.has(trimmed)) {
+    return { raw: raw.trim(), id: trimmed, unsafe: false };
+  }
+  if (trimmed === 'claude-code' && registry?.byId?.has('claude')) {
+    return { raw: raw.trim(), id: 'claude', unsafe: false };
   }
   return { raw: raw.trim(), id: trimmed, unsafe: false };
 }
 
 /**
- * Map a role name (e.g. "planner", "builder", "reviewer") to a routing task key.
+ * Map a role name (e.g. "planner", "explorer", "builder", "reviewer") to a routing task key.
  */
 const ROLE_TO_TASK = {
   planner: 'architecture',
   'planner-checker': 'architecture',
   'planner / checker': 'architecture',
+  checker: 'architecture',
   architect: 'architecture',
+  explorer: 'analysis',
   builder: 'implementation',
   implementer: 'implementation',
   tester: 'testing',
@@ -105,17 +112,26 @@ export function computeWorkflowRequirements({
   const routes = allocation?.routes ?? taskRoutes;
   const requiredOrder = [];
   const seen = new Set();
+  const roleAssignments = {};
   let plannerAgentId = null;
+  let builderAgentId = null;
+  let reviewerAgentId = null;
 
-  const pushCandidate = (candidate, { isPlanner = false } = {}) => {
-    if (!candidate) return;
+  // Ready trusted CLI agents available on this machine (used for independent reviewer fallback).
+  const readyTrustedIds = [...readySet].filter((id) => {
+    const manifest = registry?.byId?.get(id);
+    return Boolean(manifest && manifest.source !== 'project' && manifest.mode === 'cli');
+  });
+
+  const pushCandidate = (candidate, { isPlanner = false, isBuilder = false, isReviewer = false, stepKey = null } = {}) => {
+    if (!candidate) return null;
     if (candidate.unsafe || !candidate.id) {
       const key = `unknown:${candidate.raw}`;
       if (!seen.has(key)) {
         seen.add(key);
         requiredOrder.push({ kind: 'unknown', raw: candidate.raw, id: null });
       }
-      return;
+      return null;
     }
     const manifest = registry?.byId?.get(candidate.id) ?? null;
     const isTrusted = Boolean(manifest && manifest.source !== 'project');
@@ -125,26 +141,63 @@ export function computeWorkflowRequirements({
         seen.add(key);
         requiredOrder.push({ kind: 'unknown', raw: candidate.raw, id: candidate.id });
       }
-      return;
+      return null;
     }
     if (isPlanner && !plannerAgentId) plannerAgentId = manifest.id;
+    if (isBuilder && !builderAgentId) builderAgentId = manifest.id;
+    if (isReviewer && !reviewerAgentId) reviewerAgentId = manifest.id;
+    if (stepKey) roleAssignments[stepKey] = manifest.id;
     const key = `agent:${manifest.id}`;
     if (!seen.has(key)) {
       seen.add(key);
       requiredOrder.push({ kind: 'agent', id: manifest.id, manifest });
     }
+    return manifest.id;
   };
 
-  const resolveTaskToAgent = (taskName) => {
+  const resolveTaskToAgent = (taskName, { excludeAgentId = null } = {}) => {
     const route = resolveTaskRoute(taskName, preferences ?? {}, undefined, routes);
     const list = route?.order?.length ? route.order : (routes[taskName] ?? taskRoutes[taskName] ?? []);
-    // Pick the first CLI/trusted agent in the preference order (preferring ready ones if available).
     const candidates = list
       .map((entry) => normalizeAgentCandidate(entry, registry))
       .filter((c) => c && !c.unsafe && c.id && registry?.byId?.get(c.id)?.source !== 'project');
+
+    if (excludeAgentId) {
+      // Independent reviewer rule: prefer a ready trusted agent different from builderAgentId.
+      const readyDiff = candidates.find((c) => readySet.has(c.id) && c.id !== excludeAgentId);
+      if (readyDiff) return readyDiff;
+      const fallbackReadyDiff = readyTrustedIds.find((id) => id !== excludeAgentId);
+      if (fallbackReadyDiff) return { raw: fallbackReadyDiff, id: fallbackReadyDiff, unsafe: false };
+      // If no ready agents are populated yet (e.g. pure route inspection), still prefer a different configured agent.
+      if (readyTrustedIds.length === 0) {
+        const anyDiff = candidates.find((c) => c.id !== excludeAgentId);
+        if (anyDiff) return anyDiff;
+      }
+    }
+
     const readyMatch = candidates.find((c) => readySet.has(c.id));
-    return readyMatch ?? candidates[0] ?? (list[0] ? normalizeAgentCandidate(list[0], registry) : null);
+    if (readyMatch) return readyMatch;
+    if (readyTrustedIds.length > 0) {
+      // If the user has ready CLI agents but none appeared in this task's route, fall back to a ready agent.
+      const fallbackId = (excludeAgentId && readyTrustedIds.find((id) => id !== excludeAgentId)) || readyTrustedIds[0];
+      return { raw: fallbackId, id: fallbackId, unsafe: false };
+    }
+    return candidates[0] ?? (list[0] ? normalizeAgentCandidate(list[0], registry) : null);
   };
+
+  // Pre-resolve builderAgentId from steps so Reviewer can enforce independence (no self-review when >= 2 agents).
+  for (const step of workflow?.steps ?? []) {
+    const isBuilderStep = step?.id === 'build' || step?.task === 'implementation' || String(step?.role ?? '').toLowerCase() === 'builder';
+    if (!isBuilderStep) continue;
+    if (step?.agent) {
+      const c = normalizeAgentCandidate(step.agent, registry);
+      if (c && !c.unsafe && c.id && registry?.byId?.get(c.id)?.source !== 'project') builderAgentId = c.id;
+    } else if (step?.task) {
+      const c = resolveTaskToAgent(step.task);
+      if (c && !c.unsafe && c.id) builderAgentId = c.id;
+    }
+    if (builderAgentId) break;
+  }
 
   // 1. Optional declared requirements / roles / agents section (resolved, never trusted as commands)
   const declaredAgents = [
@@ -163,25 +216,30 @@ export function computeWorkflowRequirements({
     const key = String(role ?? '').trim().toLowerCase();
     if (!key) continue;
     const mappedTask = ROLE_TO_TASK[key] ?? key;
-    const resolved = resolveTaskToAgent(mappedTask);
-    if (resolved) pushCandidate(resolved, { isPlanner: mappedTask === 'architecture' || key.includes('plan') });
+    const isReviewer = mappedTask === 'review' || key === 'reviewer';
+    const isBuilder = mappedTask === 'implementation' || key === 'builder';
+    const resolved = resolveTaskToAgent(mappedTask, { excludeAgentId: isReviewer ? builderAgentId : null });
+    if (resolved) pushCandidate(resolved, { isPlanner: mappedTask === 'architecture' || key.includes('plan'), isBuilder, isReviewer, stepKey: key });
     else pushCandidate(normalizeAgentCandidate(role, registry));
   }
 
   // 2. Workflow steps
   for (const step of workflow?.steps ?? []) {
-    const isPlanner = step?.id === 'plan' || step?.task === 'architecture' || /plan/i.test(String(step?.name ?? step?.label ?? ''));
+    const stepKey = step?.id || step?.name || step?.task || null;
+    const isPlanner = step?.id === 'plan' || step?.id === 'accept' || step?.task === 'architecture' || /plan/i.test(String(step?.name ?? step?.label ?? ''));
+    const isBuilder = step?.id === 'build' || step?.task === 'implementation' || String(step?.role ?? '').toLowerCase() === 'builder';
+    const isReviewer = step?.id === 'review' || step?.task === 'review' || String(step?.role ?? '').toLowerCase() === 'reviewer';
     if (step?.agent) {
-      pushCandidate(normalizeAgentCandidate(step.agent, registry), { isPlanner });
+      pushCandidate(normalizeAgentCandidate(step.agent, registry), { isPlanner, isBuilder, isReviewer, stepKey });
     } else if (step?.role) {
       const roleKey = String(step.role).trim().toLowerCase();
       const mappedTask = ROLE_TO_TASK[roleKey] ?? roleKey;
-      const resolved = resolveTaskToAgent(mappedTask);
-      if (resolved) pushCandidate(resolved, { isPlanner });
-      else pushCandidate(normalizeAgentCandidate(step.role, registry), { isPlanner });
+      const resolved = resolveTaskToAgent(mappedTask, { excludeAgentId: isReviewer ? builderAgentId : null });
+      if (resolved) pushCandidate(resolved, { isPlanner, isBuilder, isReviewer, stepKey });
+      else pushCandidate(normalizeAgentCandidate(step.role, registry), { isPlanner, isBuilder, isReviewer, stepKey });
     } else if (step?.task) {
-      const resolved = resolveTaskToAgent(step.task);
-      if (resolved) pushCandidate(resolved, { isPlanner });
+      const resolved = resolveTaskToAgent(step.task, { excludeAgentId: isReviewer ? builderAgentId : null });
+      if (resolved) pushCandidate(resolved, { isPlanner, isBuilder, isReviewer, stepKey });
     }
   }
 
@@ -244,6 +302,9 @@ export function computeWorkflowRequirements({
     folderName,
     projectRoot,
     plannerAgentId,
+    builderAgentId,
+    reviewerAgentId,
+    roleAssignments,
     agents,
     missing,
     unready,

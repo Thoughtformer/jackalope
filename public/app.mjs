@@ -678,7 +678,8 @@ function updateDogieUsage() {
 
 function workflowDisplayLabel(entry) {
   if (entry.id === 'plan-build-verify-review.md') {
-    return 'Recommended: Plan > Build > Verify > Review';
+    const title = entry.name || entry.label || 'Plan > Explore > Build > Verify > Review > Accept';
+    return title.startsWith('Recommended') ? title : `Recommended: ${title}`;
   }
   return entry.name || entry.label || entry.id;
 }

@@ -1,6 +1,6 @@
 # Starter Team Template & Delegation Protocol
 
-A lightweight, role-based team setup shipped with J.A.C.K.A.L.O.P.E. Fresh installs automatically seed three roles and one workflow into **Library** (without overwriting user edits), and `mux init` writes the matching team rules into `AGENTS.md`.
+A lightweight, role-based team setup shipped with J.A.C.K.A.L.O.P.E. Fresh installs automatically seed four roles and one workflow into **Library** (without overwriting user edits), and `mux init` (or in-app project setup) writes the matching team rules into `AGENTS.md`.
 
 ## Roles
 
@@ -8,18 +8,21 @@ Keep each role's always-on skill set empty or minimal—every skill consumes con
 
 | Role | May do | May not do | Output cap |
 |---|---|---|---|
-| **Planner / Checker** | Read code, plan tasks, write `.agent/tasks/<id>.md`, run read-only checks, inspect `.agent/results/<id>.md` + `git diff --stat`, make tiny fixes (<= 10 lines) | Implement full features or multi-file changes directly | Task spec <= 30 lines; fix notes <= 10 lines |
-| **Builder** | Edit only inside `owned_paths` on its own branch/worktree, run the verify command, write `.agent/results/<id>.md` | Edit outside `owned_paths`, expand scope, spawn subagents unless told, or merge to `main` | Result file <= 15 lines (no transcripts) |
-| **Reviewer** | Read diffs, task specs, result files, and test output; check acceptance criteria | Edit code, modify branches, or run destructive commands | Ranked findings, max 8 items (<= 20 lines) |
+| **Planner / Checker** | Read code, write the plan and `.agent/tasks/<id>.md`, run read-only checks, inspect `.agent/results/<id>.md` + `git diff --stat`, do the final acceptance check, make tiny fixes (<= 10 lines) | Implement full features or multi-file changes directly | Task spec <= 30 lines; fix notes <= 10 lines |
+| **Explorer** | Answer codebase questions, research, propose wide refactors, write docs; edit only inside its `owned_paths` when assigned a docs/refactor task | Edit outside `owned_paths`, overlap Builder's `owned_paths`, or merge to `main` | Findings <= 1 page; result file <= 15 lines |
+| **Builder** | Implement well-specified features, bugfixes, and tests inside `owned_paths` on its own branch/worktree, run verify, write `.agent/results/<id>.md` | Edit outside `owned_paths`, expand scope, spawn subagents unless told, or merge to `main` | Result file <= 15 lines (no transcripts) |
+| **Reviewer** | Independently read diffs, task specs, result files, and test output; check acceptance criteria (resolves to a different agent than Builder when >= 2 agents are configured) | Edit code, modify branches, or run destructive commands | Ranked findings, max 8 items (<= 20 lines) |
 
-## Workflow: Plan > Build > Verify > Review
+## Workflow: Plan > Explore > Build > Verify > Review > Accept
 
-Seeded into **Library → Workflows** as `plan-build-verify-review.md` (`format: jackalope-steps-v2`). Steps are task-based (`architecture` -> `implementation` -> `testing` -> `review`) with no hard-coded agent names, so `allocation.toml` routes each step to whichever agents you have configured.
+Seeded into **Library → Workflows** as `plan-build-verify-review.md` (`format: jackalope-steps-v2`, `version: 2`). Steps are task-based (`architecture` -> `analysis` -> `implementation` -> `testing` -> `review` -> `architecture`) with no hard-coded agent names, so `allocation.toml` routes each step to whichever agents you have configured. Whenever at least two agents are available, the Reviewer resolves to a different agent than the Builder (no self-review); with one agent all roles resolve to it. Unmodified seeded copies upgrade in place; edited copies are left untouched and the new version is added alongside them as `Recommended v2: ...`.
 
-1. **Plan** (`read-only`): write `.agent/tasks/<id>.md` with acceptance criteria and owned paths.
-2. **Build** (`workspace`, isolated worktree): implement inside `owned_paths` and write `.agent/results/<id>.md`.
-3. **Verify** (`read-only`): run the project's `verify_command`; block merge if it fails.
-4. **Review** (`read-only`): check the diff against acceptance criteria; merge only if Verify passed.
+1. **Plan** (`read-only`, Planner): write the plan and `.agent/tasks/<id>.md` with acceptance criteria, owned paths, and any codebase questions.
+2. **Explore** (`read-only`, Explorer): answer codebase questions, research, and propose wide refactors or docs when the plan asks questions.
+3. **Build** (`workspace`, Builder + optional parallel Explorer on separate owned paths): implement inside `owned_paths` and write `.agent/results/<id>.md`.
+4. **Verify** (`read-only`): run the project's `verify_command`; block merge if it fails.
+5. **Review** (`read-only`, independent Reviewer): check the diff against acceptance criteria.
+6. **Accept** (`read-only`, Planner): perform final acceptance check; approve merge only if Verify passed.
 
 ## File-Based Delegation Protocol
 

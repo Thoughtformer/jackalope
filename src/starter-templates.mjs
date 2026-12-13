@@ -35,11 +35,24 @@ function readManifest(filePath) {
   return { seeded: {} };
 }
 
+function buildVersionedWorkflowCopy(content, version) {
+  const updatedName = content.replace(
+    /^(name:[ \t]*")([^"]*)("[ \t]*)$/m,
+    (_, pre, orig, post) => `${pre}Recommended v${version}: ${orig}${post}`,
+  );
+  return updatedName.replace(
+    /^(description:[ \t]*")([^"]*)("[ \t]*)$/m,
+    (_, pre, orig, post) => `${pre}Updated starter v${version} added beside your edited copy. ${orig}${post}`,
+  );
+}
+
 /**
  * Seed shipped starter roles and workflows into the Library folders.
  * - Never overwrites user-edited or pre-existing files.
  * - Does not re-create a file the user intentionally deleted at the same version.
- * - Upgrades an untouched seeded file only when the shipped version increases.
+ * - Upgrades an untouched seeded file in place when the shipped version increases.
+ * - For an edited seeded workflow whose shipped version increases, leaves the user's copy
+ *   untouched and adds the new version under a separate name ("Recommended v<N>: ...").
  */
 export function seedStarterTemplates({
   stateDirectory,
@@ -91,6 +104,20 @@ export function seedStarterTemplates({
         seeded[key] = { version, sha256: hash };
         dirty = true;
         results.push({ key, action: 'upgraded', version });
+      } else if (kind === 'workflows' && prev && prev.sha256 !== currentHash && version > prev.version) {
+        results.push({ key, action: 'kept', version });
+        const stem = file.replace(/\.md$/i, '');
+        const versionedFile = `${stem}-v${version}.md`;
+        const versionedKey = `${kind}/${versionedFile}`;
+        const versionedPath = join(targetDir, versionedFile);
+        const prevVersioned = seeded[versionedKey] ?? null;
+        if (!existsSync(versionedPath) && !(prevVersioned && prevVersioned.version >= version)) {
+          const versionedContent = buildVersionedWorkflowCopy(content, version);
+          writeFileSync(versionedPath, versionedContent, { encoding: 'utf8', flag: 'wx' });
+          seeded[versionedKey] = { version, sha256: sha256(versionedContent) };
+          dirty = true;
+          results.push({ key: versionedKey, action: 'added-versioned', version });
+        }
       } else {
         results.push({ key, action: 'kept', version });
       }
