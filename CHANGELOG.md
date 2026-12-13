@@ -20,6 +20,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - One-click in-app agent onboarding (**Accounts → Agents → Add**) with a consent dialog, live phase progress (find, install, sign in, verify, save), shipped and user agent catalogs, routing preset/placement controls, re-verification, and non-destructive disable (`<id>.json.disabled`).
 
 ### Changed
+- Moved the Activity dialog's recording explanation out of the dialog body into a reusable header info ("i") popover that closes on Escape, outside click, or re-clicking the icon.
 - Planner now owns all git write commands (Builders and Explorers never run git writes), commits only files inside `owned_paths` with `Agent:`, `Committed-by:`, and `Reviewed-by-agent:` trailers, and the Activity view parses and attributes all three trailers.
 - Updated `kit/AGENTS.md`, `kit/roles/planner-checker.md`, and `docs/TEAM.md` to require `hc read` confirmation after every `hc send` (with up to two `hc keys <target> enter` retries before stopping and telling the user) and to document plainly that `.agent/` and `.jackalope/` stay local and excluded from git.
 - Upgraded the shipped starter workflow to v2 (`Plan > Explore > Build > Verify > Review > Accept`), added `kit/roles/explorer.md` and updated role charters, enforced independent Reviewer resolution (different from Builder when >= 2 agents are configured), and added non-destructive v2 template upgrades (in-place when unmodified, side-by-side `Recommended v2:` copy when user-edited).

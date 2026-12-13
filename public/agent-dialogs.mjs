@@ -400,6 +400,160 @@ export function workflowRequirementsDialog({ requirements, prompt, approvalModes
   });
 }
 
+let infoPopoverSeq = 0;
+
+/**
+ * Reusable circled "i" icon button + anchored info popover.
+ * Pure DOM (createElement + textContent only).
+ *
+ * @param {{
+ *   label: string,
+ *   paragraphs: string[],
+ *   container?: HTMLElement,
+ *   id?: string,
+ * }} opts
+ * @returns {{
+ *   button: HTMLButtonElement,
+ *   popover: HTMLDivElement,
+ *   open: () => void,
+ *   close: (restoreFocus?: boolean) => void,
+ *   destroy: () => void,
+ * }}
+ */
+export function createInfoPopover({ label, paragraphs, container, id }) {
+  const popoverId = id || `jackalope-info-popover-${++infoPopoverSeq}`;
+
+  const button = /** @type {HTMLButtonElement} */ (el('button', 'i', 'btn btn-icon btn-compact info-popover-trigger'));
+  button.type = 'button';
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  button.setAttribute('aria-expanded', 'false');
+  button.setAttribute('aria-controls', popoverId);
+
+  const popover = /** @type {HTMLDivElement} */ (el('div', '', 'info-popover'));
+  popover.id = popoverId;
+  popover.setAttribute('role', 'region');
+  popover.setAttribute('aria-label', label);
+  popover.hidden = true;
+  for (const text of paragraphs) {
+    popover.append(el('p', text));
+  }
+
+  let isOpen = false;
+  /** @type {HTMLDialogElement | null} */
+  let boundDialog = null;
+
+  const position = () => {
+    const pad = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const dialogEl = button.closest('dialog');
+    const dRect = dialogEl ? dialogEl.getBoundingClientRect() : null;
+    const minLeft = dRect ? Math.max(pad, dRect.left + pad) : pad;
+    const maxRight = dRect ? Math.min(vw - pad, dRect.right - pad) : (vw - pad);
+    const maxWidth = Math.max(180, maxRight - minLeft);
+    popover.style.maxWidth = `${Math.min(380, maxWidth)}px`;
+
+    const btnRect = button.getBoundingClientRect();
+    const popRect = popover.getBoundingClientRect();
+
+    let left = btnRect.left;
+    if (left + popRect.width > maxRight) {
+      left = btnRect.right - popRect.width;
+    }
+    left = Math.max(minLeft, Math.min(left, Math.max(minLeft, maxRight - popRect.width)));
+
+    let top = btnRect.bottom + 6;
+    if (top + popRect.height > vh - pad) {
+      const above = btnRect.top - 6 - popRect.height;
+      top = above >= pad ? above : Math.max(pad, vh - pad - popRect.height);
+    }
+
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(top)}px`;
+  };
+
+  /** @param {KeyboardEvent} e */
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    }
+  };
+
+  /** @param {MouseEvent} e */
+  const onDocClick = (e) => {
+    const target = /** @type {Node | null} */ (e.target);
+    if (!target || popover.contains(target) || button.contains(target)) return;
+    const interactive = target instanceof Element && Boolean(target.closest('button, select, input, textarea, a[href], [tabindex]'));
+    close(!interactive);
+  };
+
+  const onResize = () => {
+    if (isOpen) position();
+  };
+
+  const onDialogClose = () => {
+    close(false);
+  };
+
+  /** @param {boolean} [restoreFocus] */
+  const close = (restoreFocus = false) => {
+    if (!isOpen) return;
+    isOpen = false;
+    popover.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('keydown', onKeyDown, true);
+    document.removeEventListener('click', onDocClick, true);
+    window.removeEventListener('resize', onResize);
+    if (boundDialog) {
+      boundDialog.removeEventListener('close', onDialogClose);
+      boundDialog = null;
+    }
+    if (restoreFocus && button.isConnected) {
+      button.focus();
+    }
+  };
+
+  const open = () => {
+    if (isOpen) return;
+    const host = container || button.closest('dialog') || document.body;
+    if (popover.parentElement !== host) {
+      host.append(popover);
+    }
+    isOpen = true;
+    popover.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    position();
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('click', onDocClick, true);
+    window.addEventListener('resize', onResize);
+    boundDialog = button.closest('dialog');
+    if (boundDialog) {
+      boundDialog.addEventListener('close', onDialogClose);
+    }
+  };
+
+  const destroy = () => {
+    close(false);
+    popover.remove();
+  };
+
+  button.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isOpen) close(true);
+    else open();
+  });
+
+  return { button, popover, open, close, destroy };
+}
+
+const ACTIVITY_RECORDING_INFO = [
+  'Recorded: terminals opened or closed, approval mode changes, workflows started, tasks sent, results received, needs-you prompts shown or answered (the event only, never the prompt text or typed answers), file changes inside each task\'s owned paths (from git status snapshots), and commits that carry an "Agent: <id>" trailer.',
+  'Not recorded: prompts, replies, secrets, file contents, or individual tool calls inside an agent unless that agent provides hooks. Watch live output in each agent\'s terminal tab.',
+];
+
 /**
  * Item 7: Per-project Activity view modal (filter by agent, newest first).
  * @param {{
@@ -413,7 +567,15 @@ export function workflowRequirementsDialog({ requirements, prompt, approvalModes
 export async function showActivityDialog({ folderName, rangeId, post, tell, agentLabels }) {
   const dialog = getDialog('jackalope-activity-dialog', 'routing-prompt agent-dialog activity-dialog');
   const header = el('div', '', 'activity-dialog-header');
-  header.append(el('h3', `Activity — ${folderName}`));
+  const titleGroup = el('div', '', 'activity-dialog-title');
+  const info = createInfoPopover({
+    label: 'What is recorded?',
+    paragraphs: ACTIVITY_RECORDING_INFO,
+    container: dialog,
+    id: 'jackalope-activity-info-popover',
+  });
+  titleGroup.append(el('h3', `Activity — ${folderName}`), info.button);
+  header.append(titleGroup);
 
   const filterSelect = /** @type {HTMLSelectElement} */ (document.createElement('select'));
   filterSelect.setAttribute('aria-label', 'Filter activity by agent');
@@ -434,15 +596,13 @@ export async function showActivityDialog({ folderName, rangeId, post, tell, agen
   closeBtn.type = 'button';
   header.append(filterSelect, refreshBtn, closeBtn);
 
-  const noteEl = el('p', '', 'activity-note');
   const listEl = el('div', '', 'activity-list');
 
-  dialog.append(header, noteEl, listEl);
+  dialog.append(header, listEl);
 
   const load = async () => {
     try {
       const res = await post('tool.activityList', { rangeId, agentId: filterSelect.value, limit: 200 });
-      noteEl.textContent = res.note || '';
       listEl.replaceChildren();
       const entries = Array.isArray(res.entries) ? res.entries : [];
       if (!entries.length) {
