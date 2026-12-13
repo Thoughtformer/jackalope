@@ -41,13 +41,26 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not compile the JACKALOPE desktop host.'
 Set-Content -LiteralPath (Join-Path $desktop 'current.txt') -Value $release -NoNewline
 try {
     $shell = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut((Join-Path $project 'Open JACKALOPE Desktop.lnk'))
-    $shortcut.TargetPath = $program
-    $shortcut.WorkingDirectory = $project
     $themeIco = Join-Path $project '.jackalope\app-theme.ico'
-    if (Test-Path -LiteralPath $themeIco) { $shortcut.IconLocation = "$themeIco,0" }
-    $shortcut.Description = 'Launch J.A.C.K.A.L.O.P.E. Desktop (no console flash)'
-    $shortcut.Save()
+    $shortcutPaths = [System.Collections.Generic.List[string]]::new()
+    $shortcutPaths.Add((Join-Path $project 'Open JACKALOPE Desktop.lnk'))
+    foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+        if ($dir) {
+            $candidate = Join-Path $dir 'Open JACKALOPE Desktop.lnk'
+            if (Test-Path -LiteralPath $candidate) { $shortcutPaths.Add($candidate) }
+        }
+    }
+    foreach ($lnkPath in ($shortcutPaths | Select-Object -Unique)) {
+        $shortcut = $shell.CreateShortcut($lnkPath)
+        $shortcut.TargetPath = $program
+        $shortcut.Arguments = ''
+        $shortcut.WorkingDirectory = $project
+        $shortcut.WindowStyle = 1
+        if (Test-Path -LiteralPath $themeIco) { $shortcut.IconLocation = "$themeIco,0" }
+        elseif (Test-Path -LiteralPath $icon) { $shortcut.IconLocation = "$icon,0" }
+        $shortcut.Description = 'Launch J.A.C.K.A.L.O.P.E. Desktop (no console flash)'
+        $shortcut.Save()
+    }
 } catch {}
 Get-ChildItem -LiteralPath $desktop -Directory |
     Where-Object { $_.Name -match '^\d{17}$' } |

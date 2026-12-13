@@ -566,6 +566,7 @@ meter::-webkit-meter-bar { border: 1px solid var(--line); background: var(--well
 .usage-quota[data-low="true"] { color: var(--phosphor); }
 .steps { margin: 7px 0 8px; padding-inline-start: 21px; color: var(--muted); }
 .splash { position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; background: #000; }
+.splash.is-skippable { pointer-events: auto; cursor: pointer; }
 .splash-art { width: min(70vw, 55vh); height: min(70vw, 55vh); object-fit: contain; opacity: 0; }
 .splash-wordmark { width: min(70vw, 55vh); height: auto; margin-top: 4px; opacity: 0; }
 /* Previous splash text intro, retained for reverting:
