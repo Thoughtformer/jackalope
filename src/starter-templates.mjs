@@ -133,6 +133,16 @@ export function seedStarterTemplates({
   return { manifestPath, results };
 }
 
+export const STARTER_LAYOUT_ORDER = Object.freeze([
+  'flow-state',
+  'solo',
+  'crew',
+  'review-desk',
+  'face-off',
+  'think-tank',
+  'focus',
+]);
+
 /**
  * Load a shipped starter layout JSON file (e.g. kit/layouts/flow-state.json).
  * @param {string} [name]
@@ -144,17 +154,37 @@ export function loadShippedStarterLayout(name = 'flow-state', layoutsSource = DE
   try {
     const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
     if (parsed && typeof parsed === 'object' && parsed.layout && typeof parsed.layout === 'object') {
-      return { name: String(parsed.name || name), version: Number(parsed.version) || 1, layout: parsed.layout };
+      return {
+        name: String(parsed.name || name),
+        description: typeof parsed.description === 'string' ? parsed.description : '',
+        version: Number(parsed.version) || 1,
+        layout: parsed.layout,
+        builtIn: true,
+      };
     }
   } catch {}
   return null;
 }
 
 /**
- * Non-destructively seed shipped starter layout ("flow-state") on first launch only.
+ * List all shipped read-only starter layouts in display order.
+ * Built-in starter layouts are never copied into the user's saved-layouts.json.
+ * @param {string} [layoutsSource]
+ */
+export function listShippedStarterLayouts(layoutsSource = DEFAULT_LAYOUTS_SOURCE) {
+  const results = [];
+  for (const name of STARTER_LAYOUT_ORDER) {
+    const entry = loadShippedStarterLayout(name, layoutsSource);
+    if (entry) results.push(entry);
+  }
+  return results;
+}
+
+/**
+ * Non-destructively mark first-launch application of the shipped starter layout ("flow-state").
  * - Runs only when no existing saved-layouts.json AND no existing layout.json exist
- *   and the layout has not been seeded before.
- * - Never overwrites an existing layout named "flow-state" or touches existing users.
+ *   and first launch has not been recorded before.
+ * - Never writes into saved-layouts.json, never overwrites user layouts, and never affects existing users.
  */
 export function seedStarterLayouts({
   stateDirectory,
@@ -181,11 +211,6 @@ export function seedStarterLayouts({
   }
 
   mkdirSync(stateDirectory, { recursive: true });
-  const payload = {
-    schemaVersion: 1,
-    layouts: [{ name: starter.name, layout: starter.layout, savedAt: new Date().toISOString() }],
-  };
-  writeFileSync(savedLayoutsFile, JSON.stringify(payload), { encoding: 'utf8', flag: 'wx' });
   seeded[key] = { version: starter.version, sha256: sha256(JSON.stringify(starter.layout)) };
   writeFileSync(manifestPath, `${JSON.stringify({ seeded }, null, 2)}\n`, 'utf8');
   return { seeded: true, applyOnFirstLaunch: true, layout: starter.layout };

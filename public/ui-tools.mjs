@@ -27,6 +27,7 @@ document.addEventListener('pointerout', (event) => {
 import {
   activePane,
   addAgentTabsToLayout,
+  assignAgentTerminalsToPlaceholders,
   cloneCleanLayout,
   collapse,
   createLayoutHistory,
@@ -283,11 +284,18 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   deleteMenu.hidden = true;
   document.body.append(menu, subMenu, deleteMenu);
   let savedLayoutsCache = [];
+  let starterLayoutsCache = [];
+  let defaultFlowStateLayout = null;
   async function refreshSavedLayouts() {
     try {
       const result = await post('tool.savedLayoutsList');
       savedLayoutsCache = Array.isArray(result?.layouts) ? result.layouts : [];
-    } catch { savedLayoutsCache = []; }
+      starterLayoutsCache = Array.isArray(result?.starters) ? result.starters : [];
+      if (result?.defaultLayout) defaultFlowStateLayout = result.defaultLayout;
+    } catch {
+      savedLayoutsCache = [];
+      starterLayoutsCache = [];
+    }
     return savedLayoutsCache;
   }
   let layoutConfirmDialog;
@@ -328,6 +336,25 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   function openLayoutSubmenu(anchor) {
     subMenu.replaceChildren();
     deleteMenu.hidden = true;
+    if (starterLayoutsCache.length) {
+      subMenu.append(element('div', 'Starter layouts', 'pane-menu-label'));
+      for (const entry of starterLayoutsCache) {
+        const itemBtn = element('button', '', 'pane-menu-starter-layout');
+        itemBtn.type = 'button';
+        itemBtn.dataset.starterLayout = entry.name;
+        itemBtn.append(
+          element('span', entry.name, 'layout-item-name'),
+          ...(entry.description ? [element('small', entry.description, 'layout-item-desc')] : []),
+        );
+        itemBtn.addEventListener('click', () => {
+          dismissMenu();
+          applyLoadedLayout(entry.layout);
+          tell(`Loaded starter layout "${entry.name}".`);
+        });
+        subMenu.append(itemBtn);
+      }
+    }
+    subMenu.append(element('div', 'Saved layouts', 'pane-menu-label'));
     if (!savedLayoutsCache.length) {
       const empty = element('div', 'No saved layouts', 'pane-menu-label');
       subMenu.append(empty);
@@ -338,6 +365,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           applyLoadedLayout(entry.layout);
           tell(`Loaded layout "${entry.name}".`);
         });
+        itemBtn.dataset.savedLayout = entry.name;
         itemBtn.addEventListener('contextmenu', (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
@@ -365,6 +393,16 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const top = Math.max(0, Math.min(rect.top, innerHeight - subMenu.offsetHeight));
     subMenu.style.left = `${left}px`;
     subMenu.style.top = `${top}px`;
+  }
+  async function resetToFlowState() {
+    if (!defaultFlowStateLayout) await refreshSavedLayouts();
+    if (defaultFlowStateLayout) {
+      applyLoadedLayout(defaultFlowStateLayout);
+      tell('Layout reset to flow-state.');
+    } else {
+      applyLoadedLayout(newPane('empty'));
+      tell('Layout reset.');
+    }
   }
   const contextMenuMargin = 56;
   const withinMenuBox = (el, x, y) => {
@@ -1195,10 +1233,14 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       })();
     });
     menu.append(loadBtn);
-    menu.append(button('Reset Layout', () => {
+    menu.append(button('Reset to flow-state', () => {
+      dismissMenu();
+      void resetToFlowState();
+    }));
+    menu.append(button('Clear all panes', () => {
       dismissMenu();
       applyLoadedLayout(newPane('empty'));
-      tell('Layout reset.');
+      tell('Cleared all panes.');
     }));
     presentMenu(event);
   }
@@ -1573,7 +1615,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   });
 
   function tabTitle(pane) {
-    return agentLabels[terminalAgents.get(paneSession(pane))?.agent] ?? pane.kind[0].toUpperCase() + pane.kind.slice(1);
+    return agentLabels[terminalAgents.get(paneSession(pane))?.agent]
+      ?? (typeof pane.label === 'string' && pane.label.trim() ? pane.label.trim() : (pane.kind[0].toUpperCase() + pane.kind.slice(1)));
   }
 
   function showTabMenu(event, group, pane) {
@@ -1638,10 +1681,14 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       })();
     });
     menu.append(loadBtn);
-    menu.append(button('Reset Layout', () => {
+    menu.append(button('Reset to flow-state', () => {
+      dismissMenu();
+      void resetToFlowState();
+    }));
+    menu.append(button('Clear all panes', () => {
       dismissMenu();
       applyLoadedLayout(newPane('empty'));
-      tell('Layout reset.');
+      tell('Cleared all panes.');
     }));
     presentMenu(event);
   }
@@ -2362,17 +2409,50 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       ? (open.find((t) => t.agent === preferredAgentId)?.paneId ?? null)
       : null;
     const existingAgentPaneIds = open.map((t) => t.paneId);
+    const activePaneIds = [];
+    visitPanes(layout, (pane) => {
+      if (pane.kind === 'terminal' && paneSession(pane)) activePaneIds.push(pane.id);
+    });
 
-    const newPanes = agentsToOpen.map(() => newPane('terminal'));
-    const placed = addAgentTabsToLayout(layout, newPanes, { preferredPaneId, existingAgentPaneIds });
-    layout = placed.layout;
-    range.layout = layout;
+    const roleByAgent = {};
+    try {
+      const snap = await post('preference.get').catch(() => null);
+      const routes = snap?.preferences?.routes;
+      if (routes && typeof routes === 'object') {
+        const addRole = (agentId, roleName) => {
+          if (!agentId) return;
+          const norm = agentId === 'gemini' ? 'agy' : agentId;
+          roleByAgent[norm] ??= [];
+          if (!roleByAgent[norm].includes(roleName)) roleByAgent[norm].push(roleName);
+        };
+        addRole(routes.architecture?.[0], 'Planner');
+        addRole(routes.implementation?.[0], 'Builder');
+        addRole(routes.review?.[0], 'Reviewer');
+        addRole(routes.analysis?.[0] ?? routes.research?.[0], 'Explorer');
+      }
+    } catch {}
+
+    const plan = assignAgentTerminalsToPlaceholders(
+      layout,
+      agentsToOpen.map((item) => ({ ...item, label: agentLabels[item.id] ?? item.id })),
+      { activePaneIds, roleByAgent },
+    );
+
+    if (plan.created.length) {
+      const placed = addAgentTabsToLayout(layout, plan.created, { preferredPaneId, existingAgentPaneIds });
+      layout = placed.layout;
+      range.layout = layout;
+    }
+    if (plan.assignments.length) {
+      const firstPane = plan.assignments[0].pane;
+      const grp = groupForIn(firstPane, layout);
+      if (grp && Array.isArray(grp.tabs)) grp.active = firstPane.id;
+    }
     update();
 
     const opened = [];
-    for (let i = 0; i < agentsToOpen.length; i += 1) {
-      const item = agentsToOpen[i];
-      const pane = newPanes[i];
+    for (let i = 0; i < plan.assignments.length; i += 1) {
+      const { agent: item, pane } = plan.assignments[i];
       const leaf = leaves.get(pane.id);
       if (!leaf?.start) continue;
       if (item.approvalMode === 'auto') {
@@ -2549,12 +2629,16 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }, attachChatAccountToExistingPane(id) {
     let firstChat = null;
     let containingChat = null;
+    let freeSlotChat = null;
     visitPanes(layout, (pane) => {
       if (pane.kind !== 'chat') return;
       firstChat ??= pane;
       if (pane.accounts?.includes(id)) containingChat ??= pane;
+      const connectedCount = Array.isArray(pane.accounts) ? pane.accounts.length : 0;
+      const slots = Number.isInteger(pane.slotCount) ? pane.slotCount : 0;
+      if (slots > connectedCount) freeSlotChat ??= pane;
     });
-    const target = containingChat ?? firstChat;
+    const target = containingChat ?? freeSlotChat ?? firstChat;
     if (!target) return false;
     const leaf = leaves.get(target.id);
     if (leaf?.attachAccountTab) {

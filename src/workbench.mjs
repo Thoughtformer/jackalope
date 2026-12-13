@@ -12,7 +12,7 @@ import { CoreStream, kind } from './core-stream.mjs';
 import { browserSession } from './test-browser.mjs';
 import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './git-workspace.mjs';
 import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mjs';
-import { seedStarterLayouts } from './starter-templates.mjs';
+import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts } from './starter-templates.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { inspectProjectSetup, runProjectSetup } from './project-setup.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
@@ -666,8 +666,12 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     if (pane.kind === 'chat') {
       if (Array.isArray(pane.accounts)) shape.accounts = pane.accounts.filter((id) => typeof id === 'string');
       if (typeof pane.account === 'string') shape.account = pane.account;
+      if (Number.isInteger(pane.slotCount) && pane.slotCount >= 0 && pane.slotCount <= 8) shape.slotCount = pane.slotCount;
     }
-    if (pane.kind === 'terminal' && typeof pane.resume === 'string' && pane.resume.length <= 4096 && agentRegistry.matchesResume(pane.resume)) shape.resume = pane.resume;
+    if (pane.kind === 'terminal') {
+      if (typeof pane.label === 'string' && pane.label.trim() && pane.label.length <= 64) shape.label = pane.label.trim();
+      if (typeof pane.resume === 'string' && pane.resume.length <= 4096 && agentRegistry.matchesResume(pane.resume)) shape.resume = pane.resume;
+    }
     return shape;
   }
 
@@ -1397,7 +1401,22 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
 
     'tool.savedLayoutsList': () => {
       const data = readSaved(savedLayoutsFile, { layouts: [] });
-      return { layouts: Array.isArray(data?.layouts) ? data.layouts : [] };
+      const layouts = Array.isArray(data?.layouts) ? data.layouts : [];
+      const userNames = new Set(layouts.map((entry) => String(entry?.name ?? '').toLowerCase()));
+      const starters = listShippedStarterLayouts()
+        .map((entry) => ({
+          name: entry.name,
+          description: entry.description,
+          layout: paneShape(entry.layout),
+          builtIn: true,
+        }))
+        .filter((entry) => !userNames.has(entry.name.toLowerCase()));
+      const defaultStarter = loadShippedStarterLayout('flow-state');
+      return {
+        layouts,
+        starters,
+        defaultLayout: defaultStarter ? paneShape(defaultStarter.layout) : null,
+      };
     },
     'tool.savedLayoutSave': ({ name, layout }) => {
       const trimmed = typeof name === 'string' ? name.trim() : '';

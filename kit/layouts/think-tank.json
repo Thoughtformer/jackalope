@@ -1,0 +1,26 @@
+{
+  "name": "think-tank",
+  "description": "Best for planning with chat assistants",
+  "version": 1,
+  "layout": {
+    "direction": "below",
+    "ratio": 75,
+    "children": [
+      {
+        "direction": "right",
+        "ratio": 50,
+        "children": [
+          { "id": "00000000-0000-4000-8000-000000000501", "kind": "chat", "slotCount": 2 },
+          { "id": "00000000-0000-4000-8000-000000000502", "kind": "chat", "slotCount": 1 }
+        ]
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000503",
+        "tabs": [
+          { "id": "00000000-0000-4000-8000-000000000504", "kind": "terminal", "label": "Terminal" }
+        ],
+        "active": "00000000-0000-4000-8000-000000000504"
+      }
+    ]
+  }
+}

@@ -52,16 +52,15 @@ test('sanitized kit/layouts/flow-state.json has no personal data, drive letters,
 });
 
 test('seedStarterLayouts applies flow-state once on first launch, never overwrites existing layouts, and skips existing users', async () => {
-  // 1. Fresh user: seeded once
+  // 1. Fresh user: applied once on first launch without writing saved-layouts.json
   await withTempDir('jk-layout-fresh-', async (dir) => {
     const first = seedStarterLayouts({ stateDirectory: dir });
     assert.equal(first.seeded, true);
     assert.equal(first.applyOnFirstLaunch, true);
     assert.ok(first.layout);
 
-    const saved = JSON.parse(await fs.readFile(path.join(dir, 'saved-layouts.json'), 'utf8'));
-    assert.equal(saved.layouts.length, 1);
-    assert.equal(saved.layouts[0].name, 'flow-state');
+    const savedExists = await fs.access(path.join(dir, 'saved-layouts.json')).then(() => true).catch(() => false);
+    assert.equal(savedExists, false, 'Built-in starter layouts must not be copied into saved-layouts.json');
 
     // Second run does not re-seed or re-apply
     const second = seedStarterLayouts({ stateDirectory: dir });

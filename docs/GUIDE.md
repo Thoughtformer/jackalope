@@ -89,6 +89,27 @@ Open **Agent output** on any contender card to see the redacted reply, exit code
 
 **Find things.** `Alt + F` searches the focused pane: whole-project files, terminal scrollback, changes and the editor.
 
+### Layouts
+
+Right-click any pane or tab header to **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**. Seven read-only **Starter layouts** appear at the top of **Load Layout** (saving a layout with the same name overrides the starter locally without modifying built-ins):
+
+- **`flow-state`** — Best for everyone (default):
+  `[ Terminal tabs / Chat | Files / Editor | Changes / Log Editor ]`
+- **`solo`** — Best for one agent, or a first project:
+  `[ Files 20% | Terminal 45% | Editor 35% ]`
+- **`crew`** — Best for running a team workflow:
+  `[ Planner / Builder / Reviewer tabs 60% | Changes 35% / Log Editor 65% (40%) ]`
+- **`review-desk`** — Best for checking finished work:
+  `[ Changes 35% | Log Editor 60% / (Reviewer 55% | Chat 45%) 40% (65%) ]`
+- **`face-off`** — Best for comparing agents on one task:
+  `[ Compare 65% ] / [ Changes 40% | Log Editor 60% (35%) ]`
+- **`think-tank`** — Best for planning with chat assistants:
+  `[ Chat A (2 slots) 50% | Chat B (1 slot) 50% (75%) ] / [ Terminal 25% ]`
+- **`focus`** — Best for small screens and no distractions:
+  `[ Terminal 100% ]`
+
+Placeholder terminal tabs (such as `Planner`, `Builder`, `Reviewer`) and empty `Add a chat` slots are filled automatically before new tabs are created when you open agent terminals or connect chat accounts.
+
 **Review changes.** The Changes pane shows what changed, per Range.
 
 **Ledger.** The Ledger pane is a searchable timeline of what ran in this Range.

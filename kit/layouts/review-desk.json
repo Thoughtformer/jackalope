@@ -1,0 +1,33 @@
+{
+  "name": "review-desk",
+  "description": "Best for checking finished work",
+  "version": 1,
+  "layout": {
+    "direction": "right",
+    "ratio": 35,
+    "children": [
+      { "id": "00000000-0000-4000-8000-000000000301", "kind": "changes" },
+      {
+        "direction": "below",
+        "ratio": 60,
+        "children": [
+          { "id": "00000000-0000-4000-8000-000000000302", "kind": "log-editor" },
+          {
+            "direction": "right",
+            "ratio": 55,
+            "children": [
+              {
+                "id": "00000000-0000-4000-8000-000000000303",
+                "tabs": [
+                  { "id": "00000000-0000-4000-8000-000000000304", "kind": "terminal", "label": "Reviewer" }
+                ],
+                "active": "00000000-0000-4000-8000-000000000304"
+              },
+              { "id": "00000000-0000-4000-8000-000000000305", "kind": "chat", "slotCount": 1 }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

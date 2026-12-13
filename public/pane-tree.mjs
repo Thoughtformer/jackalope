@@ -10,6 +10,9 @@
  * @property {boolean} [collapsed]
  * @property {string} [linkGroup]
  * @property {string} [account]
+ * @property {string[]} [accounts]
+ * @property {number} [slotCount]
+ * @property {string} [label]
  * @property {string} [active]
  * @property {PaneNode[]} [tabs]
  * @property {PaneNode[]} [children]
@@ -211,6 +214,8 @@ export function cloneCleanLayout(node) {
     if (item.previousRatio !== undefined) next.previousRatio = item.previousRatio;
     if (item.linkGroup) next.linkGroup = remapLink(item.linkGroup);
     if (item.account) next.account = item.account;
+    if (item.kind === 'terminal' && typeof item.label === 'string' && item.label.trim()) next.label = item.label.trim();
+    if (item.kind === 'chat' && Number.isInteger(item.slotCount) && /** @type {number} */ (item.slotCount) > 0) next.slotCount = item.slotCount;
     return next;
   };
   return walk(node);
@@ -269,6 +274,66 @@ export function addAgentTabsToLayout(root, newPanes, { preferredPaneId = null, e
     layout: { direction: 'right', ratio: 50, children: [root, group] },
     targetGroup: group,
   };
+}
+
+/**
+ * Match agents to existing empty placeholder terminal tabs before creating new tabs.
+ * Never replaces any terminal pane whose id is in activePaneIds.
+ *
+ * @param {PaneNode | null | undefined} root
+ * @param {Array<{ id: string, label?: string, role?: string }>} agentsToOpen
+ * @param {{ activePaneIds?: Iterable<string>, roleByAgent?: Record<string, string[]> }} [options]
+ * @returns {{ assignments: Array<{ agent: { id: string, label?: string, role?: string }, pane: PaneNode, reused: boolean }>, created: PaneNode[] }}
+ */
+export function assignAgentTerminalsToPlaceholders(root, agentsToOpen, { activePaneIds = [], roleByAgent = {} } = {}) {
+  const busy = new Set(activePaneIds);
+  /** @type {PaneNode[]} */
+  const freePlaceholders = [];
+  visitPanes(root, (pane) => {
+    if (pane.kind === 'terminal' && pane.id && !busy.has(pane.id)) {
+      freePlaceholders.push(pane);
+    }
+  });
+
+  /** @type {Set<string>} */
+  const claimed = new Set();
+  /** @type {Array<{ agent: { id: string, label?: string, role?: string }, pane: PaneNode, reused: boolean }>} */
+  const assignments = [];
+  /** @type {PaneNode[]} */
+  const created = [];
+
+  for (const agent of agentsToOpen) {
+    const wantedNames = new Set(
+      [
+        agent.role,
+        ...(roleByAgent[agent.id] ?? []),
+        agent.label,
+        agent.id,
+      ]
+        .filter((v) => typeof v === 'string' && v.trim())
+        .map((v) => /** @type {string} */ (v).trim().toLowerCase()),
+    );
+
+    let match = freePlaceholders.find((pane) =>
+      pane.id && !claimed.has(pane.id)
+      && typeof pane.label === 'string'
+      && wantedNames.has(pane.label.trim().toLowerCase()),
+    );
+    if (!match) {
+      match = freePlaceholders.find((pane) => pane.id && !claimed.has(pane.id));
+    }
+
+    if (match && match.id) {
+      claimed.add(match.id);
+      assignments.push({ agent, pane: match, reused: true });
+    } else {
+      const fresh = newPane('terminal');
+      created.push(fresh);
+      assignments.push({ agent, pane: fresh, reused: false });
+    }
+  }
+
+  return { assignments, created };
 }
 
 /** @param {number} [maxSteps] */

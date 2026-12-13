@@ -96,7 +96,19 @@ export function mountChatPane({
 
   function renderTabs() {
     const chatAccounts = getChatAccounts();
-    const groups = /** @type {Map<string, any[]>} */ (/** @type {any} */ (Map).groupBy(openAccounts(), (/** @type {any} */ account) => account.provider));
+    const connected = openAccounts();
+    const groups = /** @type {Map<string, any[]>} */ (/** @type {any} */ (Map).groupBy(connected, (/** @type {any} */ account) => account.provider));
+    const slotTarget = Number.isInteger(pane.slotCount) && pane.slotCount > 0 ? pane.slotCount : 0;
+    const emptySlotCount = Math.max(0, slotTarget - connected.length);
+    const openAdd = (/** @type {MouseEvent} */ event) => addChatAccount(event, attachAccount,
+      (chatAccounts ?? []).filter((account) => !pane.accounts?.includes(account.id)));
+    const slotTabs = Array.from({ length: emptySlotCount }, () => {
+      const slotBtn = button('Add a chat', openAdd);
+      slotBtn.className = 'pane-chat-slot';
+      slotBtn.setAttribute('role', 'tab');
+      slotBtn.setAttribute('aria-selected', 'false');
+      return slotBtn;
+    });
     tabs.replaceChildren(...[...groups.values()].flatMap((group) => group.map((account) => {
       const tab = button(account.label + (account.tier === 'paid' ? ' · PAID' : ''), () => selectAccount(account.id));
       tab.dataset.accountId = account.id;
@@ -105,9 +117,8 @@ export function mountChatPane({
       tab.dataset.color = account.color || '';
       tab.addEventListener('contextmenu', (event) => accountMenu(event, account, () => selectAccount(account.id)));
       return tab;
-    })), (() => {
-      const add = button('', (event) => addChatAccount(event, attachAccount,
-        (chatAccounts ?? []).filter((account) => !pane.accounts?.includes(account.id))));
+    })), ...slotTabs, (() => {
+      const add = button('', openAdd);
       add.className = 'icon-button';
       add.dataset.tip = 'Connect a chat account';
       add.setAttribute('aria-label', 'Connect a chat account');
