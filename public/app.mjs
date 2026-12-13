@@ -2266,11 +2266,12 @@ const guidedSetup = createGuidedSetup({
     const skills = Array.isArray(res?.skills) ? res.skills : [];
     return skills.map((s) => ({ name: s.name, source: s.source || 'Library', summary: s.summary || '' }));
   },
-  getKeybindings: () => keybindings.getBindings(),
+  getKeybindings: () => keybindingsController.getBindings(),
   getCurrentThemeId: () => themeEditor.getCurrentThemeId(),
   previewTheme: (themeId) => themeEditor.previewTheme(themeId),
   saveTheme: async (themeId) => { themeEditor.selectTheme(themeId); },
-  async onboardHelper(helper, onSignInPrompt) {
+  async onboardHelper(helper, onSignInPrompt, opts) {
+    const signal = opts?.signal;
     const payload = helper.customBinary
       ? {
           consent: true,
@@ -2286,8 +2287,10 @@ const guidedSetup = createGuidedSetup({
     const runId = started?.runId;
     if (!runId) return { ok: false, message: `Could not start setup for ${helper.label}.` };
     let signInShown = false;
-    while (true) {
+    let skipped = false;
+    while (!signal?.aborted && !skipped) {
       const status = await post('agents.add.status', { runId });
+      if (signal?.aborted || skipped) break;
       if (status?.status === 'completed' || status?.status === 'done') {
         await refresh();
         return { ok: true };
@@ -2301,10 +2304,12 @@ const guidedSetup = createGuidedSetup({
         onSignInPrompt({
           label: helper.label,
           onConfirm: async () => { await post('agents.add.confirmSignedIn', { runId }); },
+          onSkip: () => { skipped = true; },
         });
       }
       await new Promise((r) => setTimeout(r, 400));
     }
+    return { ok: false, message: `Skipped ${helper.label}. You can add it later in Accounts.` };
   },
   async addChatProfile({ provider, label }) {
     await muxChatAction('add', { provider, label });

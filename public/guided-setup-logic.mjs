@@ -32,6 +32,9 @@ export const WIZARD_COPY = Object.freeze({
   closeButton: 'Close',
   tryAgainButton: 'Try again',
   signedInButton: "I've signed in",
+  skipStepButton: 'Skip this one',
+  errorTitle: 'Setup paused',
+  errorMessage: 'Something went wrong. You can close this and try again from Settings.',
   steps: Object.freeze([
     {
       id: 'helpers',
@@ -335,34 +338,84 @@ export function findBannedJargon(text) {
   return found;
 }
 
+export const DEFAULT_STEP_TIMEOUT_MS = 45_000;
+
 /**
  * Execute the S11 Apply plan using ONLY existing engine actions.
- * Never throws unhandled stack traces; reports plain one-sentence errors per step
- * and continues with the remaining steps.
+ * Never throws unhandled stack traces; reports plain one-sentence errors per step,
+ * enforces a per-step timeout, and continues with the remaining steps.
  *
  * @param {ReturnType<typeof createInitialWizardState>} state
  * @param {{
- *   onboardHelper: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }) => Promise<{ ok: boolean, message?: string }>,
+ *   onboardHelper: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal }) => Promise<{ ok: boolean, message?: string }>,
  *   addChatProfile: (chat: { provider: string, label: string }) => Promise<void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<void>,
  *   saveTheme: (themeId: string) => Promise<void>,
  *   onStepUpdate?: (step: { key: string, label: string, status: 'running' | 'done' | 'failed', message?: string, retry?: () => Promise<void> }) => void,
+ *   stepTimeoutMs?: number,
+ *   signal?: AbortSignal,
  * }} handlers
  */
 export async function applyWizardPlan(state, handlers) {
   /** @type {Array<{ key: string, label: string, ok: boolean, message?: string }>} */
   const summary = [];
+  const timeoutMs = typeof handlers.stepTimeoutMs === 'number' && handlers.stepTimeoutMs > 0
+    ? handlers.stepTimeoutMs
+    : DEFAULT_STEP_TIMEOUT_MS;
+  const signal = handlers.signal;
+
+  /**
+   * @template T
+   * @param {Promise<T>} promise
+   * @param {string} label
+   * @param {AbortController} stepAbort
+   * @returns {Promise<T>}
+   */
+  const withTimeout = (promise, label, stepAbort) => new Promise((resolve, reject) => {
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let timer = null;
+    const onAbort = () => {
+      if (timer) clearTimeout(timer);
+      stepAbort.abort();
+      reject(new Error('Setup was closed.'));
+    };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      stepAbort.abort();
+      reject(new Error(`${label} took too long. You can try again or continue without it.`));
+    }, timeoutMs);
+    Promise.resolve(promise).then(
+      (value) => {
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
 
   /**
    * @param {string} key
    * @param {string} label
-   * @param {() => Promise<any>} fn
+   * @param {(stepSignal: AbortSignal) => Promise<any>} fn
    */
   const runTask = async (key, label, fn) => {
+    if (signal?.aborted) return;
     handlers.onStepUpdate?.({ key, label, status: 'running' });
+    const stepAbort = new AbortController();
     try {
-      const res = await fn();
+      const res = await withTimeout(fn(stepAbort.signal), label, stepAbort);
+      if (signal?.aborted) return;
       if (res && res.ok === false) {
         const msg = res.message || `Could not finish ${label.toLowerCase()}.`;
         handlers.onStepUpdate?.({ key, label, status: 'failed', message: msg, retry: () => runTask(key, label, fn) });
@@ -372,6 +425,7 @@ export async function applyWizardPlan(state, handlers) {
       handlers.onStepUpdate?.({ key, label, status: 'done' });
       summary.push({ key, label, ok: true });
     } catch (error) {
+      if (signal?.aborted) return;
       const raw = error instanceof Error ? error.message : String(error);
       const plain = raw.split(/\r?\n/)[0].slice(0, 140) || `Could not finish ${label.toLowerCase()}.`;
       handlers.onStepUpdate?.({ key, label, status: 'failed', message: plain, retry: () => runTask(key, label, fn) });
@@ -381,23 +435,25 @@ export async function applyWizardPlan(state, handlers) {
 
   // 1. Onboard each ticked helper not yet ready (and optional custom helper)
   for (const id of state.selectedHelpers) {
+    if (signal?.aborted) break;
     const helper = state.helpers.find((h) => h.id === id);
     if (!helper || helper.unsupported || helper.ready) continue;
-    await runTask(`helper-${id}`, `Connect ${helper.label}`, () =>
-      handlers.onboardHelper({ id: helper.id, label: helper.label, catalogId: helper.catalogId }),
+    await runTask(`helper-${id}`, `Connect ${helper.label}`, (stepSignal) =>
+      handlers.onboardHelper({ id: helper.id, label: helper.label, catalogId: helper.catalogId }, { signal: stepSignal }),
     );
   }
-  if (state.customHelperEnabled && state.customHelperCommand.trim()) {
+  if (!signal?.aborted && state.customHelperEnabled && state.customHelperCommand.trim()) {
     const cmd = state.customHelperCommand.trim();
     const safeId = cmd.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'custom-helper';
-    await runTask(`helper-custom-${safeId}`, `Test and connect ${cmd}`, () =>
-      handlers.onboardHelper({ id: safeId, label: cmd, catalogId: null, customBinary: cmd }),
+    await runTask(`helper-custom-${safeId}`, `Test and connect ${cmd}`, (stepSignal) =>
+      handlers.onboardHelper({ id: safeId, label: cmd, catalogId: null, customBinary: cmd }, { signal: stepSignal }),
     );
   }
 
   // 2. Browser chat profiles
-  if (state.useChats && state.selectedChats.length) {
+  if (!signal?.aborted && state.useChats && state.selectedChats.length) {
     for (const chatId of state.selectedChats) {
+      if (signal?.aborted) break;
       const label = chatId === 'other' && state.otherChatName.trim()
         ? state.otherChatName.trim()
         : (CHAT_CHOICES.find((c) => c.id === chatId)?.label || chatId);
@@ -409,14 +465,15 @@ export async function applyWizardPlan(state, handlers) {
   }
 
   // 3. Routing & jobs
-  if ((state.useRouting || state.useRoles) && state.selectedHelpers.length) {
+  if (!signal?.aborted && (state.useRouting || state.useRoles) && state.selectedHelpers.length) {
     const routes = suggestRoutingFromRoles(state.roleAssignments, state.selectedHelpers);
     await runTask('routing', 'Save helper jobs and routing', () => handlers.saveRouting(routes));
   }
 
   // 4. Skills
-  if (state.useSkills && state.selectedSkills.length) {
+  if (!signal?.aborted && state.useSkills && state.selectedSkills.length) {
     for (const skillName of state.selectedSkills) {
+      if (signal?.aborted) break;
       await runTask(`skill-${skillName}`, `Install skill: ${skillName}`, () =>
         handlers.installSkill(skillName, state.selectedHelpers),
       );
@@ -424,7 +481,7 @@ export async function applyWizardPlan(state, handlers) {
   }
 
   // 5. Theme
-  if (state.selectedThemeId && state.selectedThemeId !== state.initialThemeId) {
+  if (!signal?.aborted && state.selectedThemeId && state.selectedThemeId !== state.initialThemeId) {
     await runTask('theme', 'Save your chosen look', () => handlers.saveTheme(state.selectedThemeId));
   }
 
