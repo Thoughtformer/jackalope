@@ -140,6 +140,10 @@ export const CHAT_CHOICES = Object.freeze([
  *   unsupported: boolean,
  *   warning: string,
  *   catalogId: string | null,
+ *   autoInstall: boolean,
+ *   installCommand: string | null,
+ *   docsUrl: string | null,
+ *   planNote: string,
  * }}
  */
 export function normalizeHelperOption(entry) {
@@ -153,11 +157,22 @@ export function normalizeHelperOption(entry) {
     || /no longer sign in/i.test(String(entry?.warning ?? entry?.note ?? '')),
   );
   const ready = !unsupported && (state === 'ready' || Boolean(entry?.available));
-  const found = !unsupported && (ready || state === 'installed' || state === 'needs-signin' || Boolean(entry?.found));
+  const found = !unsupported && (ready || state === 'installed' || state === 'installed_unverified' || state === 'needs-signin' || Boolean(entry?.found) || entry?.installed === true);
   const warning = unsupported
     ? (String(entry?.warning || 'This helper is not supported with personal accounts right now.'))
     : '';
   const description = String(entry?.description || defaultHelperDescription(id));
+  const catalogId = entry?.catalogId ?? (entry?.shipped ? id : null);
+  const autoInstall = entry?.autoInstall !== undefined
+    ? Boolean(entry.autoInstall)
+    : Boolean(catalogId);
+  const installCommand = typeof entry?.installCommand === 'string' && entry.installCommand.trim()
+    ? entry.installCommand.trim()
+    : null;
+  const docsUrl = typeof entry?.docsUrl === 'string' && entry.docsUrl.trim()
+    ? entry.docsUrl.trim()
+    : null;
+  const planNote = typeof entry?.planNote === 'string' ? entry.planNote.trim() : '';
   return {
     id,
     label,
@@ -166,7 +181,11 @@ export function normalizeHelperOption(entry) {
     ready,
     unsupported,
     warning,
-    catalogId: entry?.catalogId ?? (entry?.shipped ? id : null),
+    catalogId,
+    autoInstall,
+    installCommand,
+    docsUrl,
+    planNote,
   };
 }
 
@@ -438,7 +457,8 @@ export async function applyWizardPlan(state, handlers) {
     if (signal?.aborted) break;
     const helper = state.helpers.find((h) => h.id === id);
     if (!helper || helper.unsupported || helper.ready) continue;
-    await runTask(`helper-${id}`, `Connect ${helper.label}`, (stepSignal) =>
+    if (!helper.found && !helper.autoInstall) continue;
+    await runTask(`helper-${id}`, helper.found ? `Connect ${helper.label}` : `Install and connect ${helper.label}`, (stepSignal) =>
       handlers.onboardHelper({ id: helper.id, label: helper.label, catalogId: helper.catalogId }, { signal: stepSignal }),
     );
   }

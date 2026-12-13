@@ -2636,8 +2636,8 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
       const installLi = item('li');
       if (entry.installCommand) {
         installLi.append(
-          document.createTextNode(domain ? `Run the official install command from ${domain}: ` : 'Run the official install command: '),
-          item('code', entry.installCommand),
+          document.createTextNode(`Install ${entry.label}. This will run: `),
+          item('code', entry.installCommand, 'agent-consent-cmd'),
         );
       } else if (entry.docsUrl) {
         installLi.append(
@@ -2944,6 +2944,7 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
   function liveRunState(id, agentId, binary) {
     if (!matchesActiveRun(id, agentId, binary)) return null;
     if (lastRunStatus.status === 'running' && lastRunStatus.needsUser) return 'needs_signin';
+    if (lastRunStatus.status === 'running' && (lastRunStatus.phase === 'install' || lastRunStatus.phases?.install === 'running')) return 'installing';
     if (lastRunStatus.status === 'failed') return 'failed';
     return null;
   }
@@ -3109,6 +3110,7 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
   function pillMeta(uiState) {
     switch (uiState) {
       case 'ready': return { label: 'Ready', cls: 'agent-pill is-ready' };
+      case 'installing': return { label: 'Installing', cls: 'agent-pill is-attention' };
       case 'needs_signin': return { label: 'Needs sign-in', cls: 'agent-pill is-attention' };
       case 'failed': return { label: 'Check failed', cls: 'agent-pill is-failed' };
       case 'disabled': return { label: 'Disabled', cls: 'agent-pill is-muted' };
@@ -3289,11 +3291,17 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         setupBtn.setAttribute('aria-label', `Set up ${row.label}`);
         actions.append(setupBtn);
       } else if (row.uiState === 'not_installed' && row.autoInstall) {
-        const addBtn = button('Add', (event) => {
+        const installBtn = button('Install', (event) => {
           openConsent(row.catalogEntry, event?.currentTarget || null);
         }, { variant: 'primary' });
-        addBtn.setAttribute('aria-label', `Add ${row.label}`);
-        actions.append(addBtn);
+        installBtn.setAttribute('aria-label', `Install ${row.label}`);
+        actions.append(installBtn);
+      } else if (row.uiState === 'not_installed' && !row.autoInstall) {
+        const checkBtn = button('Check again', () => {
+          void refreshAgents();
+        });
+        checkBtn.setAttribute('aria-label', `Check again for ${row.label}`);
+        actions.append(checkBtn);
       }
     }
 

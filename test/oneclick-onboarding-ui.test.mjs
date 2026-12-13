@@ -192,7 +192,7 @@ test('catalog rows render one primary button, advanced entries live in collapsed
   assert.ok(claudeRow);
   const claudePrimaryBtns = walk(claudeRow, (n) => n.tag === 'button' && n.className === 'primary');
   assert.equal(claudePrimaryBtns.length, 1);
-  assert.equal(claudePrimaryBtns[0].textContent, 'Add');
+  assert.equal(claudePrimaryBtns[0].textContent, 'Install');
   assert.ok(allText(claudeRow).includes('Not installed'));
   assert.ok(allText(claudeRow).includes('Requires Claude Pro'));
 
@@ -384,7 +384,7 @@ test('progress panel shows needsUser with confirm button, cancel works, and fail
   });
 
   await ui.refresh();
-  const addBtn = walk(ui.catalogList, (n) => n.tag === 'button' && n.textContent === 'Add')[0];
+  const addBtn = walk(ui.catalogList, (n) => n.tag === 'button' && n.textContent === 'Install')[0];
   addBtn.click();
   walk(ui.consentDialog, (n) => n.tag === 'button' && n.textContent === 'Allow')[0].click();
   await new Promise((r) => setTimeout(r, 30));

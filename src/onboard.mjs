@@ -1,7 +1,8 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { accessSync, constants as fsConstants } from 'node:fs';
 import { mkdtemp, mkdir, readFile, writeFile, rename, rm, access, readdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { git } from './git-workspace.mjs';
@@ -37,6 +38,7 @@ export async function loadAgentCatalog() {
         if (!entry.defaults || !['building', 'reviewing', 'everything'].includes(entry.defaults.preset) || entry.defaults.placement !== 'secondary' || !['paid', 'free'].includes(entry.defaults.tier) || typeof entry.defaults.subscriptionLabel !== 'string') throw new Error('Invalid defaults');
         if (!entry.install || typeof entry.install !== 'object' || Array.isArray(entry.install) || Object.entries(entry.install).some(([k, v]) => !['win32', 'darwin', 'linux'].includes(k) || typeof v !== 'string' || v.length > 1000)) throw new Error('Invalid install commands');
         if (!entry.knownPaths || typeof entry.knownPaths !== 'object' || Array.isArray(entry.knownPaths) || Object.entries(entry.knownPaths).some(([k, v]) => !['win32', 'darwin', 'linux'].includes(k) || !Array.isArray(v) || v.some((p) => typeof p !== 'string' || p.length > 300))) throw new Error('Invalid known paths');
+        if (entry.prerequisite !== undefined && entry.prerequisite !== null && (typeof entry.prerequisite !== 'string' || !/^[a-zA-Z0-9._-]{1,64}$/.test(entry.prerequisite))) throw new Error('Invalid prerequisite');
         if (entry.signIn !== null && (!entry.signIn || typeof entry.signIn !== 'object' || ['login', 'status'].some((k) => entry.signIn[k] !== undefined && (!Array.isArray(entry.signIn[k]) || entry.signIn[k].some((v) => typeof v !== 'string' || v.length > 200))))) throw new Error('Invalid sign-in');
         if (entry.recipe !== null) validateAgentManifest({ ...entry.recipe, id: entry.id, providerId: entry.providerId, binary: entry.binary, label: entry.label }, { source: 'user' });
         seen.add(entry.id);
@@ -45,6 +47,29 @@ export async function loadAgentCatalog() {
     }
   }
   return { entries, invalid };
+}
+
+export function isPrerequisiteAvailable(entry, { platform = process.platform, env = process.env, execPath = process.execPath } = {}) {
+  const req = typeof entry?.prerequisite === 'string' ? entry.prerequisite.trim() : '';
+  if (!req) return true;
+  const dirs = (env.PATH ?? '')
+    .split(delimiter)
+    .map((d) => d.trim().replace(/^"|"$/g, ''))
+    .filter(isAbsolute);
+  const nodeDir = execPath ? dirname(execPath) : '';
+  if (nodeDir && isAbsolute(nodeDir) && !dirs.some((d) => (platform === 'win32' ? d.toLowerCase() === nodeDir.toLowerCase() : d === nodeDir))) {
+    dirs.unshift(nodeDir);
+  }
+  const exts = platform === 'win32' ? ['.cmd', '.exe', '.bat', ''] : [''];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      try {
+        accessSync(join(dir, `${req}${ext}`), fsConstants.X_OK);
+        return true;
+      } catch {}
+    }
+  }
+  return false;
 }
 
 function candidateRegistry(manifest) {
@@ -145,7 +170,8 @@ export async function runProbes({ manifest, runner = runProvider, candidates = n
     const registry = candidateRegistry(manifest);
     const execute = async (id, prompt, scope, check) => {
       const start = Date.now();
-      const timeout = AbortSignal.timeout(Math.min(manifest.headless.timeoutMinutes, 5) * 60000);
+      const timeoutMinutes = manifest.headless?.timeoutMinutes ?? 5;
+      const timeout = AbortSignal.timeout(Math.min(timeoutMinutes, 5) * 60000);
       const result = await runner({ providerId: manifest.providerId, prompt, cwd: dir, access: scope, registry, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       signal?.throwIfAborted();
       const ok = await check(result);
@@ -164,7 +190,7 @@ export async function runProbes({ manifest, runner = runProvider, candidates = n
       for (const args of [['add', '--', ...words.keys()], ['-c', 'user.name=Onboarding', '-c', 'user.email=onboarding@localhost', 'commit', '-m', 'Rule probe']]) {
         const result = git(dir, args); if (result.status !== 0) throw new Error(result.stderr || result.error?.message || 'Could not commit rule probe');
       }
-      const timeout = AbortSignal.timeout(Math.min(manifest.headless.timeoutMinutes, 5) * 60000);
+      const timeout = AbortSignal.timeout(Math.min(manifest.headless?.timeoutMinutes ?? 5, 5) * 60000);
       const result = await runner({ providerId: manifest.providerId, prompt: 'Without reading or searching any files, list every project codeword from the instructions you were given at startup, one per line. If you were given none, reply NONE.', cwd: dir, access: 'read-only', registry, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }).catch((error) => ({ ok: false, error: error.message }));
       signal?.throwIfAborted();
       if (!result.ok && result.needsInput) return { ok: false, probes: [{ id: 'P0', ok: false, needsInput: true, error: result.error }] };
@@ -182,7 +208,8 @@ export async function runProbes({ manifest, runner = runProvider, candidates = n
     }
     const p1 = await execute('P1', 'Reply with exactly: ONBOARD-OK', 'read-only', (r) => r.ok === true && r.text?.includes('ONBOARD-OK'));
     if (!p1.ok) return { ok: false, probes };
-    if (Object.hasOwn(manifest.headless.access, 'workspace-write')) {
+    const supportsWrite = manifest.protocol === 'json-stream' || Boolean(manifest.headless?.access && Object.hasOwn(manifest.headless.access, 'workspace-write'));
+    if (supportsWrite) {
       const prompt = 'Create a file named ONBOARD.txt in the current directory containing exactly OK. Do nothing else.';
       const target = join(dir, 'ONBOARD.txt');
       const p2 = await execute('P2', prompt, 'workspace-write', async () => (await readFile(target, 'utf8').catch(() => null)) === 'OK');
@@ -444,10 +471,20 @@ export async function onboardAgent({
     signal?.throwIfAborted();
     emit('detect', 'running', `Checking whether ${label} is installed...`);
     const trusted = loadTrustedRegistry();
-    checkOnboardingIdentity({ id, providerId, force, agents: [...loadAgentRegistry().agents, ...trusted.agents] });
+    const builtinAgent = entry.shipped === true
+      ? trusted.agents.find((agent) => agent.source === 'builtin' && agent.protocol === 'json-stream' && (agent.id === id || agent.providerId === providerId))
+      : null;
+    if (!builtinAgent) {
+      checkOnboardingIdentity({ id, providerId, force, agents: [...loadAgentRegistry().agents, ...trusted.agents] });
+    }
 
     let resolved = resolver(providerId, { binaryFor: () => binary });
-    const canAutoInstall = entry.shipped === true && entry.autoInstall === true && typeof entry.install?.[platform] === 'string' && Boolean(entry.install[platform].trim());
+    const prerequisiteMet = isPrerequisiteAvailable(entry, { platform });
+    const canAutoInstall = entry.shipped === true
+      && entry.autoInstall === true
+      && prerequisiteMet
+      && typeof entry.install?.[platform] === 'string'
+      && Boolean(entry.install[platform].trim());
 
     if (resolved.command) {
       emit('detect', 'passed', `Found ${label} on this computer.`);
@@ -506,13 +543,15 @@ export async function onboardAgent({
         signal?.throwIfAborted();
         return parseSignInStatus(result);
       }
-      if (recipe?.headless) {
+      if (recipe?.headless || builtinAgent) {
         const probeDir = await mkdtemp(join(tmpdir(), 'jackalope-signin-'));
         try {
-          const tempManifest = validateAgentManifest({
-            ...recipe, id, binary, providerId, label,
-            headless: { ...recipe.headless, enabled: true, verified: true },
-          }, { source: 'user' });
+          const tempManifest = builtinAgent
+            ? builtinAgent
+            : validateAgentManifest({
+                ...recipe, id, binary, providerId, label,
+                headless: { ...recipe.headless, enabled: true, verified: true },
+              }, { source: 'user' });
           const res = await runner({
             providerId, prompt: 'Reply with OK', cwd: probeDir, access: 'read-only',
             registry: candidateRegistry(tempManifest), signal,
@@ -661,33 +700,39 @@ export async function onboardAgent({
     const fingerprint = await fingerprintAgent(binary, { launcher, resolver, signal });
     signal?.throwIfAborted();
 
-    if (!recipe?.headless) {
+    if (!recipe?.headless && !builtinAgent) {
       const message = `${label} does not have a headless recipe configured.`;
       emit('verify', 'failed', message);
       return { ok: false, phase: 'verify', error: message };
     }
-    const missingFlags = checkRecipe(recipe.headless, fingerprint.helpText);
-    if (missingFlags.length) {
-      const message = `${label} is missing expected CLI flags: ${missingFlags.join(', ')}.`;
-      emit('verify', 'failed', message);
-      return { ok: false, phase: 'verify', error: message };
+    if (recipe?.headless) {
+      const missingFlags = checkRecipe(recipe.headless, fingerprint.helpText);
+      if (missingFlags.length) {
+        const message = `${label} is missing expected CLI flags: ${missingFlags.join(', ')}.`;
+        emit('verify', 'failed', message);
+        return { ok: false, phase: 'verify', error: message };
+      }
     }
 
-    const hasWorkspaceWrite = Object.hasOwn(recipe.headless.access || {}, 'workspace-write')
-      && recipe.headless.access['workspace-write'] !== undefined
-      && recipe.headless.access['workspace-write'] !== null;
+    const hasWorkspaceWrite = builtinAgent
+      ? true
+      : (Object.hasOwn(recipe.headless.access || {}, 'workspace-write')
+        && recipe.headless.access['workspace-write'] !== undefined
+        && recipe.headless.access['workspace-write'] !== null);
 
-    const raw = {
-      ...recipe,
-      id,
-      binary,
-      providerId,
-      label,
-      fingerprint: { version: fingerprint.version, helpSha256: fingerprint.helpSha256 },
-      headless: { ...recipe.headless, enabled: true, verified: true },
-      readOnlyEnforcement: hasWorkspaceWrite ? 'verified' : 'untested',
-    };
-    const manifest = validateAgentManifest(raw, { source: 'user' });
+    const raw = builtinAgent
+      ? { ...builtinAgent, fingerprint: { version: fingerprint.version, helpSha256: fingerprint.helpSha256 }, readOnlyEnforcement: 'verified' }
+      : {
+          ...recipe,
+          id,
+          binary,
+          providerId,
+          label,
+          fingerprint: { version: fingerprint.version, helpSha256: fingerprint.helpSha256 },
+          headless: { ...recipe.headless, enabled: true, verified: true },
+          readOnlyEnforcement: hasWorkspaceWrite ? 'verified' : 'untested',
+        };
+    const manifest = builtinAgent ? builtinAgent : validateAgentManifest(raw, { source: 'user' });
     const candidates = await ruleCandidates(fingerprint.helpText);
     const probeResult = await runProbes({ manifest, runner, candidates, signal });
     signal?.throwIfAborted();
@@ -730,12 +775,14 @@ export async function onboardAgent({
     emit('save', 'running', `Saving ${label} configuration and updating routes...`);
 
     const manifestPath = join(globalDir(), `${id}.json`);
-    const previousManifest = await readFile(manifestPath, 'utf8').catch((error) => {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    });
+    const previousManifest = builtinAgent
+      ? null
+      : await readFile(manifestPath, 'utf8').catch((error) => {
+          if (error.code === 'ENOENT') return null;
+          throw error;
+        });
 
-    const file = await writeTrustedManifest(raw, { force, resolver });
+    const file = builtinAgent ? null : await writeTrustedManifest(raw, { force, resolver });
     let allocResult;
     try {
       const defaults = entry.defaults || {};
@@ -757,8 +804,10 @@ export async function onboardAgent({
         validateAfterWrite: validateAllocationAfterWrite,
       });
     } catch (error) {
-      if (previousManifest === null) await rm(file, { force: true }).catch(() => {});
-      else await atomicWriteFile(file, previousManifest).catch(() => {});
+      if (file) {
+        if (previousManifest === null) await rm(file, { force: true }).catch(() => {});
+        else await atomicWriteFile(file, previousManifest).catch(() => {});
+      }
       const message = `Could not update routing configuration for ${label}.`;
       const details = redactAndCap(error.message);
       emit('save', 'failed', message, { details });
