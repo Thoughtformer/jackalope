@@ -228,5 +228,8 @@ export function createKeybindingsController({ $, item, button, post, tell, onAct
       render();
     },
     render,
+    getBindings() {
+      return { ...keybindings };
+    },
   };
 }

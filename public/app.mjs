@@ -3,6 +3,7 @@ import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController } from './alerts.mjs';
 import { workflowRequirementsDialog } from './agent-dialogs.mjs';
+import { createGuidedSetup } from './guided-setup.mjs';
 
 const $ = (id) => document.getElementById(id);
 const list = (value) => Array.isArray(value) ? value : [];
@@ -2233,29 +2234,125 @@ async function openDocDialog(kind) {
   } catch {}
 }
 
-function dismissWelcome() {
-  const dialog = $('welcome-dialog');
-  const dontShow = Boolean($('welcome-dont-show')?.checked);
-  if (dialog?.open) dialog.close();
-  if (dontShow) {
+function rememberWelcomeChoice(choice) {
+  try {
+    localStorage.setItem('jackalope-setup-choice', choice);
     localStorage.setItem('jackalope-welcome-seen', docVersion);
-    post('preferences.save', { welcomeSeenVersion: docVersion }).catch(() => {});
-  }
+  } catch {}
+  post('preference.save', { preferences: { welcomeSeenVersion: docVersion } }).catch(() => {});
 }
 
-$('welcome-start')?.addEventListener('click', dismissWelcome);
+function dismissWelcome(choice = 'skipped') {
+  const dialog = $('welcome-dialog');
+  if (dialog?.open) dialog.close();
+  rememberWelcomeChoice(choice);
+}
+
+const guidedSetup = createGuidedSetup({
+  async loadHelpers() {
+    const [catalogRes, listRes] = await Promise.all([
+      post('agents.catalog').catch(() => ({ entries: [] })),
+      post('agents.list').catch(() => ({ entries: [] })),
+    ]);
+    const byId = new Map();
+    for (const entry of [...(listRes?.entries ?? []), ...(catalogRes?.entries ?? [])]) {
+      if (!entry?.id) continue;
+      byId.set(entry.id, { ...(byId.get(entry.id) ?? {}), ...entry });
+    }
+    return [...byId.values()];
+  },
+  async loadSkills() {
+    const res = await post('skills.library', { rangeId: workbenchPanes.activeRangeId?.() }).catch(() => ({ skills: [] }));
+    const skills = Array.isArray(res?.skills) ? res.skills : [];
+    return skills.map((s) => ({ name: s.name, source: s.source || 'Library', summary: s.summary || '' }));
+  },
+  getKeybindings: () => keybindings.getBindings(),
+  getCurrentThemeId: () => themeEditor.getCurrentThemeId(),
+  previewTheme: (themeId) => themeEditor.previewTheme(themeId),
+  saveTheme: async (themeId) => { themeEditor.selectTheme(themeId); },
+  async onboardHelper(helper, onSignInPrompt) {
+    const payload = helper.customBinary
+      ? {
+          consent: true,
+          custom: {
+            id: helper.id,
+            providerId: helper.id,
+            binary: helper.customBinary,
+            label: helper.label,
+          },
+        }
+      : { consent: true, catalogId: helper.catalogId || helper.id };
+    const started = await post('agents.add.start', payload);
+    const runId = started?.runId;
+    if (!runId) return { ok: false, message: `Could not start setup for ${helper.label}.` };
+    let signInShown = false;
+    while (true) {
+      const status = await post('agents.add.status', { runId });
+      if (status?.status === 'completed' || status?.status === 'done') {
+        await refresh();
+        return { ok: true };
+      }
+      if (status?.status === 'failed' || status?.status === 'cancelled') {
+        const msg = status.error || `Could not set up ${helper.label}.`;
+        return { ok: false, message: String(msg).split(/\r?\n/)[0].slice(0, 140) };
+      }
+      if (status?.waitingForUser && !signInShown) {
+        signInShown = true;
+        onSignInPrompt({
+          label: helper.label,
+          onConfirm: async () => { await post('agents.add.confirmSignedIn', { runId }); },
+        });
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  },
+  async addChatProfile({ provider, label }) {
+    await muxChatAction('add', { provider, label });
+  },
+  async saveRouting(routes) {
+    await post('preference.save', { preferences: { routes } });
+    const primaryBuilder = routes?.implementation?.[0];
+    if (primaryBuilder) {
+      await post('agents.change', { id: primaryBuilder, preset: 'building', placement: 'primary' }).catch(() => {});
+    }
+    const primaryReviewer = routes?.review?.[0];
+    if (primaryReviewer && primaryReviewer !== primaryBuilder) {
+      await post('agents.change', { id: primaryReviewer, preset: 'reviewing', placement: 'primary' }).catch(() => {});
+    }
+  },
+  async installSkill(skillName, helpers) {
+    await post('skills.libraryInstall', {
+      rangeId: workbenchPanes.activeRangeId?.(),
+      running: helpers,
+      name: skillName,
+      agents: helpers,
+    });
+  },
+  onOpenProject() {
+    showView('workbench');
+    const addBtn = $('range-add');
+    if (addBtn && addBtn.getAttribute('aria-expanded') !== 'true') addBtn.click();
+  },
+  onComplete(status) {
+    rememberWelcomeChoice(status);
+  },
+});
+
+$('welcome-start')?.addEventListener('click', () => dismissWelcome('skipped'));
+$('welcome-guided-setup')?.addEventListener('click', () => {
+  dismissWelcome('started');
+  void guidedSetup.open();
+});
 $('welcome-dialog')?.addEventListener('cancel', () => {
-  if ($('welcome-dont-show')?.checked) {
-    localStorage.setItem('jackalope-welcome-seen', docVersion);
-    post('preferences.save', { welcomeSeenVersion: docVersion }).catch(() => {});
-  }
+  rememberWelcomeChoice('skipped');
 });
 $('welcome-open-guide')?.addEventListener('click', () => {
-  dismissWelcome();
+  dismissWelcome('skipped');
   openDocDialog('guide');
 });
 $('guide-close')?.addEventListener('click', () => $('guide-dialog')?.close());
 $('open-welcome-btn')?.addEventListener('click', () => openDocDialog('welcome'));
+$('run-setup-again-btn')?.addEventListener('click', () => { void guidedSetup.open(); });
 $('open-guide-btn')?.addEventListener('click', () => openDocDialog('guide'));
 document.addEventListener('keydown', (event) => {
   if (event.key === 'F1') {
@@ -3351,8 +3448,14 @@ async function checkFirstRunWelcome(prefs) {
     if (!res.ok) return;
     const data = await res.json();
     docVersion = data.version || '0.2.0';
-    const seen = prefs?.welcomeSeenVersion || localStorage.getItem('jackalope-welcome-seen');
-    if (seen === docVersion) return;
+    let storedSeen = null;
+    let storedChoice = null;
+    try {
+      storedSeen = localStorage.getItem('jackalope-welcome-seen');
+      storedChoice = localStorage.getItem('jackalope-setup-choice');
+    } catch {}
+    const seen = prefs?.welcomeSeenVersion || storedSeen;
+    if (seen === docVersion || storedChoice === 'skipped' || storedChoice === 'completed') return;
     const show = () => {
       renderMarkdown($('welcome-dialog-body'), data.markdown || '');
       const dialog = $('welcome-dialog');
