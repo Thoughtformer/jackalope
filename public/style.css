@@ -859,6 +859,15 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .usage-local-hint { color: var(--muted); font-size: 11px; }
 .usage-token-count { font: 12px var(--mono); color: var(--ink); white-space: nowrap; }
 .dogie-usage-token-text { font: 10px var(--mono); color: var(--muted); white-space: nowrap; }
+.claude-statusline-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 0 6px 24px; font-size: 11px; }
+.claude-statusline-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line-strong); font-size: 11px; font-weight: 600; color: var(--muted); }
+.claude-statusline-badge.is-live { color: var(--phosphor); border-color: color-mix(in srgb, var(--phosphor) 45%, transparent); background: color-mix(in srgb, var(--phosphor) 12%, var(--surface)); }
+.claude-statusline-badge.is-waiting,
+.claude-statusline-badge.is-stale { color: #f6c453; border-color: rgba(246, 196, 83, 0.45); background: rgba(246, 196, 83, 0.12); }
+.claude-statusline-badge.is-blocked { color: var(--problem); border-color: color-mix(in srgb, var(--problem) 45%, transparent); background: color-mix(in srgb, var(--problem) 12%, var(--surface)); }
+.claude-statusline-note { color: var(--muted); font-size: 11px; }
+.claude-statusline-note.is-warn { color: var(--problem); }
+#view-providers .claude-statusline-repair { height: 22px; min-height: 22px; padding: 0 8px; font-size: 11px; }
 .usage-bar-cell { display:flex; align-items:center; gap:6px; width:100%; }
 .usage-pct { flex:none; min-width:40px; text-align:right; font-variant-numeric:tabular-nums; font-size:11px; color:var(--muted); }
 .usage-bar { display:inline-block; flex:1 1 auto; min-width:48px; width:100%; height:10px; border-radius:5px; background:linear-gradient(to right, var(--usage-color) var(--usage-width), var(--surface-raised) var(--usage-width)); }

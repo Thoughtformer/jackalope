@@ -19,7 +19,17 @@ import { canWrite, loadAllocation, updateAgentAllocation } from './allocation-co
 import { disableAgent, loadAgentCatalog, onboardAgent, redactAndCap } from './onboard.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
-import { CLAUDE_LOCAL_USAGE_NOTE, CLAUDE_MANUAL_USAGE_HINT, isClaudeProviderId, readClaudeLocalUsage } from './claude-usage.mjs';
+import {
+  CLAUDE_FOREIGN_STATUSLINE_MSG,
+  CLAUDE_LOCAL_USAGE_NOTE,
+  CLAUDE_MANUAL_USAGE_HINT,
+  CLAUDE_STATUSLINE_WAITING_HINT,
+  disableClaudeStatusLine,
+  enableClaudeStatusLine,
+  inspectClaudeStatusLine,
+  isClaudeProviderId,
+  readClaudeLocalUsage,
+} from './claude-usage.mjs';
 
 const settled = new Set(['completed', 'verified']);
 const terminal = new Set([...settled, 'failed', 'cancelled', 'interrupted']);
@@ -339,14 +349,21 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     },
   });
   function mergeDetectedProviders() {
+    const hasClaudeCode = discoveredProviders.some((provider) => provider.id === 'claude-code');
     providers = discoveredProviders.map((provider) => {
-      if (!detectedProviders.has(provider.id)) return provider;
-      const running = [...terminalProviders.values()].includes(provider.id);
+      const detected = detectedProviders.get(provider.id)
+        ?? (provider.id === 'claude-code' ? detectedProviders.get('claude') : undefined);
+      if (!detected) return provider;
+      const running = [...terminalProviders.values()].some((tid) => tid === provider.id || (provider.id === 'claude-code' && tid === 'claude'));
       return { ...provider, mode: 'cli', installed: provider.installed || running,
         available: provider.mode === 'cli' ? provider.available : running };
     });
     for (const [id, provider] of detectedProviders) {
-      if (!providers.some((entry) => entry.id === id)) providers.push({ ...provider, installed: [...terminalProviders.values()].includes(id) });
+      if (id === 'claude' && (hasClaudeCode || providers.some((entry) => entry.id === 'claude-code'))) continue;
+      if (!providers.some((entry) => entry.id === id)) {
+        const label = id === 'claude' ? 'Claude Code' : provider.label;
+        providers.push({ ...provider, label, installed: [...terminalProviders.values()].includes(id) });
+      }
     }
   }
   let refreshPromise;
@@ -911,9 +928,16 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       const session = text(input.session, 'Terminal session', 200);
       if (input.agent !== null && !Object.hasOwn(detectedLabels, input.agent)) throw makeError(400, 'Unknown terminal agent');
       if (input.agent) {
-        const id = agentRegistry.providerIdFor(input.agent);
+        let id = agentRegistry.providerIdFor(input.agent);
+        let label = detectedLabels[input.agent];
+        if (id === 'claude' && (agentRegistry.byId.has('claude-code') || discoveredProviders.some((p) => p.id === 'claude-code'))) {
+          id = 'claude-code';
+          label = 'Claude Code';
+        } else if (id === 'claude') {
+          label = 'Claude Code';
+        }
         terminalProviders.set(session, id);
-        detectedProviders.set(id, { id, label: detectedLabels[input.agent], mode: 'cli', available: false, models: [], version: null });
+        detectedProviders.set(id, { id, label, mode: 'cli', available: false, models: [], version: null });
       } else terminalProviders.delete(session);
       mergeDetectedProviders();
       const pending = refreshPromise;
@@ -1757,6 +1781,56 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         });
         return { entries, summary: summarizeTimeline(entries) };
       }
+      case 'claude.statusline.enable':
+      case 'claude.statusline.repair': {
+        if (input?.consent !== true) {
+          throw makeError(400, 'Explicit user consent is required before editing Claude Code settings.');
+        }
+        const providerId = typeof input?.providerId === 'string' && isClaudeProviderId(input.providerId)
+          ? input.providerId
+          : 'claude-code';
+        let result;
+        try {
+          result = (adapters.enableClaudeStatusLine ?? enableClaudeStatusLine)({
+            ...(adapters.claudeSettingsFile ? { settingsFile: adapters.claudeSettingsFile } : {}),
+            ...(adapters.claudeCliPath ? { cliPath: adapters.claudeCliPath } : {}),
+            now: clock(),
+          });
+        } catch (error) {
+          throw makeError(400, error instanceof Error ? error.message : String(error));
+        }
+        mutate((current) => {
+          current.preferences.usageSettings ??= {};
+          current.preferences.usageSettings[providerId] = {
+            ...current.preferences.usageSettings[providerId],
+            showUnderAgent: true,
+          };
+        });
+        return result;
+      }
+      case 'claude.statusline.disable': {
+        const providerId = typeof input?.providerId === 'string' && isClaudeProviderId(input.providerId)
+          ? input.providerId
+          : 'claude-code';
+        let result;
+        try {
+          result = (adapters.disableClaudeStatusLine ?? disableClaudeStatusLine)({
+            ...(adapters.claudeSettingsFile ? { settingsFile: adapters.claudeSettingsFile } : {}),
+            ...(adapters.claudeCliPath ? { cliPath: adapters.claudeCliPath } : {}),
+            now: clock(),
+          });
+        } catch (error) {
+          throw makeError(400, error instanceof Error ? error.message : String(error));
+        }
+        mutate((current) => {
+          current.preferences.usageSettings ??= {};
+          current.preferences.usageSettings[providerId] = {
+            ...current.preferences.usageSettings[providerId],
+            showUnderAgent: false,
+          };
+        });
+        return result;
+      }
       case 'preference.resolveRoute':
         return resolveTaskRoute(input.task, state().preferences, input.providerId);
       case 'preference.save':
@@ -1868,7 +1942,40 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           const manifest = agentRegistry.byProviderId.get(provider.id) ?? agentRegistry.byId.get(provider.id);
           let localUsage;
           if (isClaudeProviderId(provider.id) && manifest?.source !== 'project') {
+            const nowMs = clock();
             const enabled = Boolean(current.preferences.usageSettings?.[provider.id]?.showUnderAgent);
+            const inspected = (adapters.inspectClaudeStatusLine ?? inspectClaudeStatusLine)({
+              ...(adapters.claudeSettingsFile ? { settingsFile: adapters.claudeSettingsFile } : {}),
+              ...(adapters.claudeCliPath ? { cliPath: adapters.claudeCliPath } : {}),
+            });
+            const obs = current.observations[provider.id];
+            const hasLiveQuota = Boolean(obs && currentUsage(obs, nowMs) && (Number.isFinite(obs.remaining) || obs.limited || (obs.windows?.length ?? 0) > 0));
+            let statusLineState = 'off';
+            let statusLineReason = null;
+            let lastSeenMinutes = null;
+            if (inspected.kind === 'foreign') {
+              statusLineState = 'blocked';
+              statusLineReason = CLAUDE_FOREIGN_STATUSLINE_MSG;
+            } else if (inspected.kind === 'invalid') {
+              statusLineState = 'blocked';
+              statusLineReason = 'Claude Code settings.json contains invalid JSON.';
+            } else if (inspected.kind === 'ours' && inspected.stale) {
+              statusLineState = 'stale';
+            } else if (enabled && inspected.kind === 'ours') {
+              if (hasLiveQuota) {
+                statusLineState = 'live';
+                const observedMs = Date.parse(obs.observedAt);
+                lastSeenMinutes = Number.isFinite(observedMs) ? Math.max(0, Math.floor((nowMs - observedMs) / 60_000)) : 0;
+              } else {
+                statusLineState = 'waiting';
+              }
+            }
+            const statusLine = {
+              state: statusLineState,
+              lastSeenMinutes,
+              reason: statusLineReason,
+              waitingHint: CLAUDE_STATUSLINE_WAITING_HINT,
+            };
             if (!enabled) {
               localUsage = {
                 supported: true,
@@ -1876,10 +1983,11 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
                 todayTokens: null,
                 weekTokens: null,
                 note: CLAUDE_MANUAL_USAGE_HINT,
+                statusLine,
               };
             } else {
               const reader = adapters.readClaudeLocalUsage ?? readClaudeLocalUsage;
-              const reading = reader({ now: clock() });
+              const reading = reader({ now: nowMs });
               if (reading && Number.isFinite(reading.todayTokens) && Number.isFinite(reading.weekTokens)) {
                 localUsage = {
                   supported: true,
@@ -1887,6 +1995,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
                   todayTokens: reading.todayTokens,
                   weekTokens: reading.weekTokens,
                   note: reading.note || CLAUDE_LOCAL_USAGE_NOTE,
+                  statusLine,
                 };
               } else {
                 localUsage = {
@@ -1895,6 +2004,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
                   todayTokens: null,
                   weekTokens: null,
                   note: CLAUDE_MANUAL_USAGE_HINT,
+                  statusLine,
                 };
               }
             }

@@ -7,8 +7,15 @@ import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import {
+  CLAUDE_FOREIGN_STATUSLINE_MSG,
   CLAUDE_LOCAL_USAGE_NOTE,
   CLAUDE_MANUAL_USAGE_HINT,
+  CLAUDE_STATUSLINE_WAITING_HINT,
+  buildJackalopeStatusLineCommand,
+  classifyClaudeStatusLine,
+  disableClaudeStatusLine,
+  enableClaudeStatusLine,
+  inspectClaudeStatusLine,
   parseClaudeRateLimits,
   readClaudeLocalUsage,
   readClaudeRateLimits,
@@ -157,6 +164,7 @@ test('Claude Code local usage is opt-in (off by default) via showUnderAgent and 
         { id: 'claude-code', label: 'Claude Code', mode: 'cli', installed: true, available: true, version: '2.1.346' },
       ],
       readProviderQuota: async () => ({ status: 'unknown' }),
+      claudeSettingsFile: join(root, 'claude-settings.json'),
       readClaudeLocalUsage: () => {
         readCalls += 1;
         return mockReading;
@@ -196,6 +204,12 @@ test('Claude Code local usage is opt-in (off by default) via showUnderAgent and 
       todayTokens: null,
       weekTokens: null,
       note: CLAUDE_MANUAL_USAGE_HINT,
+      statusLine: {
+        state: 'off',
+        lastSeenMinutes: null,
+        reason: null,
+        waitingHint: CLAUDE_STATUSLINE_WAITING_HINT,
+      },
     });
 
     // Opt in via showUnderAgent -> reader IS called, returns honest token totals and still null remaining %
@@ -211,6 +225,12 @@ test('Claude Code local usage is opt-in (off by default) via showUnderAgent and 
       todayTokens: 12_400,
       weekTokens: 98_500,
       note: CLAUDE_LOCAL_USAGE_NOTE,
+      statusLine: {
+        state: 'off',
+        lastSeenMinutes: null,
+        reason: null,
+        waitingHint: CLAUDE_STATUSLINE_WAITING_HINT,
+      },
     });
 
     // Opted in, but no local files found -> honest /usage hint, no fake 0%
@@ -224,6 +244,12 @@ test('Claude Code local usage is opt-in (off by default) via showUnderAgent and 
       todayTokens: null,
       weekTokens: null,
       note: CLAUDE_MANUAL_USAGE_HINT,
+      statusLine: {
+        state: 'off',
+        lastSeenMinutes: null,
+        reason: null,
+        waitingHint: CLAUDE_STATUSLINE_WAITING_HINT,
+      },
     });
   } finally {
     await ws.close();
@@ -479,4 +505,265 @@ test('writeClaudeRateLimitsSnapshot, readProviderQuota, and jackalope claude-sta
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 });
   }
+});
+
+test('Claude settings.json editor: create, merge, spaces in paths, foreign refused, invalid JSON refused, backup+rollback, stale detection, remove only ours', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jackalope-claude-settings-'));
+  const settingsFile = join(root, '.claude', 'settings.json');
+  const nodeWithSpaces = 'C:\\Program Files\\nodejs\\node.exe';
+  const cliWithSpaces = 'C:\\My Projects\\J.A.C.K.A.L.O.P.E\\bin\\jackalope.mjs';
+  const oldCliPath = 'C:\\Old Install\\bin\\jackalope.mjs';
+  const fixedNow = new Date('2026-12-13T08:09:10').getTime();
+
+  try {
+    // 1. Create if missing + spaces quoted properly
+    const created = enableClaudeStatusLine({
+      settingsFile,
+      nodePath: nodeWithSpaces,
+      cliPath: cliWithSpaces,
+      now: fixedNow,
+    });
+    assert.equal(created.ok, true);
+    assert.equal(created.backupPath, null);
+    const createdJson = JSON.parse(readFileSync(settingsFile, 'utf8'));
+    assert.equal(createdJson.statusLine.type, 'command');
+    assert.equal(
+      createdJson.statusLine.command,
+      buildJackalopeStatusLineCommand({ nodePath: nodeWithSpaces, cliPath: cliWithSpaces }),
+    );
+    assert.ok(createdJson.statusLine.command.includes(`"${nodeWithSpaces}"`));
+    assert.ok(createdJson.statusLine.command.includes(`"${cliWithSpaces}"`));
+    assert.equal(inspectClaudeStatusLine({ settingsFile, cliPath: cliWithSpaces }).kind, 'ours');
+    assert.equal(inspectClaudeStatusLine({ settingsFile, cliPath: cliWithSpaces }).stale, false);
+
+    // Stale detection when install path changed
+    const staleInspect = inspectClaudeStatusLine({ settingsFile, cliPath: oldCliPath });
+    assert.equal(staleInspect.kind, 'ours');
+    assert.equal(staleInspect.stale, true);
+
+    // 2. Merge preserves other keys + creates timestamped backup
+    await writeFile(settingsFile, JSON.stringify({ theme: 'dark', permissions: { allow: ['Read'] } }, null, 2), 'utf8');
+    const merged = enableClaudeStatusLine({
+      settingsFile,
+      nodePath: nodeWithSpaces,
+      cliPath: cliWithSpaces,
+      now: fixedNow,
+    });
+    assert.equal(merged.ok, true);
+    assert.match(merged.backupPath, /settings\.json\.bak-20261213-080910$/);
+    const mergedJson = JSON.parse(readFileSync(settingsFile, 'utf8'));
+    assert.equal(mergedJson.theme, 'dark');
+    assert.deepEqual(mergedJson.permissions, { allow: ['Read'] });
+    assert.equal(mergedJson.statusLine.type, 'command');
+
+    // 3. Rollback on write/rename error restores original file
+    const beforeRollback = readFileSync(settingsFile, 'utf8');
+    assert.throws(() => enableClaudeStatusLine({
+      settingsFile,
+      nodePath: nodeWithSpaces,
+      cliPath: cliWithSpaces,
+      now: fixedNow + 1000,
+      rename: () => { throw new Error('Simulated rename failure'); },
+    }), /Simulated rename failure/);
+    assert.equal(readFileSync(settingsFile, 'utf8'), beforeRollback);
+
+    // 4. Removal removes ONLY our statusLine and preserves other keys
+    const removed = disableClaudeStatusLine({ settingsFile, cliPath: cliWithSpaces, now: fixedNow + 2000 });
+    assert.equal(removed.ok, true);
+    assert.equal(removed.removed, true);
+    const afterRemove = JSON.parse(readFileSync(settingsFile, 'utf8'));
+    assert.equal('statusLine' in afterRemove, false);
+    assert.equal(afterRemove.theme, 'dark');
+
+    // 5. Foreign statusLine is refused (never overwritten) and never removed
+    const foreignContent = JSON.stringify({ theme: 'dark', statusLine: { type: 'command', command: 'my-custom-bar --json' } }, null, 2);
+    await writeFile(settingsFile, foreignContent, 'utf8');
+    const blocked = enableClaudeStatusLine({ settingsFile, nodePath: nodeWithSpaces, cliPath: cliWithSpaces, now: fixedNow + 3000 });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.blocked, true);
+    assert.equal(blocked.reason, CLAUDE_FOREIGN_STATUSLINE_MSG);
+    assert.equal(readFileSync(settingsFile, 'utf8'), foreignContent);
+
+    const noRemoveForeign = disableClaudeStatusLine({ settingsFile, cliPath: cliWithSpaces, now: fixedNow + 4000 });
+    assert.equal(noRemoveForeign.removed, false);
+    assert.equal(noRemoveForeign.foreign, true);
+    assert.equal(readFileSync(settingsFile, 'utf8'), foreignContent);
+
+    // 6. Invalid JSON refused (file untouched)
+    await writeFile(settingsFile, '{broken json', 'utf8');
+    assert.throws(() => enableClaudeStatusLine({ settingsFile, cliPath: cliWithSpaces }), /invalid JSON/i);
+    assert.equal(readFileSync(settingsFile, 'utf8'), '{broken json');
+    assert.equal(inspectClaudeStatusLine({ settingsFile, cliPath: cliWithSpaces }).kind, 'invalid');
+    assert.equal(classifyClaudeStatusLine(null).kind, 'none');
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('claude.statusline control actions enforce consent:true, reconcile duplicate claude/claude-code rows, and UI renders consent + all 5 row states', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jackalope-claude-ctrl-'));
+  const workspaceRoot = join(root, 'workspace');
+  const stateDirectory = join(root, 'state');
+  const settingsFile = join(root, '.claude', 'settings.json');
+  await mkdir(workspaceRoot, { recursive: true });
+  await mkdir(stateDirectory, { recursive: true });
+
+  const ws = await startWorkspace({
+    port: 0,
+    workspaceRoot,
+    stateDirectory,
+    adapters: {
+      discoverProviders: async () => [
+        { id: 'claude-code', label: 'Claude Code', mode: 'cli', installed: true, available: true, version: '2.1.346' },
+      ],
+      readProviderQuota: async () => ({ status: 'unknown' }),
+      readClaudeLocalUsage: () => null,
+      claudeSettingsFile: settingsFile,
+    },
+  });
+
+  const postRaw = (action, fields = {}) => fetch(`${ws.origin}/api/control`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: ws.origin, 'x-jackalope-token': ws.token },
+    body: JSON.stringify({ action, ...fields }),
+  });
+
+  try {
+    await postRaw('provider.refresh', {});
+
+    // 1. Nothing written before consent:true
+    const denied = await postRaw('claude.statusline.enable', { providerId: 'claude-code' });
+    assert.equal(denied.status, 400);
+    assert.equal(inspectClaudeStatusLine({ settingsFile }).kind, 'none');
+
+    // 2. With consent:true, writes settings.json and snapshot transitions to waiting
+    const allowed = await postRaw('claude.statusline.enable', { providerId: 'claude-code', consent: true });
+    assert.equal(allowed.status, 200);
+    assert.equal(inspectClaudeStatusLine({ settingsFile }).kind, 'ours');
+    const snapWaiting = await (await fetch(`${ws.origin}/api/control`, { headers: { 'x-jackalope-token': ws.token } })).json();
+    const claudeRow = snapWaiting.usage.find((u) => u.providerId === 'claude-code');
+    assert.equal(claudeRow.localUsage.statusLine.state, 'waiting');
+
+    // 3. Detecting terminal 'claude' reconciles into 'claude-code' (no duplicate row)
+    await postRaw('provider.detected', { session: 'term-1', agent: 'claude' });
+    const snapDedup = await (await fetch(`${ws.origin}/api/control`, { headers: { 'x-jackalope-token': ws.token } })).json();
+    const claudeRows = snapDedup.usage.filter((u) => u.providerId === 'claude' || u.providerId === 'claude-code');
+    assert.equal(claudeRows.length, 1);
+    assert.equal(claudeRows[0].providerId, 'claude-code');
+
+    // 4. Disable removes only ours and sets state back to off
+    const disabled = await postRaw('claude.statusline.disable', { providerId: 'claude-code' });
+    assert.equal(disabled.status, 200);
+    assert.equal(inspectClaudeStatusLine({ settingsFile }).kind, 'none');
+  } finally {
+    await ws.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+
+  // 5. UI consent dialog + all 5 row states (Off, Waiting, Live, Stale + Repair, Blocked)
+  const appSource = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
+  const extract = (startMarker, endMarker) => {
+    const start = appSource.indexOf(startMarker);
+    const end = appSource.indexOf(endMarker, start);
+    assert.ok(start >= 0 && end > start, `Could not extract ${startMarker}..${endMarker}`);
+    return appSource.slice(start, end);
+  };
+  class StubTextNode { constructor(t) { this.textContent = String(t); } }
+  class StubElement {
+    children = []; dataset = {}; attributes = new Map(); listeners = new Map();
+    style = { setProperty() {} }; textContent = ''; className = ''; checked = false; open = false; hidden = false; colSpan = 1;
+    constructor(tag) { this.tag = tag; }
+    append(...nodes) { for (const n of nodes) if (n != null) this.children.push(typeof n === 'string' ? new StubTextNode(n) : n); }
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+    setAttribute(k, v) { this.attributes.set(k, String(v)); }
+    addEventListener(e, fn) { const l = this.listeners.get(e) ?? []; l.push(fn); this.listeners.set(e, l); }
+    dispatch(e, p = {}) { for (const fn of this.listeners.get(e) ?? []) fn({ currentTarget: this, preventDefault() {}, ...p }); }
+    click() { this.dispatch('click'); }
+    focus() {}
+    showModal() { this.open = true; }
+    close() { this.open = false; }
+    set innerHTML(_) { assert.fail('Must never use innerHTML'); }
+  }
+  const walk = (n, pred, out = []) => { if (!n) return out; if (pred(n)) out.push(n); for (const c of n.children ?? []) walk(c, pred, out); return out; };
+  const allText = (n) => !n ? '' : n instanceof StubTextNode ? n.textContent : [n.textContent || '', ...(n.children ?? []).map(allText)].filter(Boolean).join(' ').trim();
+
+  const containers = { providers: new StubElement('div'), usage: new StubElement('div') };
+  const body = new StubElement('body');
+  const performed = [];
+  const state = {
+    providers: [{ id: 'claude-code', label: 'Claude Code', mode: 'cli', installed: true, available: true, version: '2.1.346' }],
+    usage: [],
+    preferences: { usageSettings: {} },
+  };
+  const ctx = {
+    Node: StubElement,
+    document: { createElement: (t) => new StubElement(t), createTextNode: (t) => new StubTextNode(t), body },
+    localStorage: { getItem: () => null },
+    $: (id) => containers[id],
+    list: (v) => (Array.isArray(v) ? v : []),
+    getProviders: () => state.providers,
+    workbenchPanes: { paneMark: () => new StubElement('span') },
+    perform: async (action, fields) => { performed.push([action, fields]); return { ok: true }; },
+    tell: () => {},
+    when: (v) => String(v),
+    updateDogieUsage: () => {},
+    checkUsageAlerts: () => {},
+    noticeLifetime: () => ({}),
+    state,
+  };
+  const fns = runInNewContext([
+    extract('function item(', 'function setContent('),
+    extract('function setContent(', 'const feedbackLifetime ='),
+    extract('let currentAlert = null', 'let checkingUsageAlerts = false;'),
+    '({ renderProviders, renderUsage, claudeUsageConsentDialog })',
+  ].join('\n'), ctx);
+
+  // Off + consent gate: ticking checkbox opens dialog, reverts checkbox, sends ZERO requests until Allow
+  state.usage = [{
+    providerId: 'claude-code', label: 'Claude Code', remaining: null, limited: false, windows: [],
+    localUsage: { supported: true, enabled: false, todayTokens: null, weekTokens: null, note: CLAUDE_MANUAL_USAGE_HINT, statusLine: { state: 'off', lastSeenMinutes: null, reason: null, waitingHint: CLAUDE_STATUSLINE_WAITING_HINT } },
+  }];
+  fns.renderProviders();
+  assert.ok(allText(containers.providers).includes('Off'));
+  const checkbox = walk(containers.providers, (n) => n.tag === 'input' && n.type === 'checkbox')[0];
+  checkbox.checked = true;
+  checkbox.dispatch('change');
+  assert.equal(checkbox.checked, false);
+  assert.equal(fns.claudeUsageConsentDialog.open, true);
+  assert.equal(performed.length, 0);
+  assert.ok(allText(fns.claudeUsageConsentDialog).includes('Jackalope will add a status line to your Claude Code settings so it can read your plan usage. It reads only the usage numbers. You can turn this off any time.'));
+
+  // Clicking Allow sends claude.statusline.enable with consent:true
+  walk(fns.claudeUsageConsentDialog, (n) => n.tag === 'button' && n.textContent === 'Allow')[0].click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(performed[0][0], 'claude.statusline.enable');
+  assert.deepEqual({ ...performed[0][1] }, { providerId: 'claude-code', consent: true });
+
+  // Waiting for first session
+  state.usage[0].localUsage.statusLine = { state: 'waiting', lastSeenMinutes: null, reason: null, waitingHint: CLAUDE_STATUSLINE_WAITING_HINT };
+  fns.renderProviders();
+  assert.ok(allText(containers.providers).includes('Waiting for first session'));
+  assert.ok(allText(containers.providers).includes(CLAUDE_STATUSLINE_WAITING_HINT));
+
+  // Live (last seen 3 min ago)
+  state.usage[0].localUsage.statusLine = { state: 'live', lastSeenMinutes: 3, reason: null, waitingHint: CLAUDE_STATUSLINE_WAITING_HINT };
+  fns.renderProviders();
+  assert.ok(allText(containers.providers).includes('Live (last seen 3 min ago)'));
+
+  // Stale + one-click Repair
+  state.usage[0].localUsage.statusLine = { state: 'stale', lastSeenMinutes: null, reason: null, waitingHint: CLAUDE_STATUSLINE_WAITING_HINT };
+  fns.renderProviders();
+  assert.ok(allText(containers.providers).includes('Stale'));
+  const repairBtn = walk(containers.providers, (n) => n.tag === 'button' && n.textContent === 'Repair')[0];
+  assert.ok(repairBtn);
+  repairBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(performed[1][0], 'claude.statusline.repair');
+  assert.deepEqual({ ...performed[1][1] }, { providerId: 'claude-code', consent: true });
+
+  // Blocked
+  state.usage[0].localUsage.statusLine = { state: 'blocked', lastSeenMinutes: null, reason: CLAUDE_FOREIGN_STATUSLINE_MSG, waitingHint: CLAUDE_STATUSLINE_WAITING_HINT };
+  fns.renderProviders();
+  assert.ok(allText(containers.providers).includes('Blocked'));
+  assert.ok(allText(containers.providers).includes(CLAUDE_FOREIGN_STATUSLINE_MSG));
 });
