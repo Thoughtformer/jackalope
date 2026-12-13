@@ -855,6 +855,10 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .usage-table th, .usage-table td { text-align:left; padding:5px 8px; }
 .usage-table tr + tr { border-top: 1px solid var(--line); }
 .usage-table td { width:34%; }
+.usage-local-note { display: block; font-weight: 400; font-size: 11px; color: var(--muted); }
+.usage-local-hint { color: var(--muted); font-size: 11px; }
+.usage-token-count { font: 12px var(--mono); color: var(--ink); white-space: nowrap; }
+.dogie-usage-token-text { font: 10px var(--mono); color: var(--muted); white-space: nowrap; }
 .usage-bar-cell { display:flex; align-items:center; gap:6px; width:100%; }
 .usage-pct { flex:none; min-width:40px; text-align:right; font-variant-numeric:tabular-nums; font-size:11px; color:var(--muted); }
 .usage-bar { display:inline-block; flex:1 1 auto; min-width:48px; width:100%; height:10px; border-radius:5px; background:linear-gradient(to right, var(--usage-color) var(--usage-width), var(--surface-raised) var(--usage-width)); }

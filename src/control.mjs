@@ -19,6 +19,7 @@ import { canWrite, loadAllocation, updateAgentAllocation } from './allocation-co
 import { disableAgent, loadAgentCatalog, onboardAgent, redactAndCap } from './onboard.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
+import { CLAUDE_LOCAL_USAGE_NOTE, CLAUDE_MANUAL_USAGE_HINT, isClaudeProviderId, readClaudeLocalUsage } from './claude-usage.mjs';
 
 const settled = new Set(['completed', 'verified']);
 const terminal = new Set([...settled, 'failed', 'cancelled', 'interrupted']);
@@ -1862,10 +1863,48 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           .sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
         jobs: [...legacy.jobs.map((job) => ({ ...job, type: 'baseline' })), ...current.jobs],
         providers, workflows: workflowFiles, tasks: taskLabels, skills: current.skills, preferences: { ...current.preferences, workflowsFolder: folder },
-        usage: providers.map((provider) => ({
-          ...usageView(provider, current.jobs, current.observations[provider.id], clock()),
-          blocked: providerUsageBlocked(provider.id, current.observations[provider.id], current.preferences, clock()),
-        })),
+        usage: providers.map((provider) => {
+          const baseUsage = usageView(provider, current.jobs, current.observations[provider.id], clock());
+          const manifest = agentRegistry.byProviderId.get(provider.id) ?? agentRegistry.byId.get(provider.id);
+          let localUsage;
+          if (isClaudeProviderId(provider.id) && manifest?.source !== 'project') {
+            const enabled = Boolean(current.preferences.usageSettings?.[provider.id]?.showUnderAgent);
+            if (!enabled) {
+              localUsage = {
+                supported: true,
+                enabled: false,
+                todayTokens: null,
+                weekTokens: null,
+                note: CLAUDE_MANUAL_USAGE_HINT,
+              };
+            } else {
+              const reader = adapters.readClaudeLocalUsage ?? readClaudeLocalUsage;
+              const reading = reader({ now: clock() });
+              if (reading && Number.isFinite(reading.todayTokens) && Number.isFinite(reading.weekTokens)) {
+                localUsage = {
+                  supported: true,
+                  enabled: true,
+                  todayTokens: reading.todayTokens,
+                  weekTokens: reading.weekTokens,
+                  note: reading.note || CLAUDE_LOCAL_USAGE_NOTE,
+                };
+              } else {
+                localUsage = {
+                  supported: true,
+                  enabled: true,
+                  todayTokens: null,
+                  weekTokens: null,
+                  note: CLAUDE_MANUAL_USAGE_HINT,
+                };
+              }
+            }
+          }
+          return {
+            ...baseUsage,
+            ...(localUsage ? { localUsage } : {}),
+            blocked: providerUsageBlocked(provider.id, current.observations[provider.id], current.preferences, clock()),
+          };
+        }),
         events: current.events.slice(-150),
       };
     },
