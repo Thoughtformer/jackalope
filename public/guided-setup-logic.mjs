@@ -1,0 +1,432 @@
+// @ts-check
+
+/**
+ * Pure state, copy, role/routing suggestions, checklist, and Apply orchestrator
+ * for the 11-step Guided First-Run Setup wizard.
+ *
+ * Language rule: 6th-grade reading level, no jargon ("AI helper", mention "agent" once in S1;
+ * never use banned words: CLI, mux, manifest, probe, allocation, registry).
+ */
+
+export const TOTAL_STEPS = 11;
+
+export const BANNED_WIZARD_JARGON = Object.freeze([
+  'cli',
+  'mux',
+  'manifest',
+  'probe',
+  'allocation',
+  'registry',
+]);
+
+export const WIZARD_COPY = Object.freeze({
+  welcomeSkipButton: 'I know my way around - skip setup',
+  welcomeStartButton: "I'm new - help me set up",
+  rerunButton: 'Run setup again',
+  skipLink: 'Skip setup',
+  backButton: 'Back',
+  nextButton: 'Next',
+  applyButton: 'Set it up',
+  doneTitle: "You're all set!",
+  openProjectButton: 'Open a project',
+  closeButton: 'Close',
+  tryAgainButton: 'Try again',
+  signedInButton: "I've signed in",
+  steps: Object.freeze([
+    {
+      id: 'helpers',
+      title: 'Which AI helpers will you use?',
+      text: 'These are AI helpers (called agents) that work for you inside a terminal. Tick the ones you have. You can add more any time.',
+      foundTag: 'Found on this computer',
+      notInstalledTag: 'Not installed yet',
+      unlistedLabel: "A helper that isn't listed",
+      unlistedInputLabel: 'What do you type to start it? (for example: my-agent)',
+      unlistedNote: 'Jackalope will test it safely before using it.',
+    },
+    {
+      id: 'chats',
+      title: 'Do you also use AI chat websites?',
+      text: 'Like Claude, ChatGPT, Gemini or Grok in your browser. Jackalope can keep them right next to your helpers so you can pass work back and forth.',
+      yesLabel: 'Yes',
+      noLabel: 'No',
+    },
+    {
+      id: 'workflows',
+      title: 'Want to use a workflow?',
+      text: "A workflow is a recipe. It lists the steps and says which helper does each one, like 'make a plan, build it, check it.' It keeps your helpers from getting in each other's way and saves you time and usage.",
+      yesLabel: 'Yes, use the recommended one',
+      noLabel: 'No thanks',
+      note: 'You can change it or make your own later.',
+    },
+    {
+      id: 'roles',
+      title: 'Want to give your helpers jobs?',
+      text: 'A job (called a role) says what a helper is responsible for. For example, the Planner makes the plan, the Builder writes the code, and the Checker looks for mistakes. When every helper has a clear job, work goes faster and you use less of your limited usage.',
+      yesLabel: 'Yes',
+      noLabel: 'No',
+      suggestionHeading: "Here's my suggestion",
+    },
+    {
+      id: 'routing',
+      title: 'Want Jackalope to choose who gets which job?',
+      text: 'Routing is how work gets sent to the right helper. For example, questions about your code can go to one helper and new features to another. I can suggest this from the helpers you picked.',
+      yesLabel: 'Yes, suggest it',
+      noLabel: "No, I'll do it myself",
+    },
+    {
+      id: 'skills',
+      title: 'Want to add some skills?',
+      text: 'A skill is a small set of instructions that teaches a helper to do something well. Only add the ones you want.',
+      yesLabel: 'Yes, show me a few',
+      noLabel: 'No',
+    },
+    {
+      id: 'handoffs',
+      title: 'Passing work between helpers',
+      text: "When one helper finishes, it can hand the work to the next one with short notes so nothing gets lost. Jackalope keeps a record of who did what. You don't have to do anything.",
+    },
+    {
+      id: 'shortcuts',
+      title: 'Keyboard shortcuts',
+      text: 'You can change any of these in Settings > Shortcuts. The guide also lists them.',
+    },
+    {
+      id: 'theme',
+      title: 'Pick a look',
+      text: 'You can make your own theme in Settings. Every color can be changed.',
+    },
+    {
+      id: 'layout',
+      title: 'Move things around',
+      text: "Drag a tab or a panel to move it. Save a layout to come back to it later, and delete layouts you don't need.",
+      controlsNote: 'Right-click any tab header for Save Layout, Load Layout, and Reset Layout, or click the + button in a panel header to add a new tab.',
+    },
+    {
+      id: 'review',
+      title: "Here's what I'll set up",
+      text: 'Review your choices below. Nothing has been changed yet.',
+    },
+  ]),
+});
+
+export const STARTER_JOBS = Object.freeze([
+  { id: 'planner', label: 'Planner', description: 'Makes the plan and checks the final result' },
+  { id: 'explorer', label: 'Explorer', description: 'Answers code questions, researches, and writes docs' },
+  { id: 'builder', label: 'Builder', description: 'Writes new features, fixes bugs, and adds tests' },
+  { id: 'reviewer', label: 'Reviewer', description: 'Checks finished work for mistakes' },
+]);
+
+export const CHAT_CHOICES = Object.freeze([
+  { id: 'claude', label: 'Claude' },
+  { id: 'chatgpt', label: 'ChatGPT' },
+  { id: 'gemini', label: 'Gemini' },
+  { id: 'grok', label: 'Grok' },
+  { id: 'other', label: 'Other' },
+]);
+
+/**
+ * Normalize an agent catalog/registry entry for S1 display without jargon.
+ * Unsupported entries cannot be ticked as ready.
+ * @param {any} entry
+ * @returns {{
+ *   id: string,
+ *   label: string,
+ *   description: string,
+ *   found: boolean,
+ *   ready: boolean,
+ *   unsupported: boolean,
+ *   warning: string,
+ *   catalogId: string | null,
+ * }}
+ */
+export function normalizeHelperOption(entry) {
+  const id = String(entry?.id ?? '').trim().toLowerCase();
+  const label = String(entry?.label ?? id);
+  const state = String(entry?.state ?? entry?.status ?? '').toLowerCase();
+  const unsupported = Boolean(
+    entry?.unsupported
+    || state === 'unsupported'
+    || (id === 'gemini' && entry?.headless?.verified === false && /no longer sign in/i.test(String(entry?.headless?._note ?? entry?.note ?? '')))
+    || /no longer sign in/i.test(String(entry?.warning ?? entry?.note ?? '')),
+  );
+  const ready = !unsupported && (state === 'ready' || Boolean(entry?.available));
+  const found = !unsupported && (ready || state === 'installed' || state === 'needs-signin' || Boolean(entry?.found));
+  const warning = unsupported
+    ? (String(entry?.warning || 'This helper is not supported with personal accounts right now.'))
+    : '';
+  const description = String(entry?.description || defaultHelperDescription(id));
+  return {
+    id,
+    label,
+    description,
+    found,
+    ready,
+    unsupported,
+    warning,
+    catalogId: entry?.catalogId ?? (entry?.shipped ? id : null),
+  };
+}
+
+/** @param {string} id */
+function defaultHelperDescription(id) {
+  if (id === 'claude' || id === 'claude-code') return 'Great for planning, checking work, and writing.';
+  if (id === 'codex') return 'Great for building features, fixing bugs, and writing tests.';
+  if (id === 'agy') return 'Great for exploring code, research, big cleanups, docs, and reviews.';
+  if (id === 'gemini') return 'Google terminal helper (enterprise accounts only).';
+  if (id === 'aider') return 'Open-source coding helper in your terminal.';
+  if (id === 'grok') return 'xAI helper for trends and quick answers.';
+  return 'AI helper that runs inside a terminal.';
+}
+
+/**
+ * Create fresh in-memory wizard state (nothing written to disk).
+ * @param {{
+ *   helpers?: any[],
+ *   currentThemeId?: string,
+ * }} [opts]
+ */
+export function createInitialWizardState({ helpers = [], currentThemeId = 'green-crt' } = {}) {
+  const normalizedHelpers = helpers.map(normalizeHelperOption);
+  const preTicked = normalizedHelpers.filter((h) => h.found && !h.unsupported).map((h) => h.id);
+  return {
+    step: 0,
+    helpers: normalizedHelpers,
+    selectedHelpers: preTicked,
+    customHelperEnabled: false,
+    customHelperCommand: '',
+    useChats: /** @type {boolean | null} */ (null),
+    selectedChats: /** @type {string[]} */ ([]),
+    otherChatName: '',
+    useWorkflow: /** @type {boolean | null} */ (true),
+    useRoles: /** @type {boolean | null} */ (null),
+    roleAssignments: suggestRoleAssignments(preTicked),
+    useRouting: /** @type {boolean | null} */ (true),
+    useSkills: /** @type {boolean | null} */ (null),
+    selectedSkills: /** @type {string[]} */ ([]),
+    initialThemeId: currentThemeId,
+    selectedThemeId: currentThemeId,
+  };
+}
+
+/**
+ * Suggest starter jobs (Planner, Explorer, Builder, Reviewer) from the helpers ticked in S1.
+ * - Works for 1, 2, 3, or more helpers.
+ * - Reviewer MUST differ from Builder whenever >= 2 helpers are ticked.
+ * @param {string[]} selectedHelpers
+ * @returns {{ planner: string, explorer: string, builder: string, reviewer: string }}
+ */
+export function suggestRoleAssignments(selectedHelpers) {
+  const list = [...new Set((selectedHelpers ?? []).map((id) => String(id).trim().toLowerCase()).filter(Boolean))];
+  if (list.length === 0) {
+    return { planner: '', explorer: '', builder: '', reviewer: '' };
+  }
+  if (list.length === 1) {
+    const only = list[0];
+    return { planner: only, explorer: only, builder: only, reviewer: only };
+  }
+
+  /** @param {string[]} preferred @param {string} fallback */
+  const pick = (preferred, fallback) => preferred.find((id) => list.includes(id)) ?? fallback;
+  const planner = pick(['claude', 'claude-code', 'agy', 'codex'], list[0]);
+  const builder = pick(['codex', 'agy', 'claude', 'claude-code'], list.find((id) => id !== planner) ?? list[0]);
+  const explorer = pick(['agy', 'claude', 'claude-code', 'codex'], list.find((id) => id !== builder && id !== planner) ?? builder);
+
+  // Reviewer must differ from Builder when >= 2 helpers are selected.
+  const reviewCandidates = ['agy', 'claude', 'claude-code', 'codex', ...list].filter((id) => list.includes(id) && id !== builder);
+  const reviewer = reviewCandidates[0] ?? list.find((id) => id !== builder) ?? builder;
+
+  return { planner, explorer, builder, reviewer };
+}
+
+/**
+ * Build task routing order from role assignments + selected helpers.
+ * @param {{ planner: string, explorer: string, builder: string, reviewer: string }} roles
+ * @param {string[]} selectedHelpers
+ * @returns {Record<string, string[]>}
+ */
+export function suggestRoutingFromRoles(roles, selectedHelpers) {
+  /** @param {string[]} arr */
+  const unique = (arr) => [...new Set(arr.filter(Boolean))];
+  const all = unique(selectedHelpers ?? []);
+  /** @param {string} id */
+  const toSurface = (id) => (id === 'agy' ? 'gemini' : id);
+  /** @param {string} first @param {...string} rest */
+  const order = (first, ...rest) => unique([first, ...rest, ...all]).map(toSurface);
+
+  return {
+    architecture: order(roles.planner, roles.explorer, roles.builder),
+    analysis: order(roles.explorer, roles.planner, roles.builder),
+    research: order(roles.explorer, roles.planner, roles.builder),
+    implementation: order(roles.builder, roles.explorer, roles.planner),
+    testing: order(roles.builder, roles.explorer, roles.planner),
+    review: order(roles.reviewer, roles.planner, roles.explorer, roles.builder),
+  };
+}
+
+/**
+ * Build plain-language checklist items for S11 ("Here's what I'll set up").
+ * @param {ReturnType<typeof createInitialWizardState>} state
+ * @param {{ themeNames?: Record<string, string> }} [opts]
+ * @returns {string[]}
+ */
+export function buildReviewChecklist(state, { themeNames = {} } = {}) {
+  /** @type {string[]} */
+  const items = [];
+  /** @param {string} id */
+  const labelFor = (id) => state.helpers.find((h) => h.id === id)?.label || id;
+
+  const helpers = state.selectedHelpers.map(labelFor);
+  if (state.customHelperEnabled && state.customHelperCommand.trim()) {
+    helpers.push(state.customHelperCommand.trim());
+  }
+  if (helpers.length) {
+    items.push(`Connect your AI helpers: ${helpers.join(', ')}.`);
+  } else {
+    items.push('No AI helpers selected yet (you can add them later in Accounts).');
+  }
+
+  if (state.useChats && state.selectedChats.length) {
+    const names = state.selectedChats.map((id) => {
+      if (id === 'other' && state.otherChatName.trim()) return state.otherChatName.trim();
+      return CHAT_CHOICES.find((c) => c.id === id)?.label || id;
+    });
+    items.push(`Add browser chat tabs for: ${names.join(', ')}.`);
+  }
+
+  if (state.useWorkflow) {
+    items.push('Keep the recommended workflow ready in your Library.');
+  }
+
+  if (state.useRoles && state.selectedHelpers.length) {
+    const r = state.roleAssignments;
+    items.push(
+      `Set up helper jobs: Planner (${labelFor(r.planner)}), Explorer (${labelFor(r.explorer)}), Builder (${labelFor(r.builder)}), Reviewer (${labelFor(r.reviewer)}).`,
+    );
+  }
+
+  if (state.useRouting && state.selectedHelpers.length) {
+    items.push('Save suggested routing so each kind of task goes to the right helper.');
+  }
+
+  if (state.useSkills && state.selectedSkills.length) {
+    items.push(`Install ${state.selectedSkills.length} selected ${state.selectedSkills.length === 1 ? 'skill' : 'skills'}: ${state.selectedSkills.join(', ')}.`);
+  }
+
+  if (state.selectedThemeId && state.selectedThemeId !== state.initialThemeId) {
+    const themeLabel = themeNames[state.selectedThemeId] || state.selectedThemeId;
+    items.push(`Switch the look to ${themeLabel}.`);
+  }
+
+  return items;
+}
+
+/**
+ * Static check helper: returns any banned jargon word found in a text string.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function findBannedJargon(text) {
+  if (typeof text !== 'string') return [];
+  const found = [];
+  for (const word of BANNED_WIZARD_JARGON) {
+    const rx = new RegExp(`\\b${word}\\b`, 'i');
+    if (rx.test(text)) found.push(word);
+  }
+  return found;
+}
+
+/**
+ * Execute the S11 Apply plan using ONLY existing engine actions.
+ * Never throws unhandled stack traces; reports plain one-sentence errors per step
+ * and continues with the remaining steps.
+ *
+ * @param {ReturnType<typeof createInitialWizardState>} state
+ * @param {{
+ *   onboardHelper: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }) => Promise<{ ok: boolean, message?: string }>,
+ *   addChatProfile: (chat: { provider: string, label: string }) => Promise<void>,
+ *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
+ *   installSkill: (skillName: string, helpers: string[]) => Promise<void>,
+ *   saveTheme: (themeId: string) => Promise<void>,
+ *   onStepUpdate?: (step: { key: string, label: string, status: 'running' | 'done' | 'failed', message?: string, retry?: () => Promise<void> }) => void,
+ * }} handlers
+ */
+export async function applyWizardPlan(state, handlers) {
+  /** @type {Array<{ key: string, label: string, ok: boolean, message?: string }>} */
+  const summary = [];
+
+  /**
+   * @param {string} key
+   * @param {string} label
+   * @param {() => Promise<any>} fn
+   */
+  const runTask = async (key, label, fn) => {
+    handlers.onStepUpdate?.({ key, label, status: 'running' });
+    try {
+      const res = await fn();
+      if (res && res.ok === false) {
+        const msg = res.message || `Could not finish ${label.toLowerCase()}.`;
+        handlers.onStepUpdate?.({ key, label, status: 'failed', message: msg, retry: () => runTask(key, label, fn) });
+        summary.push({ key, label, ok: false, message: msg });
+        return;
+      }
+      handlers.onStepUpdate?.({ key, label, status: 'done' });
+      summary.push({ key, label, ok: true });
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error);
+      const plain = raw.split(/\r?\n/)[0].slice(0, 140) || `Could not finish ${label.toLowerCase()}.`;
+      handlers.onStepUpdate?.({ key, label, status: 'failed', message: plain, retry: () => runTask(key, label, fn) });
+      summary.push({ key, label, ok: false, message: plain });
+    }
+  };
+
+  // 1. Onboard each ticked helper not yet ready (and optional custom helper)
+  for (const id of state.selectedHelpers) {
+    const helper = state.helpers.find((h) => h.id === id);
+    if (!helper || helper.unsupported || helper.ready) continue;
+    await runTask(`helper-${id}`, `Connect ${helper.label}`, () =>
+      handlers.onboardHelper({ id: helper.id, label: helper.label, catalogId: helper.catalogId }),
+    );
+  }
+  if (state.customHelperEnabled && state.customHelperCommand.trim()) {
+    const cmd = state.customHelperCommand.trim();
+    const safeId = cmd.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'custom-helper';
+    await runTask(`helper-custom-${safeId}`, `Test and connect ${cmd}`, () =>
+      handlers.onboardHelper({ id: safeId, label: cmd, catalogId: null, customBinary: cmd }),
+    );
+  }
+
+  // 2. Browser chat profiles
+  if (state.useChats && state.selectedChats.length) {
+    for (const chatId of state.selectedChats) {
+      const label = chatId === 'other' && state.otherChatName.trim()
+        ? state.otherChatName.trim()
+        : (CHAT_CHOICES.find((c) => c.id === chatId)?.label || chatId);
+      const provider = chatId === 'other' ? 'chatgpt' : chatId;
+      await runTask(`chat-${chatId}`, `Add ${label} browser chat`, () =>
+        handlers.addChatProfile({ provider, label }),
+      );
+    }
+  }
+
+  // 3. Routing & jobs
+  if ((state.useRouting || state.useRoles) && state.selectedHelpers.length) {
+    const routes = suggestRoutingFromRoles(state.roleAssignments, state.selectedHelpers);
+    await runTask('routing', 'Save helper jobs and routing', () => handlers.saveRouting(routes));
+  }
+
+  // 4. Skills
+  if (state.useSkills && state.selectedSkills.length) {
+    for (const skillName of state.selectedSkills) {
+      await runTask(`skill-${skillName}`, `Install skill: ${skillName}`, () =>
+        handlers.installSkill(skillName, state.selectedHelpers),
+      );
+    }
+  }
+
+  // 5. Theme
+  if (state.selectedThemeId && state.selectedThemeId !== state.initialThemeId) {
+    await runTask('theme', 'Save your chosen look', () => handlers.saveTheme(state.selectedThemeId));
+  }
+
+  return summary;
+}

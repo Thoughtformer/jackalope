@@ -217,12 +217,17 @@ export function createThemeEditor({
   }
 
   /** @param {string} id */
-  function selectTheme(id) {
+  function previewTheme(id) {
     themeId = id;
     const entry = baseline();
     themeColors = { ...entry.colors };
     themeLogo = entry.logo;
     renderTheme();
+  }
+
+  /** @param {string} id */
+  function selectTheme(id) {
+    previewTheme(id);
     saveAppearance();
   }
 
@@ -378,5 +383,5 @@ export function createThemeEditor({
   themeActions.append(saveTheme, deleteTheme, importTheme, exportTheme, restoreTheme, importPalette);
   appearance.append(item('h3', 'Appearance'), themeLabel, chromaLabel, themeRows, themeActions, pastePalette, parsePaste, paletteMapping);
 
-  return { element: appearance, load, render: renderTheme, selectTheme };
+  return { element: appearance, load, render: renderTheme, selectTheme, previewTheme, getCurrentThemeId: () => themeId };
 }

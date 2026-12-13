@@ -46,6 +46,13 @@ In browser mode the terminal prints a one-time `/auth?n=…` link. Open that lin
 
 Per Herdr's documentation, its installers cover Linux and macOS, the macOS build is Apple silicon, and herdr-app on Linux needs a Vulkan driver. See the [roadmap](../README.md#roadmap--coming-soon) for planned native desktop apps.
 
+**First-time setup**
+When you first open J.A.C.K.A.L.O.P.E., the Welcome window offers two choices (alongside **Open the Guide**):
+- **I know my way around - skip setup** closes Welcome and goes straight to the workbench without asking again.
+- **I'm new - help me set up** opens an 11-step guided setup modal covering AI helpers (found on your computer, installable, or unlisted), browser chat websites, the recommended workflow, helper jobs (Planner, Explorer, Builder, Reviewer), suggested routing, optional skills, handoffs, keyboard shortcuts, live theme previews, and layout tips.
+- Nothing is written to disk, installed, or started until you click **Set it up** on Step 11. Closing or skipping mid-way changes nothing and reverts any theme preview.
+- You can re-run setup any time from **Settings → Help & Documentation → Run setup again**; re-running never overwrites your edits.
+
 **First five minutes**
 1. Open a project folder. This creates a **Range**.
 2. Open a terminal pane (`Ctrl + T`) and start your agent.

@@ -5,6 +5,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Guided first-run setup: updated Welcome dialog with **I know my way around - skip setup** and **I'm new - help me set up** (plus **Run setup again** in Settings), an accessible 11-step plain-language modal wizard that writes nothing until Apply, live theme preview with revert, role/routing suggestions, and Apply execution through existing onboarding, profile, routing, skill, and theme actions.
 - Open agent terminals per project: one-time consent dialog ("Open terminals for your agents in this folder?") with ready-agent checkboxes, predictable `<project>-<agent>` terminal names registered with `hc`, "Don't ask again for this project", and an "Open agent terminals" Range menu item.
 - Workflow requirements pop-up ("Before this workflow can run"): computes required agents from allocation/registry (never trusting commands from workflow files), shows open/not-open/unready status, opens missing terminals as tabs in the planner's existing pane, handles `NEEDS PANE: <agent>` markers, and protects the shipped `Recommended: Plan > Build > Verify > Review` starter workflow with copy-on-edit.
 - Per-agent approval mode per project ("Ask me" default or "Auto-approve in this project" only for CLIs with verified `--help` flags), stored in Jackalope project settings with explicit confirmation, persistent `AUTO` tab/Dogies badges, and activity logging.
