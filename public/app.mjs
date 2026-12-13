@@ -622,14 +622,17 @@ function updateDogieUsage() {
     const isAgent = Boolean(row.closest('.dogie-actions'));
     const agent = row.dataset.agentId;
     const key = isAgent ? agent === 'agy' ? 'gemini' : agent === 'gemini' ? 'gemini-cli' : agent : null;
-    const entry = key
-      ? (state.usage.find((u) => u.providerId === key)
-        ?? (key === 'claude' ? state.usage.find((u) => u.providerId === 'claude-code')
-          : key === 'claude-code' ? state.usage.find((u) => u.providerId === 'claude') : null))
-      : null;
+    const candidates = key === 'claude' || key === 'claude-code'
+      ? state.usage.filter((u) => u.providerId === 'claude-code' || u.providerId === 'claude')
+      : (key ? state.usage.filter((u) => u.providerId === key) : []);
+    const entry = candidates.find((u) => measurable(u)) ?? candidates[0] ?? null;
     const settingsKey = entry?.providerId ?? key;
-    const showLocal = Boolean(entry && hasLocalUsageData(entry) && usageSettings(settingsKey).showUnderAgent);
-    const showQuota = Boolean(entry && measurable(entry) && usageSettings(settingsKey).showUnderAgent);
+    const showUsage = Boolean(
+      usageSettings(settingsKey).showUnderAgent
+      || ((key === 'claude' || key === 'claude-code') && (usageSettings('claude-code').showUnderAgent || usageSettings('claude').showUnderAgent)),
+    );
+    const showQuota = Boolean(entry && measurable(entry) && showUsage);
+    const showLocal = Boolean(!showQuota && entry && hasLocalUsageData(entry) && showUsage);
     const signature = showQuota
       ? JSON.stringify([settingsKey, percentFor(entry, 'day'), percentFor(entry, 'week')])
       : showLocal
@@ -653,7 +656,7 @@ function updateDogieUsage() {
     }
     const dayPct = percentFor(entry, 'day');
     const weekPct = percentFor(entry, 'week');
-    const fmtPct = (v) => Number.isFinite(v) ? `${Math.round(v)}% remaining` : 'No data';
+    const fmtPct = (v) => Number.isFinite(v) ? `${Math.round(v)}% left` : 'No data';
     const bars = item('span', null, 'dogie-usage');
     bars.dataset.signature = signature;
     bars.dataset.tip = `Daily: ${fmtPct(dayPct)} · Weekly: ${fmtPct(weekPct)}`;
@@ -1729,6 +1732,54 @@ for (const [heading, names] of [
 }
 let appearanceLoaded = false;
 const themeEditor = createThemeEditor({ item, button, pick, post, tell, defaultLogoChroma, setLogoChroma, syncTerminalTheme });
+const SPLASH_SEEN_KEY = 'jackalope-splash-seen';
+
+function setupLaunchSplash({ overlay, enabled, reducedMotion, storage = typeof localStorage !== 'undefined' ? localStorage : null, doc = typeof document !== 'undefined' ? document : null }) {
+  if (!overlay) return { playing: false, skippable: false, skip() {} };
+  if (!enabled || reducedMotion) {
+    overlay.hidden = true;
+    return { playing: false, skippable: false, skip() {} };
+  }
+  let seenBefore = false;
+  try {
+    seenBefore = storage?.getItem?.(SPLASH_SEEN_KEY) === '1';
+  } catch {
+    seenBefore = false;
+  }
+  const markSeen = () => {
+    try { storage?.setItem?.(SPLASH_SEEN_KEY, '1'); } catch {}
+  };
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    overlay.hidden = true;
+    overlay.classList?.remove?.('playing', 'is-skippable');
+    markSeen();
+    if (seenBefore) {
+      doc?.removeEventListener?.('pointerdown', onSkip, true);
+      doc?.removeEventListener?.('click', onSkip, true);
+      doc?.removeEventListener?.('keydown', onSkip, true);
+    }
+  };
+  const onSkip = (event) => {
+    if (done || overlay.hidden) return;
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    finish();
+  };
+  overlay.addEventListener('animationend', (event) => {
+    if (!event?.target || event.target === overlay) finish();
+  });
+  if (seenBefore) {
+    overlay.classList?.add?.('is-skippable');
+    doc?.addEventListener?.('pointerdown', onSkip, true);
+    doc?.addEventListener?.('click', onSkip, true);
+    doc?.addEventListener?.('keydown', onSkip, true);
+  }
+  return { playing: true, skippable: seenBefore, skip: finish };
+}
+
 function loadAppearance(prefs) {
   appearanceLoaded = true;
   localStorage.setItem('jackalope-terminal-predictions', String(prefs.terminalPredictions ?? (localStorage.getItem('jackalope-terminal-predictions') === 'true')));
@@ -1745,7 +1796,12 @@ function loadAppearance(prefs) {
   localStorage.setItem('jackalope-splash', String(splash));
   keybindingsController.load(prefs.keybindings);
   const logoReady = themeEditor.load(prefs.themeSettings);
-  if (splash && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const splashState = setupLaunchSplash({
+    overlay: $('splash'),
+    enabled: Boolean(splash),
+    reducedMotion: Boolean(matchMedia('(prefers-reduced-motion: reduce)').matches),
+  });
+  if (splashState.playing) {
     const overlay = $('splash');
     const wordmark = overlay.querySelector('.splash-wordmark');
     const typing = item('div', null, 'splash-typing');
@@ -1761,12 +1817,12 @@ function loadAppearance(prefs) {
     wordmark.classList.add('splash-wordmark-source');
     wordmark.after(typing); typing.append(typedWordmark, cursor);
     const cursorFrames = Array.from({ length: 19 }, (_, index) => ({ left: `${(index === 18 ? 19 : index) * 5}%`, offset: index / 18, easing: 'steps(1, end)' }));
-    overlay.addEventListener('animationend', (event) => { if (event.target === overlay) overlay.hidden = true; });
     logoReady.catch(() => {}).then(() => overlay.querySelector('.splash-art')?.decode?.().catch(() => {})).finally(() => {
+      if (overlay.hidden) return;
       cursor.animate(cursorFrames, { duration: 1500, delay: 1100, fill: 'forwards' });
       overlay.classList.add('playing');
     });
-  } else $('splash').hidden = true;
+  }
   checkFirstRunWelcome(prefs);
 }
 $('preferences-form').append(alertController.createSettingsSection());
@@ -1817,10 +1873,6 @@ $('preferences-form').addEventListener('submit', async (event) => {
     localStorage.setItem('jackalope-desktop-notifications', String(preferences.desktopNotifications));
     if (changedBrowser) workbenchPanes.changeChatBrowser();
   }
-});
-
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') $('splash').hidden = true;
 });
 
 const keybindingsController = createKeybindingsController({

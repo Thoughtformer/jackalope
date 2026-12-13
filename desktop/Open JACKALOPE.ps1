@@ -25,8 +25,14 @@ $psi.WorkingDirectory = $project
 $psi.UseShellExecute = $false
 $psi.CreateNoWindow = $true
 $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+$psi.RedirectStandardInput = $true
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
 $server = [System.Diagnostics.Process]::Start($psi)
 try {
+    try { $server.StandardInput.Close() } catch {}
+    $server.BeginOutputReadLine()
+    $server.BeginErrorReadLine()
     $status = $null
     for ($attempt = 0; $attempt -lt 20 -and -not $status; $attempt++) {
         if ($server.HasExited) { throw 'JACKALOPE server could not start.' }

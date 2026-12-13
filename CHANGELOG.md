@@ -11,9 +11,12 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - One-click in-app agent onboarding (**Accounts → Agents → Add**) with a consent dialog, live phase progress (find, install, sign in, verify, save), shipped and user agent catalogs, routing preset/placement controls, re-verification, and non-destructive disable (`<id>.json.disabled`).
 
 ### Changed
+- Launch splash now plays in full on the very first launch, then skips immediately on any mouse click or key press on subsequent launches (remembered in `localStorage` inside `try/catch`) and skips automatically when `prefers-reduced-motion` is enabled.
 - Redesigned **Accounts → Agents** into compact, aligned single-row lists (**Your agents**, **Add an agent**, and a collapsed **More agents** disclosure) with one status pill per row (`Ready`, `Needs sign-in`, `Check failed`, `Disabled`, `Not set up`, or `Not installed`), a `...` actions menu (closing on `Escape` and outside click), expandable `Details` toggles for long notes, deduplicated entries across sections (reconciling `claude` and `claude-code` into one Claude Code row), and exclusion of non-runnable web-chat placeholder manifests such as Grok.
 
 ### Fixed
+- Dogies sidebar card for Claude Code now renders Daily (5-hour) and Weekly (7-day) "% left" bars whenever non-expired `rate_limits` exist instead of being shadowed by the local token-total fallback.
+- Windows desktop shortcut refresh (`desktop/build.ps1`) and `desktop/Open JACKALOPE.ps1` now clear stale launcher arguments, refresh Desktop/Start Menu copies of `Open JACKALOPE Desktop.lnk` to point directly at `Jackalope.Desktop.exe`, and redirect hidden `node.exe` stdio to prevent console flashes at launch.
 - Claude Code statusLine usage snapshots (`~/.mux/claude-rate-limits.json`) are now read directly on every `/api/control` snapshot poll and row state (`Live`/`Waiting`/`Stale`/`Blocked`/`Off`) reflects `settings.json` directly instead of staying `Off` or falling back to local tokens until restart/refresh.
 - Accounts > Agents catalog cards now show true per-agent state (`Not installed`, `Installed - not set up`, `Ready`, or `Disabled`, plus `Built in` for Codex/Antigravity) based on binary detection and manifest verification, reconciling `claude-code` and `claude` manifests instead of marking unverified or uninstalled built-in entries as "Already added".
 

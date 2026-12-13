@@ -928,6 +928,13 @@ test('used_percentage 43 (5h) and 7 (7d) display explicit "used" in footer and "
         limited: false,
         source: 'provider',
         windows: parsed.windows,
+        localUsage: {
+          supported: true,
+          enabled: true,
+          todayTokens: 287_800,
+          weekTokens: 287_800,
+          note: CLAUDE_LOCAL_USAGE_NOTE,
+        },
       }],
       preferences: { usageSettings: { 'claude-code': { showUnderAgent: true } } },
     };
@@ -965,13 +972,14 @@ test('used_percentage 43 (5h) and 7 (7d) display explicit "used" in footer and "
     assert.equal(usageBars[0].props.get('--usage-width'), '57%');
     assert.equal(usageBars[1].props.get('--usage-width'), '93%');
 
-    // Dogies card shows matching remaining % bar fills and remaining tooltip
+    // Dogies card shows matching remaining % bar fills and NOT local token totals
     const dogieBars = walk(dogieRow, (n) => n.className === 'usage-bar');
     assert.equal(dogieBars.length, 2);
     assert.equal(dogieBars[0].props.get('--usage-width'), '57%');
     assert.equal(dogieBars[1].props.get('--usage-width'), '93%');
     const dogieUsageWrap = walk(dogieRow, (n) => n.className === 'dogie-usage')[0];
-    assert.equal(dogieUsageWrap.dataset.tip, 'Daily: 57% remaining · Weekly: 93% remaining');
+    assert.equal(dogieUsageWrap.dataset.tip, 'Daily: 57% left · Weekly: 93% left');
+    assert.equal(allText(dogieRow).includes('287.8k'), false);
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 });
   }
