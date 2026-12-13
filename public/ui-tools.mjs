@@ -216,7 +216,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const releasingChats = new Map();
   const openingChats = new Set();
   let chatAccounts;
-  const agentLabels = { codex: 'Codex', claude: 'Claude', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok' };
+  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok' };
   const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/ };
   const attentionPattern = /(approve|allow|confirm|\[y\/n\]|\(y\/n\)|press enter|needs? your|waiting for)/i;
   const processingPattern = /([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|esc to interrupt|ctrl\+c to (?:cancel|interrupt)|\b(?:thinking|working|processing|searching|running|analyzing|planning)\b(?:\.{2,3}|…))/i;

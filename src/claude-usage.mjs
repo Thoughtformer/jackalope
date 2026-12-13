@@ -1,9 +1,14 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const CLAUDE_LOCAL_USAGE_NOTE = 'tokens used here (not your plan limit)';
 export const CLAUDE_MANUAL_USAGE_HINT = 'Plan usage: type /usage inside Claude Code';
+export const CLAUDE_FOREIGN_STATUSLINE_MSG = "You already have a status line, so Jackalope can't read plan usage without replacing it";
+export const CLAUDE_STATUSLINE_WAITING_HINT = 'Plan usage appears after your next Claude Code reply.';
+
+const DEFAULT_CLI_PATH = fileURLToPath(new URL('../bin/jackalope.mjs', import.meta.url));
 
 const CREDENTIAL_NAME_PATTERN = /(?:^\.?credentials(?:\.json)?$|auth\.json$|token|secret|keychain)/i;
 const MAX_DEPTH = 3;
@@ -15,6 +20,231 @@ let cachedReading = null;
 
 export function defaultClaudeRateLimitsPath() {
   return join(process.env.MUX_HOME || join(homedir(), '.mux'), 'claude-rate-limits.json');
+}
+
+export function defaultClaudeSettingsPath() {
+  return join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
+}
+
+function quoteCommandPath(p) {
+  return `"${String(p).replace(/"/g, '\\"')}"`;
+}
+
+export function buildJackalopeStatusLineCommand({ nodePath = process.execPath, cliPath = DEFAULT_CLI_PATH } = {}) {
+  return `${quoteCommandPath(nodePath)} ${quoteCommandPath(cliPath)} claude-statusline`;
+}
+
+function normalizePathForCompare(p) {
+  const norm = normalize(String(p));
+  return process.platform === 'win32' ? norm.toLowerCase() : norm;
+}
+
+function extractCliPathFromStatusLineCommand(command) {
+  if (typeof command !== 'string') return null;
+  if (!/\bclaude-statusline\b/.test(command)) return null;
+  // Match quoted or unquoted path ending in bin/jackalope.mjs or bin\jackalope.mjs
+  const quoted = command.match(/"([^"]*[\\/]bin[\\/]jackalope\.mjs)"/i);
+  if (quoted) return quoted[1];
+  const unquoted = command.match(/(\S*[\\/]bin[\\/]jackalope\.mjs)/i);
+  if (unquoted) return unquoted[1];
+  return null;
+}
+
+/**
+ * Classify an existing Claude Code settings.json `statusLine` entry.
+ * Marks Jackalope's own entry by the `claude-statusline` subcommand plus `bin/jackalope.mjs` install path.
+ */
+export function classifyClaudeStatusLine(statusLine, { cliPath = DEFAULT_CLI_PATH } = {}) {
+  if (statusLine === undefined || statusLine === null) {
+    return { kind: 'none', stale: false, command: null };
+  }
+  if (typeof statusLine === 'object' && !Array.isArray(statusLine)
+    && statusLine.type === 'command' && typeof statusLine.command === 'string') {
+    const foundCli = extractCliPathFromStatusLineCommand(statusLine.command);
+    if (foundCli) {
+      const samePath = normalizePathForCompare(foundCli) === normalizePathForCompare(cliPath);
+      return { kind: 'ours', stale: !samePath, command: statusLine.command, cliPath: foundCli };
+    }
+  }
+  return {
+    kind: 'foreign',
+    stale: false,
+    command: typeof statusLine?.command === 'string' ? statusLine.command : null,
+  };
+}
+
+export function inspectClaudeStatusLine({
+  settingsFile = defaultClaudeSettingsPath(),
+  cliPath = DEFAULT_CLI_PATH,
+  exists = existsSync,
+  readFile = readFileSync,
+} = {}) {
+  if (!exists(settingsFile)) return { kind: 'none', stale: false, invalid: false, command: null };
+  let parsed;
+  try {
+    parsed = JSON.parse(readFile(settingsFile, 'utf8'));
+  } catch {
+    return { kind: 'invalid', stale: false, invalid: true, command: null };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { kind: 'invalid', stale: false, invalid: true, command: null };
+  }
+  const classified = classifyClaudeStatusLine(parsed.statusLine, { cliPath });
+  return { ...classified, invalid: false };
+}
+
+function formatBackupStamp(now) {
+  const d = new Date(now);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+function writeSettingsAtomicWithRollback(settingsFile, nextObj, {
+  hadOriginal,
+  backupPath,
+  now,
+  mkdir = mkdirSync,
+  writeFile = writeFileSync,
+  rename = renameSync,
+  copyFile = copyFileSync,
+  rm = rmSync,
+}) {
+  mkdir(dirname(settingsFile), { recursive: true });
+  const tmp = `${settingsFile}.${process.pid}.${now}.tmp`;
+  try {
+    writeFile(tmp, JSON.stringify(nextObj, null, 2) + '\n', 'utf8');
+    rename(tmp, settingsFile);
+  } catch (error) {
+    try { rm(tmp, { force: true }); } catch {}
+    if (hadOriginal && backupPath) {
+      try { copyFile(backupPath, settingsFile); } catch {}
+    }
+    throw error;
+  }
+}
+
+/**
+ * Add or repair Jackalope's statusLine entry in Claude Code settings.json.
+ * Preserves all other keys, refuses foreign statusLine and invalid JSON,
+ * backs up to settings.json.bak-YYYYMMDD-HHMMSS, writes atomically, and rolls back on error.
+ */
+export function enableClaudeStatusLine({
+  settingsFile = defaultClaudeSettingsPath(),
+  nodePath = process.execPath,
+  cliPath = DEFAULT_CLI_PATH,
+  now = Date.now(),
+  exists = existsSync,
+  readFile = readFileSync,
+  mkdir = mkdirSync,
+  writeFile = writeFileSync,
+  rename = renameSync,
+  copyFile = copyFileSync,
+  rm = rmSync,
+} = {}) {
+  let current = {};
+  const hadOriginal = exists(settingsFile);
+  let backupPath = null;
+
+  if (hadOriginal) {
+    let parsed;
+    try {
+      parsed = JSON.parse(readFile(settingsFile, 'utf8'));
+    } catch {
+      const err = new Error('Claude Code settings.json contains invalid JSON; refusing to edit.');
+      err.code = 'INVALID_JSON';
+      throw err;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      const err = new Error('Claude Code settings.json must be a JSON object; refusing to edit.');
+      err.code = 'INVALID_JSON';
+      throw err;
+    }
+    const existing = classifyClaudeStatusLine(parsed.statusLine, { cliPath });
+    if (existing.kind === 'foreign') {
+      return { ok: false, blocked: true, reason: CLAUDE_FOREIGN_STATUSLINE_MSG };
+    }
+    current = parsed;
+    backupPath = `${settingsFile}.bak-${formatBackupStamp(now)}`;
+    copyFile(settingsFile, backupPath);
+  }
+
+  const command = buildJackalopeStatusLineCommand({ nodePath, cliPath });
+  const next = {
+    ...current,
+    statusLine: {
+      type: 'command',
+      command,
+    },
+  };
+
+  writeSettingsAtomicWithRollback(settingsFile, next, {
+    hadOriginal,
+    backupPath,
+    now,
+    mkdir,
+    writeFile,
+    rename,
+    copyFile,
+    rm,
+  });
+
+  return { ok: true, blocked: false, command, backupPath };
+}
+
+/**
+ * Remove ONLY Jackalope's own statusLine entry from Claude Code settings.json.
+ * Never modifies a foreign statusLine; preserves all other keys with backup and atomic write.
+ */
+export function disableClaudeStatusLine({
+  settingsFile = defaultClaudeSettingsPath(),
+  cliPath = DEFAULT_CLI_PATH,
+  now = Date.now(),
+  exists = existsSync,
+  readFile = readFileSync,
+  mkdir = mkdirSync,
+  writeFile = writeFileSync,
+  rename = renameSync,
+  copyFile = copyFileSync,
+  rm = rmSync,
+} = {}) {
+  if (!exists(settingsFile)) {
+    return { ok: true, removed: false, foreign: false, backupPath: null };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(readFile(settingsFile, 'utf8'));
+  } catch {
+    const err = new Error('Claude Code settings.json contains invalid JSON; refusing to edit.');
+    err.code = 'INVALID_JSON';
+    throw err;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const err = new Error('Claude Code settings.json must be a JSON object; refusing to edit.');
+    err.code = 'INVALID_JSON';
+    throw err;
+  }
+  const existing = classifyClaudeStatusLine(parsed.statusLine, { cliPath });
+  if (existing.kind !== 'ours') {
+    return { ok: true, removed: false, foreign: existing.kind === 'foreign', backupPath: null };
+  }
+
+  const backupPath = `${settingsFile}.bak-${formatBackupStamp(now)}`;
+  copyFile(settingsFile, backupPath);
+  const next = { ...parsed };
+  delete next.statusLine;
+
+  writeSettingsAtomicWithRollback(settingsFile, next, {
+    hadOriginal: true,
+    backupPath,
+    now,
+    mkdir,
+    writeFile,
+    rename,
+    copyFile,
+    rm,
+  });
+
+  return { ok: true, removed: true, foreign: false, backupPath };
 }
 
 function parseRateLimitWindow(raw, { id, label, durationMinutes, now }) {

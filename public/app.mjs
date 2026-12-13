@@ -248,6 +248,14 @@ function measurable(entry) { return Number.isFinite(entry?.remaining) || entry?.
 function hasLocalUsageData(entry) {
   return Boolean(entry?.localUsage?.enabled && Number.isFinite(entry.localUsage.todayTokens) && Number.isFinite(entry.localUsage.weekTokens));
 }
+function claudeStatusLineLabel(statusLine) {
+  const st = statusLine?.state || 'off';
+  if (st === 'live') return `Live (last seen ${statusLine.lastSeenMinutes ?? 0} min ago)`;
+  if (st === 'waiting') return 'Waiting for first session';
+  if (st === 'stale') return 'Stale';
+  if (st === 'blocked') return 'Blocked';
+  return 'Off';
+}
 function formatTokenCount(value) {
   if (!Number.isFinite(value) || value < 0) return '0';
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
@@ -286,23 +294,110 @@ function usageBar(percent, { resetAt = null, showPercent = false } = {}) {
   wrap.append(pct, bar);
   return wrap;
 }
+let pendingClaudeConsent = null;
+const claudeUsageConsentDialog = /** @type {HTMLDialogElement} */ (item('dialog', undefined, 'doc-dialog claude-usage-consent-dialog'));
+claudeUsageConsentDialog.id = 'claude-usage-consent-dialog';
+claudeUsageConsentDialog.setAttribute('aria-labelledby', 'claude-usage-consent-title');
+claudeUsageConsentDialog.hidden = true;
+const claudeConsentShell = item('div', undefined, 'doc-dialog-shell');
+const claudeConsentHead = item('header', undefined, 'doc-dialog-head');
+const claudeConsentTitle = item('h2', 'Allow Claude Code plan usage?');
+claudeConsentTitle.id = 'claude-usage-consent-title';
+claudeConsentHead.append(claudeConsentTitle);
+const claudeConsentBody = item('div', undefined, 'doc-dialog-body');
+claudeConsentBody.append(item('p', 'Jackalope will add a status line to your Claude Code settings so it can read your plan usage. It reads only the usage numbers. You can turn this off any time.'));
+const claudeConsentFoot = item('footer', undefined, 'doc-dialog-foot');
+const claudeConsentButtons = item('div', undefined, 'row');
+function closeClaudeUsageConsent() {
+  const trigger = pendingClaudeConsent?.trigger;
+  pendingClaudeConsent = null;
+  if (typeof claudeUsageConsentDialog.close === 'function' && claudeUsageConsentDialog.open) {
+    claudeUsageConsentDialog.close();
+  } else {
+    claudeUsageConsentDialog.open = false;
+  }
+  claudeUsageConsentDialog.hidden = true;
+  trigger?.focus?.();
+}
+function openClaudeUsageConsent(providerId, trigger = null) {
+  pendingClaudeConsent = { providerId, trigger };
+  claudeUsageConsentDialog.hidden = false;
+  if (typeof claudeUsageConsentDialog.showModal === 'function') {
+    if (!claudeUsageConsentDialog.open) claudeUsageConsentDialog.showModal();
+  } else {
+    claudeUsageConsentDialog.open = true;
+  }
+  claudeConsentAllowBtn.focus?.();
+}
+const claudeConsentCancelBtn = button('Cancel', () => closeClaudeUsageConsent());
+const claudeConsentAllowBtn = button('Allow', async () => {
+  const target = pendingClaudeConsent;
+  if (!target) return;
+  closeClaudeUsageConsent();
+  const res = await perform('claude.statusline.enable', { providerId: target.providerId, consent: true });
+  if (res?.blocked && res.reason) tell(res.reason, true);
+}, { variant: 'primary' });
+claudeConsentButtons.append(claudeConsentCancelBtn, claudeConsentAllowBtn);
+claudeConsentFoot.append(claudeConsentButtons);
+claudeConsentShell.append(claudeConsentHead, claudeConsentBody, claudeConsentFoot);
+claudeUsageConsentDialog.append(claudeConsentShell);
+claudeUsageConsentDialog.addEventListener('cancel', (event) => { event.preventDefault?.(); closeClaudeUsageConsent(); });
+claudeUsageConsentDialog.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') { event.preventDefault?.(); closeClaudeUsageConsent(); }
+});
+document.body?.append?.(claudeUsageConsentDialog);
+
 function renderProviders() {
   setContent($('providers'), getProviders().filter((p) => p.mode === 'cli').map((provider) => {
     const wrap = item('div'), row = item('div', null, 'provider-row');
     const usage = state.usage.find((entry) => entry.providerId === provider.id);
+    const isClaudeLocal = Boolean(usage?.localUsage?.supported);
     const status = provider.installed || provider.available ? `Installed${provider.version ? ' ' + provider.version : ''}` : 'Not installed';
     const bell = button('🔔', () => { openProvider = openProvider === provider.id ? null : provider.id; renderProviders(); }, { variant: 'icon-button' });
     bell.dataset.tip = 'Set usage alert'; bell.setAttribute('aria-label', bell.dataset.tip);
-    const show = item('input'); show.type = 'checkbox'; show.checked = Boolean(usageSettings(provider.id).showUnderAgent); show.addEventListener('change', () => saveUsageSettings(provider.id, { showUnderAgent: show.checked })); const showLabel = item('label', null, 'check provider-usage-toggle'); showLabel.append(show, ' Show usage under agent');
-    const focus = item('input'); focus.type = 'checkbox'; focus.checked = Boolean(usageSettings(provider.id).autoFocusFallback); focus.addEventListener('change', () => saveUsageSettings(provider.id, { autoFocusFallback: focus.checked })); const focusLabel = item('label', null, 'check provider-usage-toggle'); focusLabel.append(focus, ' Auto-focus fallback on handoff');
+    const show = /** @type {HTMLInputElement} */ (item('input'));
+    show.type = 'checkbox';
+    show.checked = Boolean(usageSettings(provider.id).showUnderAgent);
+    show.addEventListener('change', () => {
+      if (isClaudeLocal) {
+        if (show.checked) {
+          show.checked = false;
+          openClaudeUsageConsent(provider.id, show);
+        } else {
+          void perform('claude.statusline.disable', { providerId: provider.id });
+        }
+        return;
+      }
+      void saveUsageSettings(provider.id, { showUnderAgent: show.checked });
+    });
+    const showLabel = item('label', null, 'check provider-usage-toggle'); showLabel.append(show, ' Show usage under agent');
+    const focus = /** @type {HTMLInputElement} */ (item('input')); focus.type = 'checkbox'; focus.checked = Boolean(usageSettings(provider.id).autoFocusFallback); focus.addEventListener('change', () => saveUsageSettings(provider.id, { autoFocusFallback: focus.checked })); const focusLabel = item('label', null, 'check provider-usage-toggle'); focusLabel.append(focus, ' Auto-focus fallback on handoff');
     const details = item('div', null, 'provider-details');
     const info = item('div', null, 'provider-info');
     info.append(item('span', status), item('span', provider.auth || provider.signIn || provider.authMode || ''));
     details.append(workbenchPanes.paneMark(provider.id), item('span', provider.label, 'provider-name'), info);
     row.append(details);
     if (measurable(usage)) row.append(showLabel, bell);
-    else if (usage?.localUsage?.supported) row.append(showLabel);
+    else if (isClaudeLocal) row.append(showLabel);
     row.append(focusLabel); wrap.append(row);
+    if (isClaudeLocal && usage.localUsage.statusLine) {
+      const sl = usage.localUsage.statusLine;
+      const meta = item('div', null, 'claude-statusline-row');
+      meta.dataset.statuslineState = sl.state;
+      meta.append(item('span', claudeStatusLineLabel(sl), `claude-statusline-badge is-${sl.state}`));
+      if (sl.state === 'waiting') {
+        meta.append(item('span', sl.waitingHint || 'Plan usage appears after your next Claude Code reply.', 'claude-statusline-note'));
+      } else if (sl.state === 'stale') {
+        const repairBtn = button('Repair', () => {
+          void perform('claude.statusline.repair', { providerId: provider.id, consent: true });
+        });
+        repairBtn.className = 'claude-statusline-repair';
+        meta.append(repairBtn);
+      } else if (sl.state === 'blocked' && sl.reason) {
+        meta.append(item('span', sl.reason, 'claude-statusline-note is-warn'));
+      }
+      wrap.append(meta);
+    }
     if (measurable(usage) && openProvider === provider.id) {
       const form = item('form', null, 'usage-popover'), selected = new Set(usageSettings(provider.id).thresholds || []), chips = item('div', null, 'usage-chips');
       for (const value of [25, 10, 5]) { const label = item('label', null, 'usage-chip'), check = item('input'); check.type = 'checkbox'; check.checked = selected.has(value); check.addEventListener('change', () => { check.checked ? selected.add(value) : selected.delete(value); saveUsageSettings(provider.id, { thresholds: [...selected] }); }); label.append(check, document.createTextNode(`${value}%`)); chips.append(label); }
@@ -317,10 +412,14 @@ function renderProviders() {
 }
 function renderUsage() {
   const table = item('table', null, 'usage-table'), head = item('tr'); for (const label of ['Provider', 'Today', 'This week']) head.append(item('th', label)); table.append(head);
-  for (const entry of state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && p.mode === 'cli'))) {
+  const cliUsage = state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && p.mode === 'cli'));
+  const hasClaudeCodeUsage = cliUsage.some((entry) => entry.providerId === 'claude-code');
+  const dedupedUsage = cliUsage.filter((entry) => !(entry.providerId === 'claude' && hasClaudeCodeUsage));
+  for (const entry of dedupedUsage) {
+    const displayLabel = (entry.providerId === 'claude' || entry.providerId === 'claude-code') ? 'Claude Code' : (entry.label || entry.providerId);
     const row = item('tr');
     if (measurable(entry)) {
-      row.append(item('th', entry.label || entry.providerId));
+      row.append(item('th', displayLabel));
       for (const period of ['day', 'week']) {
         const cell = item('td');
         const { percent, resetAt } = windowFor(entry, period);
@@ -330,7 +429,7 @@ function renderUsage() {
     } else if (hasLocalUsageData(entry)) {
       const th = item('th');
       th.append(
-        item('span', entry.label || entry.providerId),
+        item('span', displayLabel),
         item('span', entry.localUsage.note || 'tokens used here (not your plan limit)', 'usage-local-note'),
       );
       row.append(th);
@@ -344,13 +443,16 @@ function renderUsage() {
         row.append(cell);
       }
     } else if (entry.localUsage?.supported) {
-      row.append(item('th', entry.label || entry.providerId));
+      row.append(item('th', displayLabel));
       const cell = /** @type {HTMLTableCellElement} */ (item('td'));
       cell.colSpan = 2;
-      cell.append(item('span', entry.localUsage.note || 'Plan usage: type /usage inside Claude Code', 'usage-local-hint'));
+      const hint = entry.localUsage.statusLine?.state === 'waiting'
+        ? (entry.localUsage.statusLine.waitingHint || 'Plan usage appears after your next Claude Code reply.')
+        : (entry.localUsage.note || 'Plan usage: type /usage inside Claude Code');
+      cell.append(item('span', hint, 'usage-local-hint'));
       row.append(cell);
     } else {
-      row.append(item('th', entry.label || entry.providerId));
+      row.append(item('th', displayLabel));
       for (const period of ['day', 'week']) {
         const cell = item('td');
         const { percent, resetAt } = windowFor(entry, period);
