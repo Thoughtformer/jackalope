@@ -17,8 +17,59 @@
     "caveats": [],
     "status": "supported"
   },
-  { "id": "codex", "label": "Codex", "vendor": "OpenAI", "binary": "codex", "providerId": "codex", "planNote": "Built into Jackalope.", "install": {}, "docsUrl": null, "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": true, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "ChatGPT", "tier": "paid" }, "caveats": ["Already built in."], "status": "supported" },
-  { "id": "agy", "label": "Antigravity", "vendor": "Google", "binary": "agy", "providerId": "gemini", "planNote": "Built into Jackalope.", "install": {}, "docsUrl": null, "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": true, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Google", "tier": "paid" }, "caveats": ["Already built in."], "status": "supported" },
-  { "id": "gemini-cli", "label": "Gemini CLI", "vendor": "Google", "binary": "gemini", "providerId": "gemini-cli", "planNote": "Personal Google accounts are unsupported; use Antigravity instead.", "install": {}, "docsUrl": null, "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": false, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Google", "tier": "paid" }, "caveats": ["Personal Google accounts are unsupported; use Antigravity instead."], "status": "advanced" },
-  { "id": "aider", "label": "Aider", "vendor": "Aider", "binary": "aider", "providerId": "aider", "planNote": "Requires a model backend; Jackalope strips API keys from agent environments.", "install": {}, "docsUrl": null, "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": false, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Model backend", "tier": "paid" }, "caveats": ["Requires a model backend; API keys are stripped by design."], "status": "advanced" }
+  {
+    "id": "codex",
+    "label": "Codex",
+    "vendor": "OpenAI",
+    "binary": "codex",
+    "providerId": "codex",
+    "planNote": "Requires ChatGPT Plus, Pro, Business, Edu, or Enterprise (or an OpenAI API key).",
+    "install": {
+      "win32": "npm install -g @openai/codex",
+      "darwin": "npm install -g @openai/codex",
+      "linux": "npm install -g @openai/codex"
+    },
+    "prerequisite": "npm",
+    "docsUrl": "https://developers.openai.com/codex/cli/",
+    "autoInstall": true,
+    "knownPaths": {
+      "win32": ["%APPDATA%/npm", "%USERPROFILE%/.local/bin"],
+      "darwin": ["~/.npm-global/bin", "/usr/local/bin", "/opt/homebrew/bin"],
+      "linux": ["~/.npm-global/bin", "~/.local/bin"]
+    },
+    "signIn": { "login": ["login"], "status": ["login", "status"] },
+    "personalAccounts": true,
+    "recipe": null,
+    "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "ChatGPT", "tier": "paid" },
+    "caveats": [],
+    "status": "supported"
+  },
+  {
+    "id": "agy",
+    "label": "Antigravity",
+    "vendor": "Google",
+    "binary": "agy",
+    "providerId": "gemini",
+    "planNote": "Works with a personal Google account (Free, Plus, Pro, or Ultra) or a Google Cloud project.",
+    "install": {
+      "win32": "irm https://antigravity.google/cli/install.ps1 | iex",
+      "darwin": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      "linux": "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+    },
+    "docsUrl": "https://antigravity.google/download",
+    "autoInstall": true,
+    "knownPaths": {
+      "win32": ["%LOCALAPPDATA%/agy/bin", "%USERPROFILE%/.local/bin"],
+      "darwin": ["~/.local/bin"],
+      "linux": ["~/.local/bin"]
+    },
+    "signIn": null,
+    "personalAccounts": true,
+    "recipe": null,
+    "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Google", "tier": "paid" },
+    "caveats": [],
+    "status": "supported"
+  },
+  { "id": "gemini-cli", "label": "Gemini CLI", "vendor": "Google", "binary": "gemini", "providerId": "gemini-cli", "planNote": "Personal Google accounts are unsupported; use Antigravity instead.", "install": {}, "docsUrl": "https://github.com/google-gemini/gemini-cli", "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": false, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Google", "tier": "paid" }, "caveats": ["Personal Google accounts are unsupported; use Antigravity instead."], "status": "advanced" },
+  { "id": "aider", "label": "Aider", "vendor": "Aider", "binary": "aider", "providerId": "aider", "planNote": "Requires a model backend; Jackalope strips API keys from agent environments.", "install": {}, "docsUrl": "https://aider.chat/docs/install.html", "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": false, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Model backend", "tier": "paid" }, "caveats": ["Requires a model backend; API keys are stripped by design."], "status": "advanced" }
 ]

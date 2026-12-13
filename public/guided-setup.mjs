@@ -8,6 +8,7 @@ import {
   applyWizardPlan,
   buildReviewChecklist,
   createInitialWizardState,
+  normalizeHelperOption,
   suggestRoleAssignments,
 } from './guided-setup-logic.mjs';
 import { keybindingDefs } from './keybindings.mjs';
@@ -222,6 +223,58 @@ export function createGuidedSetup(deps) {
     state.roleAssignments = suggestRoleAssignments(picked);
   }
 
+  /**
+   * @param {string | null | undefined} url
+   * @param {string} text
+   */
+  function safeExternalLink(url, text) {
+    if (!url || !/^https?:\/\//i.test(url)) return null;
+    const link = /** @type {HTMLAnchorElement} */ (el('a', text, 'guided-setup-link'));
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    return link;
+  }
+
+  /**
+   * Guided manual install card for helpers that cannot auto-install.
+   * @param {{ id: string, label: string, description: string, docsUrl: string | null, planNote: string }} helper
+   */
+  function buildManualInstallCard(helper) {
+    const card = el('div', '', 'guided-setup-manual-card');
+    card.dataset.manualHelper = helper.id;
+    card.append(el('p', `${helper.label}: ${helper.description}`, 'guided-setup-note'));
+    if (helper.planNote) {
+      card.append(el('p', `Account needed: ${helper.planNote}`, 'guided-setup-note'));
+    }
+    const row = el('div', '', 'guided-setup-manual-actions');
+    const link = safeExternalLink(helper.docsUrl, `Install ${helper.label} (official page)`);
+    if (link) row.append(link);
+    const checkBtn = /** @type {HTMLButtonElement} */ (el('button', 'Check again', 'btn btn-compact'));
+    checkBtn.type = 'button';
+    checkBtn.addEventListener('click', async () => {
+      checkBtn.disabled = true;
+      try {
+        const refreshed = await deps.loadHelpers().catch(() => []);
+        if (state && Array.isArray(refreshed)) {
+          state.helpers = refreshed.map(normalizeHelperOption);
+          for (const h of state.helpers) {
+            if (h.found && !h.unsupported && !state.selectedHelpers.includes(h.id)) {
+              state.selectedHelpers.push(h.id);
+            }
+          }
+          syncRoleSuggestions();
+          render();
+        }
+      } finally {
+        checkBtn.disabled = false;
+      }
+    });
+    row.append(checkBtn);
+    card.append(row);
+    return card;
+  }
+
   /** @param {HTMLElement} body */
   function renderStepBody(body) {
     if (!state) return;
@@ -259,6 +312,9 @@ export function createGuidedSetup(deps) {
         label.append(box, info);
         row.append(label, tag);
         list.append(row);
+        if (!helper.unsupported && !helper.found && !helper.autoInstall) {
+          list.append(buildManualInstallCard(helper));
+        }
       }
 
       // Unlisted helper option
@@ -517,8 +573,24 @@ export function createGuidedSetup(deps) {
       const themeNames = Object.fromEntries(Object.entries(presets).map(([id, t]) => [id, t.name]));
       const items = buildReviewChecklist(state, { themeNames });
       const ul = el('ul', '', 'guided-setup-checklist');
+      const manualCards = [];
+      for (const id of state.selectedHelpers) {
+        const helper = state.helpers.find((h) => h.id === id);
+        if (!helper || helper.unsupported || helper.found || helper.ready) continue;
+        if (helper.autoInstall && helper.installCommand) {
+          const li = el('li', '', 'guided-setup-install-item');
+          li.append(
+            document.createTextNode(`Install ${helper.label}. This will run: `),
+            el('code', helper.installCommand, 'guided-setup-cmd'),
+          );
+          ul.append(li);
+        } else if (!helper.autoInstall) {
+          manualCards.push(buildManualInstallCard(helper));
+        }
+      }
       for (const line of items) ul.append(el('li', line));
       body.append(ul);
+      for (const card of manualCards) body.append(card);
     }
   }
 

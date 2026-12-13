@@ -16,7 +16,7 @@ import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { canWrite, loadAllocation, updateAgentAllocation } from './allocation-config.mjs';
-import { disableAgent, loadAgentCatalog, onboardAgent, redactAndCap } from './onboard.mjs';
+import { disableAgent, isPrerequisiteAvailable, loadAgentCatalog, onboardAgent, redactAndCap } from './onboard.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
 import { seedStarterTemplates } from './starter-templates.mjs';
@@ -1671,6 +1671,11 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           const readOnlyEnforcement = builtIn
             ? 'verified'
             : (existing?.readOnlyEnforcement ?? (existing?.headless && Object.hasOwn(existing.headless.access, 'workspace-write') ? 'verified' : null));
+          const installCommand = typeof entry.install?.[process.platform] === 'string' && entry.install[process.platform].trim()
+            ? entry.install[process.platform].trim()
+            : null;
+          const prerequisiteMet = isPrerequisiteAvailable(entry);
+          const effectiveAutoInstall = Boolean(entry.autoInstall && installCommand && prerequisiteMet);
           return {
             id: entry.id,
             agentId: existing?.id ?? entry.id,
@@ -1680,7 +1685,10 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             providerId: entry.providerId,
             planNote: entry.planNote,
             docsUrl: entry.docsUrl ?? null,
-            autoInstall: entry.autoInstall,
+            installCommand,
+            prerequisite: entry.prerequisite ?? null,
+            prerequisiteMet,
+            autoInstall: effectiveAutoInstall,
             personalAccounts: entry.personalAccounts,
             defaults: entry.defaults,
             caveats: entry.caveats,

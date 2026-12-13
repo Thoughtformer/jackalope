@@ -1680,6 +1680,30 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
   flex-wrap: wrap;
   gap: 8px;
 }
+.guided-setup-cmd, .agent-consent-cmd {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+  color: var(--ink);
+  word-break: break-all;
+}
+.guided-setup-manual-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--well);
+}
+.guided-setup-manual-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .guided-setup-progress-text {
   font-size: 12px;
   color: var(--muted);

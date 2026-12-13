@@ -49,8 +49,8 @@ Per Herdr's documentation, its installers cover Linux and macOS, the macOS build
 **First-time setup**
 When you first open J.A.C.K.A.L.O.P.E., the Welcome window offers two choices (alongside **Open the Guide**):
 - **I know my way around - skip setup** closes Welcome and goes straight to the workbench without asking again.
-- **I'm new - help me set up** opens an 11-step guided setup modal covering AI helpers (found on your computer, installable, or unlisted), browser chat websites, the recommended workflow, helper jobs (Planner, Explorer, Builder, Reviewer), suggested routing, optional skills, handoffs, keyboard shortcuts, live theme previews, and layout tips.
-- Nothing is written to disk, installed, or started until you click **Set it up** on Step 11. Closing or skipping mid-way changes nothing and reverts any theme preview.
+- **I'm new - help me set up** opens an 11-step guided setup modal covering AI helpers (found on your computer, one-click installable for Claude Code, Codex, and Antigravity, guided manual install with a **Check again** button for others, or unlisted), browser chat websites, the recommended workflow, helper jobs (Planner, Explorer, Builder, Reviewer), suggested routing, optional skills, handoffs, keyboard shortcuts, live theme previews, and layout tips.
+- Nothing is written to disk, installed, or started until you click **Set it up** on Step 11, where every install lists the exact command that will run as your current user before you confirm. Closing or skipping mid-way changes nothing and reverts any theme preview.
 - You can re-run setup any time from **Settings → Help & Documentation → Run setup again**; re-running never overwrites your edits.
 
 **First five minutes**
