@@ -21,7 +21,7 @@ async function withTempDir(prefix, fn) {
 test('seedStarterTemplates seeds roles and workflow without overwriting user edits or re-creating deletions', async () => {
   await withTempDir('jackalope-seed-', async (dir) => {
     const first = seedStarterTemplates({ stateDirectory: dir });
-    assert.equal(first.results.filter((r) => r.action === 'seeded').length, 4);
+    assert.equal(first.results.filter((r) => r.action === 'seeded').length, 5);
 
     // Edit one seeded role and delete another
     const builderPath = path.join(dir, 'roles', 'builder.md');
@@ -38,23 +38,23 @@ test('seedStarterTemplates seeds roles and workflow without overwriting user edi
     assert.equal(second.results.find((r) => r.key === 'roles/reviewer.md')?.action, 'skipped-deleted');
 
     // Upgrading from a higher-version source updates untouched files only
-    const v2Roles = path.join(dir, 'v2-roles');
-    await fs.mkdir(v2Roles, { recursive: true });
+    const v3Roles = path.join(dir, 'v3-roles');
+    await fs.mkdir(v3Roles, { recursive: true });
     await fs.writeFile(
-      path.join(v2Roles, 'planner-checker.md'),
-      '---\nname: "Planner / Checker"\ndescription: "v2"\nagents: []\nversion: 2\n---\nUpgraded v2 planner.\n',
+      path.join(v3Roles, 'planner-checker.md'),
+      '---\nname: "Planner / Checker"\ndescription: "v3"\nagents: []\nversion: 3\n---\nUpgraded v3 planner.\n',
       'utf8',
     );
     await fs.writeFile(
-      path.join(v2Roles, 'builder.md'),
-      '---\nname: "Builder"\ndescription: "v2"\nagents: []\nversion: 2\n---\nUpgraded v2 builder.\n',
+      path.join(v3Roles, 'builder.md'),
+      '---\nname: "Builder"\ndescription: "v3"\nagents: []\nversion: 3\n---\nUpgraded v3 builder.\n',
       'utf8',
     );
 
-    const third = seedStarterTemplates({ stateDirectory: dir, rolesSource: v2Roles, workflowsSource: path.join(dir, 'empty-wf') });
+    const third = seedStarterTemplates({ stateDirectory: dir, rolesSource: v3Roles, workflowsSource: path.join(dir, 'empty-wf') });
     assert.equal(third.results.find((r) => r.key === 'roles/planner-checker.md')?.action, 'upgraded');
     assert.equal(third.results.find((r) => r.key === 'roles/builder.md')?.action, 'kept');
-    assert.match(await fs.readFile(path.join(dir, 'roles', 'planner-checker.md'), 'utf8'), /Upgraded v2 planner/);
+    assert.match(await fs.readFile(path.join(dir, 'roles', 'planner-checker.md'), 'utf8'), /Upgraded v3 planner/);
     assert.equal(await fs.readFile(builderPath, 'utf8'), customBuilder);
   });
 });
@@ -151,22 +151,24 @@ review = ["alpha-planner", "beta-builder"]
       const rolesData = await control.handle('roles.list');
       assert.deepEqual(
         rolesData.roles.map((r) => r.id).sort(),
-        ['builder', 'planner-checker', 'reviewer'],
+        ['builder', 'explorer', 'planner-checker', 'reviewer'],
       );
       const wf = control.snapshot().workflows.find((w) => w.id === 'plan-build-verify-review.md');
       assert.ok(wf, 'Starter workflow should be seeded in Library');
-      assert.equal(wf.name, 'Plan > Build > Verify > Review');
+      assert.equal(wf.name, 'Plan > Explore > Build > Verify > Review > Accept');
 
       // Starts and validates under v2 loader without hard-coded agents
       const jobs = await control.handle('workflow.start', { workflowId: 'plan-build-verify-review.md' });
-      assert.equal(jobs.length, 4);
-      assert.deepEqual(jobs.map((j) => j.stepId), ['plan', 'build', 'verify', 'review']);
+      assert.equal(jobs.length, 6);
+      assert.deepEqual(jobs.map((j) => j.stepId), ['plan', 'explore', 'build', 'verify', 'review', 'accept']);
       assert.equal(jobs[0].providerPinned, false);
-      assert.equal(jobs[1].access, 'workspace');
-      assert.equal(jobs[1].isolate, true);
+      assert.equal(jobs[2].access, 'workspace');
+      assert.equal(jobs[2].isolate, true);
       assert.deepEqual(jobs[1].requires, ['plan']);
-      assert.deepEqual(jobs[2].requires, ['build']);
-      assert.deepEqual(jobs[3].requires, ['verify']);
+      assert.deepEqual(jobs[2].requires, ['explore']);
+      assert.deepEqual(jobs[3].requires, ['build']);
+      assert.deepEqual(jobs[4].requires, ['verify']);
+      assert.deepEqual(jobs[5].requires, ['review']);
 
       // Verify routeJob routes the unpinned workflow steps to the non-default agents
       const allocation = loadAllocation({ file: path.join(dir, 'allocation.toml') });

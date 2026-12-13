@@ -1,17 +1,21 @@
 ---
-name: "Plan > Build > Verify > Review"
-description: "Planner writes tasks and acceptance criteria; builder implements on an isolated branch/worktree; verify runs; reviewer checks diffs before merge."
+name: "Plan > Explore > Build > Verify > Review > Accept"
+description: "Planner plans and writes tasks; Explorer answers codebase questions and handles docs/wide refactors; Builder implements features/bugfixes/tests; Verify runs; independent Reviewer checks diffs; Planner does final acceptance."
 format: "jackalope-steps-v2"
-version: 1
+version: 2
 ---
 ## Steps
 
 ```toml
-step = { id = "plan", name = "Plan", description = "Write .agent/tasks/<id>.md with goal, acceptance criteria, owned paths, verify command, max effort/size, and branch name.", task = "architecture", access = "read-only", requires = [] }
+step = { id = "plan", name = "Plan", description = "Planner writes the plan and .agent/tasks/<id>.md with acceptance criteria, owned paths, verify command, and any codebase questions.", task = "architecture", access = "read-only", requires = [] }
 ```
 
 ```toml
-step = { id = "build", name = "Build", description = "Implement the task on an isolated branch/worktree inside owned paths and write <=15-line .agent/results/<id>.md.", task = "implementation", access = "workspace", requires = ["plan"] }
+step = { id = "explore", name = "Explore", description = "Explorer answers codebase questions, researches, and proposes wide refactors or docs when the plan asks questions.", task = "analysis", access = "read-only", requires = ["plan"] }
+```
+
+```toml
+step = { id = "build", name = "Build", description = "Builder implements features, bugfixes, and tests inside owned paths on an isolated branch/worktree (Explorer may run in parallel for docs/refactor tasks on separate owned paths) and writes <=15-line .agent/results/<id>.md.", task = "implementation", access = "workspace", requires = ["explore"] }
 ```
 
 ```toml
@@ -19,5 +23,9 @@ step = { id = "verify", name = "Verify", description = "Run the project verify c
 ```
 
 ```toml
-step = { id = "review", name = "Review", description = "Review git diff against acceptance criteria and .agent/results/<id>.md; approve merge only if verify passed.", task = "review", access = "read-only", requires = ["verify"] }
+step = { id = "review", name = "Review", description = "Independent Reviewer checks git diff against acceptance criteria and .agent/results/<id>.md (different agent than Builder when >= 2 agents are configured).", task = "review", access = "read-only", requires = ["verify"] }
+```
+
+```toml
+step = { id = "accept", name = "Accept", description = "Planner performs the final acceptance check against .agent/results/<id>.md and review findings; approve merge only if verify passed.", task = "architecture", access = "read-only", requires = ["review"] }
 ```
