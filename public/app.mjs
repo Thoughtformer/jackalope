@@ -277,9 +277,9 @@ function percentFor(entry, period) {
 function usageBar(percent, { resetAt = null, showPercent = false } = {}) {
   if (!Number.isFinite(percent)) return item('span', '—');
   const n = Math.max(0, Math.min(100, percent));
-  const formattedPct = `${n.toFixed(1)}%`;
+  const formattedPct = `${n.toFixed(1)}% left`;
   const resetText = resetAt ? when(resetAt) : '';
-  const tip = resetText ? `${formattedPct} remaining · Resets ${resetText}` : `${formattedPct} remaining`;
+  const tip = resetText ? `${n.toFixed(1)}% remaining · Resets ${resetText}` : `${n.toFixed(1)}% remaining`;
   const bar = item('span', null, 'usage-bar');
   bar.style.setProperty('--usage-color', `hsl(${Math.round(n * 1.2)} 70% ${30 + n * .18}%)`);
   bar.style.setProperty('--usage-width', `${n}%`);
