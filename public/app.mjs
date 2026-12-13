@@ -1092,7 +1092,8 @@ function showView(name) {
     if (control.dataset.view === name) control.setAttribute('aria-current', 'page');
     else control.removeAttribute('aria-current');
   }
-  if (name === 'library') { renderRoles(); refreshRoles(); refreshSkillLibrary(); }
+  if (name === 'library') { renderRoles(); refreshRoles(); refreshSkillLibrary(); agentOnboarding.refresh(); }
+  if (name === 'providers') { agentOnboarding.refresh(); }
   if (name === 'workbench') {
     workbenchPanes.open();
   }
@@ -1714,10 +1715,22 @@ const alertBanner = $('usage-alert');
 const providerSections = [...accountsView.children].filter((node) => node !== alertBanner);
 const providersGroup = item('div', null, 'accounts-provider-group');
 providersGroup.append(...providerSections);
-accountsView.append(chatAccounts, providersGroup);
+const agentOnboarding = createAgentOnboardingUi({
+  post,
+  tell,
+  showView,
+  onAgentsChanged: () => {
+    refresh();
+    post('provider.refresh').then(() => refresh()).catch(() => {});
+  },
+});
+accountsView.append(agentOnboarding.agentsSection, chatAccounts, providersGroup);
+document.body.append(agentOnboarding.consentDialog);
+$('view-library')?.prepend(agentOnboarding.firstRunBanner);
 document.body.append(alertBanner);
 showView('workbench');
 refresh();
+agentOnboarding.refresh();
 post('provider.refresh').then(() => refresh()).catch((error) => tell(error.message, true));
 setInterval(() => {
   if (requestCount > 0 || document.hidden) return;
@@ -1924,6 +1937,753 @@ document.addEventListener('keydown', (event) => {
     openDocDialog('guide');
   }
 });
+
+/**
+ * @typedef {{
+ *   id: string,
+ *   label: string,
+ *   vendor?: string,
+ *   binary: string,
+ *   providerId: string,
+ *   planNote?: string,
+ *   docsUrl?: string | null,
+ *   installCommand?: string | null,
+ *   autoInstall?: boolean,
+ *   caveats?: string[],
+ *   status?: string,
+ *   installed?: boolean,
+ *   version?: string | null,
+ *   alreadyAdded?: boolean,
+ *   verified?: boolean,
+ *   changedSinceOnboarding?: boolean,
+ *   custom?: boolean,
+ * }} OnboardingCatalogEntry
+ * @typedef {{
+ *   id: string,
+ *   label: string,
+ *   providerId?: string,
+ *   source?: string,
+ *   version?: string | null,
+ *   canWrite?: boolean,
+ *   workspaceWrite?: boolean,
+ *   verified?: boolean,
+ *   changedSinceOnboarding?: boolean,
+ *   rulesDelivery?: string | null,
+ *   readOnlyEnforcement?: string | null,
+ * }} AddedAgentEntry
+ */
+
+/**
+ * Create the Accounts Agents section, consent dialog, live progress panel, and Library first-run banner.
+ * @param {{
+ *   post: (action: string, fields?: Record<string, unknown>) => Promise<any>,
+ *   tell: (message: string, error?: boolean) => void,
+ *   showView: (name: string) => void,
+ *   onAgentsChanged?: () => void,
+ *   storage?: Storage | null,
+ *   pollIntervalMs?: number,
+ * }} options
+ */
+function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storage = typeof localStorage !== 'undefined' ? localStorage : null, pollIntervalMs = 1500 }) {
+  const BANNER_STORAGE_KEY = 'jackalope-dismiss-first-agent-banner';
+  const UNTESTED_READONLY_NOTE = 'Jackalope could not test whether this agent respects read-only mode; use it only for review jobs you watch.';
+  const PHASE_ORDER = /** @type {const} */ ([
+    ['detect', 'Find it'],
+    ['install', 'Install'],
+    ['sign-in', 'Sign in'],
+    ['verify', 'Check it works'],
+    ['save', 'Save'],
+  ]);
+
+  /** @type {AddedAgentEntry[]} */
+  let addedAgents = [];
+  /** @type {OnboardingCatalogEntry[]} */
+  let catalogEntries = [];
+  /** @type {OnboardingCatalogEntry | null} */
+  let pendingEntry = null;
+  /** @type {HTMLElement | null} */
+  let consentReturnFocus = null;
+  /** @type {string | null} */
+  let activeRunId = null;
+  /** @type {OnboardingCatalogEntry | null} */
+  let activeRunEntry = null;
+  /** @type {Record<string, any> | null} */
+  let lastRunStatus = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let pollTimer = null;
+  /** @type {string | null} */
+  let pendingDisableId = null;
+  let customCommandDraft = '';
+
+  function isBannerDismissed() {
+    try {
+      return storage?.getItem(BANNER_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function dismissBanner() {
+    try {
+      storage?.setItem(BANNER_STORAGE_KEY, '1');
+    } catch {}
+    firstRunBanner.hidden = true;
+  }
+
+  function extractDomain(value) {
+    if (typeof value !== 'string' || !value) return null;
+    const match = /https?:\/\/[^\s'"]+/.exec(value);
+    if (!match) return null;
+    try {
+      return new URL(match[0]).hostname;
+    } catch {
+      return null;
+    }
+  }
+
+  function rulesSentence(delivery) {
+    if (delivery === 'file') return 'Reads your project rules from its own managed rules file.';
+    if (delivery === 'prompt') return 'Jackalope reminds this agent to follow your project rules on every task.';
+    return 'Reads your project rules automatically.';
+  }
+
+  function phaseStatusLabel(status) {
+    switch (status) {
+      case 'running': return 'In progress';
+      case 'waiting': return 'Action needed';
+      case 'passed': return 'Done';
+      case 'skipped': return 'Skipped';
+      case 'failed': return 'Failed';
+      case 'canceled': return 'Canceled';
+      default: return 'Waiting';
+    }
+  }
+
+  // First-run banner at top of Library panel
+  const firstRunBanner = item('aside', undefined, 'first-agent-banner');
+  firstRunBanner.id = 'library-first-agent-banner';
+  firstRunBanner.setAttribute('aria-label', 'Add your first agent');
+  firstRunBanner.hidden = true;
+  const bannerCopy = item('div', undefined, 'first-agent-banner-copy');
+  bannerCopy.append(
+    item('strong', 'Add your first agent'),
+    item('span', 'Connect an agent CLI like Claude Code so Jackalope can run tasks for you.'),
+  );
+  const bannerActions = item('div', undefined, 'first-agent-banner-actions');
+  const bannerGoBtn = button('Go to Agents', () => {
+    showView('providers');
+    agentsSection.scrollIntoView?.({ block: 'nearest' });
+    agentsHeading.focus?.();
+  }, { variant: 'primary' });
+  bannerGoBtn.setAttribute('aria-label', 'Go to Agents section');
+  const bannerDismissBtn = button('Dismiss', () => dismissBanner());
+  bannerDismissBtn.setAttribute('aria-label', 'Dismiss add your first agent banner');
+  bannerActions.append(bannerGoBtn, bannerDismissBtn);
+  firstRunBanner.append(bannerCopy, bannerActions);
+
+  // Accounts > Agents section
+  const agentsSection = item('section', undefined, 'panel accounts-agents-panel');
+  agentsSection.id = 'accounts-agents';
+  agentsSection.setAttribute('aria-labelledby', 'accounts-agents-heading');
+
+  const agentsHead = item('header', undefined, 'panel-head');
+  const agentsHeadText = item('div');
+  const agentsHeading = item('h2', 'Agents');
+  agentsHeading.id = 'accounts-agents-heading';
+  agentsHeading.tabIndex = -1;
+  agentsHeadText.append(agentsHeading, item('p', 'Add and manage coding agents'));
+  agentsHead.append(agentsHeadText);
+
+  const progressPanel = item('div', undefined, 'agent-onboarding-progress');
+  progressPanel.id = 'agent-onboarding-progress';
+  progressPanel.tabIndex = -1;
+  progressPanel.setAttribute('role', 'region');
+  progressPanel.setAttribute('aria-label', 'Agent setup progress');
+  progressPanel.hidden = true;
+
+  const addedSubhead = item('h3', 'Added agents', 'agent-subhead');
+  const addedList = item('div', undefined, 'agent-cards-grid');
+  addedList.id = 'agents-added-list';
+
+  const catalogSubhead = item('h3', 'Available to add', 'agent-subhead');
+  const catalogList = item('div', undefined, 'agent-cards-grid');
+  catalogList.id = 'agents-catalog-list';
+
+  agentsSection.append(agentsHead, progressPanel, addedSubhead, addedList, catalogSubhead, catalogList);
+
+  // Consent dialog (one consent box per run; never sends anything before Allow)
+  const consentDialog = /** @type {HTMLDialogElement} */ (item('dialog', undefined, 'doc-dialog agent-consent-dialog'));
+  consentDialog.id = 'agent-consent-dialog';
+  consentDialog.setAttribute('aria-labelledby', 'agent-consent-title');
+  consentDialog.hidden = true;
+
+  const consentShell = item('div', undefined, 'doc-dialog-shell');
+  const consentHead = item('header', undefined, 'doc-dialog-head');
+  const consentTitle = item('h2', 'Allow agent setup?');
+  consentTitle.id = 'agent-consent-title';
+  consentHead.append(consentTitle);
+
+  const consentBody = item('div', undefined, 'doc-dialog-body agent-consent-body');
+  const consentFoot = item('footer', undefined, 'doc-dialog-foot');
+  const consentButtons = item('div', undefined, 'row');
+  const consentCancelBtn = button('Cancel', () => closeConsent());
+  consentCancelBtn.setAttribute('aria-label', 'Cancel agent setup');
+  const consentAllowBtn = button('Allow', () => { void confirmConsentAndStart(); }, { variant: 'primary' });
+  consentAllowBtn.setAttribute('aria-label', 'Allow and start agent setup');
+  consentButtons.append(consentCancelBtn, consentAllowBtn);
+  consentFoot.append(consentButtons);
+  consentShell.append(consentHead, consentBody, consentFoot);
+  consentDialog.append(consentShell);
+
+  consentDialog.addEventListener('cancel', (event) => {
+    event.preventDefault?.();
+    closeConsent();
+  });
+  consentDialog.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault?.();
+      closeConsent();
+    }
+  });
+
+  function stopPolling() {
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function closeConsent() {
+    pendingEntry = null;
+    if (typeof consentDialog.close === 'function' && consentDialog.open) {
+      consentDialog.close();
+    } else {
+      consentDialog.open = false;
+    }
+    consentDialog.hidden = true;
+    consentReturnFocus?.focus?.();
+    consentReturnFocus = null;
+  }
+
+  /**
+   * Open consent dialog for a catalog or custom entry without sending any request.
+   * @param {OnboardingCatalogEntry} entry
+   * @param {HTMLElement | null} [triggerEl]
+   */
+  function openConsent(entry, triggerEl = null) {
+    pendingEntry = entry;
+    consentReturnFocus = triggerEl;
+    consentTitle.textContent = `Allow Jackalope to set up ${entry.label}?`;
+
+    const intro = item('p', 'Review what Jackalope will do for this setup run:');
+    const detailsList = item('ul', undefined, 'agent-consent-list');
+
+    if (!entry.installed && entry.autoInstall) {
+      const domain = extractDomain(entry.installCommand || entry.docsUrl || '');
+      const installLi = item('li');
+      if (entry.installCommand) {
+        installLi.append(
+          document.createTextNode(domain ? `Run the official install command from ${domain}: ` : 'Run the official install command: '),
+          item('code', entry.installCommand),
+        );
+      } else if (entry.docsUrl) {
+        installLi.append(
+          document.createTextNode(domain ? `Run the official installer from ${domain} (` : 'Run the official installer ('),
+          item('code', entry.docsUrl),
+          document.createTextNode(').'),
+        );
+      } else {
+        installLi.textContent = `Install ${entry.label} using its official installer.`;
+      }
+      detailsList.append(installLi);
+    }
+
+    detailsList.append(
+      item('li', 'A sign-in window will open in your browser so you can sign in with your own account.'),
+      item('li', 'Jackalope will run about 4 small checks that use a little of your plan allowance.'),
+      item('li', 'Settings will be saved in your user .mux folder (with a backup of your routing file).'),
+    );
+
+    consentBody.replaceChildren(intro, detailsList);
+    consentDialog.hidden = false;
+    if (typeof consentDialog.showModal === 'function') {
+      if (!consentDialog.open) consentDialog.showModal();
+    } else {
+      consentDialog.open = true;
+    }
+    consentAllowBtn.focus?.();
+  }
+
+  async function confirmConsentAndStart() {
+    const entry = pendingEntry;
+    if (!entry) return;
+    closeConsent();
+
+    const payload = entry.custom
+      ? {
+          custom: { binary: entry.binary, providerId: entry.providerId, label: entry.label },
+          consent: true,
+        }
+      : {
+          catalogId: entry.id,
+          consent: true,
+        };
+
+    activeRunEntry = entry;
+    lastRunStatus = {
+      status: 'running',
+      label: entry.label,
+      phase: 'detect',
+      phases: {
+        detect: { status: 'running', message: `Finding ${entry.label}...` },
+        install: { status: 'pending', message: '' },
+        'sign-in': { status: 'pending', message: '' },
+        verify: { status: 'pending', message: '' },
+        save: { status: 'pending', message: '' },
+      },
+      message: `Starting setup for ${entry.label}...`,
+      needsUser: null,
+      error: null,
+      note: null,
+      readOnlyEnforcement: null,
+    };
+    renderProgressPanel(true);
+
+    try {
+      const started = await post('agents.add.start', payload);
+      activeRunId = started.runId;
+      await pollStatusOnce();
+    } catch (error) {
+      activeRunId = null;
+      lastRunStatus = {
+        ...lastRunStatus,
+        status: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+      };
+      renderProgressPanel(false);
+    }
+  }
+
+  async function pollStatusOnce() {
+    const runId = activeRunId;
+    if (!runId) return;
+    stopPolling();
+    try {
+      const statusData = await post('agents.add.status', { runId });
+      if (activeRunId !== runId) return;
+      lastRunStatus = statusData;
+      renderProgressPanel(false);
+      if (statusData.status === 'running') {
+        pollTimer = setTimeout(() => { void pollStatusOnce(); }, pollIntervalMs);
+      } else {
+        activeRunId = null;
+        if (statusData.status === 'completed') {
+          await refreshAgents();
+          onAgentsChanged?.();
+        }
+      }
+    } catch (error) {
+      if (activeRunId !== runId) return;
+      activeRunId = null;
+      lastRunStatus = {
+        ...(lastRunStatus || {}),
+        status: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+      };
+      renderProgressPanel(false);
+    }
+  }
+
+  async function confirmSignedIn() {
+    if (!activeRunId) return;
+    try {
+      await post('agents.add.confirmSignedIn', { runId: activeRunId });
+      await pollStatusOnce();
+    } catch (error) {
+      tell(error instanceof Error ? error.message : String(error), true);
+    }
+  }
+
+  async function cancelActiveRun() {
+    const runId = activeRunId;
+    stopPolling();
+    if (!runId) {
+      lastRunStatus = null;
+      progressPanel.hidden = true;
+      return;
+    }
+    try {
+      const result = await post('agents.add.cancel', { runId });
+      activeRunId = null;
+      lastRunStatus = {
+        ...(lastRunStatus || {}),
+        status: result?.status || 'canceled',
+        needsUser: null,
+        error: 'Setup was canceled.',
+      };
+      renderProgressPanel(false);
+    } catch (error) {
+      tell(error instanceof Error ? error.message : String(error), true);
+    }
+  }
+
+  async function startReverify(agent) {
+    if (activeRunId) {
+      tell('Finish or cancel the current agent setup first.', true);
+      return;
+    }
+    activeRunEntry = {
+      id: agent.id,
+      label: agent.label,
+      binary: agent.binary || agent.id,
+      providerId: agent.providerId || agent.id,
+      installed: true,
+    };
+    try {
+      const started = await post('agents.reverify', { id: agent.id });
+      activeRunId = started.runId;
+      lastRunStatus = {
+        status: 'running',
+        label: agent.label,
+        phase: 'detect',
+        phases: {
+          detect: { status: 'running', message: '' },
+          install: { status: 'skipped', message: '' },
+          'sign-in': { status: 'pending', message: '' },
+          verify: { status: 'pending', message: '' },
+          save: { status: 'pending', message: '' },
+        },
+        message: `Re-verifying ${agent.label}...`,
+        needsUser: null,
+        error: null,
+        note: null,
+        readOnlyEnforcement: null,
+      };
+      renderProgressPanel(true);
+      await pollStatusOnce();
+    } catch (error) {
+      tell(error instanceof Error ? error.message : String(error), true);
+    }
+  }
+
+  function renderProgressPanel(focusPanel = false) {
+    if (!lastRunStatus) {
+      progressPanel.hidden = true;
+      progressPanel.replaceChildren();
+      return;
+    }
+    progressPanel.hidden = false;
+    const status = lastRunStatus.status;
+    const label = lastRunStatus.label || activeRunEntry?.label || 'Agent';
+    const nodes = [];
+
+    const head = item('div', undefined, 'agent-progress-head');
+    if (status === 'completed') {
+      head.append(item('strong', `${label} is ready`));
+    } else if (status === 'failed') {
+      head.append(item('strong', `Could not add ${label}`));
+    } else if (status === 'canceled') {
+      head.append(item('strong', `Setup canceled for ${label}`));
+    } else {
+      head.append(item('strong', `Setting up ${label}...`));
+    }
+    nodes.push(head);
+
+    const rows = item('ol', undefined, 'agent-progress-steps');
+    for (const [phaseKey, phaseLabel] of PHASE_ORDER) {
+      const phaseData = lastRunStatus.phases?.[phaseKey] || { status: 'pending', message: '' };
+      const li = item('li', undefined, `agent-progress-step is-${phaseData.status || 'pending'}`);
+      li.dataset.phase = phaseKey;
+      li.dataset.status = phaseData.status || 'pending';
+      li.append(
+        item('span', phaseLabel, 'agent-step-name'),
+        item('span', phaseStatusLabel(phaseData.status), 'agent-step-state'),
+      );
+      if (phaseData.message) {
+        li.append(item('span', phaseData.message, 'agent-step-msg'));
+      }
+      rows.append(li);
+    }
+    nodes.push(rows);
+
+    if (status === 'running' && lastRunStatus.needsUser) {
+      const callout = item('div', undefined, 'agent-needs-user');
+      callout.append(item('p', lastRunStatus.needsUser));
+      const signedInBtn = button("I'm signed in", () => { void confirmSignedIn(); }, { variant: 'primary' });
+      signedInBtn.setAttribute('aria-label', "Confirm I'm signed in");
+      callout.append(signedInBtn);
+      nodes.push(callout);
+    }
+
+    if (status === 'completed') {
+      const summary = lastRunStatus.readOnlyEnforcement === 'untested'
+        ? 'It can handle read-only review and analysis tasks as a secondary option without replacing your first choice.'
+        : 'It can handle building, review, and analysis tasks as a secondary option without replacing your first choice.';
+      nodes.push(item('p', summary, 'agent-progress-summary'));
+      if (lastRunStatus.readOnlyEnforcement === 'untested') {
+        nodes.push(item('p', lastRunStatus.note || UNTESTED_READONLY_NOTE, 'agent-progress-note'));
+      }
+    }
+
+    if (status === 'failed' || status === 'canceled') {
+      nodes.push(item('p', lastRunStatus.error || 'Setup did not complete.', 'agent-progress-error'));
+    }
+
+    const actions = item('div', undefined, 'agent-progress-actions');
+    if (status === 'running') {
+      const cancelBtn = button('Cancel', () => { void cancelActiveRun(); });
+      cancelBtn.setAttribute('aria-label', 'Cancel agent setup');
+      actions.append(cancelBtn);
+    } else if (status === 'completed') {
+      const doneBtn = button('Done', () => {
+        lastRunStatus = null;
+        activeRunEntry = null;
+        renderProgressPanel(false);
+      }, { variant: 'primary' });
+      doneBtn.setAttribute('aria-label', 'Close setup summary');
+      actions.append(doneBtn);
+    } else {
+      // Failure or canceled: ONLY a Try again button (no override, ever)
+      const tryAgainBtn = button('Try again', (event) => {
+        const entryToRetry = activeRunEntry;
+        lastRunStatus = null;
+        renderProgressPanel(false);
+        if (entryToRetry) openConsent(entryToRetry, event?.currentTarget || null);
+      }, { variant: 'primary' });
+      tryAgainBtn.setAttribute('aria-label', `Try adding ${label} again`);
+      actions.append(tryAgainBtn);
+    }
+    nodes.push(actions);
+
+    progressPanel.replaceChildren(...nodes);
+    if (focusPanel) progressPanel.focus?.();
+  }
+
+  function renderBanner() {
+    const hasCustomAgent = addedAgents.some((agent) => agent.source !== 'builtin');
+    firstRunBanner.hidden = hasCustomAgent || isBannerDismissed();
+  }
+
+  function renderAddedAgents() {
+    const cards = addedAgents.map((agent) => {
+      const card = item('article', undefined, 'agent-card');
+      card.dataset.agentId = agent.id;
+
+      const top = item('div', undefined, 'agent-card-top');
+      const titleGroup = item('div', undefined, 'agent-card-title');
+      titleGroup.append(item('strong', agent.label));
+      if (agent.version) titleGroup.append(item('span', agent.version, 'agent-version'));
+      top.append(titleGroup);
+
+      const chips = item('div', undefined, 'agent-card-chips');
+      const canEdit = Boolean(agent.canWrite ?? agent.workspaceWrite);
+      chips.append(item('span', canEdit ? 'Can edit files' : 'Read-only', 'agent-chip'));
+      if (agent.readOnlyEnforcement === 'untested') {
+        chips.append(item('span', 'Untested read-only', 'agent-chip is-warn'));
+      }
+      if (agent.changedSinceOnboarding || agent.verified === false) {
+        chips.append(item('span', 'Changed since you added it', 'agent-chip is-warn'));
+      } else {
+        chips.append(item('span', 'Verified', 'agent-chip is-ok'));
+      }
+      top.append(chips);
+      card.append(top);
+
+      card.append(item('p', rulesSentence(agent.rulesDelivery), 'agent-card-rules'));
+      if (agent.readOnlyEnforcement === 'untested') {
+        card.append(item('p', UNTESTED_READONLY_NOTE, 'agent-card-caveat'));
+      }
+
+      const controls = item('div', undefined, 'agent-card-controls');
+      if (agent.source !== 'builtin' && (agent.changedSinceOnboarding || agent.verified === false)) {
+        const reverifyBtn = button('Re-verify', () => { void startReverify(agent); }, { variant: 'primary' });
+        reverifyBtn.setAttribute('aria-label', `Re-verify ${agent.label}`);
+        controls.append(reverifyBtn);
+      }
+
+      const menu = item('details', undefined, 'agent-change-menu');
+      const summary = item('summary', 'Change');
+      summary.setAttribute('aria-label', `Change settings for ${agent.label}`);
+      const menuList = item('div', undefined, 'agent-change-items');
+
+      const changeAction = async (fields, successMsg) => {
+        try {
+          await post('agents.change', { id: agent.id, ...fields });
+          menu.open = false;
+          tell(successMsg);
+          await refreshAgents();
+          onAgentsChanged?.();
+        } catch (error) {
+          tell(error instanceof Error ? error.message : String(error), true);
+        }
+      };
+
+      menuList.append(
+        button('Use for Building', () => { void changeAction({ preset: 'building' }, `${agent.label} set for Building.`); }),
+        button('Use for Reviewing', () => { void changeAction({ preset: 'reviewing' }, `${agent.label} set for Reviewing.`); }),
+        button('Use for Everything', () => { void changeAction({ preset: 'everything' }, `${agent.label} set for Everything.`); }),
+        button('Make first choice', () => { void changeAction({ placement: 'primary' }, `${agent.label} is now first choice.`); }),
+      );
+
+      if (agent.source !== 'builtin') {
+        menuList.append(
+          button('Re-verify', () => {
+            menu.open = false;
+            void startReverify(agent);
+          }),
+          button('Disable', () => {
+            pendingDisableId = agent.id;
+            menu.open = false;
+            renderAddedAgents();
+          }),
+        );
+      }
+
+      menu.append(summary, menuList);
+      controls.append(menu);
+      card.append(controls);
+
+      if (pendingDisableId === agent.id) {
+        const confirmRow = item('div', undefined, 'agent-disable-confirm');
+        confirmRow.append(item('span', `Disable ${agent.label} and remove it from task routes?`));
+        const confirmBtn = button('Confirm disable', async () => {
+          try {
+            await post('agents.disable', { id: agent.id });
+            pendingDisableId = null;
+            tell(`${agent.label} disabled.`);
+            await refreshAgents();
+            onAgentsChanged?.();
+          } catch (error) {
+            tell(error instanceof Error ? error.message : String(error), true);
+          }
+        }, { variant: 'primary' });
+        const cancelBtn = button('Cancel', () => {
+          pendingDisableId = null;
+          renderAddedAgents();
+        });
+        confirmRow.append(confirmBtn, cancelBtn);
+        card.append(confirmRow);
+      }
+
+      return card;
+    });
+
+    if (cards.length) {
+      addedList.replaceChildren(...cards);
+    } else {
+      addedList.replaceChildren(item('p', 'No agents added yet.', 'empty'));
+    }
+  }
+
+  function renderCatalog() {
+    const cards = catalogEntries.map((entry) => {
+      const card = item('article', undefined, 'agent-card agent-catalog-card');
+      card.dataset.catalogId = entry.id;
+
+      const top = item('div', undefined, 'agent-card-top');
+      top.append(item('strong', entry.label));
+      const statusText = entry.alreadyAdded
+        ? 'Already added'
+        : entry.status === 'advanced'
+          ? 'Advanced'
+          : entry.installed
+            ? 'Installed'
+            : 'Not installed';
+      top.append(item('span', statusText, `agent-chip ${entry.alreadyAdded ? 'is-ok' : entry.status === 'advanced' ? 'is-warn' : ''}`.trim()));
+      card.append(top);
+
+      if (entry.planNote) card.append(item('p', entry.planNote, 'agent-card-plan'));
+      if (Array.isArray(entry.caveats) && entry.caveats.length) {
+        card.append(item('p', entry.caveats[0], 'agent-card-caveat'));
+      }
+
+      const actions = item('div', undefined, 'agent-card-controls');
+      if (entry.status === 'advanced') {
+        if (entry.docsUrl) {
+          const link = externalLink('Install & docs', entry.docsUrl);
+          if (link) actions.append(link);
+        }
+      } else if (!entry.alreadyAdded) {
+        const addBtn = button(`Add ${entry.label}`, (event) => {
+          openConsent(entry, event?.currentTarget || null);
+        }, { variant: 'primary' });
+        addBtn.setAttribute('aria-label', `Add ${entry.label}`);
+        actions.append(addBtn);
+      }
+      if (actions.children.length) card.append(actions);
+      return card;
+    });
+
+    // Custom CLI ("Other CLI") card
+    const customCard = item('article', undefined, 'agent-card agent-catalog-card agent-custom-card');
+    customCard.dataset.catalogId = 'other-cli';
+    const customTop = item('div', undefined, 'agent-card-top');
+    customTop.append(item('strong', 'Other CLI'), item('span', 'Advanced', 'agent-chip is-warn'));
+    customCard.append(
+      customTop,
+      item('p', 'Add another command-line agent you already installed.', 'agent-card-plan'),
+    );
+    const customRow = item('div', undefined, 'agent-custom-row');
+    const customInput = /** @type {HTMLInputElement} */ (item('input'));
+    customInput.type = 'text';
+    customInput.placeholder = 'Command name (e.g. my-agent)';
+    customInput.setAttribute('aria-label', 'Command name');
+    customInput.value = customCommandDraft;
+    customInput.addEventListener('input', () => { customCommandDraft = customInput.value; });
+    const customAddBtn = button('Add CLI', (event) => {
+      const cmd = customInput.value.trim();
+      if (!/^[a-zA-Z0-9._-]{1,64}$/.test(cmd)) {
+        tell('Enter a valid command name (letters, numbers, dots, hyphens).', true);
+        return;
+      }
+      const id = cmd.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'custom-cli';
+      openConsent({
+        id,
+        providerId: id,
+        binary: cmd,
+        label: cmd,
+        installed: true,
+        autoInstall: false,
+        custom: true,
+      }, event?.currentTarget || null);
+    });
+    customAddBtn.setAttribute('aria-label', 'Add custom CLI');
+    customRow.append(customInput, customAddBtn);
+    customCard.append(customRow);
+    cards.push(customCard);
+
+    catalogList.replaceChildren(...cards);
+  }
+
+  async function refreshAgents() {
+    try {
+      const [listResult, catalogResult] = await Promise.all([
+        post('agents.list', {}),
+        post('agents.catalog', {}),
+      ]);
+      addedAgents = Array.isArray(listResult?.agents) ? listResult.agents : [];
+      catalogEntries = Array.isArray(catalogResult?.entries) ? catalogResult.entries : [];
+      renderBanner();
+      renderAddedAgents();
+      renderCatalog();
+    } catch {
+      // Keep existing UI state if server is temporarily unavailable.
+    }
+  }
+
+  return {
+    agentsSection,
+    consentDialog,
+    firstRunBanner,
+    progressPanel,
+    addedList,
+    catalogList,
+    refresh: refreshAgents,
+    openConsent,
+    closeConsent,
+    destroy: stopPolling,
+  };
+}
 
 async function checkFirstRunWelcome(prefs) {
   if (welcomeChecked) return;
