@@ -64,7 +64,7 @@ function trapFocus(dialog, event) {
  *     onSignInPrompt: (info: { label: string, onConfirm: () => Promise<void>, onSkip?: () => void }) => void,
  *     opts?: { signal?: AbortSignal },
  *   ) => Promise<{ ok: boolean, message?: string }>,
- *   addChatProfile: (chat: { provider: string, label: string }) => Promise<void>,
+ *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<void>,
  *   onOpenProject: () => void,
@@ -377,25 +377,47 @@ export function createGuidedSetup(deps) {
             if (!state) return;
             if (box.checked) {
               if (!state.selectedChats.includes(chat.id)) state.selectedChats.push(chat.id);
+              if (!state.chatTiers[chat.id]) state.chatTiers[chat.id] = 'free';
             } else {
               state.selectedChats = state.selectedChats.filter((id) => id !== chat.id);
             }
-            if (chat.id === 'other') render();
+            render();
           });
           label.append(box, el('span', chat.label));
           row.append(label);
-          if (chat.id === 'other' && box.checked) {
-            const otherInput = /** @type {HTMLInputElement} */ (document.createElement('input'));
-            otherInput.type = 'text';
-            otherInput.placeholder = 'Name for this chat';
-            otherInput.value = state.otherChatName;
-            otherInput.setAttribute('aria-label', 'Name for other chat');
-            otherInput.addEventListener('input', () => { if (state) state.otherChatName = otherInput.value; });
-            row.append(otherInput);
+          if (box.checked) {
+            if (chat.id === 'other') {
+              const otherInput = /** @type {HTMLInputElement} */ (document.createElement('input'));
+              otherInput.type = 'text';
+              otherInput.placeholder = 'Name for this chat';
+              otherInput.value = state.otherChatName;
+              otherInput.setAttribute('aria-label', 'Name for other chat');
+              otherInput.addEventListener('input', () => { if (state) state.otherChatName = otherInput.value; });
+              row.append(otherInput);
+            }
+            const tierSelect = /** @type {HTMLSelectElement} */ (document.createElement('select'));
+            tierSelect.className = 'guided-setup-tier';
+            tierSelect.setAttribute('aria-label', `${stepDef.tierLabel || 'Free or paid?'} (${chat.label})`);
+            const freeOpt = document.createElement('option');
+            freeOpt.value = 'free';
+            freeOpt.textContent = 'Free';
+            const paidOpt = document.createElement('option');
+            paidOpt.value = 'paid';
+            paidOpt.textContent = 'Paid';
+            tierSelect.append(freeOpt, paidOpt);
+            tierSelect.value = state.chatTiers[chat.id] === 'paid' ? 'paid' : 'free';
+            tierSelect.addEventListener('change', () => {
+              if (!state) return;
+              state.chatTiers[chat.id] = tierSelect.value === 'paid' ? 'paid' : 'free';
+            });
+            row.append(tierSelect);
           }
           list.append(row);
         }
         body.append(list);
+        if (stepDef.otherNote) {
+          body.append(el('p', stepDef.otherNote, 'guided-setup-note'));
+        }
       }
       return;
     }
@@ -638,7 +660,7 @@ export function createGuidedSetup(deps) {
         }
       };
 
-      await applyWizardPlan(state, {
+      const summary = await applyWizardPlan(state, {
         onboardHelper: (helper, stepOpts) => new Promise((resolve, reject) => {
           let settled = false;
           /** @param {{ ok: boolean, message?: string }} res */
@@ -698,7 +720,8 @@ export function createGuidedSetup(deps) {
       applying = false;
       finished = true;
       signInBox.hidden = true;
-      renderDone(container);
+      const chatDockSkipped = summary.some((s) => s.key.startsWith('chat-') && s.ok && s.docked === false);
+      renderDone(container, { chatDockSkipped });
       ensureBodyVisible(dlg, container);
     } catch {
       applying = false;
@@ -710,10 +733,16 @@ export function createGuidedSetup(deps) {
     }
   }
 
-  /** @param {HTMLElement} container */
-  function renderDone(container) {
+  /**
+   * @param {HTMLElement} container
+   * @param {{ chatDockSkipped?: boolean }} [opts]
+   */
+  function renderDone(container, opts = {}) {
     const doneWrap = el('div', '', 'guided-setup-done');
     doneWrap.append(el('h3', WIZARD_COPY.doneTitle));
+    if (opts.chatDockSkipped) {
+      doneWrap.append(el('p', WIZARD_COPY.noChatPaneNote, 'guided-setup-note guided-setup-no-chat-note'));
+    }
     const actions = el('div', '', 'guided-setup-done-actions');
     const openProjBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.openProjectButton, 'btn primary'));
     openProjBtn.type = 'button';

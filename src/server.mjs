@@ -342,7 +342,7 @@ export async function startWorkspace({
       return started;
     },
   });
-  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, getJobs: () => control.snapshot().jobs });
+  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, getJobs: () => control.snapshot().jobs, seedLayouts: true });
   const running = new Map();
   const openingProfiles = new Set();
   let closePromise;
@@ -471,12 +471,20 @@ export async function startWorkspace({
           if (input.action === 'add') {
             if (!chatUrls.has(input.provider)) throw chatError('Select a supported chat provider.');
             if (!['free', 'paid'].includes(input.tier ?? 'free')) throw chatError('Choose a valid plan.');
+            const requestedRole = typeof input.role === 'string' && input.role.trim() ? input.role.trim() : null;
+            if (requestedRole && !/^[a-z][a-z0-9_-]{0,31}$/.test(requestedRole)) {
+              throw chatError('Choose a valid chat role.');
+            }
             const accounts = await listAccounts(muxAccountsFile);
             let number = accounts.filter((account) => account.provider === input.provider && account.surface === 'chat-manual').length + 1;
             while (accounts.some((account) => account.label === `${input.provider} ${number}`)) number += 1;
+            const customLabel = typeof input.label === 'string' ? input.label.trim() : '';
+            const label = customLabel && customLabel.length <= 80 && !/[\x00-\x1f]/.test(customLabel)
+              ? customLabel
+              : `${input.provider} ${number}`;
             const id = `${input.provider}-${randomUUID()}`;
             await addAccount(muxAccountsFile, {
-              id, provider: input.provider, role: providerRoles.get(input.provider), label: `${input.provider} ${number}`,
+              id, provider: input.provider, role: requestedRole ?? providerRoles.get(input.provider), label,
               tier: input.tier ?? 'free', color: '', surface: 'chat-manual', browser_profile: `mux-managed-${id}`,
             });
             return send(response, 201, { id });

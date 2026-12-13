@@ -2546,6 +2546,25 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       update();
     }
     leaves.get(pane.id)?.attachAccount?.(id);
+  }, attachChatAccountToExistingPane(id) {
+    let firstChat = null;
+    let containingChat = null;
+    visitPanes(layout, (pane) => {
+      if (pane.kind !== 'chat') return;
+      firstChat ??= pane;
+      if (pane.accounts?.includes(id)) containingChat ??= pane;
+    });
+    const target = containingChat ?? firstChat;
+    if (!target) return false;
+    const leaf = leaves.get(target.id);
+    if (leaf?.attachAccountTab) {
+      leaf.attachAccountTab(id);
+    } else {
+      target.accounts = [...new Set([...(target.accounts ?? []), id])];
+      target.account ??= id;
+      store();
+    }
+    return true;
   }, setChatAccounts(accounts) {
     const ids = new Set(accounts.map(({ id }) => id));
     const previous = chatAccounts ?? [];
@@ -2646,7 +2665,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     initialized = true;
     safe(async () => {
       const savedState = await post('state.load');
-      if (savedState) data = savedState;
+      let firstLaunchLayout = null;
+      if (savedState?.ranges) data = savedState;
+      else if (savedState?.firstLaunchLayout) firstLaunchLayout = savedState.firstLaunchLayout;
       const valid = [];
       for (const range of data.ranges) {
         try {
@@ -2661,11 +2682,15 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       }
       for (const range of valid) if (!data.ranges.includes(range)) data.ranges.push(range);
       if (!valid.includes(activeRange())) data.activeRange = valid[0].id;
+      if (firstLaunchLayout && !activeRange().layout) {
+        activeRange().layout = firstLaunchLayout;
+      }
       for (const range of data.ranges) {
         range.layout = migrateLayout(range.layout);
         visitPanes(range.layout, (pane) => { if (pane.kind === 'terminal') delete pane.resume; });
       }
       layout = activeRange().layout ?? newPane('empty');
+      if (firstLaunchLayout) store();
       ready = true;
       await loadAgentManifests();
       for (const range of data.ranges) {

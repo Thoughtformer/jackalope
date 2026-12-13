@@ -35,6 +35,7 @@ export const WIZARD_COPY = Object.freeze({
   skipStepButton: 'Skip this one',
   errorTitle: 'Setup paused',
   errorMessage: 'Something went wrong. You can close this and try again from Settings.',
+  noChatPaneNote: 'Your current layout does not have a chat panel, so your chats were not placed yet. Click + on any panel header and choose Chat to add one.',
   steps: Object.freeze([
     {
       id: 'helpers',
@@ -52,6 +53,8 @@ export const WIZARD_COPY = Object.freeze({
       text: 'Like Claude, ChatGPT, Gemini or Grok in your browser. Jackalope can keep them right next to your helpers so you can pass work back and forth.',
       yesLabel: 'Yes',
       noLabel: 'No',
+      tierLabel: 'Free or paid?',
+      otherNote: 'Note: "Other" uses the ChatGPT browser profile for now.',
     },
     {
       id: 'workflows',
@@ -86,7 +89,7 @@ export const WIZARD_COPY = Object.freeze({
     {
       id: 'handoffs',
       title: 'Passing work between helpers',
-      text: "When one helper finishes, it can hand the work to the next one with short notes so nothing gets lost. Jackalope keeps a record of who did what. You don't have to do anything.",
+      text: "When you want a second opinion from a browser chat, Jackalope can prepare a short handoff note in your terminal for you to copy and paste into the chat tab. You copy the chat's reply back into your project so your next helper can pick up from there.",
     },
     {
       id: 'shortcuts',
@@ -218,6 +221,7 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'green
     customHelperCommand: '',
     useChats: /** @type {boolean | null} */ (null),
     selectedChats: /** @type {string[]} */ ([]),
+    chatTiers: /** @type {Record<string, 'free' | 'paid'>} */ ({}),
     otherChatName: '',
     useWorkflow: /** @type {boolean | null} */ (true),
     useRoles: /** @type {boolean | null} */ (null),
@@ -309,10 +313,13 @@ export function buildReviewChecklist(state, { themeNames = {} } = {}) {
 
   if (state.useChats && state.selectedChats.length) {
     const names = state.selectedChats.map((id) => {
-      if (id === 'other' && state.otherChatName.trim()) return state.otherChatName.trim();
-      return CHAT_CHOICES.find((c) => c.id === id)?.label || id;
+      const base = id === 'other' && state.otherChatName.trim()
+        ? state.otherChatName.trim()
+        : (CHAT_CHOICES.find((c) => c.id === id)?.label || id);
+      const tier = state.chatTiers?.[id] === 'paid' ? 'Paid' : 'Free';
+      return `${base} (${tier})`;
     });
-    items.push(`Add browser chat tabs for: ${names.join(', ')}.`);
+    items.push(`Add browser chat tabs for: ${names.join(', ')} — set as second opinion for reviews.`);
   }
 
   if (state.useWorkflow) {
@@ -367,7 +374,7 @@ export const DEFAULT_STEP_TIMEOUT_MS = 45_000;
  * @param {ReturnType<typeof createInitialWizardState>} state
  * @param {{
  *   onboardHelper: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal }) => Promise<{ ok: boolean, message?: string }>,
- *   addChatProfile: (chat: { provider: string, label: string }) => Promise<void>,
+ *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<void>,
  *   saveTheme: (themeId: string) => Promise<void>,
@@ -377,7 +384,7 @@ export const DEFAULT_STEP_TIMEOUT_MS = 45_000;
  * }} handlers
  */
 export async function applyWizardPlan(state, handlers) {
-  /** @type {Array<{ key: string, label: string, ok: boolean, message?: string }>} */
+  /** @type {Array<{ key: string, label: string, ok: boolean, message?: string, docked?: boolean }>} */
   const summary = [];
   const timeoutMs = typeof handlers.stepTimeoutMs === 'number' && handlers.stepTimeoutMs > 0
     ? handlers.stepTimeoutMs
@@ -442,7 +449,7 @@ export async function applyWizardPlan(state, handlers) {
         return;
       }
       handlers.onStepUpdate?.({ key, label, status: 'done' });
-      summary.push({ key, label, ok: true });
+      summary.push({ key, label, ok: true, ...(res && typeof res === 'object' && 'docked' in res ? { docked: Boolean(res.docked) } : {}) });
     } catch (error) {
       if (signal?.aborted) return;
       const raw = error instanceof Error ? error.message : String(error);
@@ -470,7 +477,7 @@ export async function applyWizardPlan(state, handlers) {
     );
   }
 
-  // 2. Browser chat profiles
+  // 2. Browser chat profiles (default job: second opinion / reviewer for review & spec critique)
   if (!signal?.aborted && state.useChats && state.selectedChats.length) {
     for (const chatId of state.selectedChats) {
       if (signal?.aborted) break;
@@ -478,8 +485,9 @@ export async function applyWizardPlan(state, handlers) {
         ? state.otherChatName.trim()
         : (CHAT_CHOICES.find((c) => c.id === chatId)?.label || chatId);
       const provider = chatId === 'other' ? 'chatgpt' : chatId;
+      const tier = state.chatTiers?.[chatId] === 'paid' ? 'paid' : 'free';
       await runTask(`chat-${chatId}`, `Add ${label} browser chat`, () =>
-        handlers.addChatProfile({ provider, label }),
+        handlers.addChatProfile({ provider, label, tier, role: 'reviewer' }),
       );
     }
   }

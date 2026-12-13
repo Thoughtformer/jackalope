@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const DEFAULT_ROLES_SOURCE = fileURLToPath(new URL('../kit/roles', import.meta.url));
 const DEFAULT_WORKFLOWS_SOURCE = fileURLToPath(new URL('../kit/workflows', import.meta.url));
+const DEFAULT_LAYOUTS_SOURCE = fileURLToPath(new URL('../kit/layouts', import.meta.url));
 const MANIFEST_NAME = 'starter-templates.json';
 
 function sha256(content) {
@@ -130,4 +131,62 @@ export function seedStarterTemplates({
   }
 
   return { manifestPath, results };
+}
+
+/**
+ * Load a shipped starter layout JSON file (e.g. kit/layouts/flow-state.json).
+ * @param {string} [name]
+ * @param {string} [layoutsSource]
+ */
+export function loadShippedStarterLayout(name = 'flow-state', layoutsSource = DEFAULT_LAYOUTS_SOURCE) {
+  const filePath = join(layoutsSource, `${name}.json`);
+  if (!existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+    if (parsed && typeof parsed === 'object' && parsed.layout && typeof parsed.layout === 'object') {
+      return { name: String(parsed.name || name), version: Number(parsed.version) || 1, layout: parsed.layout };
+    }
+  } catch {}
+  return null;
+}
+
+/**
+ * Non-destructively seed shipped starter layout ("flow-state") on first launch only.
+ * - Runs only when no existing saved-layouts.json AND no existing layout.json exist
+ *   and the layout has not been seeded before.
+ * - Never overwrites an existing layout named "flow-state" or touches existing users.
+ */
+export function seedStarterLayouts({
+  stateDirectory,
+  layoutsSource = DEFAULT_LAYOUTS_SOURCE,
+  layoutName = 'flow-state',
+} = {}) {
+  if (!stateDirectory) throw new Error('stateDirectory is required to seed starter layouts');
+  const starter = loadShippedStarterLayout(layoutName, layoutsSource);
+  if (!starter) return { seeded: false, applyOnFirstLaunch: false, layout: null };
+
+  const manifestPath = join(stateDirectory, MANIFEST_NAME);
+  const manifest = readManifest(manifestPath);
+  const seeded = { ...manifest.seeded };
+  const key = `layouts/${layoutName}.json`;
+  const layoutFile = join(stateDirectory, 'layout.json');
+  const savedLayoutsFile = join(stateDirectory, 'saved-layouts.json');
+
+  const hasSavedState = existsSync(layoutFile);
+  const hasSavedLayouts = existsSync(savedLayoutsFile);
+  const alreadySeeded = Boolean(seeded[key]);
+
+  if (alreadySeeded || hasSavedState || hasSavedLayouts) {
+    return { seeded: false, applyOnFirstLaunch: false, layout: null };
+  }
+
+  mkdirSync(stateDirectory, { recursive: true });
+  const payload = {
+    schemaVersion: 1,
+    layouts: [{ name: starter.name, layout: starter.layout, savedAt: new Date().toISOString() }],
+  };
+  writeFileSync(savedLayoutsFile, JSON.stringify(payload), { encoding: 'utf8', flag: 'wx' });
+  seeded[key] = { version: starter.version, sha256: sha256(JSON.stringify(starter.layout)) };
+  writeFileSync(manifestPath, `${JSON.stringify({ seeded }, null, 2)}\n`, 'utf8');
+  return { seeded: true, applyOnFirstLaunch: true, layout: starter.layout };
 }

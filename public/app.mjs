@@ -210,6 +210,10 @@ function renderSelections() {
 async function muxChatAction(action, fields) {
   const result = await send('/api/mux-chat', { action, ...fields });
   if (['add', 'rename', 'set', 'cap', 'remove'].includes(action)) await refreshMuxChat();
+  if (action === 'add' && result?.id) {
+    const docked = workbenchPanes.attachChatAccountToExistingPane?.(result.id) ?? false;
+    return { ...result, docked };
+  }
   return result;
 }
 
@@ -2311,8 +2315,9 @@ const guidedSetup = createGuidedSetup({
     }
     return { ok: false, message: `Skipped ${helper.label}. You can add it later in Accounts.` };
   },
-  async addChatProfile({ provider, label }) {
-    await muxChatAction('add', { provider, label });
+  async addChatProfile({ provider, label, tier = 'free', role = 'reviewer' }) {
+    const res = await muxChatAction('add', { provider, label, tier, role });
+    return { docked: Boolean(res?.docked) };
   },
   async saveRouting(routes) {
     await post('preference.save', { preferences: { routes } });
