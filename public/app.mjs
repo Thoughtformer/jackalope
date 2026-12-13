@@ -1733,22 +1733,45 @@ for (const [heading, names] of [
 let appearanceLoaded = false;
 const themeEditor = createThemeEditor({ item, button, pick, post, tell, defaultLogoChroma, setLogoChroma, syncTerminalTheme });
 const SPLASH_SEEN_KEY = 'jackalope-splash-seen';
+let earlySplashSkip = false;
+const onEarlySplashInput = () => { earlySplashSkip = true; };
+for (const ev of ['pointerdown', 'mousedown', 'touchstart', 'click', 'keydown']) {
+  document.addEventListener(ev, onEarlySplashInput, true);
+}
 
-function setupLaunchSplash({ overlay, enabled, reducedMotion, storage = typeof localStorage !== 'undefined' ? localStorage : null, doc = typeof document !== 'undefined' ? document : null }) {
+function setupLaunchSplash({
+  overlay,
+  enabled,
+  reducedMotion,
+  seenFromPrefs = false,
+  earlySkipped = false,
+  onSeen = null,
+  storage = typeof localStorage !== 'undefined' ? localStorage : null,
+  doc = typeof document !== 'undefined' ? document : null,
+}) {
   if (!overlay) return { playing: false, skippable: false, skip() {} };
   if (!enabled || reducedMotion) {
     overlay.hidden = true;
     return { playing: false, skippable: false, skip() {} };
   }
-  let seenBefore = false;
+  let seenLocal = false;
   try {
-    seenBefore = storage?.getItem?.(SPLASH_SEEN_KEY) === '1';
+    seenLocal = storage?.getItem?.(SPLASH_SEEN_KEY) === '1';
   } catch {
-    seenBefore = false;
+    seenLocal = false;
   }
+  const seenBefore = Boolean(seenFromPrefs) || seenLocal;
   const markSeen = () => {
     try { storage?.setItem?.(SPLASH_SEEN_KEY, '1'); } catch {}
+    try { onSeen?.(); } catch {}
   };
+  if (seenBefore && earlySkipped) {
+    overlay.hidden = true;
+    overlay.classList?.remove?.('playing', 'is-skippable');
+    markSeen();
+    return { playing: false, skippable: true, skip() {} };
+  }
+  const skipEvents = ['pointerdown', 'mousedown', 'touchstart', 'click', 'keydown'];
   let done = false;
   const finish = () => {
     if (done) return;
@@ -1757,9 +1780,7 @@ function setupLaunchSplash({ overlay, enabled, reducedMotion, storage = typeof l
     overlay.classList?.remove?.('playing', 'is-skippable');
     markSeen();
     if (seenBefore) {
-      doc?.removeEventListener?.('pointerdown', onSkip, true);
-      doc?.removeEventListener?.('click', onSkip, true);
-      doc?.removeEventListener?.('keydown', onSkip, true);
+      for (const ev of skipEvents) doc?.removeEventListener?.(ev, onSkip, true);
     }
   };
   const onSkip = (event) => {
@@ -1773,14 +1794,15 @@ function setupLaunchSplash({ overlay, enabled, reducedMotion, storage = typeof l
   });
   if (seenBefore) {
     overlay.classList?.add?.('is-skippable');
-    doc?.addEventListener?.('pointerdown', onSkip, true);
-    doc?.addEventListener?.('click', onSkip, true);
-    doc?.addEventListener?.('keydown', onSkip, true);
+    for (const ev of skipEvents) doc?.addEventListener?.(ev, onSkip, true);
   }
   return { playing: true, skippable: seenBefore, skip: finish };
 }
 
 function loadAppearance(prefs) {
+  for (const ev of ['pointerdown', 'mousedown', 'touchstart', 'click', 'keydown']) {
+    document.removeEventListener(ev, onEarlySplashInput, true);
+  }
   appearanceLoaded = true;
   localStorage.setItem('jackalope-terminal-predictions', String(prefs.terminalPredictions ?? (localStorage.getItem('jackalope-terminal-predictions') === 'true')));
   localStorage.setItem('jackalope-warn-secret-paste', String(prefs.warnSecretPaste ?? (localStorage.getItem('jackalope-warn-secret-paste') !== 'false')));
@@ -1800,6 +1822,13 @@ function loadAppearance(prefs) {
     overlay: $('splash'),
     enabled: Boolean(splash),
     reducedMotion: Boolean(matchMedia('(prefers-reduced-motion: reduce)').matches),
+    seenFromPrefs: Boolean(prefs.splashSeen || prefs.welcomeSeenVersion),
+    earlySkipped: earlySplashSkip,
+    onSeen: () => {
+      if (!prefs.splashSeen) {
+        void post('preference.save', { preferences: { splashSeen: true } }).catch(() => {});
+      }
+    },
   });
   if (splashState.playing) {
     const overlay = $('splash');

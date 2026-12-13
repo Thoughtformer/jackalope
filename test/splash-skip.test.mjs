@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import { startWorkspace } from '../src/server.mjs';
 
 const appSource = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
 
@@ -9,7 +13,7 @@ function loadSetupLaunchSplash() {
   const start = appSource.indexOf("const SPLASH_SEEN_KEY = 'jackalope-splash-seen';");
   const end = appSource.indexOf('function loadAppearance(', start);
   assert.ok(start >= 0 && end > start, 'Could not extract setupLaunchSplash');
-  return runInNewContext(`${appSource.slice(start, end)}\nsetupLaunchSplash`, {});
+  return runInNewContext(`${appSource.slice(start, end)}\nsetupLaunchSplash`, { document: makeFakeDoc() });
 }
 
 function makeFakeOverlay() {
@@ -128,4 +132,98 @@ test('splash respects prefers-reduced-motion and handles unavailable/throwing st
   assert.equal(overlayBroken.hidden, false);
   overlayBroken.dispatch('animationend');
   assert.equal(overlayBroken.hidden, true);
+});
+
+test('splash remains skippable across different random loopback ports via persisted server preference and honors early tap/click', () => {
+  const setupLaunchSplash = loadSetupLaunchSplash();
+  const serverPrefs = { splashSeen: false };
+
+  // Launch 1 on port A: empty localStorage + splashSeen=false -> plays in full, early click ignored
+  const overlayA = makeFakeOverlay();
+  const docA = makeFakeDoc();
+  const rA = setupLaunchSplash({
+    overlay: overlayA,
+    enabled: true,
+    reducedMotion: false,
+    seenFromPrefs: serverPrefs.splashSeen,
+    earlySkipped: true,
+    onSeen: () => { serverPrefs.splashSeen = true; },
+    storage: makeStorage(),
+    doc: docA,
+  });
+  assert.equal(rA.playing, true);
+  assert.equal(rA.skippable, false);
+  assert.equal(overlayA.hidden, false);
+  overlayA.dispatch('animationend');
+  assert.equal(serverPrefs.splashSeen, true);
+
+  // Launch 2 on port B: brand-new empty localStorage, but serverPrefs.splashSeen=true -> skippable by click/tap/key!
+  const overlayB = makeFakeOverlay();
+  const docB = makeFakeDoc();
+  const rB = setupLaunchSplash({
+    overlay: overlayB,
+    enabled: true,
+    reducedMotion: false,
+    seenFromPrefs: serverPrefs.splashSeen,
+    storage: makeStorage(),
+    doc: docB,
+  });
+  assert.equal(rB.playing, true);
+  assert.equal(rB.skippable, true);
+  docB.dispatch('mousedown');
+  assert.equal(overlayB.hidden, true);
+
+  // Launch 3 on port C: user clicked/tapped before /api/control finished -> skips immediately
+  const overlayC = makeFakeOverlay();
+  const rC = setupLaunchSplash({
+    overlay: overlayC,
+    enabled: true,
+    reducedMotion: false,
+    seenFromPrefs: serverPrefs.splashSeen,
+    earlySkipped: true,
+    storage: makeStorage(),
+    doc: makeFakeDoc(),
+  });
+  assert.equal(rC.playing, false);
+  assert.equal(overlayC.hidden, true);
+});
+
+test('preference.save persists splashSeen:true across server restarts on different random ports', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jackalope-splash-prefs-'));
+  const workspaceRoot = join(root, 'workspace');
+  const stateDirectory = join(root, 'state');
+  await mkdir(workspaceRoot, { recursive: true });
+  await mkdir(stateDirectory, { recursive: true });
+
+  const ws1 = await startWorkspace({
+    port: 0,
+    workspaceRoot,
+    stateDirectory,
+    adapters: { discoverProviders: async () => [] },
+  });
+  try {
+    const saveRes = await fetch(`${ws1.origin}/api/control`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ws1.origin, 'x-jackalope-token': ws1.token },
+      body: JSON.stringify({ action: 'preference.save', preferences: { splashSeen: true } }),
+    });
+    assert.equal(saveRes.status, 200);
+  } finally {
+    await ws1.close();
+  }
+
+  // Restart on a new random port, reading the same stateDirectory
+  const ws2 = await startWorkspace({
+    port: 0,
+    workspaceRoot,
+    stateDirectory,
+    adapters: { discoverProviders: async () => [] },
+  });
+  try {
+    const snap = await (await fetch(`${ws2.origin}/api/control`, { headers: { 'x-jackalope-token': ws2.token } })).json();
+    assert.equal(snap.preferences.splashSeen, true);
+  } finally {
+    await ws2.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  }
 });
