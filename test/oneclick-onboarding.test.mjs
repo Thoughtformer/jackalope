@@ -670,3 +670,99 @@ test('agents.change, agents.reverify, and agents.disable update routes and manif
     }
   });
 });
+
+test('agents.catalog computes true state (not_installed, installed_unverified, ready, disabled), built-in binary check, and claude/claude-code reconciliation', async () => {
+  await withIsolatedEnv(async ({ muxHome, stateDirectory, workspaceRoot }) => {
+    const installedBins = new Set();
+    const ws = await startWorkspace({
+      port: 0,
+      stateDirectory,
+      workspaceRoot,
+      adapters: {
+        discoverProviders: async () => [],
+        resolveProviderCommand: (_providerId, { binaryFor }) => {
+          const bin = binaryFor();
+          if (installedBins.has(bin)) return { command: `/fake/bin/${bin}`, prefixArgs: [] };
+          return { command: null, prefixArgs: [], error: 'not found' };
+        },
+        launch: async (cmd, args) => {
+          if (args.includes('--version')) return { code: 0, stdout: `${cmd.split('/').pop()} 2.1.346\n`, stderr: '' };
+          return { code: 0, stdout: '', stderr: '' };
+        },
+      },
+    });
+    try {
+      // 1. Nothing installed: built-in codex/agy must NOT be ready; aider/gemini-cli/claude-code are not_installed
+      const catNone = await postControl(ws, { action: 'agents.catalog' });
+      const byIdNone = Object.fromEntries(catNone.json.result.entries.map((e) => [e.id, e]));
+      assert.equal(byIdNone.codex.state, 'not_installed');
+      assert.equal(byIdNone.codex.alreadyAdded, false);
+      assert.equal(byIdNone.codex.builtIn, true);
+      assert.equal(byIdNone.agy.state, 'not_installed');
+      assert.equal(byIdNone.agy.alreadyAdded, false);
+      assert.equal(byIdNone.agy.builtIn, true);
+      assert.equal(byIdNone.aider.state, 'not_installed');
+      assert.equal(byIdNone.aider.alreadyAdded, false);
+      assert.equal(byIdNone['gemini-cli'].state, 'not_installed');
+      assert.equal(byIdNone['gemini-cli'].alreadyAdded, false);
+      assert.equal(byIdNone['claude-code'].state, 'not_installed');
+      assert.equal(byIdNone['claude-code'].alreadyAdded, false);
+
+      // 2. Install codex, agy, claude, aider: codex & agy become ready; claude-code & aider stay installed_unverified
+      installedBins.add('codex');
+      installedBins.add('agy');
+      installedBins.add('claude');
+      installedBins.add('aider');
+      const catInstalled = await postControl(ws, { action: 'agents.catalog' });
+      const byIdInstalled = Object.fromEntries(catInstalled.json.result.entries.map((e) => [e.id, e]));
+      assert.equal(byIdInstalled.codex.state, 'ready');
+      assert.equal(byIdInstalled.codex.alreadyAdded, true);
+      assert.equal(byIdInstalled.agy.state, 'ready');
+      assert.equal(byIdInstalled.agy.alreadyAdded, true);
+      assert.equal(byIdInstalled['claude-code'].state, 'installed_unverified');
+      assert.equal(byIdInstalled['claude-code'].alreadyAdded, false);
+      assert.equal(byIdInstalled.aider.state, 'installed_unverified');
+      assert.equal(byIdInstalled.aider.alreadyAdded, false);
+
+      // 3. Unverified user manifest under id "claude" must NOT make claude-code ready
+      const agentsDir = join(muxHome, 'agents');
+      await mkdir(agentsDir, { recursive: true });
+      await writeFile(join(agentsDir, 'claude.json'), JSON.stringify({
+        id: 'claude',
+        label: 'Claude',
+        providerId: 'claude',
+        binary: 'claude',
+        headless: { enabled: true, verified: false, prompt: 'stdin', args: ['--print'], output: 'text', access: { 'read-only': [] } },
+      }), 'utf8');
+      const catUnverified = await postControl(ws, { action: 'agents.catalog' });
+      const claudeUnverified = catUnverified.json.result.entries.find((e) => e.id === 'claude-code');
+      assert.equal(claudeUnverified.state, 'installed_unverified');
+      assert.equal(claudeUnverified.alreadyAdded, false);
+
+      // 4. Verified user manifest under id "claude" reconciles with catalog "claude-code" -> ready
+      await writeFile(join(agentsDir, 'claude.json'), JSON.stringify({
+        id: 'claude',
+        label: 'Claude',
+        providerId: 'claude',
+        binary: 'claude',
+        readOnlyEnforcement: 'verified',
+        headless: { enabled: true, verified: true, prompt: 'stdin', args: ['--print'], output: 'text', access: { 'read-only': [] } },
+      }), 'utf8');
+      const catReconciled = await postControl(ws, { action: 'agents.catalog' });
+      const claudeReconciled = catReconciled.json.result.entries.find((e) => e.id === 'claude-code');
+      assert.equal(claudeReconciled.state, 'ready');
+      assert.equal(claudeReconciled.alreadyAdded, true);
+      assert.equal(claudeReconciled.agentId, 'claude');
+
+      // 5. Disabled manifest (.json.disabled) without active verified manifest -> disabled
+      await rm(join(agentsDir, 'claude.json'));
+      await writeFile(join(agentsDir, 'claude-code.json.disabled'), JSON.stringify({ id: 'claude-code' }), 'utf8');
+      const catDisabled = await postControl(ws, { action: 'agents.catalog' });
+      const claudeDisabled = catDisabled.json.result.entries.find((e) => e.id === 'claude-code');
+      assert.equal(claudeDisabled.state, 'disabled');
+      assert.equal(claudeDisabled.alreadyAdded, false);
+    } finally {
+      await ws.close();
+    }
+  });
+});
