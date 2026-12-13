@@ -14,6 +14,7 @@ export const ACTIVITY_EVENT_TYPES = new Set([
   'needs_you.answered',
   'files.changed',
   'commit.recorded',
+  'project.setup',
 ]);
 
 export const ACTIVITY_RECORD_NOTE =
@@ -161,24 +162,35 @@ export function attributeOwnedFileChanges(beforeMap, afterMap, ownedPaths = []) 
 }
 
 /**
- * Scan recent git commits carrying the trailer `Agent: <id>`.
+ * Scan recent git commits carrying Agent, Committed-by, and/or Reviewed-by-agent trailers.
  */
 export function scanAgentCommits(projectRoot, { limit = 50 } = {}) {
   const max = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 200) : 50;
   const result = git(projectRoot, [
     'log',
-    `-n`, String(max),
-    '--format=%H%x1f%aI%x1f%s%x1f%(trailers:key=Agent,valueonly)%x1e',
+    '-n', String(max),
+    '--format=%H%x1f%aI%x1f%s%x1f%(trailers:key=Agent,valueonly)%x1f%(trailers:key=Committed-by,valueonly)%x1f%(trailers:key=Reviewed-by-agent,valueonly)%x1e',
   ]);
   if (result.status !== 0) return [];
+  const firstVal = (raw) => (raw ?? '').trim().split(/\r?\n/)[0]?.trim().toLowerCase() ?? '';
   const commits = [];
   for (const raw of result.stdout.split('\x1e')) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
-    const [hash, timestamp, subject, trailer] = trimmed.split('\x1f');
-    const agentId = (trailer ?? '').trim().split(/\r?\n/)[0]?.trim().toLowerCase() ?? '';
+    const [hash, timestamp, subject, agentRaw, committedRaw, reviewedRaw] = trimmed.split('\x1f');
+    const agent = firstVal(agentRaw);
+    const committedBy = firstVal(committedRaw) || null;
+    const reviewedBy = firstVal(reviewedRaw) || null;
+    const agentId = agent || committedBy || reviewedBy;
     if (!agentId) continue;
-    commits.push({ hash, timestamp, subject: cleanShortString(subject ?? '', 160), agentId });
+    commits.push({
+      hash,
+      timestamp,
+      subject: cleanShortString(subject ?? '', 160),
+      agentId,
+      ...(committedBy ? { committedBy } : {}),
+      ...(reviewedBy ? { reviewedBy } : {}),
+    });
   }
   return commits;
 }

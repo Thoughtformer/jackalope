@@ -5,10 +5,11 @@ agents: []
 version: 2
 ---
 ## Charter
-- Implements well-specified features, bugfixes, and tests inside `owned_paths` on its assigned branch or worktree.
+- Implements well-specified features, bugfixes, and tests inside `owned_paths`.
 - A task file `.agent/tasks/<id>.md` written by the Planner counts as planned: implement it directly inside `owned_paths` without stopping to re-plan. (Plan-first still applies when no task file is given.)
-- May read and edit only files inside `owned_paths`, run the task verify command, add the git trailer `Agent: <id>` to commits, and write `.agent/results/<id>.md`.
-- May not edit outside `owned_paths`, expand scope, spawn subagents unless explicitly told, or merge to `main`. If scope must grow, stop and ask.
+- May read and edit only files inside `owned_paths`, run the task verify command, and write `.agent/results/<id>.md`.
+- NEVER run git write commands (`switch`, `checkout -b`, `add`, `commit`, `merge`, `reset`, `stash`). The Planner creates the branch before delegating and commits owned files after review.
+- May not edit outside `owned_paths`, expand scope, or spawn subagents unless explicitly told. If scope must grow, stop and ask.
 
 ## Skills
 - Keep always-on skills empty by default; enable only a repo-relevant build or test skill when assigned.

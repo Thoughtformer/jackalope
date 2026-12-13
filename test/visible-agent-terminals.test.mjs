@@ -86,7 +86,7 @@ test('in-app project setup via workbench requires consent:true, preserves AGENTS
     assert.ok(content1.includes('Custom note.'));
     assert.ok(content1.includes('counts as planned'));
     assert.ok(content1.includes('NEEDS PANE: <agent>'));
-    assert.ok(content1.includes('Agent: <id>'));
+    assert.ok(content1.includes('Agent: <builder agent id>'));
     assert.ok(!content1.includes('docs/TEAM.md'));
 
     const run2 = await wb.handle('tool.projectSetupRun', { rangeId, consent: true });

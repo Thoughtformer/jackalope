@@ -77,17 +77,60 @@ export function confirmAutoApproveDialog(agentLabel, folderName) {
 }
 
 /**
- * One consent click when adding a folder as a Range.
+ * One consent click when adding a folder as a Range, with optional checkboxes
+ * for an empty starting commit and a starter jackalope.toml.
+ * Nothing is written before the user clicks the confirm button.
+ *
  * @param {string} folderName
- * @returns {Promise<boolean>}
+ * @param {{
+ *   needsInitialCommit?: boolean,
+ *   gitIdentityConfigured?: boolean,
+ *   needsStarterProfile?: boolean,
+ *   detectedVerifyCommand?: string[] | null,
+ * }} [options]
+ * @returns {Promise<{ confirmed: boolean, createInitialCommit: boolean, createStarterProfile: boolean }>}
  */
-export function confirmProjectSetupDialog(folderName) {
+export function confirmProjectSetupDialog(folderName, options = {}) {
   return new Promise((resolve) => {
     const dialog = getDialog('jackalope-project-setup-dialog', 'routing-prompt agent-dialog');
     dialog.append(
       el('h3', 'Set up team rules for this project?'),
       el('p', `Adds managed team rules to AGENTS.md in ${folderName}. Any existing AGENTS.md content is preserved.`),
     );
+
+    const extras = el('div', '', 'agent-checklist');
+    /** @type {HTMLInputElement | null} */
+    let commitBox = null;
+    /** @type {HTMLInputElement | null} */
+    let profileBox = null;
+
+    if (options.needsInitialCommit) {
+      const row = el('div', '', 'agent-check-row');
+      const label = el('label', '', 'check');
+      commitBox = /** @type {HTMLInputElement} */ (document.createElement('input'));
+      commitBox.type = 'checkbox';
+      commitBox.checked = true;
+      label.append(commitBox, document.createTextNode(' Create a first save point (an empty starting commit) so agents can work on branches.'));
+      row.append(label);
+      if (options.gitIdentityConfigured === false) {
+        row.append(el('small', 'Git user.name/email not configured — will skip safely.', 'workflow-req-status'));
+      }
+      extras.append(row);
+    }
+
+    if (options.needsStarterProfile) {
+      const row = el('div', '', 'agent-check-row');
+      const label = el('label', '', 'check');
+      profileBox = /** @type {HTMLInputElement} */ (document.createElement('input'));
+      profileBox.type = 'checkbox';
+      profileBox.checked = true;
+      label.append(profileBox, document.createTextNode(' Create a starter project settings file.'));
+      row.append(label);
+      extras.append(row);
+    }
+
+    if (extras.childElementCount > 0) dialog.append(extras);
+
     const actions = el('div', '', 'dialog-actions');
     const skipBtn = /** @type {HTMLButtonElement} */ (el('button', 'Not now', 'btn'));
     skipBtn.type = 'button';
@@ -95,12 +138,16 @@ export function confirmProjectSetupDialog(folderName) {
     setupBtn.type = 'button';
 
     let settled = false;
-    /** @param {boolean} val */
-    const finish = (val) => {
+    /** @param {boolean} confirmed */
+    const finish = (confirmed) => {
       if (settled) return;
       settled = true;
       if (dialog.open) dialog.close();
-      resolve(val);
+      resolve({
+        confirmed,
+        createInitialCommit: Boolean(confirmed && commitBox?.checked),
+        createStarterProfile: Boolean(confirmed && profileBox?.checked),
+      });
     };
 
     skipBtn.addEventListener('click', () => finish(false));
@@ -419,15 +466,22 @@ export async function showActivityDialog({ folderName, rangeId, post, tell, agen
 
       const commits = Array.isArray(res.commits) ? res.commits : [];
       if (commits.length) {
-        listEl.append(el('h4', 'Attributed commits (Agent trailer)'));
+        listEl.append(el('h4', 'Attributed commits (Agent trailers)'));
         const cul = el('ul', '', 'activity-entries');
         for (const commit of commits) {
-          if (filterSelect.value && commit.agentId !== filterSelect.value) continue;
+          const filter = filterSelect.value;
+          if (filter && commit.agentId !== filter && commit.committedBy !== filter && commit.reviewedBy !== filter) continue;
           const li = el('li', '', 'activity-entry');
+          const meta = [];
+          if (commit.committedBy) meta.push(`committed by ${agentLabels[commit.committedBy] || commit.committedBy}`);
+          if (commit.reviewedBy) meta.push(`reviewed by ${agentLabels[commit.reviewedBy] || commit.reviewedBy}`);
+          const detailText = meta.length ? `${commit.subject} (${meta.join(', ')})` : commit.subject;
           li.append(
             el('span', commit.hash.slice(0, 7), 'activity-time'),
             el('span', agentLabels[commit.agentId] || commit.agentId, 'activity-agent'),
-            el('span', commit.subject, 'activity-detail'),
+            el('span', '', 'activity-pane'),
+            el('span', 'commit', 'activity-type'),
+            el('span', detailText, 'activity-detail'),
           );
           cul.append(li);
         }
