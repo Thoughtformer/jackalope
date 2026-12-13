@@ -12,6 +12,7 @@ import { CoreStream, kind } from './core-stream.mjs';
 import { browserSession } from './test-browser.mjs';
 import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './git-workspace.mjs';
 import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mjs';
+import { seedStarterLayouts } from './starter-templates.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { inspectProjectSetup, runProjectSetup } from './project-setup.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
@@ -498,7 +499,7 @@ async function createPreview(path, directory, mode, entry) {
   };
 }
 
-export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
+export function createWorkbench({ root, stateDirectory, getJobs = () => [], seedLayouts = false }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -510,6 +511,13 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
   const layoutFile = join(stateDirectory, 'layout.json');
   const savedLayoutsFile = join(stateDirectory, 'saved-layouts.json');
   const projectSettingsFile = join(stateDirectory, 'project-settings.json');
+  let pendingFirstLaunchLayout = null;
+  if (seedLayouts) {
+    const seededLayout = seedStarterLayouts({ stateDirectory });
+    if (seededLayout.applyOnFirstLaunch && seededLayout.layout) {
+      pendingFirstLaunchLayout = seededLayout.layout;
+    }
+  }
 
   function normalizeProjectKey(dir) {
     const resolved = resolve(dir || workspace);
@@ -802,11 +810,19 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
   const actions = {
     'state.load': () => {
       const state = readSaved(layoutFile, null);
-      if (state) state.ranges = state.ranges.map((range) => ({ ...range, layout: paneShape(range.layout) }));
-      for (const { id, name, root } of state?.ranges ?? []) {
-        if (!registeredRanges.has(id)) registeredRanges.set(id, { id, name, root });
+      if (state) {
+        state.ranges = state.ranges.map((range) => ({ ...range, layout: paneShape(range.layout) }));
+        for (const { id, name, root } of state.ranges ?? []) {
+          if (!registeredRanges.has(id)) registeredRanges.set(id, { id, name, root });
+        }
+        return state;
       }
-      return state;
+      if (pendingFirstLaunchLayout) {
+        const starterLayout = paneShape(pendingFirstLaunchLayout);
+        pendingFirstLaunchLayout = null;
+        return { firstLaunchLayout: starterLayout };
+      }
+      return null;
     },
     'state.save': ({ state, writer, revision }) => {
       if (validId(writer) && Number.isSafeInteger(revision) && revision <= (layoutRevisions.get(writer) ?? 0)) return { saved: true };

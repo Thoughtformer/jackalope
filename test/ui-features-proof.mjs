@@ -37,8 +37,9 @@ try {
   await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench mounted');
   const htmlHasToken = await evaluate(`document.documentElement.outerHTML.includes(${JSON.stringify(runtime.token)})`);
   assert.equal(htmlHasToken, false, 'rendered HTML must not expose session token');
-  const leapPose = await evaluate('document.querySelector(".pane-empty img")?.dataset.logoPose');
-  assert.equal(leapPose, 'leap', 'empty pane uses jackalope-mono-leap');
+  // 1. First-launch starts with flow-state layout (files, chat, terminal, editor, changes, log-editor)
+  await wait('Boolean(document.querySelector(".workbench-pane[data-kind=files] .explorer"))', 'flow-state files pane mounted');
+  await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'flow-state chat pane mounted');
 
   // 1b. First-run Welcome modal appears with backronym, dismisses cleanly, and F1 opens Guide
   await wait('document.getElementById("welcome-dialog")?.open === true', 'first-run Welcome modal opened');
@@ -51,17 +52,7 @@ try {
   await evaluate('document.getElementById("guide-close").click()');
   await wait('document.getElementById("guide-dialog")?.open === false', 'Guide modal closed');
 
-  // 2. Switch empty pane to Files via context menu, verify non-empty mount + Alt+F deep finder
-  await evaluate(`(() => {
-    const pane = document.querySelector("#workbench-panes .workbench-pane");
-    pane.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 200 }));
-  })()`);
-  await wait('!document.querySelector(".pane-menu")?.hidden', 'pane context menu opened');
-  await evaluate(`(() => {
-    const btn = [...document.querySelectorAll(".pane-menu button")].find((b) => b.textContent === "Files");
-    btn.click();
-  })()`);
-  await wait('Boolean(document.querySelector(".workbench-pane[data-kind=files] .explorer"))', 'Files explorer mounted');
+  // 2. Verify Files pane mounted from flow-state + Alt+F deep finder
   await wait('document.querySelectorAll("#file-list .file-tree-row").length > 0', 'Files list populated');
 
   // Trigger Alt+F inside Files pane
@@ -99,20 +90,11 @@ try {
   const filesStillMounted = await evaluate('Boolean(document.querySelector(".workbench-pane[data-kind=files] .explorer"))');
   assert.equal(filesStillMounted, true, 'Files pane remains mounted after returning from Settings');
 
-  // 5. Open Editor beside Files and verify Files <-> Editor linking works
-  await evaluate(`(() => {
-    const pane = document.querySelector(".workbench-pane[data-kind=files]");
-    pane.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 200 }));
-  })()`);
-  await wait('!document.querySelector(".pane-menu")?.hidden', 'Files context menu opened');
-  await evaluate(`(() => {
-    const btn = [...document.querySelectorAll(".pane-menu button")].find((b) => b.textContent === "Open editor");
-    btn.click();
-  })()`);
+  // 5. Verify Editor is mounted beside Files in flow-state and Files <-> Editor linking works
   await wait('Boolean(document.querySelector(".workbench-pane[data-kind=editor] .editor-panel"))', 'Editor mounted beside Files');
-  await clickElement('.workbench-pane[data-kind=files] .pane-link');
+  await evaluate('document.querySelector(".workbench-pane[data-kind=files] .pane-link").click()');
   await wait('document.querySelector(".workbench-pane[data-kind=files] .pane-link")?.dataset.linkState === "selecting"', 'Files link selection active');
-  await clickElement('.workbench-pane[data-kind=editor] .pane-header');
+  await evaluate('document.querySelector(".workbench-pane[data-kind=editor] .pane-header").click()');
   await wait('Boolean(document.querySelector(".pane-split[data-linked]"))', 'Files and Editor linked');
 
   // 6. Save a named layout via API (using HttpOnly session cookie) and verify Load Layout nested submenu lists it

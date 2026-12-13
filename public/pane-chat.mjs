@@ -83,6 +83,17 @@ export function mountChatPane({
     selectAccount(id);
   }
 
+  /** @param {string} id */
+  function attachAccountTab(id) {
+    pane.accounts = [...new Set([...(pane.accounts ?? []), id])];
+    if (!pane.account) pane.account = id;
+    renderTabs();
+    connection.textContent = pane.account ? 'Uses your existing browser account' : 'Add an account with +';
+    surface.dataset.account = pane.account ?? '';
+    store();
+    renderDogies();
+  }
+
   function renderTabs() {
     const chatAccounts = getChatAccounts();
     const groups = /** @type {Map<string, any[]>} */ (/** @type {any} */ (Map).groupBy(openAccounts(), (/** @type {any} */ account) => account.provider));
@@ -218,6 +229,7 @@ export function mountChatPane({
     actions,
     selectAccount,
     attachAccount,
+    attachAccountTab,
     accounts: openAccounts,
     activate,
     renderSkinNotice,
