@@ -1723,9 +1723,25 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
   white-space: normal;
   max-width: 240px;
 }
+.pane-chat-slot-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
 .pane-chat-slot {
   border-style: dashed;
   color: var(--muted);
+}
+.pane-chat-slot-remove, .pane-chat-add-slot {
+  padding: 2px 5px;
+  font-size: 11px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--line);
+}
+.pane-chat-slot-remove:hover, .pane-chat-add-slot:hover {
+  color: var(--ink);
+  border-color: var(--phosphor);
 }
 .guided-setup-progress-text {
   font-size: 12px;

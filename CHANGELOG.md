@@ -5,6 +5,8 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Starter layout export tool (`scripts/export-layout.mjs` and `npm run export:layout`) plus `kit/layouts/index.json` manifest: reads a named layout from `.jackalope/saved-layouts.json`, strips personal/machine data, validates via `validatePaneLayout`, refuses unknown names or overwrites without `--force`, and updates `kit/layouts/index.json`.
+- Terminal tab **Rename tab** context menu item, chat pane **+ Slot** / **×** controls for adding and removing empty `Add a chat` slots, stripping chat account IDs from saved layouts (`cloneCleanLayout`), and hiding **Reset to flow-state** when `kit/layouts/flow-state.json` is absent.
 - Seven read-only built-in **Starter layouts** (`flow-state`, `solo`, `crew`, `review-desk`, `face-off`, `think-tank`, `focus`) in `kit/layouts/` shown above user saved layouts in **Load Layout** (user layouts with the same name win; built-ins are never written into `saved-layouts.json`).
 - Placeholder terminal tabs (`label`) and empty chat slots (`slotCount`, rendered as `Add a chat` tabs) preserved across save/load and automatically filled first (matching agent jobs to labels when possible) before creating new tabs when opening agent terminals or connecting chats.
 - Split **Reset Layout** into **Reset to flow-state** and **Clear all panes** in pane and tab context menus, updated guided setup S10 copy, and documented all starter layouts in `docs/GUIDE.md`.

@@ -213,9 +213,13 @@ export function cloneCleanLayout(node) {
     if (item.collapsed) next.collapsed = true;
     if (item.previousRatio !== undefined) next.previousRatio = item.previousRatio;
     if (item.linkGroup) next.linkGroup = remapLink(item.linkGroup);
-    if (item.account) next.account = item.account;
     if (item.kind === 'terminal' && typeof item.label === 'string' && item.label.trim()) next.label = item.label.trim();
-    if (item.kind === 'chat' && Number.isInteger(item.slotCount) && /** @type {number} */ (item.slotCount) > 0) next.slotCount = item.slotCount;
+    if (item.kind === 'chat') {
+      const slots = Number.isInteger(item.slotCount) && /** @type {number} */ (item.slotCount) > 0
+        ? /** @type {number} */ (item.slotCount)
+        : (Array.isArray(item.accounts) && item.accounts.length > 0 ? Math.min(8, item.accounts.length) : 0);
+      if (slots > 0) next.slotCount = slots;
+    }
     return next;
   };
   return walk(node);

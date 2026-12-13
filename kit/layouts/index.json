@@ -1,0 +1,9 @@
+[
+  { "name": "flow-state", "description": "Best for everyone (default)" },
+  { "name": "solo", "description": "Best for one agent, or a first project" },
+  { "name": "crew", "description": "Best for running a team workflow" },
+  { "name": "review-desk", "description": "Best for checking finished work" },
+  { "name": "face-off", "description": "Best for comparing agents on one task" },
+  { "name": "think-tank", "description": "Best for planning with chat assistants" },
+  { "name": "focus", "description": "Best for small screens and no distractions" }
+]
