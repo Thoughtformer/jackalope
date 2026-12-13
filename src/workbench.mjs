@@ -1217,9 +1217,14 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [] }) {
       const root = rangeRoot(rangeId);
       return inspectProjectSetup(root);
     },
-    'tool.projectSetupRun': async ({ rangeId, consent }) => {
+    'tool.projectSetupRun': async ({ rangeId, consent, createInitialCommit = false, createStarterProfile = false, readyAgents = [] }) => {
       const root = rangeRoot(rangeId);
-      return runProjectSetup(root, { consent: consent === true });
+      return runProjectSetup(root, {
+        consent: consent === true,
+        createInitialCommit: createInitialCommit === true,
+        createStarterProfile: createStarterProfile === true,
+        readyAgents: Array.isArray(readyAgents) ? readyAgents : [],
+      });
     },
     'tool.activityList': ({ rangeId, agentId = '', limit = 200 }) => {
       const root = rangeRoot(rangeId);

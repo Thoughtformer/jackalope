@@ -8,9 +8,9 @@ Keep each role's always-on skill set empty or minimal—every skill consumes con
 
 | Role | May do | May not do | Output cap |
 |---|---|---|---|
-| **Planner / Checker** | Read code, write the plan and `.agent/tasks/<id>.md`, run read-only checks, inspect `.agent/results/<id>.md` + `git diff --stat`, do the final acceptance check, make tiny fixes (<= 10 lines) | Implement full features or multi-file changes directly | Task spec <= 30 lines; fix notes <= 10 lines |
-| **Explorer** | Answer codebase questions, research, propose wide refactors, write docs; edit only inside its `owned_paths` when assigned a docs/refactor task | Edit outside `owned_paths`, overlap Builder's `owned_paths`, or merge to `main` | Findings <= 1 page; result file <= 15 lines |
-| **Builder** | Implement well-specified features, bugfixes, and tests inside `owned_paths` on its own branch/worktree, run verify, write `.agent/results/<id>.md` | Edit outside `owned_paths`, expand scope, spawn subagents unless told, or merge to `main` | Result file <= 15 lines (no transcripts) |
+| **Planner / Checker** | Read code, create task branches, write the plan and `.agent/tasks/<id>.md`, run read-only checks, inspect `.agent/results/<id>.md` + `git diff --stat`, stage/commit owned files with attribution trailers after review & verify, make tiny fixes (<= 10 lines) | Implement full features or multi-file changes directly | Task spec <= 30 lines; fix notes <= 10 lines |
+| **Explorer** | Answer codebase questions, research, propose wide refactors, write docs; edit only inside its `owned_paths` when assigned a docs/refactor task | Run any git write command (`switch`, `checkout -b`, `add`, `commit`, `merge`, `reset`, `stash`), edit outside `owned_paths`, or overlap Builder's `owned_paths` | Findings <= 1 page; result file <= 15 lines |
+| **Builder** | Implement well-specified features, bugfixes, and tests inside `owned_paths`, run verify, write `.agent/results/<id>.md` | Run any git write command (`switch`, `checkout -b`, `add`, `commit`, `merge`, `reset`, `stash`), edit outside `owned_paths`, expand scope, or spawn subagents unless told | Result file <= 15 lines (no transcripts) |
 | **Reviewer** | Independently read diffs, task specs, result files, and test output; check acceptance criteria (resolves to a different agent than Builder when >= 2 agents are configured) | Edit code, modify branches, or run destructive commands | Ranked findings, max 8 items (<= 20 lines) |
 
 ## Workflow: Plan > Explore > Build > Verify > Review > Accept
@@ -42,7 +42,7 @@ Works with any mix of CLI agents, with or without `hc` (herdr-core).
 ```
 
 ### 2. Builder implements and writes `.agent/results/<id>.md` (<= 15 lines)
-A Builder receiving `.agent/tasks/<id>.md` from the Planner counts as already planned and implements directly inside `owned_paths` (plan-first still applies when there is no task file). Add the git trailer `Agent: <id>` to commits.
+A Builder receiving `.agent/tasks/<id>.md` from the Planner counts as already planned and implements directly inside `owned_paths` (plan-first still applies when there is no task file). Builders and Explorers **never** run git write commands (`switch`, `checkout -b`, `add`, `commit`, `merge`, `reset`, `stash`) — the Planner creates the branch before delegating and commits owned files after review and verification pass.
 ```markdown
 # Result <id>
 - Changed: `src/foo.mjs` (+18/-4), `test/foo.test.mjs` (+24/-0)
@@ -51,9 +51,18 @@ A Builder receiving `.agent/tasks/<id>.md` from the Planner counts as already pl
 - prompts: none
 ```
 
-### 3. Planner checks cheaply
+### 3. Planner checks cheaply and commits owned paths
 - Read `.agent/results/<id>.md` and run `git diff --stat` (inspect specific hunks only if needed).
-- Accept and hand off to Reviewer/merge, or send back a short fix note (<= 10 lines).
+- After Reviewer accepts and verification passes, stage **only** files inside the task's `owned_paths` and commit with attribution trailers:
+  ```text
+  Agent: <builder agent id>
+  Committed-by: <planner agent id>
+  Reviewed-by-agent: <reviewer id>
+  ```
+- Otherwise send back a short fix note (<= 10 lines).
+
+## What Stays Local
+`.agent/` (task specs and result notes) and `.jackalope/` (local settings and the activity record) are scratch and local by design and are excluded from git; the work itself is committed by the Planner.
 
 ## Cross-Pane Delivery (Visible Terminals Only)
 
@@ -69,17 +78,18 @@ hc ls
 #    Jackalope detects it, marks the Planner as Needs you, and offers to open the tab.
 
 # 3. Delegate to the visible terminal
-hc send myproj-codex "Read .agent/tasks/<id>.md and implement it within owned_paths. Write .agent/results/<id>.md (max 15 lines, include prompts:), add trailer Agent: codex to commits."
+hc send myproj-codex "Read .agent/tasks/<id>.md and implement it within owned_paths. Write .agent/results/<id>.md (max 15 lines, include prompts:). Do not run git write commands."
 
-# 4. If the pasted note did not submit, send Enter explicitly
-hc keys myproj-codex enter
-
-# 5. Always inspect the target terminal right after sending
+# 4. Confirm every send: immediately read the terminal to verify the agent started working
 hc read myproj-codex
+# If the note is still sitting unsent in the input box, send Enter and read again:
+hc keys myproj-codex enter
+hc read myproj-codex
+# After two attempts, STOP and tell the user.
 # If the Builder shows a trust or permission prompt, STOP and tell the user to answer it.
 # Never approve prompts yourself and never use `hc send --force`.
 
-# 6. Wait without polling or sleeping
+# 5. Wait without polling or sleeping
 hc wait myproj-codex
 ```
 

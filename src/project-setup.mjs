@@ -14,7 +14,17 @@ import {
   updateGitExclude,
   writeLock,
 } from './mux/kit.mjs';
-import { loadProjectProfile } from './project-profile.mjs';
+import { git, hasOwnRepository } from './git-workspace.mjs';
+import { loadProjectProfile, parseProjectProfile } from './project-profile.mjs';
+import { appendActivity } from './activity-record.mjs';
+
+export const DEFAULT_STARTER_OWNED_PATHS = [
+  'src/**',
+  'test/**',
+  'tests/**',
+  'docs/**',
+  '.agent/**',
+];
 
 function atomicWriteFileSync(targetPath, content) {
   mkdirSync(dirname(targetPath), { recursive: true });
@@ -35,36 +45,159 @@ function applyProjectOwnedPaths(content, projectDir) {
 }
 
 /**
- * Inspect whether a project folder has Jackalope's managed team rules set up.
+ * Detect a starter verify_command array from common project files.
+ * Returns null if no supported test stack is detected.
+ */
+export function detectVerifyCommand(projectDir) {
+  const pkgPath = join(projectDir, 'package.json');
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+      const testScript = typeof pkg?.scripts?.test === 'string' ? pkg.scripts.test.trim() : '';
+      if (testScript && !/no test specified/i.test(testScript)) {
+        return ['npm', 'test'];
+      }
+    } catch {}
+  }
+
+  if (
+    existsSync(join(projectDir, 'pyproject.toml'))
+    || existsSync(join(projectDir, 'pytest.ini'))
+    || existsSync(join(projectDir, 'conftest.py'))
+  ) {
+    return ['pytest'];
+  }
+
+  if (existsSync(join(projectDir, 'go.mod'))) {
+    return ['go', 'test', './...'];
+  }
+
+  if (existsSync(join(projectDir, 'Cargo.toml'))) {
+    return ['cargo', 'test'];
+  }
+
+  return null;
+}
+
+/**
+ * Build a starter jackalope.toml following the exact parseProjectProfile schema.
+ */
+export function buildStarterProfileToml({ verifyCommand = null, agents = [], ownedPaths = DEFAULT_STARTER_OWNED_PATHS } = {}) {
+  const cleanAgents = [...new Set((agents ?? []).map((a) => String(a).trim().toLowerCase()).filter(Boolean))];
+  const cleanOwned = (ownedPaths?.length ? ownedPaths : DEFAULT_STARTER_OWNED_PATHS);
+  const lines = [
+    '# J.A.C.K.A.L.O.P.E. Project Profile',
+    '# Declares verification, preferred agents, and merge-guard boundaries for this repository.',
+    '',
+  ];
+  if (Array.isArray(verifyCommand) && verifyCommand.length > 0) {
+    lines.push(`verify_command = [${verifyCommand.map((s) => JSON.stringify(s)).join(', ')}]`);
+  } else {
+    lines.push('# Set verify_command to your project test command, for example:');
+    lines.push('# verify_command = ["npm", "test"]');
+  }
+  lines.push(`agents = [${cleanAgents.map((s) => JSON.stringify(s)).join(', ')}]`);
+  lines.push(`owned_paths = [${cleanOwned.map((s) => JSON.stringify(s)).join(', ')}]`);
+  lines.push('require_verify_before_merge = true');
+  lines.push('');
+  const text = lines.join('\n');
+  // Validate against the real schema parser before ever writing.
+  parseProjectProfile(text);
+  return text;
+}
+
+function inspectGitRepoState(projectDir) {
+  let isGitRepo = false;
+  try {
+    isGitRepo = hasOwnRepository(projectDir, { requireGit: true });
+  } catch {
+    isGitRepo = false;
+  }
+  if (!isGitRepo) {
+    return { isGitRepo: false, hasCommits: false, needsInitialCommit: false, gitIdentityConfigured: false };
+  }
+  const head = git(projectDir, ['rev-parse', '--verify', 'HEAD']);
+  const hasCommits = head.status === 0;
+  const name = git(projectDir, ['config', 'user.name']);
+  const email = git(projectDir, ['config', 'user.email']);
+  const gitIdentityConfigured = Boolean(name.status === 0 && name.stdout.trim() && email.status === 0 && email.stdout.trim());
+  return {
+    isGitRepo: true,
+    hasCommits,
+    needsInitialCommit: !hasCommits,
+    gitIdentityConfigured,
+  };
+}
+
+/**
+ * Inspect whether a project folder has Jackalope's managed team rules, initial commit, and jackalope.toml.
  */
 export async function inspectProjectSetup(projectDir, { kitDir = defaultRepoKitDir() } = {}) {
   const lock = await readLock(projectDir);
   const agentsInfo = await inspectManagedFile(projectDir, 'AGENTS.md', { kitDir, lock });
   const setUp = agentsInfo.state === 'clean' || agentsInfo.state === 'drifted';
+  const gitState = inspectGitRepoState(projectDir);
+  const needsStarterProfile = !existsSync(join(projectDir, 'jackalope.toml'));
+  const detectedVerifyCommand = detectVerifyCommand(projectDir);
   return {
     projectDir,
     setUp,
     state: agentsInfo.state,
     outdated: Boolean(agentsInfo.outdated),
+    isGitRepo: gitState.isGitRepo,
+    hasCommits: gitState.hasCommits,
+    needsInitialCommit: gitState.needsInitialCommit,
+    gitIdentityConfigured: gitState.gitIdentityConfigured,
+    needsStarterProfile,
+    detectedVerifyCommand,
   };
 }
 
 /**
- * Run in-process project team-rules setup (equivalent to `mux init`), with explicit consent.
+ * Run in-process project setup (equivalent to `mux init` plus optional new-folder helpers), with explicit consent.
  * - Writes nothing unless consent === true.
  * - Uses atomic writes.
  * - Preserves an existing unmanaged AGENTS.md by appending the marked managed section.
- * - Idempotent on repeat runs.
+ * - Optionally creates an empty starting commit (only when git repo has 0 commits and user.name/email are set; never edits git config).
+ * - Optionally creates a starter jackalope.toml (never overwrites an existing one).
+ * - Idempotent on repeat runs and logs setup actions in .jackalope/activity.jsonl.
  */
 export async function runProjectSetup(projectDir, {
   consent = false,
   kitDir = defaultRepoKitDir(),
   excludeFromGit = true,
+  createInitialCommit = false,
+  createStarterProfile = false,
+  readyAgents = [],
 } = {}) {
   if (consent !== true) {
-    const err = new Error('Explicit user consent (consent: true) is required before writing project team rules.');
+    const err = new Error('Explicit user consent (consent: true) is required before writing project setup.');
     err.statusCode = 400;
     throw err;
+  }
+
+  // Optional starter jackalope.toml FIRST so AGENTS.md can reflect owned_paths immediately.
+  let starterProfile = { action: 'not-requested' };
+  const profilePath = join(projectDir, 'jackalope.toml');
+  if (createStarterProfile) {
+    if (existsSync(profilePath)) {
+      starterProfile = { action: 'skipped-exists', path: profilePath };
+    } else {
+      const verifyCommand = detectVerifyCommand(projectDir);
+      const toml = buildStarterProfileToml({ verifyCommand, agents: readyAgents });
+      atomicWriteFileSync(profilePath, toml);
+      starterProfile = { action: 'written', path: profilePath, verifyCommand };
+      try {
+        appendActivity(projectDir, {
+          agentId: '',
+          paneName: '',
+          eventType: 'project.setup',
+          detail: verifyCommand
+            ? `Created starter jackalope.toml (verify: ${verifyCommand.join(' ')})`
+            : 'Created starter jackalope.toml (verify_command unset)',
+        });
+      } catch {}
+    }
   }
 
   const kitVersion = await readKitVersion(kitDir);
@@ -124,6 +257,48 @@ export async function runProjectSetup(projectDir, {
     confirm: excludeFromGit,
   });
 
+  if (results.some((r) => r.action === 'written' || r.action === 'appended')) {
+    try {
+      appendActivity(projectDir, {
+        agentId: '',
+        paneName: '',
+        eventType: 'project.setup',
+        detail: 'Set up managed team rules (AGENTS.md and .agent/ scaffold)',
+      });
+    } catch {}
+  }
+
+  // Optional empty initial commit (never touches existing commits; never modifies git config)
+  let initialCommit = { action: 'not-requested' };
+  if (createInitialCommit) {
+    const gitState = inspectGitRepoState(projectDir);
+    if (!gitState.isGitRepo) {
+      initialCommit = { action: 'skipped-not-git', reason: 'Folder is not a git repository.' };
+    } else if (gitState.hasCommits) {
+      initialCommit = { action: 'skipped-has-commits', reason: 'Repository already has commits.' };
+    } else if (!gitState.gitIdentityConfigured) {
+      initialCommit = {
+        action: 'skipped-no-git-identity',
+        reason: 'Skipped initial commit because git user.name and/or user.email are not configured.',
+      };
+    } else {
+      const commitRes = git(projectDir, ['commit', '--allow-empty', '-m', 'chore: initial empty commit']);
+      if (commitRes.status === 0) {
+        initialCommit = { action: 'created' };
+        try {
+          appendActivity(projectDir, {
+            agentId: '',
+            paneName: '',
+            eventType: 'project.setup',
+            detail: 'Created empty starting commit so agents can work on branches',
+          });
+        } catch {}
+      } else {
+        initialCommit = { action: 'failed', reason: commitRes.stderr.trim() || 'Could not create empty starting commit.' };
+      }
+    }
+  }
+
   const finalAgents = readFileSync(join(projectDir, 'AGENTS.md'), 'utf8');
   return {
     projectDir,
@@ -132,5 +307,7 @@ export async function runProjectSetup(projectDir, {
     files: results,
     scaffold,
     gitExclude,
+    initialCommit,
+    starterProfile,
   };
 }

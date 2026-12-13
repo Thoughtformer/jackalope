@@ -2428,11 +2428,27 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (!range) return;
     try {
       const status = await post('tool.projectSetupStatus', { rangeId: range.id });
-      if (!status?.setUp) {
-        const consent = await confirmProjectSetupDialog(range.name);
-        if (consent) {
-          await post('tool.projectSetupRun', { rangeId: range.id, consent: true });
-          tell(`Team rules set up for ${range.name}.`);
+      if (!status?.setUp || status?.needsInitialCommit || status?.needsStarterProfile) {
+        const choice = await confirmProjectSetupDialog(range.name, {
+          needsInitialCommit: Boolean(status?.needsInitialCommit),
+          gitIdentityConfigured: status?.gitIdentityConfigured,
+          needsStarterProfile: Boolean(status?.needsStarterProfile),
+          detectedVerifyCommand: status?.detectedVerifyCommand ?? null,
+        });
+        if (choice.confirmed) {
+          const readyAgents = (typeof getReadyAgents === 'function' ? getReadyAgents() : []).map((a) => a.id);
+          const res = await post('tool.projectSetupRun', {
+            rangeId: range.id,
+            consent: true,
+            createInitialCommit: choice.createInitialCommit,
+            createStarterProfile: choice.createStarterProfile,
+            readyAgents,
+          });
+          if (res?.initialCommit?.action === 'skipped-no-git-identity') {
+            tell(res.initialCommit.reason);
+          } else {
+            tell(`Team rules set up for ${range.name}.`);
+          }
         }
       }
     } catch (error) {
