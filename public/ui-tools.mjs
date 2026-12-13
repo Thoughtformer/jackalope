@@ -1233,10 +1233,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       })();
     });
     menu.append(loadBtn);
-    menu.append(button('Reset to flow-state', () => {
-      dismissMenu();
-      void resetToFlowState();
-    }));
+    if (defaultFlowStateLayout) {
+      menu.append(button('Reset to flow-state', () => {
+        dismissMenu();
+        void resetToFlowState();
+      }));
+    }
     menu.append(button('Clear all panes', () => {
       dismissMenu();
       applyLoadedLayout(newPane('empty'));
@@ -1621,6 +1623,18 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
 
   function showTabMenu(event, group, pane) {
     beginMenu(event);
+    if (pane.kind === 'terminal') {
+      menu.append(button('Rename tab', () => {
+        dismissMenu();
+        const next = prompt('Tab label:', pane.label || '');
+        if (next === null) return;
+        const trimmed = next.trim().slice(0, 64);
+        if (trimmed) pane.label = trimmed;
+        else delete pane.label;
+        updateTabLabels(group);
+        store();
+      }));
+    }
     if (!pane.linkGroup) menu.append(button('Move out to new pane', () => {
       const direction = splitDirection(group);
       removeTab(group, pane);
@@ -1681,10 +1695,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       })();
     });
     menu.append(loadBtn);
-    menu.append(button('Reset to flow-state', () => {
-      dismissMenu();
-      void resetToFlowState();
-    }));
+    if (defaultFlowStateLayout) {
+      menu.append(button('Reset to flow-state', () => {
+        dismissMenu();
+        void resetToFlowState();
+      }));
+    }
     menu.append(button('Clear all panes', () => {
       dismissMenu();
       applyLoadedLayout(newPane('empty'));
@@ -2776,7 +2792,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       layout = activeRange().layout ?? newPane('empty');
       if (firstLaunchLayout) store();
       ready = true;
-      await loadAgentManifests();
+      await Promise.all([loadAgentManifests(), refreshSavedLayouts()]);
       for (const range of data.ranges) {
         if (!valid.includes(range)) continue;
         visitPanes(range.layout, (pane) => { if (pane.kind === 'terminal') renderPane(pane, range); });

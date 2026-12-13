@@ -19,6 +19,7 @@
   "scripts": {
     "start": "node src/server.mjs",
     "check:baseline": "node src/check-baseline.mjs",
+    "export:layout": "node scripts/export-layout.mjs",
     "test": "node --test test/*.test.mjs",
     "test:ui": "node test/ui-features-proof.mjs"
   }

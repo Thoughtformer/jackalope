@@ -167,15 +167,36 @@ export function loadShippedStarterLayout(name = 'flow-state', layoutsSource = DE
 }
 
 /**
- * List all shipped read-only starter layouts in display order.
+ * List all shipped read-only starter layouts in display order from kit/layouts/index.json.
+ * Shows only entries whose JSON file actually exists; handles empty or partial directories cleanly.
  * Built-in starter layouts are never copied into the user's saved-layouts.json.
  * @param {string} [layoutsSource]
  */
 export function listShippedStarterLayouts(layoutsSource = DEFAULT_LAYOUTS_SOURCE) {
+  if (!layoutsSource || !existsSync(layoutsSource)) return [];
+  const indexPath = join(layoutsSource, 'index.json');
+  /** @type {Array<{ name: string, description?: string }>} */
+  let entries = [];
+  if (existsSync(indexPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(indexPath, 'utf8'));
+      if (Array.isArray(parsed)) {
+        entries = parsed.filter((item) => item && typeof item.name === 'string' && item.name.trim());
+      }
+    } catch {}
+  } else {
+    entries = STARTER_LAYOUT_ORDER.map((name) => ({ name }));
+  }
   const results = [];
-  for (const name of STARTER_LAYOUT_ORDER) {
-    const entry = loadShippedStarterLayout(name, layoutsSource);
-    if (entry) results.push(entry);
+  for (const item of entries) {
+    const loaded = loadShippedStarterLayout(item.name.trim(), layoutsSource);
+    if (!loaded) continue;
+    results.push({
+      ...loaded,
+      description: typeof item.description === 'string' && item.description.trim()
+        ? item.description.trim()
+        : loaded.description,
+    });
   }
   return results;
 }

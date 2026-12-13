@@ -103,12 +103,33 @@ export function mountChatPane({
     const openAdd = (/** @type {MouseEvent} */ event) => addChatAccount(event, attachAccount,
       (chatAccounts ?? []).filter((account) => !pane.accounts?.includes(account.id)));
     const slotTabs = Array.from({ length: emptySlotCount }, () => {
+      const wrap = element('span', '', 'pane-chat-slot-wrap');
       const slotBtn = button('Add a chat', openAdd);
       slotBtn.className = 'pane-chat-slot';
       slotBtn.setAttribute('role', 'tab');
       slotBtn.setAttribute('aria-selected', 'false');
-      return slotBtn;
+      const removeBtn = button('×', (event) => {
+        event.stopPropagation();
+        const current = Number.isInteger(pane.slotCount) ? pane.slotCount : 0;
+        pane.slotCount = Math.max(0, current - 1);
+        renderTabs();
+        store();
+      });
+      removeBtn.className = 'pane-chat-slot-remove';
+      removeBtn.setAttribute('aria-label', 'Remove empty chat slot');
+      removeBtn.title = 'Remove empty chat slot';
+      wrap.append(slotBtn, removeBtn);
+      return wrap;
     });
+    const addSlotBtn = button('+ Slot', () => {
+      const current = Number.isInteger(pane.slotCount) ? pane.slotCount : connected.length;
+      pane.slotCount = Math.min(8, Math.max(connected.length, current) + 1);
+      renderTabs();
+      store();
+    });
+    addSlotBtn.className = 'pane-chat-add-slot';
+    addSlotBtn.setAttribute('aria-label', 'Add empty chat slot');
+    addSlotBtn.title = 'Add empty chat slot';
     tabs.replaceChildren(...[...groups.values()].flatMap((group) => group.map((account) => {
       const tab = button(account.label + (account.tier === 'paid' ? ' · PAID' : ''), () => selectAccount(account.id));
       tab.dataset.accountId = account.id;
@@ -124,7 +145,7 @@ export function mountChatPane({
       add.setAttribute('aria-label', 'Connect a chat account');
       add.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>';
       return add;
-    })());
+    })(), addSlotBtn);
   }
 
   /** @param {string} id */

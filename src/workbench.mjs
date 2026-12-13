@@ -23,6 +23,59 @@ import { createAlertSoundStore } from './alert-sounds.mjs';
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
 const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview', 'compare', 'ledger']);
+const validId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id);
+
+/**
+ * Validate and normalize a workbench pane layout tree.
+ * Shared by workbench state/starter loading and scripts/export-layout.mjs.
+ */
+export function validatePaneLayout(pane, { matchesResume = () => false, depth = 0 } = {}) {
+  if (pane === null) return null;
+  if (!pane || typeof pane !== 'object' || depth > 100) throw fault(400, 'Invalid pane layout.');
+  if (pane.children) {
+    if (!['right', 'below'].includes(pane.direction) || !Array.isArray(pane.children) ||
+        pane.children.length !== 2 || pane.children.some((child) => !child)) throw fault(400, 'Invalid pane split.');
+    return {
+      direction: pane.direction,
+      ratio: Number.isFinite(pane.ratio) ? pane.ratio : undefined,
+      children: pane.children.map((child) => validatePaneLayout(child, { matchesResume, depth: depth + 1 })),
+    };
+  }
+  if (pane.tabs !== undefined) {
+    if (!validId(pane.id) || !Array.isArray(pane.tabs) || pane.tabs.length < 1 || pane.tabs.length > 101 ||
+        pane.tabs.some((tab) => !tab || !['terminal', 'files', 'editor', 'preview'].includes(tab.kind) || tab.children || tab.tabs) ||
+        new Set(pane.tabs.map((tab) => tab.id)).size !== pane.tabs.length ||
+        !pane.tabs.some((tab) => tab.id === pane.active)) throw fault(400, 'Invalid pane group.');
+    const shape = {
+      id: pane.id,
+      tabs: pane.tabs.map((tab) => validatePaneLayout(tab, { matchesResume, depth: depth + 1 })),
+      active: pane.active,
+    };
+    if (pane.collapsed === true) {
+      shape.collapsed = true;
+      if (Number.isFinite(pane.previousRatio)) shape.previousRatio = pane.previousRatio;
+    }
+    return shape;
+  }
+  if (!validId(pane.id) || !paneKinds.has(pane.kind)) throw fault(400, 'Invalid pane.');
+  const shape = { id: pane.id, kind: pane.kind };
+  if (validId(pane.linkGroup)) shape.linkGroup = pane.linkGroup;
+  if (pane.collapsed === true) {
+    shape.collapsed = true;
+    if (Number.isFinite(pane.previousRatio)) shape.previousRatio = pane.previousRatio;
+  }
+  if (pane.kind === 'files' && Array.isArray(pane.openFolders)) shape.openFolders = pane.openFolders.filter((path) => typeof path === 'string' && path.length <= 4096);
+  if (pane.kind === 'chat') {
+    if (Array.isArray(pane.accounts)) shape.accounts = pane.accounts.filter((id) => typeof id === 'string');
+    if (typeof pane.account === 'string') shape.account = pane.account;
+    if (Number.isInteger(pane.slotCount) && pane.slotCount >= 0 && pane.slotCount <= 8) shape.slotCount = pane.slotCount;
+  }
+  if (pane.kind === 'terminal') {
+    if (typeof pane.label === 'string' && pane.label.trim() && pane.label.length <= 64) shape.label = pane.label.trim();
+    if (typeof pane.resume === 'string' && pane.resume.length <= 4096 && matchesResume(pane.resume)) shape.resume = pane.resume;
+  }
+  return shape;
+}
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fileLimit = 1024 * 1024;
 const outputLimit = 320000;
@@ -575,8 +628,6 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
   const layoutRevisions = new Map();
   const pendingTerminals = new Set();
   let shutdown;
-  const validId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id);
-
   function readSaved(path, fallback) {
     try {
       const parsed = JSON.parse(readFileSync(path, 'utf8'));
@@ -635,44 +686,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
   }
 
   function paneShape(pane, depth = 0) {
-    if (pane === null) return null;
-    if (!pane || typeof pane !== 'object' || depth > 100) throw fault(400, 'Invalid pane layout.');
-    if (pane.children) {
-      if (!['right', 'below'].includes(pane.direction) || !Array.isArray(pane.children) ||
-          pane.children.length !== 2 || pane.children.some((child) => !child)) throw fault(400, 'Invalid pane split.');
-      return { direction: pane.direction, ratio: Number.isFinite(pane.ratio) ? pane.ratio : undefined,
-        children: pane.children.map((child) => paneShape(child, depth + 1)) };
-    }
-    if (pane.tabs !== undefined) {
-      if (!validId(pane.id) || !Array.isArray(pane.tabs) || pane.tabs.length < 1 || pane.tabs.length > 101 ||
-          pane.tabs.some((tab) => !tab || !['terminal', 'files', 'editor', 'preview'].includes(tab.kind) || tab.children || tab.tabs) ||
-          new Set(pane.tabs.map((tab) => tab.id)).size !== pane.tabs.length ||
-          !pane.tabs.some((tab) => tab.id === pane.active)) throw fault(400, 'Invalid pane group.');
-      const shape = { id: pane.id, tabs: pane.tabs.map((tab) => paneShape(tab, depth + 1)), active: pane.active };
-      if (pane.collapsed === true) {
-        shape.collapsed = true;
-        if (Number.isFinite(pane.previousRatio)) shape.previousRatio = pane.previousRatio;
-      }
-      return shape;
-    }
-    if (!validId(pane.id) || !paneKinds.has(pane.kind)) throw fault(400, 'Invalid pane.');
-    const shape = { id: pane.id, kind: pane.kind };
-    if (validId(pane.linkGroup)) shape.linkGroup = pane.linkGroup;
-    if (pane.collapsed === true) {
-      shape.collapsed = true;
-      if (Number.isFinite(pane.previousRatio)) shape.previousRatio = pane.previousRatio;
-    }
-    if (pane.kind === 'files' && Array.isArray(pane.openFolders)) shape.openFolders = pane.openFolders.filter((path) => typeof path === 'string' && path.length <= 4096);
-    if (pane.kind === 'chat') {
-      if (Array.isArray(pane.accounts)) shape.accounts = pane.accounts.filter((id) => typeof id === 'string');
-      if (typeof pane.account === 'string') shape.account = pane.account;
-      if (Number.isInteger(pane.slotCount) && pane.slotCount >= 0 && pane.slotCount <= 8) shape.slotCount = pane.slotCount;
-    }
-    if (pane.kind === 'terminal') {
-      if (typeof pane.label === 'string' && pane.label.trim() && pane.label.length <= 64) shape.label = pane.label.trim();
-      if (typeof pane.resume === 'string' && pane.resume.length <= 4096 && agentRegistry.matchesResume(pane.resume)) shape.resume = pane.resume;
-    }
-    return shape;
+    return validatePaneLayout(pane, { matchesResume: (cmd) => agentRegistry.matchesResume(cmd), depth });
   }
 
   async function stopTerminals() {
