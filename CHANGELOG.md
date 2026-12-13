@@ -7,6 +7,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ### Added
 - One-click in-app agent onboarding (**Accounts → Agents → Add**) with a consent dialog, live phase progress (find, install, sign in, verify, save), shipped and user agent catalogs, routing preset/placement controls, re-verification, and non-destructive disable (`<id>.json.disabled`).
 
+### Changed
+- Redesigned **Accounts → Agents** into compact, aligned single-row lists (**Your agents**, **Add an agent**, and a collapsed **More agents** disclosure) with one status pill per row (`Ready`, `Needs sign-in`, `Check failed`, `Disabled`, `Not set up`, or `Not installed`), a `...` actions menu (closing on `Escape` and outside click), expandable `Details` toggles for long notes, deduplicated entries across sections (reconciling `claude` and `claude-code` into one Claude Code row), and exclusion of non-runnable web-chat placeholder manifests such as Grok.
+
 ### Fixed
 - Accounts > Agents catalog cards now show true per-agent state (`Not installed`, `Installed - not set up`, `Ready`, or `Disabled`, plus `Built in` for Codex/Antigravity) based on binary detection and manifest verification, reconciling `claude-code` and `claude` manifests instead of marking unverified or uninstalled built-in entries as "Already added".
 

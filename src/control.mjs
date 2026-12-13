@@ -1542,6 +1542,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             ...agent,
             ...caps,
             canWrite: caps.workspaceWrite,
+            installed: live.installed,
             verified,
             version,
             changedSinceOnboarding,

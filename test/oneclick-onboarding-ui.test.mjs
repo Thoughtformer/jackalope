@@ -62,6 +62,13 @@ class StubElement {
   showModal() { this.open = true; }
   close() { this.open = false; }
   scrollIntoView() {}
+  contains(target) {
+    if (target === this) return true;
+    for (const child of this.children ?? []) {
+      if (child === target || (typeof child.contains === 'function' && child.contains(target))) return true;
+    }
+    return false;
+  }
   set innerHTML(_) {
     assert.fail('Onboarding UI must never use innerHTML; use textContent/DOM nodes only');
   }
@@ -83,11 +90,28 @@ function allText(node) {
 }
 
 function mountUi({ post, tell = () => {}, showView = () => {}, onAgentsChanged = () => {}, storage = null, pollIntervalMs = 20 } = {}) {
-  const context = {
-    document: {
-      createElement: (tag) => new StubElement(tag),
-      createTextNode: (text) => new StubTextNode(text),
+  const docListeners = new Map();
+  const doc = {
+    createElement: (tag) => new StubElement(tag),
+    createTextNode: (text) => new StubTextNode(text),
+    addEventListener(event, fn) {
+      const list = docListeners.get(event) ?? [];
+      list.push(fn);
+      docListeners.set(event, list);
     },
+    removeEventListener(event, fn) {
+      const list = docListeners.get(event);
+      if (!list) return;
+      docListeners.set(event, list.filter((item) => item !== fn));
+    },
+    dispatch(event, payload = {}) {
+      for (const fn of [...(docListeners.get(event) ?? [])]) {
+        fn({ preventDefault() {}, ...payload });
+      }
+    },
+  };
+  const context = {
+    document: doc,
     URL,
     setTimeout,
     clearTimeout,
@@ -100,7 +124,7 @@ function mountUi({ post, tell = () => {}, showView = () => {}, onAgentsChanged =
     'createAgentOnboardingUi',
   ].join('\n'), context);
 
-  return factory({ post, tell, showView, onAgentsChanged, storage, pollIntervalMs });
+  return { ...factory({ post, tell, showView, onAgentsChanged, storage, pollIntervalMs }), doc };
 }
 
 function makeMemoryStorage(initial = {}) {
@@ -149,7 +173,7 @@ const BUILTIN_AGENTS = [
   { id: 'agy', label: 'Antigravity', source: 'builtin', version: '1.0.0', canWrite: true, verified: true, changedSinceOnboarding: false, rulesDelivery: 'native', readOnlyEnforcement: 'verified' },
 ];
 
-test('catalog cards render one primary button, advanced entries have no one-click button, and markup labels are escaped', async () => {
+test('catalog rows render one primary button, advanced entries live in collapsed More agents with no one-click button, and markup labels are escaped', async () => {
   const xssLabel = '<img src=x onerror=alert(1)>';
   const catalog = [
     ...SAMPLE_CATALOG,
@@ -164,34 +188,35 @@ test('catalog cards render one primary button, advanced entries have no one-clic
   });
   await ui.refresh();
 
-  const claudeCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code')[0];
-  assert.ok(claudeCard);
-  const claudeBtns = walk(claudeCard, (n) => n.tag === 'button');
-  assert.equal(claudeBtns.length, 1);
-  assert.equal(claudeBtns[0].textContent, 'Add Claude Code');
-  assert.ok(allText(claudeCard).includes('Not installed'));
-  assert.ok(allText(claudeCard).includes('Requires Claude Pro'));
+  const claudeRow = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code')[0];
+  assert.ok(claudeRow);
+  const claudePrimaryBtns = walk(claudeRow, (n) => n.tag === 'button' && n.className === 'primary');
+  assert.equal(claudePrimaryBtns.length, 1);
+  assert.equal(claudePrimaryBtns[0].textContent, 'Add');
+  assert.ok(allText(claudeRow).includes('Not installed'));
+  assert.ok(allText(claudeRow).includes('Requires Claude Pro'));
 
-  // Advanced entry has NO one-click button
-  const advCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'gemini-cli')[0];
-  assert.ok(advCard);
-  assert.equal(walk(advCard, (n) => n.tag === 'button').length, 0);
-  assert.ok(allText(advCard).includes('Advanced'));
-  assert.ok(allText(advCard).includes('Personal Google accounts are unsupported'));
-  const docsLinks = walk(advCard, (n) => n.tag === 'a');
+  // More agents disclosure is collapsed by default and holds advanced entries + Other CLI
+  assert.equal(ui.moreDisclosure.open, false);
+  const advRow = walk(ui.moreList, (n) => n.dataset?.catalogId === 'gemini-cli')[0];
+  assert.ok(advRow);
+  assert.equal(walk(advRow, (n) => n.tag === 'button' && n.className === 'primary').length, 0);
+  assert.equal(allText(advRow).includes('Ready'), false);
+  assert.ok(allText(advRow).includes('Personal Google accounts are unsupported'));
+  const docsLinks = walk(advRow, (n) => n.tag === 'a');
   assert.equal(docsLinks.length, 1);
   assert.equal(docsLinks[0].href, 'https://example.com/gemini-cli');
 
-  // Custom "Other CLI" card asks only for command name and is labeled Advanced
-  const customCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'other-cli')[0];
-  assert.ok(customCard);
-  assert.ok(allText(customCard).includes('Other CLI'));
-  assert.ok(allText(customCard).includes('Advanced'));
-  assert.equal(walk(customCard, (n) => n.tag === 'input').length, 1);
+  // Custom "Other CLI" row lives inside More agents, asks only for command name, and keeps Advanced label
+  const customRow = walk(ui.moreList, (n) => n.dataset?.catalogId === 'other-cli')[0];
+  assert.ok(customRow);
+  assert.ok(allText(customRow).includes('Other CLI'));
+  assert.ok(allText(customRow).includes('Advanced'));
+  assert.equal(walk(customRow, (n) => n.tag === 'input').length, 1);
 
   // Markup in label stays literal textContent (innerHTML setter would fail test)
-  const xssCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'xss-agent')[0];
-  const strong = walk(xssCard, (n) => n.tag === 'strong')[0];
+  const xssRow = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'xss-agent')[0];
+  const strong = walk(xssRow, (n) => n.tag === 'strong')[0];
   assert.equal(strong.textContent, xssLabel);
   assert.equal(strong.children.length, 0);
   ui.destroy();
@@ -277,7 +302,7 @@ test('consent box sends nothing before Allow, closes on Escape, and sends consen
   calls.length = 0;
 
   const claudeCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code')[0];
-  const addBtn = walk(claudeCard, (n) => n.tag === 'button')[0];
+  const addBtn = walk(claudeCard, (n) => n.tag === 'button' && n.className === 'primary')[0];
   addBtn.click();
 
   // Dialog opened, focused, shows domain claude.ai and .mux, ZERO control calls sent!
@@ -359,7 +384,7 @@ test('progress panel shows needsUser with confirm button, cancel works, and fail
   });
 
   await ui.refresh();
-  const addBtn = walk(ui.catalogList, (n) => n.tag === 'button' && n.textContent === 'Add Claude Code')[0];
+  const addBtn = walk(ui.catalogList, (n) => n.tag === 'button' && n.textContent === 'Add')[0];
   addBtn.click();
   walk(ui.consentDialog, (n) => n.tag === 'button' && n.textContent === 'Allow')[0].click();
   await new Promise((r) => setTimeout(r, 30));
@@ -396,7 +421,7 @@ test('progress panel shows needsUser with confirm button, cancel works, and fail
   ui.destroy();
 });
 
-test('agent cards show untested chip, Change menu actions, and disable confirmation', async () => {
+test('agent rows show untested read-only note, action menu items, and disable confirmation', async () => {
   const calls = [];
   const agents = [
     {
@@ -425,20 +450,26 @@ test('agent cards show untested chip, Change menu actions, and disable confirmat
   await ui.refresh();
   calls.length = 0;
 
-  const card = walk(ui.addedList, (n) => n.dataset?.agentId === 'ro-agent')[0];
-  assert.ok(card);
-  const cardText = allText(card);
-  assert.ok(cardText.includes('Read-only'));
-  assert.ok(cardText.includes('Untested read-only'));
-  assert.ok(cardText.includes('Jackalope could not test whether this agent respects read-only mode; use it only for review jobs you watch.'));
-  assert.ok(cardText.includes('reminds this agent to follow your project rules'));
+  const row = walk(ui.addedList, (n) => n.dataset?.agentId === 'ro-agent')[0];
+  assert.ok(row);
+  const rowText = allText(row);
+  assert.ok(rowText.includes('Read-only'));
+  assert.ok(rowText.includes('read-only check untested'));
+  assert.ok(rowText.includes('Ready'));
+  assert.equal(rowText.includes('Verified'), false);
 
-  // Change menu actions
-  walk(card, (n) => n.tag === 'button' && n.textContent === 'Use for Building')[0].click();
+  // Open "..." menu and test actions
+  const menuBtn = walk(row, (n) => n.tag === 'button' && n.textContent === '...')[0];
+  assert.ok(menuBtn);
+  menuBtn.click();
+
+  const freshRow1 = walk(ui.addedList, (n) => n.dataset?.agentId === 'ro-agent')[0];
+  walk(freshRow1, (n) => n.tag === 'button' && n.textContent === 'Use for Building')[0].click();
   await new Promise((r) => setTimeout(r, 15));
   assert.ok(calls.some(([a, f]) => a === 'agents.change' && f.id === 'ro-agent' && f.preset === 'building'));
 
-  walk(card, (n) => n.tag === 'button' && n.textContent === 'Make first choice')[0].click();
+  const freshRow2 = walk(ui.addedList, (n) => n.dataset?.agentId === 'ro-agent')[0];
+  walk(freshRow2, (n) => n.tag === 'button' && n.textContent === 'Make first choice')[0].click();
   await new Promise((r) => setTimeout(r, 15));
   assert.ok(calls.some(([a, f]) => a === 'agents.change' && f.id === 'ro-agent' && f.placement === 'primary'));
 
@@ -525,10 +556,12 @@ test('end-to-end UI flow through real authenticated /api/control actions with in
     // Banner visible before adding first non-built-in agent
     assert.equal(ui.firstRunBanner.hidden, false);
 
-    // Click Add Claude Code -> Allow
-    const addBtn = walk(ui.catalogList, (n) => n.tag === 'button' && n.textContent === 'Add Claude Code')[0];
-    assert.ok(addBtn);
-    addBtn.click();
+    // Click Set up on Claude Code (binary is pre-installed in temp dir) -> Allow
+    const claudeRow = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code')[0];
+    assert.ok(claudeRow);
+    const setupBtn = walk(claudeRow, (n) => n.tag === 'button' && n.textContent === 'Set up')[0];
+    assert.ok(setupBtn);
+    setupBtn.click();
     walk(ui.consentDialog, (n) => n.tag === 'button' && n.textContent === 'Allow')[0].click();
 
     // Wait for completion and post-completion UI refresh
@@ -539,12 +572,14 @@ test('end-to-end UI flow through real authenticated /api/control actions with in
     }
     assert.ok(allText(ui.progressPanel).includes('Claude Code is ready'));
 
-    // Banner now hidden, Claude Code card rendered in Added agents, files on disk
+    // Banner now hidden, Claude Code row rendered in Your agents (and removed from Add an agent), files on disk
     assert.equal(ui.firstRunBanner.hidden, true);
-    const addedCard = walk(ui.addedList, (n) => n.dataset?.agentId === 'claude-code')[0];
-    assert.ok(addedCard);
-    assert.ok(allText(addedCard).includes('Can edit files'));
-    assert.ok(allText(addedCard).includes('Verified'));
+    const addedRow = walk(ui.addedList, (n) => n.dataset?.agentId === 'claude-code')[0];
+    assert.ok(addedRow);
+    assert.ok(allText(addedRow).includes('Can edit files'));
+    assert.ok(allText(addedRow).includes('Ready'));
+    assert.equal(allText(addedRow).includes('Verified'), false);
+    assert.equal(walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code').length, 0);
 
     const savedManifest = JSON.parse(await readFile(join(muxHome, 'agents', 'claude-code.json'), 'utf8'));
     assert.equal(savedManifest.id, 'claude-code');
@@ -671,45 +706,183 @@ test('catalog cards render each true state (not_installed, installed_unverified,
   });
   await ui.refresh();
 
-  // installed_unverified -> "Installed - not set up" + Add button
-  const claudeCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code')[0];
-  assert.ok(allText(claudeCard).includes('Installed - not set up'));
-  assert.ok(allText(claudeCard).includes('2.1.346'));
-  assert.equal(walk(claudeCard, (n) => n.tag === 'button' && n.textContent === 'Add Claude Code').length, 1);
+  // installed_unverified -> in Add an agent with "Installed - not set up" + "Set up" button
+  const claudeRow = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code')[0];
+  assert.ok(claudeRow);
+  assert.ok(allText(claudeRow).includes('Installed - not set up'));
+  assert.ok(allText(claudeRow).includes('2.1.346'));
+  assert.equal(walk(claudeRow, (n) => n.tag === 'button' && n.textContent === 'Set up').length, 1);
 
-  // built-in + ready -> "Built in" + "Ready" + Change menu (no Disable)
-  const codexCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'codex')[0];
-  assert.ok(allText(codexCard).includes('Built in'));
-  assert.ok(allText(codexCard).includes('Ready'));
-  assert.equal(walk(codexCard, (n) => n.tag === 'summary' && n.textContent === 'Change').length, 1);
-  assert.equal(walk(codexCard, (n) => n.tag === 'button' && n.textContent === 'Disable').length, 0);
+  // built-in + ready -> in Your agents ONLY (never duplicated in Add an agent), Ready + "..." menu (no Disable)
+  const codexRow = walk(ui.addedList, (n) => n.dataset?.catalogId === 'codex')[0];
+  assert.ok(codexRow);
+  assert.equal(walk(ui.catalogList, (n) => n.dataset?.catalogId === 'codex').length, 0);
+  assert.ok(allText(codexRow).includes('Ready'));
+  assert.equal(walk(codexRow, (n) => n.tag === 'button' && n.textContent === '...').length, 1);
+  assert.equal(walk(codexRow, (n) => n.tag === 'button' && n.textContent === 'Disable').length, 0);
 
-  // built-in + not_installed -> "Built in" + "Not installed" + no Add button, never Ready
-  const agyCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'agy')[0];
-  assert.ok(allText(agyCard).includes('Built in'));
-  assert.ok(allText(agyCard).includes('Not installed'));
-  assert.equal(allText(agyCard).includes('Ready'), false);
-  assert.equal(walk(agyCard, (n) => n.tag === 'button').length, 0);
+  // built-in + not_installed -> in Add an agent ONLY as "Not installed", never Ready, no primary button
+  const agyRow = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'agy')[0];
+  assert.ok(agyRow);
+  assert.equal(walk(ui.addedList, (n) => n.dataset?.catalogId === 'agy').length, 0);
+  assert.ok(allText(agyRow).includes('Not installed'));
+  assert.equal(allText(agyRow).includes('Ready'), false);
+  assert.equal(walk(agyRow, (n) => n.tag === 'button' && n.className === 'primary').length, 0);
 
-  // ready + untested read-only -> "Ready" + "Untested read-only" + Change/Re-verify/Disable
-  const roCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'readonly-agent')[0];
-  assert.ok(allText(roCard).includes('Ready'));
-  assert.ok(allText(roCard).includes('Untested read-only'));
-  assert.equal(walk(roCard, (n) => n.tag === 'button' && n.textContent === 'Disable').length, 1);
-  assert.equal(walk(roCard, (n) => n.tag === 'button' && n.textContent === 'Re-verify').length, 1);
+  // ready + untested read-only -> in Your agents with "Ready" + muted "read-only check untested" + Re-verify/Disable in menu
+  const roRow = walk(ui.addedList, (n) => n.dataset?.catalogId === 'readonly-agent')[0];
+  assert.ok(roRow);
+  assert.ok(allText(roRow).includes('Ready'));
+  assert.ok(allText(roRow).includes('read-only check untested'));
+  assert.equal(walk(roRow, (n) => n.tag === 'button' && n.textContent === 'Disable').length, 1);
+  assert.equal(walk(roRow, (n) => n.tag === 'button' && n.textContent === 'Re-verify').length, 1);
 
-  // disabled -> "Disabled" + Add button
-  const pausedCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'paused-agent')[0];
-  assert.ok(allText(pausedCard).includes('Disabled'));
-  assert.equal(walk(pausedCard, (n) => n.tag === 'button' && n.textContent === 'Add Paused CLI').length, 1);
+  // disabled -> in Your agents with "Disabled" pill + "Set up" in menu
+  const pausedRow = walk(ui.addedList, (n) => n.dataset?.catalogId === 'paused-agent')[0];
+  assert.ok(pausedRow);
+  assert.ok(allText(pausedRow).includes('Disabled'));
+  assert.equal(walk(pausedRow, (n) => n.tag === 'button' && n.textContent === 'Set up').length, 1);
 
-  // advanced + not_installed -> "Advanced" + "Not installed" + caveat + no Add button, never Ready
-  const gemCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'gemini-cli')[0];
-  assert.ok(allText(gemCard).includes('Advanced'));
-  assert.ok(allText(gemCard).includes('Not installed'));
-  assert.equal(allText(gemCard).includes('Ready'), false);
-  assert.ok(allText(gemCard).includes('Personal Google accounts are unsupported'));
-  assert.equal(walk(gemCard, (n) => n.tag === 'button').length, 0);
+  // advanced + not_installed -> in collapsed More agents disclosure, never Ready, no primary Add button
+  assert.equal(ui.moreDisclosure.open, false);
+  const gemRow = walk(ui.moreList, (n) => n.dataset?.catalogId === 'gemini-cli')[0];
+  assert.ok(gemRow);
+  assert.equal(walk(ui.addedList, (n) => n.dataset?.catalogId === 'gemini-cli').length, 0);
+  assert.equal(walk(ui.catalogList, (n) => n.dataset?.catalogId === 'gemini-cli').length, 0);
+  assert.ok(allText(gemRow).includes('Not installed'));
+  assert.equal(allText(gemRow).includes('Ready'), false);
+  assert.ok(allText(gemRow).includes('Personal Google accounts are unsupported'));
+  assert.equal(walk(gemRow, (n) => n.tag === 'button' && n.className === 'primary').length, 0);
 
+  ui.destroy();
+});
+
+test('no-duplicate rule reconciles claude/claude-code, hides web-chat/placeholder manifests like grok, and supports menu Escape/outside-click + Details toggle', async () => {
+  const agents = [
+    { id: 'codex', label: 'Codex', providerId: 'codex', binary: 'codex', source: 'builtin', installed: true, version: '0.1.0', canWrite: true, verified: true, headless: null },
+    { id: 'agy', label: 'Google Antigravity', providerId: 'gemini', binary: 'agy', source: 'builtin', installed: true, version: '1.0.0', canWrite: true, verified: true, headless: null },
+    { id: 'claude', label: 'Claude', providerId: 'claude', binary: 'claude', source: 'builtin', installed: true, version: '2.1.346', canWrite: false, verified: true, headless: { enabled: false, verified: false } },
+    { id: 'claude-code', label: 'Claude Code', providerId: 'claude-code', binary: 'claude', source: 'user', installed: true, version: '2.1.346', canWrite: true, verified: true, headless: { enabled: true, verified: true } },
+    { id: 'grok', label: 'Grok', providerId: 'grok', binary: 'grok', source: 'builtin', installed: false, version: null, canWrite: false, verified: true, headless: { enabled: false, verified: false } },
+    { id: 'aider', label: 'Aider', providerId: 'aider', binary: 'aider', source: 'builtin', installed: false, version: null, canWrite: false, verified: true, headless: { enabled: false, verified: false } },
+    { id: 'gemini', label: 'Gemini', providerId: 'gemini-cli', binary: 'gemini', source: 'builtin', installed: false, version: null, canWrite: false, verified: true, headless: { enabled: false, verified: false } },
+    { id: 'drifted-cli', label: 'Drifted CLI', providerId: 'drifted', binary: 'drifted', source: 'user', installed: true, version: '2.0.0', canWrite: true, verified: false, changedSinceOnboarding: true, headless: { enabled: true, verified: false } },
+  ];
+  const catalog = [
+    { id: 'claude-code', agentId: 'claude-code', label: 'Claude Code', binary: 'claude', providerId: 'claude-code', planNote: 'Requires Claude Pro.', autoInstall: true, caveats: [], status: 'supported', builtIn: false, installed: true, version: '2.1.346', state: 'ready', verified: true },
+    { id: 'codex', agentId: 'codex', label: 'Codex', binary: 'codex', providerId: 'codex', planNote: 'Built into Jackalope.', autoInstall: false, caveats: [], status: 'supported', builtIn: true, installed: true, version: '0.1.0', state: 'ready', verified: true },
+    { id: 'agy', agentId: 'agy', label: 'Antigravity', binary: 'agy', providerId: 'gemini', planNote: 'Built into Jackalope.', autoInstall: false, caveats: [], status: 'supported', builtIn: true, installed: true, version: '1.0.0', state: 'ready', verified: true },
+    { id: 'gemini-cli', agentId: 'gemini', label: 'Gemini CLI', binary: 'gemini', providerId: 'gemini-cli', planNote: 'Personal Google accounts are unsupported; use Antigravity instead.', autoInstall: false, caveats: ['Personal Google accounts are unsupported; use Antigravity instead.'], status: 'advanced', builtIn: false, installed: false, version: null, state: 'not_installed', verified: false },
+    { id: 'aider', agentId: 'aider', label: 'Aider', binary: 'aider', providerId: 'aider', planNote: 'Requires a model backend; Jackalope strips API keys from agent environments.', autoInstall: false, caveats: ['Requires a model backend; API keys are stripped by design.'], status: 'advanced', builtIn: false, installed: false, version: null, state: 'not_installed', verified: false },
+  ];
+
+  const ui = mountUi({
+    post: async (action) => {
+      if (action === 'agents.list') return { agents };
+      if (action === 'agents.catalog') return { entries: catalog, invalid: [] };
+      return {};
+    },
+  });
+  await ui.refresh();
+
+  // Grok must not appear anywhere
+  assert.equal(allText(ui.agentsSection).includes('Grok'), false);
+
+  // Claude Code appears ONCE (in Your agents), never as separate "Claude" or in Add an agent
+  const claudeRows = walk(ui.agentsSection, (n) => n.dataset?.agentId === 'claude-code' || n.dataset?.agentId === 'claude');
+  assert.equal(claudeRows.length, 1);
+  assert.equal(walk(ui.addedList, (n) => n.dataset?.agentId === 'claude-code').length, 1);
+  assert.equal(walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code').length, 0);
+
+  // Codex and Antigravity appear ONCE each (in Your agents)
+  assert.equal(walk(ui.addedList, (n) => n.dataset?.catalogId === 'codex').length, 1);
+  assert.equal(walk(ui.catalogList, (n) => n.dataset?.catalogId === 'codex').length, 0);
+  assert.equal(walk(ui.addedList, (n) => n.dataset?.catalogId === 'agy').length, 1);
+  assert.equal(walk(ui.catalogList, (n) => n.dataset?.catalogId === 'agy').length, 0);
+
+  // Drifted CLI shows Check failed pill (never Ready)
+  const driftedRow = walk(ui.addedList, (n) => n.dataset?.agentId === 'drifted-cli')[0];
+  assert.ok(driftedRow);
+  assert.ok(allText(driftedRow).includes('Check failed'));
+  assert.equal(allText(driftedRow).includes('Ready'), false);
+
+  // Aider and Gemini CLI are inside More agents only, never Ready
+  assert.equal(walk(ui.addedList, (n) => n.dataset?.catalogId === 'aider' || n.dataset?.catalogId === 'gemini-cli').length, 0);
+  const aiderRow = walk(ui.moreList, (n) => n.dataset?.catalogId === 'aider')[0];
+  assert.ok(aiderRow);
+  assert.equal(allText(aiderRow).includes('Ready'), false);
+
+  // Details toggle reveals details panel
+  const detailsPanelBefore = walk(aiderRow, (n) => n.className === 'agent-details-panel')[0];
+  assert.equal(detailsPanelBefore.hidden, true);
+  walk(aiderRow, (n) => n.className === 'agent-details-toggle')[0].click();
+  const aiderRowAfter = walk(ui.moreList, (n) => n.dataset?.catalogId === 'aider')[0];
+  assert.equal(walk(aiderRowAfter, (n) => n.className === 'agent-details-panel')[0].hidden, false);
+
+  // "..." menu opens, closes on Escape, and closes on outside click
+  const codexMenuBtn = walk(ui.addedList, (n) => n.dataset?.catalogId === 'codex')
+    .flatMap((r) => walk(r, (n) => n.className === 'agent-menu-btn'))[0];
+  codexMenuBtn.click();
+  const popoverOpen = walk(ui.addedList, (n) => n.className === 'agent-menu-popover' && !n.hidden);
+  assert.equal(popoverOpen.length, 1);
+
+  ui.doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(walk(ui.addedList, (n) => n.className === 'agent-menu-popover' && !n.hidden).length, 0);
+
+  // Re-open and close on outside click
+  const codexMenuBtn2 = walk(ui.addedList, (n) => n.dataset?.catalogId === 'codex')
+    .flatMap((r) => walk(r, (n) => n.className === 'agent-menu-btn'))[0];
+  codexMenuBtn2.click();
+  assert.equal(walk(ui.addedList, (n) => n.className === 'agent-menu-popover' && !n.hidden).length, 1);
+  ui.doc.dispatch('click', { target: ui.agentsSection });
+  assert.equal(walk(ui.addedList, (n) => n.className === 'agent-menu-popover' && !n.hidden).length, 0);
+
+  ui.destroy();
+});
+
+test('live onboarding needsUser and failure states surface Needs sign-in and Check failed pills on the agent row', async () => {
+  let statusPayload = {
+    runId: 'run-live',
+    label: 'Claude Code',
+    status: 'running',
+    phase: 'sign-in',
+    phases: { 'sign-in': { status: 'waiting', message: 'Sign in' } },
+    needsUser: 'Finish signing in in your browser',
+  };
+  const ui = mountUi({
+    pollIntervalMs: 10,
+    post: async (action) => {
+      if (action === 'agents.list') return { agents: BUILTIN_AGENTS };
+      if (action === 'agents.catalog') return { entries: SAMPLE_CATALOG, invalid: [] };
+      if (action === 'agents.add.start') return { runId: 'run-live' };
+      if (action === 'agents.add.status') return statusPayload;
+      return {};
+    },
+  });
+  await ui.refresh();
+
+  const claudeRow = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code')[0];
+  walk(claudeRow, (n) => n.tag === 'button' && n.className === 'primary')[0].click();
+  walk(ui.consentDialog, (n) => n.tag === 'button' && n.textContent === 'Allow')[0].click();
+  await new Promise((r) => setTimeout(r, 25));
+
+  // While needsUser is active, row moves to Your agents with "Needs sign-in" pill
+  const signInRow = walk(ui.addedList, (n) => n.dataset?.catalogId === 'claude-code')[0];
+  assert.ok(signInRow);
+  assert.ok(allText(signInRow).includes('Needs sign-in'));
+
+  // When run fails, row shows "Check failed" pill
+  statusPayload = {
+    runId: 'run-live',
+    label: 'Claude Code',
+    status: 'failed',
+    phase: 'verify',
+    phases: { verify: { status: 'failed', message: 'Failed' } },
+    error: 'Verification failed',
+  };
+  await new Promise((r) => setTimeout(r, 30));
+  const failedRow = walk(ui.addedList, (n) => n.dataset?.catalogId === 'claude-code')[0];
+  assert.ok(failedRow);
+  assert.ok(allText(failedRow).includes('Check failed'));
   ui.destroy();
 });

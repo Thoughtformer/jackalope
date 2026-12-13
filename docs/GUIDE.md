@@ -168,7 +168,7 @@ Personal Google accounts, including Google AI Pro, can no longer sign in to Gemi
 
 #### In-app one-click onboarding (primary path)
 
-Open **Accounts → Agents** and click **Add** on a supported agent card (or use the first-run **Add your first agent** banner in **Library** to jump straight to **Agents**). Each catalog card shows its live state from binary lookup and manifest verification: **Not installed**, **Installed - not set up**, **Ready** (with Change/Re-verify/Disable controls), or **Disabled** (plus **Built in** for Codex and Antigravity).
+Open **Accounts → Agents** and click **Add** or **Set up** on a supported agent row under **Add an agent** (or use the first-run **Add your first agent** banner in **Library** to jump straight to **Agents**). **Your agents** lists agents that are installed and ready or need attention (**Ready**, **Needs sign-in**, **Check failed**, or **Disabled**). **Add an agent** lists supported agents not yet ready (**Not installed** or **Installed - not set up**), with unsupported/advanced entries and the **Other CLI** custom-command form collapsed under **More agents**. Each agent appears once across sections, and non-runnable web-chat placeholder manifests are not listed as CLI agents.
 
 **Consent dialog.** Clicking **Add** opens a consent box and sends nothing until you click **Allow** (pressing `Escape` or **Cancel** closes it with no request). The consent box lists what the setup run will do:
 - If the agent is not yet installed and is eligible for auto-install, it shows the official installer's source address (`docsUrl`) and domain—not the full shell command text.
@@ -183,9 +183,9 @@ Open **Accounts → Agents** and click **Add** on a supported agent card (or use
 4. **Check it works (`verify`)** — Fingerprints `--version` and `--help`, verifies every recipe flag against `--help`, and runs probes in a disposable Git repository (P0 startup-rule codeword and decoy check, P1 read/reply, P2 workspace-write file creation, and P3 read-only enforcement).
 5. **Save (`save`)** — Writes the manifest and updates task routes atomically, placing the new agent as a secondary option by default so it does not replace your first choice.
 
-**Fail-closed read-only safety and "Untested read-only".** If the read-only enforcement check (P3) fails, Jackalope does **not** add the agent and offers only **Try again** (never an override). If a recipe has no workspace-write mode, P2 and P3 cannot compare write vs. read-only behavior; Jackalope saves the agent as read-only, displays an **Untested read-only** warning chip and note ("use it only for review jobs you watch"), and never routes write tasks to it.
+**Fail-closed read-only safety and "read-only check untested".** If the read-only enforcement check (P3) fails, Jackalope does **not** add the agent and offers only **Try again** (never an override). If a recipe has no workspace-write mode, P2 and P3 cannot compare write vs. read-only behavior; Jackalope saves the agent as read-only, displays a muted **read-only check untested** note on the row (and in the setup summary: "use it only for review jobs you watch"), and never routes write tasks to it.
 
-**Managing added agents.** Each added agent card shows its version, capabilities, verification status, and rule delivery, plus a **Change** menu:
+**Managing your agents.** Each row in **Your agents** shows its name, version, file-access sub-line (`Can edit files` or `Read-only`), a single status pill, and a **`...`** actions menu:
 - **Use for Building**, **Use for Reviewing**, **Use for Everything** — Updates the agent's task routing preset in `allocation.toml`.
 - **Make first choice** — Promotes the agent to primary placement in its configured task routes.
 - **Re-verify** (non-built-in agents; also shown directly when a CLI version change is detected) — Re-runs fingerprinting and verification probes after a CLI update.
