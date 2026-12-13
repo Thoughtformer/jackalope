@@ -1,10 +1,15 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, isAbsolute, join, normalize } from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { loadTrustedRegistry, isHeadlessActive } from './agent-registry.mjs';
 import { loadAllocation } from './allocation-config.mjs';
 import { redactSecrets } from './guards.mjs';
+
+const SHIPPED_CATALOG_PATH = fileURLToPath(new URL('../kit/AGENT_CATALOG.json', import.meta.url));
+let shippedCatalogCache = null;
 
 const outputLimit = 64 * 1024;
 const lineLimit = 1024 * 1024;
@@ -46,11 +51,75 @@ export function resolveWindowsNpmShim(shimPath, content, { exists = existsSync }
   return { command: process.execPath, prefixArgs: [scriptPath], scriptPath };
 }
 
-function findProviderBinary(providerId, registry = loadTrustedRegistry()) {
+function readCatalogEntriesSync() {
+  if (!shippedCatalogCache) {
+    try {
+      const parsed = JSON.parse(readFileSync(SHIPPED_CATALOG_PATH, 'utf8'));
+      shippedCatalogCache = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      shippedCatalogCache = [];
+    }
+  }
+  const entries = [...shippedCatalogCache];
+  const userCatalog = join(process.env.MUX_HOME || join(homedir(), '.mux'), 'agent-catalog.json');
+  try {
+    const parsed = JSON.parse(readFileSync(userCatalog, 'utf8'));
+    if (Array.isArray(parsed)) entries.push(...parsed);
+  } catch {
+    // Missing or invalid user catalog is ignored during binary lookup.
+  }
+  return entries;
+}
+
+export function expandKnownPath(raw, platform = process.platform) {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 300) return null;
+  let value = raw.trim();
+  const home = platform === 'win32'
+    ? (process.env.USERPROFILE || homedir())
+    : (process.env.HOME || homedir());
+  if (value === '~' || value.startsWith('~/') || value.startsWith('~\\')) {
+    value = join(home, value.slice(2));
+  } else if (platform === 'win32' && value.startsWith('%')) {
+    const match = /^%([A-Za-z0-9_]+)%(?:[\\/](.*))?$/.exec(value);
+    if (!match) return null;
+    const varName = match[1].toUpperCase();
+    const base = varName === 'USERPROFILE' ? home : process.env[varName];
+    if (!base) return null;
+    value = match[2] ? join(base, match[2]) : base;
+  }
+  const normalized = normalize(value);
+  return isAbsolute(normalized) ? normalized : null;
+}
+
+function searchDirectoriesForProvider(providerId, name, platform = process.platform) {
+  const pathDirs = (process.env.PATH ?? '')
+    .split(delimiter)
+    .map((value) => value.trim().replace(/^"|"$/g, ''))
+    .filter(isAbsolute);
+  const seen = new Set(pathDirs.map((dir) => (platform === 'win32' ? dir.toLowerCase() : dir)));
+  const result = [...pathDirs];
+  for (const entry of readCatalogEntriesSync()) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.providerId !== providerId && entry.id !== providerId && entry.binary !== name) continue;
+    const rawPaths = entry.knownPaths?.[platform];
+    if (!Array.isArray(rawPaths)) continue;
+    for (const raw of rawPaths) {
+      const expanded = expandKnownPath(raw, platform);
+      if (!expanded) continue;
+      const key = platform === 'win32' ? expanded.toLowerCase() : expanded;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(expanded);
+    }
+  }
+  return result;
+}
+
+export function findProviderBinary(providerId, registry = loadTrustedRegistry()) {
   const name = registry.binaryFor(providerId);
   const windows = process.platform === 'win32';
-  const paths = (process.env.PATH ?? '').split(delimiter).map((value) => value.trim().replace(/^"|"$/g, ''));
-  for (const directory of paths.filter(isAbsolute)) {
+  const directories = searchDirectoriesForProvider(providerId, name);
+  for (const directory of directories) {
     if (windows && providerId === 'codex' && executable(join(directory, 'codex.cmd'))) {
       const target = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
       const npmRoot = join(directory, 'node_modules', '@openai');
@@ -71,8 +140,8 @@ export function resolveProviderCommand(providerId, registry = loadTrustedRegistr
   if (direct) return { command: direct, prefixArgs: [], installed: true, error: null };
   if (process.platform === 'win32' && providerId !== 'codex' && providerId !== 'gemini') {
     const name = registry.binaryFor(providerId);
-    const paths = (process.env.PATH ?? '').split(delimiter).map((value) => value.trim().replace(/^"|"$/g, ''));
-    for (const directory of paths.filter(isAbsolute)) {
+    const directories = searchDirectoriesForProvider(providerId, name);
+    for (const directory of directories) {
       const cmdPath = join(directory, `${name}.cmd`);
       if (!executable(cmdPath)) continue;
       let content = '';
