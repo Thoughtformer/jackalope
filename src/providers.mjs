@@ -429,7 +429,7 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
 
 export function getProviderLauncher() { return launch; }
 
-export function providerInvocation({ providerId, prompt, model, effort, sessionId, access = 'read-only', registry = loadTrustedRegistry() }) {
+export function providerInvocation({ providerId, prompt, model, effort, sessionId, access = 'read-only', registry = loadTrustedRegistry(), platform = process.platform }) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 128 * 1024) {
     throw new Error('A provider prompt between 1 and 131072 characters is required');
   }
@@ -439,7 +439,15 @@ export function providerInvocation({ providerId, prompt, model, effort, sessionI
   }
   if (providerId === 'codex') {
     const args = ['exec', '--ignore-user-config', '--disable', 'plugins', '--disable', 'hooks', '--disable',
-      'apps', '-c', 'model_provider="openai"', '--sandbox', access, '--skip-git-repo-check', '--json'];
+      'apps', '-c', 'model_provider="openai"'];
+    if (platform === 'win32') {
+      const override = process.env.JACKALOPE_CODEX_WINDOWS_SANDBOX;
+      if (override !== 'none') {
+        const mode = override === 'elevated' ? 'elevated' : 'unelevated';
+        args.push('-c', 'windows.sandbox="' + mode + '"');
+      }
+    }
+    args.push('--sandbox', access, '--skip-git-repo-check', '--json');
     if (model) args.push('--model', model);
     if (effort) args.push('-c', `model_reasoning_effort="${effort}"`);
     if (sessionId) args.push('resume', sessionId);
