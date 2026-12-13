@@ -114,7 +114,7 @@
 
       <div id="view-library" class="view skills-view" hidden>
         <section aria-labelledby="library-workflows">
-          <header class="skills-header"><b id="library-workflows">Workflows</b><button type="button" id="workflow-new" class="btn library-create">+ Create</button></header>
+          <header class="skills-header"><b id="library-workflows" class="library-section-title">Workflows</b><button type="button" id="workflow-new" class="btn btn-compact library-create">+ Create</button></header>
           <form id="workflow-create" class="composer" hidden>
             <label>Name<input name="name" maxlength="100" required></label>
             <label>Description<input name="description" maxlength="240" required></label>
@@ -126,7 +126,7 @@
           <div id="workflow-library-list" class="scroll-list library-list"></div>
         </section>
         <section id="library-roles" aria-labelledby="library-roles-heading">
-          <header class="skills-header"><b id="library-roles-heading">Roles</b><button type="button" id="role-new" class="btn library-create">+ Create</button></header>
+          <header class="skills-header"><b id="library-roles-heading" class="library-section-title">Roles</b><button type="button" id="role-new" class="btn btn-compact library-create">+ Create</button></header>
           <form id="role-create" class="composer" hidden>
             <label>Name<input name="name" maxlength="100" required></label>
             <label>Description<input name="description" maxlength="240" required></label>
@@ -140,7 +140,7 @@
         </section>
         <section class="library-skills" aria-labelledby="library-skills-heading">
         <div class="library-skill-controls">
-        <header class="skills-header"><b id="library-skills-heading">Skills</b><div class="skills-actions"><button type="button" id="skill-new" class="btn">+ Create</button><button type="button" id="skill-import" class="btn btn-icon icon-button" data-tip="Import Skill(s)" aria-label="Import Skill(s)"><svg class="icon"><use href="#icon-import"></use></svg></button><button type="button" id="skill-export" class="btn btn-icon icon-button" data-tip="Export Skill(s)" aria-label="Export Skill(s)"><svg class="icon"><use href="#icon-export"></use></svg></button></div></header>
+        <header class="skills-header"><b id="library-skills-heading" class="library-section-title">Skills</b><button type="button" id="skill-new" class="btn btn-compact library-create">+ Create</button><div class="skills-actions"><button type="button" id="skill-import" class="btn btn-icon btn-compact icon-button" data-tip="Import Skill(s)" aria-label="Import Skill(s)"><svg class="icon"><use href="#icon-import"></use></svg></button><button type="button" id="skill-export" class="btn btn-icon btn-compact icon-button" data-tip="Export Skill(s)" aria-label="Export Skill(s)"><svg class="icon"><use href="#icon-export"></use></svg></button></div></header>
         <div id="skill-create-location" class="library-location" hidden></div>
         <div id="skill-create-slot"></div>
         <div class="skill-filters"><input id="skill-search" type="search" placeholder="Search skills" aria-label="Search skills"><select id="skill-source" aria-label="Source"><option value="all">All sources</option><option value="local">On this PC</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option><option value="google">Google Gemini</option></select><select id="skill-filter" aria-label="Show"><option value="all">All</option><option value="installed">Installed</option><option value="not-installed">Not installed</option></select><select id="skill-agent-filter" aria-label="Agent"><option value="">All agents</option></select><button type="button" id="skill-sort" class="btn btn-icon icon-button" data-tip="Sort Z-A" aria-label="Sort Z-A"><svg class="icon"><use href="#icon-sort"></use></svg></button></div>
