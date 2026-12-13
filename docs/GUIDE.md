@@ -168,7 +168,7 @@ Personal Google accounts, including Google AI Pro, can no longer sign in to Gemi
 
 #### In-app one-click onboarding (primary path)
 
-Open **Accounts → Agents** and click **Add** on a supported agent card (or use the first-run **Add your first agent** banner in **Library** to jump straight to **Agents**).
+Open **Accounts → Agents** and click **Add** on a supported agent card (or use the first-run **Add your first agent** banner in **Library** to jump straight to **Agents**). Each catalog card shows its live state from binary lookup and manifest verification: **Not installed**, **Installed - not set up**, **Ready** (with Change/Re-verify/Disable controls), or **Disabled** (plus **Built in** for Codex and Antigravity).
 
 **Consent dialog.** Clicking **Add** opens a consent box and sends nothing until you click **Allow** (pressing `Escape` or **Cancel** closes it with no request). The consent box lists what the setup run will do:
 - If the agent is not yet installed and is eligible for auto-install, it shows the official installer's source address (`docsUrl`) and domain—not the full shell command text.

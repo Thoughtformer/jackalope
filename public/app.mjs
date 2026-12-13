@@ -1941,6 +1941,7 @@ document.addEventListener('keydown', (event) => {
 /**
  * @typedef {{
  *   id: string,
+ *   agentId?: string,
  *   label: string,
  *   vendor?: string,
  *   binary: string,
@@ -1951,11 +1952,14 @@ document.addEventListener('keydown', (event) => {
  *   autoInstall?: boolean,
  *   caveats?: string[],
  *   status?: string,
+ *   builtIn?: boolean,
  *   installed?: boolean,
  *   version?: string | null,
+ *   state?: 'not_installed' | 'installed_unverified' | 'ready' | 'disabled',
  *   alreadyAdded?: boolean,
  *   verified?: boolean,
  *   changedSinceOnboarding?: boolean,
+ *   readOnlyEnforcement?: string | null,
  *   custom?: boolean,
  * }} OnboardingCatalogEntry
  * @typedef {{
@@ -2464,6 +2468,71 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
     firstRunBanner.hidden = hasCustomAgent || isBannerDismissed();
   }
 
+  function appendAgentChangeControls(container, card, targetAgent, rerender) {
+    const menu = item('details', undefined, 'agent-change-menu');
+    const summary = item('summary', 'Change');
+    summary.setAttribute('aria-label', `Change settings for ${targetAgent.label}`);
+    const menuList = item('div', undefined, 'agent-change-items');
+
+    const changeAction = async (fields, successMsg) => {
+      try {
+        await post('agents.change', { id: targetAgent.id, ...fields });
+        menu.open = false;
+        tell(successMsg);
+        await refreshAgents();
+        onAgentsChanged?.();
+      } catch (error) {
+        tell(error instanceof Error ? error.message : String(error), true);
+      }
+    };
+
+    menuList.append(
+      button('Use for Building', () => { void changeAction({ preset: 'building' }, `${targetAgent.label} set for Building.`); }),
+      button('Use for Reviewing', () => { void changeAction({ preset: 'reviewing' }, `${targetAgent.label} set for Reviewing.`); }),
+      button('Use for Everything', () => { void changeAction({ preset: 'everything' }, `${targetAgent.label} set for Everything.`); }),
+      button('Make first choice', () => { void changeAction({ placement: 'primary' }, `${targetAgent.label} is now first choice.`); }),
+    );
+
+    if (targetAgent.source !== 'builtin') {
+      menuList.append(
+        button('Re-verify', () => {
+          menu.open = false;
+          void startReverify(targetAgent);
+        }),
+        button('Disable', () => {
+          pendingDisableId = targetAgent.id;
+          menu.open = false;
+          rerender();
+        }),
+      );
+    }
+
+    menu.append(summary, menuList);
+    container.append(menu);
+
+    if (pendingDisableId === targetAgent.id) {
+      const confirmRow = item('div', undefined, 'agent-disable-confirm');
+      confirmRow.append(item('span', `Disable ${targetAgent.label} and remove it from task routes?`));
+      const confirmBtn = button('Confirm disable', async () => {
+        try {
+          await post('agents.disable', { id: targetAgent.id });
+          pendingDisableId = null;
+          tell(`${targetAgent.label} disabled.`);
+          await refreshAgents();
+          onAgentsChanged?.();
+        } catch (error) {
+          tell(error instanceof Error ? error.message : String(error), true);
+        }
+      }, { variant: 'primary' });
+      const cancelBtn = button('Cancel', () => {
+        pendingDisableId = null;
+        rerender();
+      });
+      confirmRow.append(confirmBtn, cancelBtn);
+      card.append(confirmRow);
+    }
+  }
+
   function renderAddedAgents() {
     const cards = addedAgents.map((agent) => {
       const card = item('article', undefined, 'agent-card');
@@ -2501,69 +2570,8 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         controls.append(reverifyBtn);
       }
 
-      const menu = item('details', undefined, 'agent-change-menu');
-      const summary = item('summary', 'Change');
-      summary.setAttribute('aria-label', `Change settings for ${agent.label}`);
-      const menuList = item('div', undefined, 'agent-change-items');
-
-      const changeAction = async (fields, successMsg) => {
-        try {
-          await post('agents.change', { id: agent.id, ...fields });
-          menu.open = false;
-          tell(successMsg);
-          await refreshAgents();
-          onAgentsChanged?.();
-        } catch (error) {
-          tell(error instanceof Error ? error.message : String(error), true);
-        }
-      };
-
-      menuList.append(
-        button('Use for Building', () => { void changeAction({ preset: 'building' }, `${agent.label} set for Building.`); }),
-        button('Use for Reviewing', () => { void changeAction({ preset: 'reviewing' }, `${agent.label} set for Reviewing.`); }),
-        button('Use for Everything', () => { void changeAction({ preset: 'everything' }, `${agent.label} set for Everything.`); }),
-        button('Make first choice', () => { void changeAction({ placement: 'primary' }, `${agent.label} is now first choice.`); }),
-      );
-
-      if (agent.source !== 'builtin') {
-        menuList.append(
-          button('Re-verify', () => {
-            menu.open = false;
-            void startReverify(agent);
-          }),
-          button('Disable', () => {
-            pendingDisableId = agent.id;
-            menu.open = false;
-            renderAddedAgents();
-          }),
-        );
-      }
-
-      menu.append(summary, menuList);
-      controls.append(menu);
       card.append(controls);
-
-      if (pendingDisableId === agent.id) {
-        const confirmRow = item('div', undefined, 'agent-disable-confirm');
-        confirmRow.append(item('span', `Disable ${agent.label} and remove it from task routes?`));
-        const confirmBtn = button('Confirm disable', async () => {
-          try {
-            await post('agents.disable', { id: agent.id });
-            pendingDisableId = null;
-            tell(`${agent.label} disabled.`);
-            await refreshAgents();
-            onAgentsChanged?.();
-          } catch (error) {
-            tell(error instanceof Error ? error.message : String(error), true);
-          }
-        }, { variant: 'primary' });
-        const cancelBtn = button('Cancel', () => {
-          pendingDisableId = null;
-          renderAddedAgents();
-        });
-        confirmRow.append(confirmBtn, cancelBtn);
-        card.append(confirmRow);
-      }
+      appendAgentChangeControls(controls, card, agent, renderAddedAgents);
 
       return card;
     });
@@ -2579,17 +2587,36 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
     const cards = catalogEntries.map((entry) => {
       const card = item('article', undefined, 'agent-card agent-catalog-card');
       card.dataset.catalogId = entry.id;
+      const cardState = entry.state
+        ?? (entry.alreadyAdded ? 'ready' : entry.installed ? 'installed_unverified' : 'not_installed');
+      card.dataset.agentState = cardState;
 
       const top = item('div', undefined, 'agent-card-top');
-      top.append(item('strong', entry.label));
-      const statusText = entry.alreadyAdded
-        ? 'Already added'
-        : entry.status === 'advanced'
-          ? 'Advanced'
-          : entry.installed
-            ? 'Installed'
-            : 'Not installed';
-      top.append(item('span', statusText, `agent-chip ${entry.alreadyAdded ? 'is-ok' : entry.status === 'advanced' ? 'is-warn' : ''}`.trim()));
+      const titleGroup = item('div', undefined, 'agent-card-title');
+      titleGroup.append(item('strong', entry.label));
+      if (entry.installed && entry.version) titleGroup.append(item('span', entry.version, 'agent-version'));
+      top.append(titleGroup);
+
+      const chips = item('div', undefined, 'agent-card-chips');
+      if (entry.builtIn) {
+        chips.append(item('span', 'Built in', 'agent-chip'));
+      }
+      if (entry.status === 'advanced' && cardState !== 'ready') {
+        chips.append(item('span', 'Advanced', 'agent-chip is-warn'));
+      }
+      if (cardState === 'ready') {
+        chips.append(item('span', 'Ready', 'agent-chip is-ok'));
+        if (entry.readOnlyEnforcement === 'untested') {
+          chips.append(item('span', 'Untested read-only', 'agent-chip is-warn'));
+        }
+      } else if (cardState === 'installed_unverified') {
+        chips.append(item('span', 'Installed - not set up', 'agent-chip is-warn'));
+      } else if (cardState === 'disabled') {
+        chips.append(item('span', 'Disabled', 'agent-chip is-warn'));
+      } else {
+        chips.append(item('span', 'Not installed', 'agent-chip'));
+      }
+      top.append(chips);
       card.append(top);
 
       if (entry.planNote) card.append(item('p', entry.planNote, 'agent-card-plan'));
@@ -2598,19 +2625,36 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
       }
 
       const actions = item('div', undefined, 'agent-card-controls');
-      if (entry.status === 'advanced') {
+      if (cardState === 'ready') {
+        card.append(actions);
+        const targetAgent = {
+          id: entry.agentId || entry.id,
+          label: entry.label,
+          binary: entry.binary,
+          providerId: entry.providerId,
+          source: entry.builtIn ? 'builtin' : 'user',
+        };
+        appendAgentChangeControls(actions, card, targetAgent, renderCatalog);
+      } else if (entry.status === 'advanced') {
         if (entry.docsUrl) {
           const link = externalLink('Install & docs', entry.docsUrl);
           if (link) actions.append(link);
         }
-      } else if (!entry.alreadyAdded) {
+        if (actions.children.length) card.append(actions);
+      } else if (cardState === 'installed_unverified' || cardState === 'disabled' || (cardState === 'not_installed' && entry.autoInstall)) {
         const addBtn = button(`Add ${entry.label}`, (event) => {
           openConsent(entry, event?.currentTarget || null);
         }, { variant: 'primary' });
         addBtn.setAttribute('aria-label', `Add ${entry.label}`);
         actions.append(addBtn);
+        card.append(actions);
+      } else if (entry.docsUrl) {
+        const link = externalLink('Install & docs', entry.docsUrl);
+        if (link) {
+          actions.append(link);
+          card.append(actions);
+        }
       }
-      if (actions.children.length) card.append(actions);
       return card;
     });
 

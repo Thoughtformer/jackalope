@@ -7,6 +7,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ### Added
 - One-click in-app agent onboarding (**Accounts → Agents → Add**) with a consent dialog, live phase progress (find, install, sign in, verify, save), shipped and user agent catalogs, routing preset/placement controls, re-verification, and non-destructive disable (`<id>.json.disabled`).
 
+### Fixed
+- Accounts > Agents catalog cards now show true per-agent state (`Not installed`, `Installed - not set up`, `Ready`, or `Disabled`, plus `Built in` for Codex/Antigravity) based on binary detection and manifest verification, reconciling `claude-code` and `claude` manifests instead of marking unverified or uninstalled built-in entries as "Already added".
+
 ### Security
 - In-app agent onboarding requires explicit user consent and an authenticated session, allows auto-install only from the shipped catalog (`kit/AGENT_CATALOG.json`), writes manifests and `allocation.toml` atomically with backup/rollback, and fails closed if read-only enforcement (P3) fails.
 

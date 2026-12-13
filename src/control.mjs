@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants, existsSync, mkdirSync, realpathSync, statSync, writeFileSync, readdirSync, readFileSync, rmSync, lstatSync, cpSync, copyFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -25,6 +26,52 @@ const timestamp = () => new Date().toISOString();
 const makeError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const execute = promisify(execFile);
 const baselineScript = fileURLToPath(new URL('./check-baseline.mjs', import.meta.url));
+
+function isBuiltInNativeManifest(manifest) {
+  return Boolean(manifest && manifest.source === 'builtin' && !manifest.headless);
+}
+
+function isManifestVerified(manifest) {
+  if (!manifest) return false;
+  if (isBuiltInNativeManifest(manifest)) return true;
+  return isHeadlessActive(manifest);
+}
+
+// Reconcile a catalog entry against trusted manifests.
+// Matches exact id, exact providerId, or the same CLI binary (e.g. catalog id
+// "claude-code" and built-in/user id "claude" both use binary "claude").
+// Prefers a verified manifest (user over built-in) so a merely present
+// unverified built-in file never marks a card Ready.
+function matchCatalogManifest(entry, registry) {
+  const candidates = [];
+  const seen = new Set();
+  const add = (agent) => {
+    if (!agent || seen.has(agent.id)) return;
+    seen.add(agent.id);
+    candidates.push(agent);
+  };
+  add(registry.byId.get(entry.id));
+  add(registry.byProviderId.get(entry.providerId));
+  for (const agent of registry.agents) {
+    if (agent.binary && entry.binary && agent.binary === entry.binary) add(agent);
+  }
+  if (!candidates.length) return null;
+  const rank = (agent) => (isManifestVerified(agent) ? 2 : 0) + (agent.source !== 'builtin' ? 1 : 0);
+  candidates.sort((a, b) => rank(b) - rank(a));
+  return candidates[0];
+}
+
+function hasDisabledManifest(entry) {
+  const userAgentsDir = join(process.env.MUX_HOME || join(homedir(), '.mux'), 'agents');
+  const ids = new Set(
+    [entry.id, entry.providerId, entry.binary]
+      .filter((value) => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(value)),
+  );
+  for (const candidateId of ids) {
+    if (existsSync(join(userAgentsDir, `${candidateId}.json.disabled`))) return true;
+  }
+  return false;
+}
 
 function text(value, name, limit = 4000) {
   if (typeof value !== 'string' || !value.trim() || value.length > limit) {
@@ -1509,17 +1556,30 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         const { entries, invalid } = await loadAgentCatalog();
         const results = await Promise.all(entries.map(async (entry) => {
           const detection = await detectBinaryVersion(entry.binary, entry.providerId);
-          const existing = agentRegistry.byId.get(entry.id) ?? agentRegistry.byProviderId.get(entry.providerId);
-          const alreadyAdded = Boolean(existing);
-          const verified = existing ? (existing.source === 'builtin' || existing.headless?.verified !== false) : false;
+          const existing = matchCatalogManifest(entry, agentRegistry);
+          const builtIn = isBuiltInNativeManifest(existing);
+          const verified = isManifestVerified(existing);
+          const disabled = !verified && hasDisabledManifest(entry);
+          const state = detection.installed && verified
+            ? 'ready'
+            : disabled
+              ? 'disabled'
+              : detection.installed
+                ? 'installed_unverified'
+                : 'not_installed';
+          const alreadyAdded = state === 'ready';
           const changedSinceOnboarding = Boolean(
-            existing && existing.source !== 'builtin' && (
+            existing && !builtIn && existing.source !== 'builtin' && (
               existing.headless?.verified === false
               || (existing.fingerprint?.version && detection.version && detection.version !== existing.fingerprint.version)
             ),
           );
+          const readOnlyEnforcement = builtIn
+            ? 'verified'
+            : (existing?.readOnlyEnforcement ?? (existing?.headless && Object.hasOwn(existing.headless.access, 'workspace-write') ? 'verified' : null));
           return {
             id: entry.id,
+            agentId: existing?.id ?? entry.id,
             label: entry.label,
             vendor: entry.vendor,
             binary: entry.binary,
@@ -1532,11 +1592,14 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             caveats: entry.caveats,
             status: entry.status,
             shipped: entry.shipped,
+            builtIn,
             installed: detection.installed,
             version: detection.version,
+            state,
             alreadyAdded,
             verified,
             changedSinceOnboarding,
+            readOnlyEnforcement,
           };
         }));
         return { entries: results, invalid };

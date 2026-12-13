@@ -560,3 +560,156 @@ test('end-to-end UI flow through real authenticated /api/control actions with in
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
+
+test('catalog cards render each true state (not_installed, installed_unverified, ready, disabled, built-in, advanced)', async () => {
+  const catalog = [
+    {
+      id: 'claude-code',
+      label: 'Claude Code',
+      binary: 'claude',
+      providerId: 'claude-code',
+      planNote: 'Requires Claude Pro.',
+      docsUrl: 'https://claude.ai/install.ps1',
+      autoInstall: true,
+      caveats: [],
+      status: 'supported',
+      builtIn: false,
+      installed: true,
+      version: '2.1.346',
+      state: 'installed_unverified',
+      alreadyAdded: false,
+    },
+    {
+      id: 'codex',
+      label: 'Codex',
+      binary: 'codex',
+      providerId: 'codex',
+      planNote: 'Built into Jackalope.',
+      docsUrl: null,
+      autoInstall: false,
+      caveats: [],
+      status: 'supported',
+      builtIn: true,
+      installed: true,
+      version: '0.1.0',
+      state: 'ready',
+      alreadyAdded: true,
+      readOnlyEnforcement: 'verified',
+    },
+    {
+      id: 'agy',
+      label: 'Antigravity',
+      binary: 'agy',
+      providerId: 'gemini',
+      planNote: 'Built into Jackalope.',
+      docsUrl: null,
+      autoInstall: false,
+      caveats: [],
+      status: 'supported',
+      builtIn: true,
+      installed: false,
+      version: null,
+      state: 'not_installed',
+      alreadyAdded: false,
+    },
+    {
+      id: 'readonly-agent',
+      label: 'Reader CLI',
+      binary: 'reader',
+      providerId: 'reader',
+      planNote: 'Read-only CLI.',
+      docsUrl: null,
+      autoInstall: false,
+      caveats: [],
+      status: 'supported',
+      builtIn: false,
+      installed: true,
+      version: '1.0.0',
+      state: 'ready',
+      alreadyAdded: true,
+      readOnlyEnforcement: 'untested',
+    },
+    {
+      id: 'paused-agent',
+      label: 'Paused CLI',
+      binary: 'paused',
+      providerId: 'paused',
+      planNote: 'Paused agent.',
+      docsUrl: null,
+      autoInstall: false,
+      caveats: [],
+      status: 'supported',
+      builtIn: false,
+      installed: true,
+      version: '1.2.0',
+      state: 'disabled',
+      alreadyAdded: false,
+    },
+    {
+      id: 'gemini-cli',
+      label: 'Gemini CLI',
+      binary: 'gemini',
+      providerId: 'gemini-cli',
+      planNote: 'Personal Google accounts are unsupported.',
+      docsUrl: null,
+      autoInstall: false,
+      caveats: ['Personal Google accounts are unsupported; use Antigravity instead.'],
+      status: 'advanced',
+      builtIn: false,
+      installed: false,
+      version: null,
+      state: 'not_installed',
+      alreadyAdded: false,
+    },
+  ];
+  const ui = mountUi({
+    post: async (action) => {
+      if (action === 'agents.list') return { agents: BUILTIN_AGENTS };
+      if (action === 'agents.catalog') return { entries: catalog, invalid: [] };
+      return {};
+    },
+  });
+  await ui.refresh();
+
+  // installed_unverified -> "Installed - not set up" + Add button
+  const claudeCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code')[0];
+  assert.ok(allText(claudeCard).includes('Installed - not set up'));
+  assert.ok(allText(claudeCard).includes('2.1.346'));
+  assert.equal(walk(claudeCard, (n) => n.tag === 'button' && n.textContent === 'Add Claude Code').length, 1);
+
+  // built-in + ready -> "Built in" + "Ready" + Change menu (no Disable)
+  const codexCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'codex')[0];
+  assert.ok(allText(codexCard).includes('Built in'));
+  assert.ok(allText(codexCard).includes('Ready'));
+  assert.equal(walk(codexCard, (n) => n.tag === 'summary' && n.textContent === 'Change').length, 1);
+  assert.equal(walk(codexCard, (n) => n.tag === 'button' && n.textContent === 'Disable').length, 0);
+
+  // built-in + not_installed -> "Built in" + "Not installed" + no Add button, never Ready
+  const agyCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'agy')[0];
+  assert.ok(allText(agyCard).includes('Built in'));
+  assert.ok(allText(agyCard).includes('Not installed'));
+  assert.equal(allText(agyCard).includes('Ready'), false);
+  assert.equal(walk(agyCard, (n) => n.tag === 'button').length, 0);
+
+  // ready + untested read-only -> "Ready" + "Untested read-only" + Change/Re-verify/Disable
+  const roCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'readonly-agent')[0];
+  assert.ok(allText(roCard).includes('Ready'));
+  assert.ok(allText(roCard).includes('Untested read-only'));
+  assert.equal(walk(roCard, (n) => n.tag === 'button' && n.textContent === 'Disable').length, 1);
+  assert.equal(walk(roCard, (n) => n.tag === 'button' && n.textContent === 'Re-verify').length, 1);
+
+  // disabled -> "Disabled" + Add button
+  const pausedCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'paused-agent')[0];
+  assert.ok(allText(pausedCard).includes('Disabled'));
+  assert.equal(walk(pausedCard, (n) => n.tag === 'button' && n.textContent === 'Add Paused CLI').length, 1);
+
+  // advanced + not_installed -> "Advanced" + "Not installed" + caveat + no Add button, never Ready
+  const gemCard = walk(ui.catalogList, (n) => n.dataset?.catalogId === 'gemini-cli')[0];
+  assert.ok(allText(gemCard).includes('Advanced'));
+  assert.ok(allText(gemCard).includes('Not installed'));
+  assert.equal(allText(gemCard).includes('Ready'), false);
+  assert.ok(allText(gemCard).includes('Personal Google accounts are unsupported'));
+  assert.equal(walk(gemCard, (n) => n.tag === 'button').length, 0);
+
+  ui.destroy();
+});
