@@ -340,6 +340,7 @@ Then open `http://127.0.0.1:4177/status`. The server only accepts requests addre
 | "Missing or invalid workspace token" | Open the one-time `/auth` link again, or restart the app. |
 | Port already in use | Pass `--port <n>` to `jackalope serve`. |
 | Commit fails with "Author identity unknown" | Set a git identity: `git config --global user.name "…"` and `git config --global user.email "…"`. |
+| Codex says the workspace is read-only on Windows | Jackalope ignores Codex user config when it launches the CLI and defaults to the unelevated Windows sandbox. Set `JACKALOPE_CODEX_WINDOWS_SANDBOX` to `elevated` if your machine already uses that setup, `unelevated` to select the default explicitly, or `none` to omit the explicit Windows mode. Restart Jackalope after changing it. The requested read-only or workspace-write scope stays in effect. |
 | Verify says it timed out | `verify_command` has a 60 s limit. Use a faster subset for the guard check. |
 | A guard blocked a merge | Read the message: it names the rule and the file. Adjust `protected_paths` or `owned_paths` in `jackalope.toml`, or change the result. |
 
