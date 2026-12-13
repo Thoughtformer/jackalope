@@ -255,9 +255,9 @@ test('Guided setup modal opens from Welcome, navigates Back/Next at 900px, traps
       const fits = await evaluate('document.getElementById("guided-setup-dialog").getBoundingClientRect().width <= 900');
       assert.equal(fits, true);
 
-      // Escape closes modal cleanly
+      // Escape closes and removes modal cleanly
       await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-      await wait('document.getElementById("guided-setup-dialog")?.open === false', 'closed on escape');
+      await wait('!document.getElementById("guided-setup-dialog")', 'closed on escape');
     } finally {
       await browser?.close?.().catch(() => {});
       await runtime.close().catch(() => {});

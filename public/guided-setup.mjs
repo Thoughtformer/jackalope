@@ -60,13 +60,15 @@ function trapFocus(dialog, event) {
  *   saveTheme: (themeId: string) => Promise<void>,
  *   onboardHelper: (
  *     helper: { id: string, label: string, catalogId: string | null, customBinary?: string },
- *     onSignInPrompt: (info: { label: string, onConfirm: () => Promise<void> }) => void,
+ *     onSignInPrompt: (info: { label: string, onConfirm: () => Promise<void>, onSkip?: () => void }) => void,
+ *     opts?: { signal?: AbortSignal },
  *   ) => Promise<{ ok: boolean, message?: string }>,
  *   addChatProfile: (chat: { provider: string, label: string }) => Promise<void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<void>,
  *   onOpenProject: () => void,
  *   onComplete?: (status: 'completed' | 'skipped') => void,
+ *   stepTimeoutMs?: number,
  * }} deps
  */
 export function createGuidedSetup(deps) {
@@ -79,39 +81,134 @@ export function createGuidedSetup(deps) {
   let applying = false;
   let finished = false;
   let themePreviewActive = false;
+  /** @type {HTMLElement | null} */
+  let previousFocus = null;
+  /** @type {AbortController | null} */
+  let applyAbort = null;
+
+  /** @param {KeyboardEvent} event */
+  function onDialogKeyDown(event) {
+    if (dialog) trapFocus(dialog, event);
+  }
+
+  /** @param {Event} event */
+  function onDialogCancel(event) {
+    event.preventDefault();
+    closeWizard(finished ? 'completed' : 'skipped');
+  }
 
   function ensureDialog() {
-    if (dialog) return dialog;
-    dialog = /** @type {HTMLDialogElement | null} */ (document.getElementById('guided-setup-dialog'));
-    if (!dialog) {
-      dialog = document.createElement('dialog');
-      dialog.id = 'guided-setup-dialog';
-      dialog.className = 'guided-setup-dialog';
-      dialog.setAttribute('aria-labelledby', 'guided-setup-title');
-      document.body.append(dialog);
+    if (dialog && dialog.isConnected) return dialog;
+    const existing = /** @type {HTMLDialogElement | null} */ (document.getElementById('guided-setup-dialog'));
+    if (existing) {
+      if (existing.open) existing.close();
+      existing.remove();
     }
-    dialog.addEventListener('keydown', (event) => {
-      if (dialog) trapFocus(dialog, event);
-    });
-    dialog.addEventListener('cancel', (event) => {
-      event.preventDefault();
-      if (!applying) closeWizard('skipped');
-    });
+    dialog = document.createElement('dialog');
+    dialog.id = 'guided-setup-dialog';
+    dialog.className = 'guided-setup-dialog';
+    dialog.setAttribute('aria-labelledby', 'guided-setup-title');
+    dialog.addEventListener('keydown', onDialogKeyDown);
+    dialog.addEventListener('cancel', onDialogCancel);
+    document.body.append(dialog);
     return dialog;
   }
 
   function revertThemePreviewIfNeeded() {
     if (themePreviewActive && state) {
-      deps.previewTheme(state.initialThemeId);
+      try {
+        deps.previewTheme(state.initialThemeId);
+      } catch {}
       themePreviewActive = false;
+    }
+  }
+
+  function restoreAppFocus() {
+    const candidate = previousFocus;
+    previousFocus = null;
+    if (candidate && candidate.isConnected && !candidate.hasAttribute('disabled')) {
+      candidate.focus();
+      return;
+    }
+    const fallback = /** @type {HTMLElement | null} */ (
+      document.querySelector('main button:not([disabled]), header button:not([disabled]), #workbench-panes button:not([disabled])')
+      || document.body
+    );
+    if (fallback) {
+      if (fallback === document.body && !fallback.hasAttribute('tabindex')) {
+        fallback.setAttribute('tabindex', '-1');
+      }
+      fallback.focus();
     }
   }
 
   /** @param {'completed' | 'skipped'} status */
   function closeWizard(status) {
+    if (applyAbort) {
+      applyAbort.abort();
+      applyAbort = null;
+    }
+    applying = false;
     if (status !== 'completed') revertThemePreviewIfNeeded();
-    if (dialog?.open) dialog.close();
-    deps.onComplete?.(status);
+    const dlg = dialog || /** @type {HTMLDialogElement | null} */ (document.getElementById('guided-setup-dialog'));
+    dialog = null;
+    if (dlg) {
+      dlg.removeEventListener('keydown', onDialogKeyDown);
+      dlg.removeEventListener('cancel', onDialogCancel);
+      try {
+        if (dlg.open) dlg.close();
+      } catch {}
+      dlg.remove();
+    }
+    restoreAppFocus();
+    try {
+      deps.onComplete?.(status);
+    } catch {}
+  }
+
+  function makeHeaderCloseButton() {
+    const btn = /** @type {HTMLButtonElement} */ (el('button', '×', 'btn btn-icon btn-compact guided-setup-close'));
+    btn.type = 'button';
+    btn.setAttribute('aria-label', 'Close setup');
+    btn.title = 'Close';
+    btn.addEventListener('click', () => closeWizard(finished ? 'completed' : 'skipped'));
+    return btn;
+  }
+
+  /** @param {HTMLDialogElement} dlg */
+  function renderErrorState(dlg) {
+    applying = false;
+    const shell = el('div', '', 'guided-setup-shell guided-setup-error');
+    const header = el('header', '', 'guided-setup-head');
+    header.append(el('span', 'Setup', 'guided-setup-progress-text'), makeHeaderCloseButton());
+    const title = el('h2', WIZARD_COPY.errorTitle, 'guided-setup-title');
+    title.id = 'guided-setup-title';
+    const body = el('div', '', 'guided-setup-body');
+    body.append(el('p', WIZARD_COPY.errorMessage, 'guided-setup-text'));
+    const footer = el('footer', '', 'guided-setup-foot');
+    const closeBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.closeButton, 'btn primary'));
+    closeBtn.type = 'button';
+    closeBtn.addEventListener('click', () => closeWizard('skipped'));
+    footer.append(closeBtn);
+    shell.append(header, title, body, footer);
+    dlg.replaceChildren(shell);
+    if (!dlg.open) dlg.showModal();
+    closeBtn.focus();
+  }
+
+  /**
+   * Safety net: never leave an open modal with an empty or zero-height body.
+   * @param {HTMLDialogElement} dlg
+   * @param {HTMLElement} body
+   */
+  function ensureBodyVisible(dlg, body) {
+    if (!dlg.isConnected || !dlg.open) return;
+    const dlgRect = dlg.getBoundingClientRect();
+    const bodyRect = body.getBoundingClientRect();
+    const hasLayout = typeof window !== 'undefined' && window.innerHeight > 0 && dlgRect.width > 0;
+    if (body.childElementCount === 0 || (hasLayout && bodyRect.height <= 0)) {
+      renderErrorState(dlg);
+    }
   }
 
   function syncRoleSuggestions() {
@@ -425,70 +522,120 @@ export function createGuidedSetup(deps) {
     }
   }
 
-  /** @param {HTMLElement} container */
-  async function runApply(container) {
+  /**
+   * @param {HTMLElement} container
+   * @param {HTMLDialogElement} dlg
+   */
+  async function runApply(container, dlg) {
     if (!state || applying) return;
     applying = true;
     finished = false;
-    container.replaceChildren();
+    applyAbort = new AbortController();
+    const signal = applyAbort.signal;
 
-    const progressList = el('ul', '', 'guided-setup-progress');
-    const signInBox = el('div', '', 'guided-setup-signin');
-    signInBox.hidden = true;
-    container.append(el('p', 'Setting things up for you…', 'guided-setup-text'), progressList, signInBox);
+    try {
+      container.replaceChildren();
 
-    /** @type {Map<string, HTMLLIElement>} */
-    const rows = new Map();
-    const updateRow = (/** @type {{ key: string, label: string, status: 'running' | 'done' | 'failed', message?: string, retry?: () => Promise<void> }} */ step) => {
-      let li = rows.get(step.key);
-      if (!li) {
-        li = /** @type {HTMLLIElement} */ (el('li', '', 'guided-setup-progress-row'));
-        rows.set(step.key, li);
-        progressList.append(li);
-      }
-      li.replaceChildren();
-      li.className = `guided-setup-progress-row is-${step.status}`;
-      const icon = step.status === 'done' ? '✓' : step.status === 'failed' ? '!' : '…';
-      li.append(el('span', icon, 'guided-setup-progress-icon'), el('span', step.label, 'guided-setup-progress-label'));
-      if (step.status === 'failed') {
-        li.append(el('span', step.message || 'Something went wrong.', 'guided-setup-warning'));
-        if (step.retry) {
-          const retryBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.tryAgainButton, 'btn btn-compact'));
-          retryBtn.type = 'button';
-          retryBtn.addEventListener('click', () => { void step.retry?.(); });
-          li.append(retryBtn);
+      const progressList = el('ul', '', 'guided-setup-progress');
+      const signInBox = el('div', '', 'guided-setup-signin');
+      signInBox.hidden = true;
+      container.append(el('p', 'Setting things up for you…', 'guided-setup-text'), progressList, signInBox);
+
+      /** @type {Map<string, HTMLLIElement>} */
+      const rows = new Map();
+      const updateRow = (/** @type {{ key: string, label: string, status: 'running' | 'done' | 'failed', message?: string, retry?: () => Promise<void> }} */ step) => {
+        if (signal.aborted || !dlg.isConnected) return;
+        let li = rows.get(step.key);
+        if (!li) {
+          li = /** @type {HTMLLIElement} */ (el('li', '', 'guided-setup-progress-row'));
+          rows.set(step.key, li);
+          progressList.append(li);
         }
+        li.replaceChildren();
+        li.className = `guided-setup-progress-row is-${step.status}`;
+        const icon = step.status === 'done' ? '✓' : step.status === 'failed' ? '!' : '…';
+        li.append(el('span', icon, 'guided-setup-progress-icon'), el('span', step.label, 'guided-setup-progress-label'));
+        if (step.status === 'failed') {
+          li.append(el('span', step.message || 'Something went wrong.', 'guided-setup-warning'));
+          if (step.retry) {
+            const retryBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.tryAgainButton, 'btn btn-compact'));
+            retryBtn.type = 'button';
+            retryBtn.addEventListener('click', () => { void step.retry?.(); });
+            li.append(retryBtn);
+          }
+        }
+      };
+
+      await applyWizardPlan(state, {
+        onboardHelper: (helper, stepOpts) => new Promise((resolve, reject) => {
+          let settled = false;
+          /** @param {{ ok: boolean, message?: string }} res */
+          const finishStep = (res) => {
+            if (settled) return;
+            settled = true;
+            signInBox.hidden = true;
+            resolve(res);
+          };
+          Promise.resolve(deps.onboardHelper(helper, ({ label, onConfirm, onSkip }) => {
+            if (settled || signal.aborted) return;
+            signInBox.replaceChildren();
+            signInBox.hidden = false;
+            signInBox.append(el('p', `Sign in to ${label} in the window that just opened.`));
+            const actionsRow = el('div', '', 'guided-setup-signin-actions');
+            const confirmBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.signedInButton, 'btn primary'));
+            confirmBtn.type = 'button';
+            confirmBtn.addEventListener('click', async () => {
+              confirmBtn.disabled = true;
+              try {
+                await onConfirm();
+              } catch {}
+              signInBox.hidden = true;
+            });
+            const skipBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.skipStepButton, 'btn'));
+            skipBtn.type = 'button';
+            skipBtn.addEventListener('click', () => {
+              try { onSkip?.(); } catch {}
+              finishStep({ ok: false, message: `Skipped ${label}. You can add it later in Accounts.` });
+            });
+            actionsRow.append(confirmBtn, skipBtn);
+            signInBox.append(actionsRow);
+          }, stepOpts)).then(
+            (res) => finishStep(res),
+            (err) => {
+              if (settled) return;
+              settled = true;
+              signInBox.hidden = true;
+              reject(err);
+            },
+          );
+        }),
+        addChatProfile: deps.addChatProfile,
+        saveRouting: deps.saveRouting,
+        installSkill: deps.installSkill,
+        saveTheme: async (themeId) => {
+          await deps.saveTheme(themeId);
+          themePreviewActive = false;
+        },
+        onStepUpdate: updateRow,
+        stepTimeoutMs: deps.stepTimeoutMs,
+        signal,
+      });
+
+      if (signal.aborted || !dlg.isConnected || !dlg.open) return;
+
+      applying = false;
+      finished = true;
+      signInBox.hidden = true;
+      renderDone(container);
+      ensureBodyVisible(dlg, container);
+    } catch {
+      applying = false;
+      if (dlg.isConnected && dlg.open) {
+        renderErrorState(dlg);
       }
-    };
-
-    await applyWizardPlan(state, {
-      onboardHelper: (helper) => deps.onboardHelper(helper, ({ label, onConfirm }) => {
-        signInBox.replaceChildren();
-        signInBox.hidden = false;
-        signInBox.append(el('p', `Sign in to ${label} in the window that just opened.`));
-        const confirmBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.signedInButton, 'btn primary'));
-        confirmBtn.type = 'button';
-        confirmBtn.addEventListener('click', async () => {
-          confirmBtn.disabled = true;
-          await onConfirm();
-          signInBox.hidden = true;
-        });
-        signInBox.append(confirmBtn);
-      }),
-      addChatProfile: deps.addChatProfile,
-      saveRouting: deps.saveRouting,
-      installSkill: deps.installSkill,
-      saveTheme: async (themeId) => {
-        await deps.saveTheme(themeId);
-        themePreviewActive = false;
-      },
-      onStepUpdate: updateRow,
-    });
-
-    applying = false;
-    finished = true;
-    signInBox.hidden = true;
-    renderDone(container);
+    } finally {
+      applyAbort = null;
+    }
   }
 
   /** @param {HTMLElement} container */
@@ -514,56 +661,62 @@ export function createGuidedSetup(deps) {
   function render() {
     if (!state) return;
     const dlg = ensureDialog();
-    dlg.replaceChildren();
+    try {
+      const stepDef = WIZARD_COPY.steps[state.step];
+      if (!stepDef) throw new Error('Invalid setup step.');
+      const shell = el('div', '', 'guided-setup-shell');
 
-    const stepDef = WIZARD_COPY.steps[state.step];
-    const shell = el('div', '', 'guided-setup-shell');
+      const header = el('header', '', 'guided-setup-head');
+      const progress = el('span', `Step ${state.step + 1} of ${TOTAL_STEPS}`, 'guided-setup-progress-text');
+      progress.setAttribute('aria-live', 'polite');
+      const headActions = el('div', '', 'guided-setup-head-actions');
+      const skipLink = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.skipLink, 'guided-setup-skip'));
+      skipLink.type = 'button';
+      skipLink.addEventListener('click', () => closeWizard('skipped'));
+      headActions.append(skipLink, makeHeaderCloseButton());
+      header.append(progress, headActions);
 
-    const header = el('header', '', 'guided-setup-head');
-    const progress = el('span', `Step ${state.step + 1} of ${TOTAL_STEPS}`, 'guided-setup-progress-text');
-    progress.setAttribute('aria-live', 'polite');
-    const skipLink = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.skipLink, 'guided-setup-skip'));
-    skipLink.type = 'button';
-    skipLink.addEventListener('click', () => closeWizard('skipped'));
-    header.append(progress, skipLink);
+      const title = el('h2', stepDef.title, 'guided-setup-title');
+      title.id = 'guided-setup-title';
 
-    const title = el('h2', stepDef.title, 'guided-setup-title');
-    title.id = 'guided-setup-title';
+      const body = el('div', '', 'guided-setup-body');
+      renderStepBody(body);
 
-    const body = el('div', '', 'guided-setup-body');
-    renderStepBody(body);
-
-    const footer = el('footer', '', 'guided-setup-foot');
-    const backBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.backButton, 'btn'));
-    backBtn.type = 'button';
-    backBtn.disabled = state.step === 0;
-    backBtn.addEventListener('click', () => {
-      if (!state || state.step === 0) return;
-      if (WIZARD_COPY.steps[state.step].id === 'theme') revertThemePreviewIfNeeded();
-      state.step -= 1;
-      render();
-    });
-
-    const isLast = state.step === TOTAL_STEPS - 1;
-    const nextBtn = /** @type {HTMLButtonElement} */ (el('button', isLast ? WIZARD_COPY.applyButton : WIZARD_COPY.nextButton, 'btn primary'));
-    nextBtn.type = 'button';
-    nextBtn.addEventListener('click', () => {
-      if (!state) return;
-      if (!isLast) {
-        state.step += 1;
+      const footer = el('footer', '', 'guided-setup-foot');
+      const backBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.backButton, 'btn'));
+      backBtn.type = 'button';
+      backBtn.disabled = state.step === 0;
+      backBtn.addEventListener('click', () => {
+        if (!state || state.step === 0) return;
+        if (WIZARD_COPY.steps[state.step].id === 'theme') revertThemePreviewIfNeeded();
+        state.step -= 1;
         render();
-      } else {
-        footer.hidden = true;
-        skipLink.hidden = true;
-        void runApply(body);
-      }
-    });
+      });
 
-    footer.append(backBtn, nextBtn);
-    shell.append(header, title, body, footer);
-    dlg.append(shell);
-    if (!dlg.open) dlg.showModal();
-    nextBtn.focus();
+      const isLast = state.step === TOTAL_STEPS - 1;
+      const nextBtn = /** @type {HTMLButtonElement} */ (el('button', isLast ? WIZARD_COPY.applyButton : WIZARD_COPY.nextButton, 'btn primary'));
+      nextBtn.type = 'button';
+      nextBtn.addEventListener('click', () => {
+        if (!state) return;
+        if (!isLast) {
+          state.step += 1;
+          render();
+        } else {
+          footer.hidden = true;
+          skipLink.hidden = true;
+          void runApply(body, dlg);
+        }
+      });
+
+      footer.append(backBtn, nextBtn);
+      shell.append(header, title, body, footer);
+      dlg.replaceChildren(shell);
+      if (!dlg.open) dlg.showModal();
+      nextBtn.focus();
+      ensureBodyVisible(dlg, body);
+    } catch {
+      renderErrorState(dlg);
+    }
   }
 
   return {
@@ -571,6 +724,7 @@ export function createGuidedSetup(deps) {
       applying = false;
       finished = false;
       themePreviewActive = false;
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const [helpers, skills] = await Promise.all([
         deps.loadHelpers().catch(() => []),
         deps.loadSkills().catch(() => []),
@@ -583,7 +737,7 @@ export function createGuidedSetup(deps) {
       render();
     },
     close() {
-      if (!applying) closeWizard('skipped');
+      closeWizard(finished ? 'completed' : 'skipped');
     },
     isFinished() { return finished; },
   };
