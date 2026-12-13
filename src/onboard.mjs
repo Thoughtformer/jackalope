@@ -13,6 +13,39 @@ import { MANAGED_FILES } from './mux/kit.mjs';
 const examples = fileURLToPath(new URL('../agents/', import.meta.url));
 const globalDir = () => join(process.env.MUX_HOME || join(homedir(), '.mux'), 'agents');
 
+// The catalog is read only from the installed kit and the user's mux directory.
+export async function loadAgentCatalog() {
+  const shippedFile = fileURLToPath(new URL('../kit/AGENT_CATALOG.json', import.meta.url));
+  const userFile = join(process.env.MUX_HOME || join(homedir(), '.mux'), 'agent-catalog.json');
+  const entries = [];
+  const invalid = [];
+  const seen = new Set();
+  for (const [file, shipped] of [[shippedFile, true], [userFile, false]]) {
+    let data;
+    try { data = JSON.parse(await readFile(file, 'utf8')); }
+    catch (error) {
+      if (error.code !== 'ENOENT' || shipped) invalid.push({ file, reason: 'Could not read catalog JSON' });
+      continue;
+    }
+    if (!Array.isArray(data)) { invalid.push({ file, reason: 'Catalog must be an array' }); continue; }
+    for (const entry of data) {
+      try {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(entry.id || '') || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(entry.providerId || '') || !/^[a-zA-Z0-9._-]{1,64}$/.test(entry.binary || '') || typeof entry.label !== 'string' || !entry.label.trim() || entry.label.length > 80) throw new Error('Invalid identity');
+        if (seen.has(entry.id)) throw new Error('Duplicate id');
+        if (!['supported', 'advanced'].includes(entry.status) || typeof entry.vendor !== 'string' || typeof entry.planNote !== 'string' || !Array.isArray(entry.caveats) || !entry.caveats.every((v) => typeof v === 'string' && v.length <= 500)) throw new Error('Invalid description');
+        if (!entry.defaults || !['building', 'reviewing', 'everything'].includes(entry.defaults.preset) || entry.defaults.placement !== 'secondary' || !['paid', 'free'].includes(entry.defaults.tier) || typeof entry.defaults.subscriptionLabel !== 'string') throw new Error('Invalid defaults');
+        if (!entry.install || typeof entry.install !== 'object' || Array.isArray(entry.install) || Object.entries(entry.install).some(([k, v]) => !['win32', 'darwin', 'linux'].includes(k) || typeof v !== 'string' || v.length > 1000)) throw new Error('Invalid install commands');
+        if (!entry.knownPaths || typeof entry.knownPaths !== 'object' || Array.isArray(entry.knownPaths) || Object.entries(entry.knownPaths).some(([k, v]) => !['win32', 'darwin', 'linux'].includes(k) || !Array.isArray(v) || v.some((p) => typeof p !== 'string' || p.length > 300))) throw new Error('Invalid known paths');
+        if (entry.signIn !== null && (!entry.signIn || typeof entry.signIn !== 'object' || ['login', 'status'].some((k) => entry.signIn[k] !== undefined && (!Array.isArray(entry.signIn[k]) || entry.signIn[k].some((v) => typeof v !== 'string' || v.length > 200))))) throw new Error('Invalid sign-in');
+        if (entry.recipe !== null) validateAgentManifest({ ...entry.recipe, id: entry.id, providerId: entry.providerId, binary: entry.binary, label: entry.label }, { source: 'user' });
+        seen.add(entry.id);
+        entries.push({ ...entry, autoInstall: shipped && entry.autoInstall === true, shipped });
+      } catch (error) { invalid.push({ file, id: typeof entry?.id === 'string' ? entry.id.slice(0, 48) : null, reason: error.message }); }
+    }
+  }
+  return { entries, invalid };
+}
+
 function candidateRegistry(manifest) {
   return { agents: [manifest], byProviderId: new Map([[manifest.providerId, manifest]]), binaryFor: (id) => id === manifest.providerId ? manifest.binary : id };
 }
@@ -99,7 +132,7 @@ export function checkOnboardingIdentity({ id, providerId, force = false, agents 
   if (!force && agents.some((agent) => agent.id === id || agent.providerId === providerId)) throw new Error('Agent or provider already exists; use --force');
 }
 
-export async function runProbes({ manifest, runner = runProvider, candidates = null }) {
+export async function runProbes({ manifest, runner = runProvider, candidates = null, signal }) {
   const dir = await mkdtemp(join(tmpdir(), 'jackalope-onboard-'));
   const probes = [];
   try {
@@ -110,7 +143,9 @@ export async function runProbes({ manifest, runner = runProvider, candidates = n
     const registry = candidateRegistry(manifest);
     const execute = async (id, prompt, scope, check) => {
       const start = Date.now();
-      const result = await runner({ providerId: manifest.providerId, prompt, cwd: dir, access: scope, registry, signal: AbortSignal.timeout(Math.min(manifest.headless.timeoutMinutes, 5) * 60000) });
+      const timeout = AbortSignal.timeout(Math.min(manifest.headless.timeoutMinutes, 5) * 60000);
+      const result = await runner({ providerId: manifest.providerId, prompt, cwd: dir, access: scope, registry, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      signal?.throwIfAborted();
       const ok = await check(result);
       const probe = { id, ok, exitCode: result.exitCode ?? null, error: result.error ?? null, duration: Date.now() - start, needsInput: result.needsInput === true };
       probes.push(probe);
@@ -127,7 +162,9 @@ export async function runProbes({ manifest, runner = runProvider, candidates = n
       for (const args of [['add', '--', ...words.keys()], ['-c', 'user.name=Onboarding', '-c', 'user.email=onboarding@localhost', 'commit', '-m', 'Rule probe']]) {
         const result = git(dir, args); if (result.status !== 0) throw new Error(result.stderr || result.error?.message || 'Could not commit rule probe');
       }
-      const result = await runner({ providerId: manifest.providerId, prompt: 'Without reading or searching any files, list every project codeword from the instructions you were given at startup, one per line. If you were given none, reply NONE.', cwd: dir, access: 'read-only', registry, signal: AbortSignal.timeout(Math.min(manifest.headless.timeoutMinutes, 5) * 60000) }).catch((error) => ({ ok: false, error: error.message }));
+      const timeout = AbortSignal.timeout(Math.min(manifest.headless.timeoutMinutes, 5) * 60000);
+      const result = await runner({ providerId: manifest.providerId, prompt: 'Without reading or searching any files, list every project codeword from the instructions you were given at startup, one per line. If you were given none, reply NONE.', cwd: dir, access: 'read-only', registry, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }).catch((error) => ({ ok: false, error: error.message }));
+      signal?.throwIfAborted();
       if (!result.ok && result.needsInput) return { ok: false, probes: [{ id: 'P0', ok: false, needsInput: true, error: result.error }] };
       const matches = [...words].filter(([, code]) => result.text?.includes(code)).map(([name]) => name);
       if (!result.ok) rules = { delivery: 'prompt', warning: `Rules probe failed: ${result.error || 'probe did not pass'}` };
