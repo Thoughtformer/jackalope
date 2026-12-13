@@ -1,13 +1,14 @@
-import { createHash, randomInt } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, writeFile, rm, access, readdir } from 'node:fs/promises';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, writeFile, rename, rm, access, readdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { git } from './git-workspace.mjs';
 import { isHeadlessActive, loadAgentRegistry, loadTrustedRegistry, validateAgentManifest } from './agent-registry.mjs';
 import { launch, readProviderQuota, resolveProviderCommand, runProvider } from './providers.mjs';
-import { appendSurface, loadAllocation } from './allocation-config.mjs';
+import { appendSurface, loadAllocation, removeSurfaceFromRoutes, upsertAgentAllocation } from './allocation-config.mjs';
+import { redactSecrets } from './guards.mjs';
 import { MANAGED_FILES } from './mux/kit.mjs';
 
 const examples = fileURLToPath(new URL('../agents/', import.meta.url));
@@ -50,11 +51,12 @@ function candidateRegistry(manifest) {
   return { agents: [manifest], byProviderId: new Map([[manifest.providerId, manifest]]), binaryFor: (id) => id === manifest.providerId ? manifest.binary : id };
 }
 
-export async function fingerprintAgent(binary, { launcher = launch, resolver = resolveProviderCommand } = {}) {
+export async function fingerprintAgent(binary, { launcher = launch, resolver = resolveProviderCommand, signal } = {}) {
   const resolved = resolver(binary, { binaryFor: () => binary });
   if (!resolved.command) throw new Error(resolved.error || `install ${binary} and make sure it is on PATH`);
   const run = async (flag) => {
-    const result = await launcher(resolved.command, [...resolved.prefixArgs, flag], { timeout: 15000 });
+    const result = await launcher(resolved.command, [...resolved.prefixArgs, flag], { timeout: 15000, signal });
+    signal?.throwIfAborted();
     if (result.code !== 0) throw new Error(result.reason || `${binary} ${flag} failed`);
     return result.stdout || '';
   };
@@ -195,23 +197,68 @@ export async function runProbes({ manifest, runner = runProvider, candidates = n
   }
 }
 
-export async function writeTrustedManifest(manifest, { force = false } = {}) {
+async function atomicWriteFile(filePath, content) {
+  const dir = dirname(filePath);
+  await mkdir(dir, { recursive: true });
+  const tempPath = join(dir, `.${basename(filePath)}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`);
+  try {
+    await writeFile(tempPath, content, { encoding: 'utf8', flag: 'wx' });
+    await rename(tempPath, filePath);
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+export async function writeTrustedManifest(manifest, { force = false, resolver = null } = {}) {
   const dir = globalDir();
   const file = join(dir, `${manifest.id}.json`);
   await mkdir(dir, { recursive: true });
   const previous = await readFile(file, 'utf8').catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
   if (previous !== null && !force) throw new Error(`Global manifest already exists: ${file}; use --force`);
-  await writeFile(file, `${JSON.stringify(manifest, null, 2)}\n`, { flag: force ? 'w' : 'wx' });
+  await atomicWriteFile(file, `${JSON.stringify(manifest, null, 2)}\n`);
   try {
     const registry = loadTrustedRegistry();
     const invalid = registry.invalid.find((entry) => entry.path === file);
-    if (invalid || !isHeadlessActive(registry.byId.get(manifest.id)) || registry.byProviderId.get(manifest.providerId)?.id !== manifest.id) throw new Error(invalid?.reason || 'Written agent is not executable');
+    const loaded = registry.byId.get(manifest.id);
+    const executableOk = !resolver || Boolean(resolver(manifest.providerId, registry).command);
+    if (invalid || !isHeadlessActive(loaded) || registry.byProviderId.get(manifest.providerId)?.id !== manifest.id || !executableOk) {
+      throw new Error(invalid?.reason || 'Written agent is not executable');
+    }
   } catch (error) {
     if (previous === null) await rm(file, { force: true });
-    else await writeFile(file, previous);
+    else await atomicWriteFile(file, previous);
     throw error;
   }
   return file;
+}
+
+export async function disableAgent(id, { validateAfterWrite } = {}) {
+  if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(id)) {
+    throw new Error('Invalid agent id');
+  }
+  const dir = globalDir();
+  const file = join(dir, `${id}.json`);
+  const disabledFile = join(dir, `${id}.json.disabled`);
+  const rawText = await readFile(file, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') throw new Error(`Agent "${id}" does not have a user manifest to disable`);
+    throw error;
+  });
+  let providerId = id;
+  try {
+    const parsed = JSON.parse(rawText);
+    if (typeof parsed?.providerId === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(parsed.providerId)) {
+      providerId = parsed.providerId;
+    }
+  } catch {}
+  await rename(file, disabledFile);
+  try {
+    removeSurfaceFromRoutes(providerId, { validateAfterWrite });
+  } catch (error) {
+    await rename(disabledFile, file).catch(() => {});
+    throw error;
+  }
+  return { id, providerId, disabledFile };
 }
 
 export async function addAgent({ id, binary = id, providerId = id, label = id, from, force = false, dryRun = false, noWriteProbe = false, interactive = false, input = process.stdin, output = process.stdout, launcher, resolver, runner, quotaReader = readProviderQuota, print = console.log }) {
@@ -293,5 +340,451 @@ export async function doctorAgents({ launcher, resolver, print = console.log } =
       await writeFile(file, `${JSON.stringify(raw, null, 2)}\n`);
       print(`${agent.id} changed since onboarding (was ${agent.fingerprint?.version || 'unknown'}, now ${current.version}): run jackalope agents add ${agent.id} --force`);
     }
+  }
+}
+
+export function redactAndCap(value, limit = 1000) {
+  if (!value) return '';
+  return redactSecrets(String(value)).slice(0, limit).trim();
+}
+
+const PLAN_INELIGIBLE_PATTERN = /\b(?:IneligibleTierError|ineligible tier|free (?:plan|tier)|does not include|subscription required|plan not eligible|upgrade your plan)\b/i;
+const SIGNED_OUT_PATTERN = /\b(?:not logged in|not signed in|logged out|unauthenticated|authentication required|login required|please sign in)\b/i;
+const UNTESTED_READONLY_NOTE = 'Jackalope could not test whether this agent respects read-only mode; use it only for review jobs you watch.';
+
+function parseSignInStatus(result) {
+  const combined = `${result?.stdout || ''}\n${result?.stderr || ''}`.trim();
+  const planIneligible = PLAN_INELIGIBLE_PATTERN.test(combined);
+  if (planIneligible) {
+    return { signedIn: false, planIneligible: true, details: redactAndCap(combined) };
+  }
+  if (result?.code === 0) {
+    const trimmed = (result.stdout || '').trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (typeof parsed.loggedIn === 'boolean') {
+          return { signedIn: parsed.loggedIn, planIneligible: false, details: redactAndCap(combined) };
+        }
+        if (typeof parsed.authenticated === 'boolean') {
+          return { signedIn: parsed.authenticated, planIneligible: false, details: redactAndCap(combined) };
+        }
+      } catch {}
+    }
+    if (SIGNED_OUT_PATTERN.test(combined)) {
+      return { signedIn: false, planIneligible: false, details: redactAndCap(combined) };
+    }
+    return { signedIn: true, planIneligible: false, details: redactAndCap(combined) };
+  }
+  return { signedIn: false, planIneligible: false, details: redactAndCap(combined || result?.reason || '') };
+}
+
+function sleepOrAbort(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason ?? new Error('Aborted'));
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new Error('Aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function isAbortError(error, signal) {
+  return Boolean(signal?.aborted || error?.name === 'AbortError');
+}
+
+export async function onboardAgent({
+  entry,
+  preset,
+  placement,
+  force = false,
+  onProgress = () => {},
+  signal,
+  waitForConfirmation,
+  terminalFallback,
+  launcher = launch,
+  resolver = resolveProviderCommand,
+  runner = runProvider,
+  installer,
+  quotaReader = readProviderQuota,
+  pollIntervalMs = 10_000,
+  signInTimeoutMs = 5 * 60 * 1000,
+  ttyFallbackDelayMs = 15_000,
+  platform = process.platform,
+  validateAllocationAfterWrite,
+} = {}) {
+  if (!entry || typeof entry !== 'object') throw new Error('An agent catalog or custom entry is required');
+  const id = entry.id || entry.providerId;
+  const providerId = entry.providerId || id;
+  const binary = entry.binary || id;
+  const label = entry.label || id;
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id || '') || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(providerId || '') || !/^[a-zA-Z0-9._-]{1,64}$/.test(binary || '') || typeof label !== 'string' || !label.trim()) {
+    throw new Error('Invalid agent identity');
+  }
+
+  let currentPhase = 'detect';
+  const emit = (phase, status, message, extra = {}) => {
+    currentPhase = phase;
+    onProgress({
+      phase,
+      status,
+      message,
+      ...(extra.needsUser ? { needsUser: extra.needsUser } : {}),
+      ...(extra.details ? { details: redactAndCap(extra.details) } : {}),
+    });
+  };
+
+  try {
+    // Phase 1: detect
+    signal?.throwIfAborted();
+    emit('detect', 'running', `Checking whether ${label} is installed...`);
+    const trusted = loadTrustedRegistry();
+    checkOnboardingIdentity({ id, providerId, force, agents: [...loadAgentRegistry().agents, ...trusted.agents] });
+
+    let resolved = resolver(providerId, { binaryFor: () => binary });
+    const canAutoInstall = entry.shipped === true && entry.autoInstall === true && typeof entry.install?.[platform] === 'string' && Boolean(entry.install[platform].trim());
+
+    if (resolved.command) {
+      emit('detect', 'passed', `Found ${label} on this computer.`);
+      emit('install', 'skipped', `${label} is already installed.`);
+    } else if (canAutoInstall) {
+      emit('detect', 'passed', `${label} is not installed yet. Jackalope will install it now.`);
+      // Phase 2: install (shipped autoInstall catalog entries only)
+      signal?.throwIfAborted();
+      emit('install', 'running', `Installing ${label}...`);
+      let installResult;
+      if (typeof installer === 'function') {
+        installResult = await installer({ entry, platform, signal });
+      } else {
+        const installText = entry.install[platform];
+        const cmd = platform === 'win32' ? 'powershell.exe' : 'bash';
+        const args = platform === 'win32'
+          ? ['-NoProfile', '-NonInteractive', '-Command', installText]
+          : ['-c', installText];
+        installResult = await launcher(cmd, args, { signal, timeout: 5 * 60 * 1000 });
+      }
+      signal?.throwIfAborted();
+      if (!installResult || installResult.code !== 0) {
+        const details = redactAndCap(installResult?.stderr || installResult?.stdout || installResult?.reason || 'Installer exited with an error');
+        const message = `Could not install ${label}.`;
+        emit('install', 'failed', message, { details });
+        return { ok: false, phase: 'install', error: message, details };
+      }
+      resolved = resolver(providerId, { binaryFor: () => binary });
+      if (!resolved.command) {
+        const message = `${label} finished installing, but Jackalope could not find the ${binary} binary.`;
+        emit('install', 'failed', message);
+        return { ok: false, phase: 'install', error: message };
+      }
+      emit('install', 'passed', `${label} installed successfully.`);
+    } else {
+      const message = `${label} is not installed. Install ${binary} first, then try again.`;
+      emit('detect', 'failed', message, { details: resolved.error || '' });
+      return { ok: false, phase: 'detect', error: message };
+    }
+
+    // Load recipe early so no-status sign-in can use a cheap read probe if needed
+    let recipe = entry.recipe || null;
+    if (!recipe) {
+      try { recipe = JSON.parse(await readFile(join(examples, `${id}.json`), 'utf8')); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+
+    // Phase 3: sign-in
+    signal?.throwIfAborted();
+    emit('sign-in', 'running', `Checking sign-in status for ${label}...`);
+
+    const checkStatus = async () => {
+      signal?.throwIfAborted();
+      if (Array.isArray(entry.signIn?.status) && entry.signIn.status.length) {
+        const result = await launcher(resolved.command, [...resolved.prefixArgs, ...entry.signIn.status], { signal, timeout: 15_000 });
+        signal?.throwIfAborted();
+        return parseSignInStatus(result);
+      }
+      if (recipe?.headless) {
+        const probeDir = await mkdtemp(join(tmpdir(), 'jackalope-signin-'));
+        try {
+          const tempManifest = validateAgentManifest({
+            ...recipe, id, binary, providerId, label,
+            headless: { ...recipe.headless, enabled: true, verified: true },
+          }, { source: 'user' });
+          const res = await runner({
+            providerId, prompt: 'Reply with OK', cwd: probeDir, access: 'read-only',
+            registry: candidateRegistry(tempManifest), signal,
+          });
+          signal?.throwIfAborted();
+          const details = redactAndCap(res.error || res.text || '');
+          const planIneligible = PLAN_INELIGIBLE_PATTERN.test(details);
+          return { signedIn: res.ok === true, planIneligible, details };
+        } finally {
+          await rm(probeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        }
+      }
+      return { signedIn: true, planIneligible: false, details: '' };
+    };
+
+    const initialStatus = await checkStatus();
+    if (initialStatus.planIneligible) {
+      const message = `${label} cannot be used with this account plan. ${entry.planNote || ''}`.trim();
+      emit('sign-in', 'failed', message, { details: initialStatus.details });
+      return { ok: false, phase: 'sign-in', error: message, details: initialStatus.details };
+    }
+
+    if (initialStatus.signedIn) {
+      emit('sign-in', 'passed', `Already signed in to ${label}.`);
+    } else {
+      const deadline = Date.now() + signInTimeoutMs;
+      let signedIn = false;
+      let usedConfirmation = false;
+
+      const confirmPromise = typeof waitForConfirmation === 'function'
+        ? Promise.resolve(waitForConfirmation()).then(() => ({ kind: 'confirmed' }), () => ({ kind: 'confirm-aborted' }))
+        : null;
+
+      if (Array.isArray(entry.signIn?.login) && entry.signIn.login.length) {
+        emit('sign-in', 'waiting', 'Finish signing in in the browser window that just opened.', {
+          needsUser: 'Finish signing in in the browser window that just opened',
+        });
+        const loginAbort = new AbortController();
+        const onParentAbort = () => loginAbort.abort(signal.reason);
+        signal?.addEventListener('abort', onParentAbort, { once: true });
+        const loginPromise = launcher(resolved.command, [...resolved.prefixArgs, ...entry.signIn.login], {
+          signal: loginAbort.signal,
+          timeout: signInTimeoutMs,
+        }).then((result) => ({ kind: 'login-exit', result }));
+
+        const races = [loginPromise];
+        if (confirmPromise) races.push(confirmPromise);
+        let ttyTimer = null;
+        if (typeof terminalFallback === 'function' && ttyFallbackDelayMs > 0) {
+          races.push(new Promise((resolve) => {
+            ttyTimer = setTimeout(() => resolve({ kind: 'tty-timeout' }), ttyFallbackDelayMs);
+          }));
+        }
+
+        let outcome;
+        try {
+          outcome = await Promise.race(races);
+        } finally {
+          if (ttyTimer) clearTimeout(ttyTimer);
+          signal?.removeEventListener('abort', onParentAbort);
+        }
+
+        signal?.throwIfAborted();
+
+        if (outcome.kind === 'confirmed') {
+          loginAbort.abort();
+          usedConfirmation = true;
+          const after = await checkStatus();
+          if (after.planIneligible) {
+            const message = `${label} cannot be used with this account plan. ${entry.planNote || ''}`.trim();
+            emit('sign-in', 'failed', message, { details: after.details });
+            return { ok: false, phase: 'sign-in', error: message, details: after.details };
+          }
+          signedIn = after.signedIn;
+        } else if (outcome.kind === 'login-exit') {
+          const loginText = `${outcome.result?.stdout || ''}\n${outcome.result?.stderr || ''}`;
+          if (PLAN_INELIGIBLE_PATTERN.test(loginText)) {
+            const message = `${label} cannot be used with this account plan. ${entry.planNote || ''}`.trim();
+            emit('sign-in', 'failed', message, { details: redactAndCap(loginText) });
+            return { ok: false, phase: 'sign-in', error: message, details: redactAndCap(loginText) };
+          }
+          const after = await checkStatus();
+          if (after.planIneligible) {
+            const message = `${label} cannot be used with this account plan. ${entry.planNote || ''}`.trim();
+            emit('sign-in', 'failed', message, { details: after.details });
+            return { ok: false, phase: 'sign-in', error: message, details: after.details };
+          }
+          signedIn = after.signedIn;
+        } else if (outcome.kind === 'tty-timeout') {
+          loginAbort.abort();
+        }
+      }
+
+      if (!signedIn && !usedConfirmation) {
+        const loginCommand = Array.isArray(entry.signIn?.login) && entry.signIn.login.length
+          ? `${binary} ${entry.signIn.login.join(' ')}`
+          : binary;
+        let terminalInfo = null;
+        if (typeof terminalFallback === 'function') {
+          terminalInfo = await terminalFallback({ commandText: loginCommand }).catch(() => null);
+        }
+        emit('sign-in', 'waiting', `Finish signing in to ${label} in the terminal pane, then click Confirm or wait.`, {
+          needsUser: terminalInfo?.id
+            ? `Finish signing in to ${label} in the terminal pane (run "${loginCommand}")`
+            : `Finish signing in to ${label}, then confirm when done`,
+          details: terminalInfo?.id ? `Terminal pane ${terminalInfo.id} pre-filled with: ${loginCommand}` : '',
+        });
+
+        while (!signedIn && Date.now() < deadline) {
+          signal?.throwIfAborted();
+          const remaining = Math.max(0, deadline - Date.now());
+          const waitMs = Math.min(pollIntervalMs, remaining);
+          const waitRace = [sleepOrAbort(waitMs, signal).then(() => ({ kind: 'tick' }))];
+          if (confirmPromise) waitRace.push(confirmPromise);
+          const step = await Promise.race(waitRace);
+          signal?.throwIfAborted();
+
+          const polled = await checkStatus();
+          if (polled.planIneligible) {
+            const message = `${label} cannot be used with this account plan. ${entry.planNote || ''}`.trim();
+            emit('sign-in', 'failed', message, { details: polled.details });
+            return { ok: false, phase: 'sign-in', error: message, details: polled.details };
+          }
+          if (polled.signedIn) {
+            signedIn = true;
+            break;
+          }
+          if (step.kind === 'confirmed') {
+            usedConfirmation = true;
+            break;
+          }
+        }
+      }
+
+      if (!signedIn) {
+        const message = `Could not confirm sign-in for ${label}. Complete sign-in and try again.`;
+        emit('sign-in', 'failed', message);
+        return { ok: false, phase: 'sign-in', error: message };
+      }
+      emit('sign-in', 'passed', `Signed in to ${label}.`);
+    }
+
+    // Phase 4: verify
+    signal?.throwIfAborted();
+    emit('verify', 'running', `Checking ${label} version, flags, and read-only safety...`);
+    const fingerprint = await fingerprintAgent(binary, { launcher, resolver, signal });
+    signal?.throwIfAborted();
+
+    if (!recipe?.headless) {
+      const message = `${label} does not have a headless recipe configured.`;
+      emit('verify', 'failed', message);
+      return { ok: false, phase: 'verify', error: message };
+    }
+    const missingFlags = checkRecipe(recipe.headless, fingerprint.helpText);
+    if (missingFlags.length) {
+      const message = `${label} is missing expected CLI flags: ${missingFlags.join(', ')}.`;
+      emit('verify', 'failed', message);
+      return { ok: false, phase: 'verify', error: message };
+    }
+
+    const hasWorkspaceWrite = Object.hasOwn(recipe.headless.access || {}, 'workspace-write')
+      && recipe.headless.access['workspace-write'] !== undefined
+      && recipe.headless.access['workspace-write'] !== null;
+
+    const raw = {
+      ...recipe,
+      id,
+      binary,
+      providerId,
+      label,
+      fingerprint: { version: fingerprint.version, helpSha256: fingerprint.helpSha256 },
+      headless: { ...recipe.headless, enabled: true, verified: true },
+      readOnlyEnforcement: hasWorkspaceWrite ? 'verified' : 'untested',
+    };
+    const manifest = validateAgentManifest(raw, { source: 'user' });
+    const candidates = await ruleCandidates(fingerprint.helpText);
+    const probeResult = await runProbes({ manifest, runner, candidates, signal });
+    signal?.throwIfAborted();
+
+    if (!probeResult.ok) {
+      const failed = probeResult.probes.at(-1);
+      let message;
+      if (failed?.id === 'P3') {
+        message = `${label} couldn't be locked to read-only mode, so Jackalope did not add it. It could edit files during review or analysis jobs.`;
+      } else if (['P0', 'P1'].includes(failed?.id) && failed?.needsInput) {
+        message = `${label} needs sign-in or plan authorization before Jackalope can use it.`;
+      } else {
+        message = `${label} failed verification (${failed?.id || 'probe'}).`;
+      }
+      const details = redactAndCap(failed?.error || '');
+      emit('verify', 'failed', message, { details });
+      return { ok: false, phase: 'verify', error: message, details, probes: probeResult.probes };
+    }
+
+    if (probeResult.rules) {
+      raw.rulesDelivery = probeResult.rules.delivery;
+      delete raw.rulesFile;
+      if (probeResult.rules.delivery === 'file') raw.rulesFile = probeResult.rules.name;
+    }
+
+    if (raw.quota) {
+      const quota = await quotaReader(providerId, { manifest, registry: candidateRegistry(manifest), launcher }).catch(() => null);
+      if (quota?.status !== 'known' || !Number.isFinite(quota.remainingPercent) || !(quota.remainingPercent >= 0 && quota.remainingPercent <= 100)) {
+        delete raw.quota;
+      }
+    }
+
+    const note = hasWorkspaceWrite ? null : UNTESTED_READONLY_NOTE;
+    emit('verify', 'passed', hasWorkspaceWrite
+      ? `${label} passed all safety and read/write checks.`
+      : `${label} passed read-only checks. ${UNTESTED_READONLY_NOTE}`);
+
+    // Phase 5: save
+    signal?.throwIfAborted();
+    emit('save', 'running', `Saving ${label} configuration and updating routes...`);
+
+    const manifestPath = join(globalDir(), `${id}.json`);
+    const previousManifest = await readFile(manifestPath, 'utf8').catch((error) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+
+    const file = await writeTrustedManifest(raw, { force, resolver });
+    let allocResult;
+    try {
+      const defaults = entry.defaults || {};
+      const effectivePreset = preset ?? defaults.preset ?? 'everything';
+      const effectivePlacement = placement ?? defaults.placement ?? 'secondary';
+      const tier = defaults.tier === 'free' ? 'free' : 'paid';
+      allocResult = upsertAgentAllocation({
+        id: providerId,
+        label,
+        subscription: {
+          id: providerId,
+          label: defaults.subscriptionLabel || label,
+          tier,
+          headroom: tier === 'paid' ? 'STRONG' : 'WEAK',
+        },
+        preset: effectivePreset,
+        placement: effectivePlacement,
+        canWriteAgent: hasWorkspaceWrite,
+        validateAfterWrite: validateAllocationAfterWrite,
+      });
+    } catch (error) {
+      if (previousManifest === null) await rm(file, { force: true }).catch(() => {});
+      else await atomicWriteFile(file, previousManifest).catch(() => {});
+      const message = `Could not update routing configuration for ${label}.`;
+      const details = redactAndCap(error.message);
+      emit('save', 'failed', message, { details });
+      return { ok: false, phase: 'save', error: message, details };
+    }
+
+    emit('save', 'passed', `${label} is ready to use in Jackalope.`);
+    return {
+      ok: true,
+      manifest: raw,
+      file,
+      probes: probeResult.probes,
+      rules: probeResult.rules,
+      readOnlyEnforcement: raw.readOnlyEnforcement,
+      note,
+      allocation: allocResult.allocation,
+      backupPath: allocResult.backupPath,
+    };
+  } catch (error) {
+    if (isAbortError(error, signal)) {
+      emit(currentPhase, 'canceled', `Adding ${label} was canceled.`);
+      return { ok: false, canceled: true, phase: currentPhase, error: `Adding ${label} was canceled.` };
+    }
+    const details = redactAndCap(error.message);
+    const message = details || `Adding ${label} failed.`;
+    emit(currentPhase, 'failed', message, { details });
+    return { ok: false, phase: currentPhase, error: message, details };
   }
 }
