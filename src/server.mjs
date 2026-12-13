@@ -324,7 +324,20 @@ export async function startWorkspace({
 } = {}) {
   mkdirSync(stateDirectory, { recursive: true });
   const store = openStore(join(stateDirectory, 'workspace.db'));
-  const control = createControl({ root: workspaceRoot, stateDirectory, base: store, adapters, terminalHandoff: (input) => workbench.terminalHandoff(input) });
+  const control = createControl({
+    root: workspaceRoot,
+    stateDirectory,
+    base: store,
+    adapters,
+    terminalHandoff: (input) => workbench.terminalHandoff(input),
+    openSignInTerminal: async ({ commandText }) => {
+      const started = await workbench.handle('tool.terminalStart', {});
+      if (started?.id && commandText) {
+        workbench.handle('tool.terminalInput', { id: started.id, text: commandText, submit: false });
+      }
+      return started;
+    },
+  });
   const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, getJobs: () => control.snapshot().jobs });
   const running = new Map();
   const openingProfiles = new Set();

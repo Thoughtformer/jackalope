@@ -7,14 +7,15 @@ import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwnRepository, normalizeAllowedPaths } from './git-workspace.mjs';
 import { isHeadlessActive, loadTrustedRegistry } from './agent-registry.mjs';
-import { resolveProviderCommand } from './providers.mjs';
+import { launch, resolveProviderCommand } from './providers.mjs';
 import { createRaceManager } from './race.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
-import { canWrite, loadAllocation } from './allocation-config.mjs';
+import { canWrite, loadAllocation, updateAgentAllocation } from './allocation-config.mjs';
+import { disableAgent, loadAgentCatalog, onboardAgent, redactAndCap } from './onboard.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
 
@@ -107,7 +108,7 @@ export function detectedSkillAgents(root, running) {
 
 export const CONTROL_SCHEMA_VERSION = 1;
 
-export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff }) {
+export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff, openSignInTerminal }) {
   const db = new DatabaseSync(join(stateDirectory, 'control.db'));
   const currentVersion = db.prepare('PRAGMA user_version').get()?.user_version ?? 0;
   if (currentVersion > CONTROL_SCHEMA_VERSION) {
@@ -126,9 +127,119 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   let discoveredProviders = [];
   const terminalProviders = new Map();
   const detectedProviders = new Map();
-  const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
-  const allocation = loadAllocation();
-  const detectedLabels = agentRegistry.labels;
+  let agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
+  let allocation = loadAllocation();
+  let detectedLabels = agentRegistry.labels;
+  const onboardingRuns = new Map();
+  let activeOnboardingRunId = null;
+
+  function reloadAgentsAndAllocation() {
+    agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
+    allocation = loadAllocation();
+    detectedLabels = agentRegistry.labels;
+  }
+
+  async function detectBinaryVersion(binary, providerId) {
+    const resolver = adapters?.resolveProviderCommand ?? resolveProviderCommand;
+    const launcher = adapters?.launch ?? launch;
+    const resolved = resolver(providerId, { binaryFor: () => binary });
+    if (!resolved?.command) return { installed: false, version: null };
+    const result = await launcher(resolved.command, [...(resolved.prefixArgs ?? []), '--version'], { timeout: 6000 }).catch(() => ({ code: 1, stdout: '' }));
+    if (result?.code !== 0) return { installed: true, version: null };
+    const version = (result.stdout || '').split(/\r?\n/).find((line) => line.trim())?.trim().slice(0, 120) || null;
+    return { installed: true, version };
+  }
+
+  function startOnboardingRun({ entry, preset, placement, force = false }) {
+    if (activeOnboardingRunId !== null) {
+      throw makeError(409, 'Another agent onboarding run is already in progress');
+    }
+    const runId = randomUUID();
+    const controller = new AbortController();
+    let resolveConfirm = null;
+    const confirmPromise = new Promise((resolve) => { resolveConfirm = resolve; });
+    const runState = {
+      runId,
+      agentId: entry.id || entry.providerId,
+      providerId: entry.providerId || entry.id,
+      label: entry.label || entry.id,
+      status: 'running',
+      phase: 'detect',
+      phases: {
+        detect: { status: 'pending', message: '' },
+        install: { status: 'pending', message: '' },
+        'sign-in': { status: 'pending', message: '' },
+        verify: { status: 'pending', message: '' },
+        save: { status: 'pending', message: '' },
+      },
+      message: `Starting setup for ${entry.label || entry.id}...`,
+      needsUser: null,
+      details: '',
+      error: null,
+      note: null,
+      readOnlyEnforcement: null,
+      startedAt: timestamp(),
+      finishedAt: null,
+    };
+    const promise = onboardAgent({
+      entry,
+      preset,
+      placement,
+      force,
+      signal: controller.signal,
+      onProgress: (event) => {
+        runState.phase = event.phase;
+        if (Object.hasOwn(runState.phases, event.phase)) {
+          runState.phases[event.phase] = { status: event.status, message: redactAndCap(event.message, 500) };
+        }
+        runState.message = redactAndCap(event.message, 500);
+        runState.needsUser = event.needsUser ? redactAndCap(event.needsUser, 500) : null;
+        if (event.details) runState.details = redactAndCap(event.details, 1000);
+      },
+      waitForConfirmation: () => confirmPromise,
+      terminalFallback: openSignInTerminal,
+      launcher: adapters?.launch,
+      resolver: adapters?.resolveProviderCommand,
+      runner: adapters?.runProvider,
+      installer: adapters?.installer,
+      quotaReader: adapters?.readProviderQuota,
+      pollIntervalMs: adapters?.pollIntervalMs,
+      signInTimeoutMs: adapters?.signInTimeoutMs,
+      ttyFallbackDelayMs: adapters?.ttyFallbackDelayMs,
+      validateAllocationAfterWrite: adapters?.validateAllocationAfterWrite,
+    }).then((result) => {
+      if (result.ok) {
+        reloadAgentsAndAllocation();
+        if (!closing) void refresh().catch(() => {});
+        runState.status = 'completed';
+        runState.needsUser = null;
+        runState.note = result.note ?? null;
+        runState.readOnlyEnforcement = result.readOnlyEnforcement ?? null;
+      } else if (result.canceled) {
+        runState.status = 'canceled';
+        runState.needsUser = null;
+        runState.error = redactAndCap(result.error, 500);
+      } else {
+        runState.status = 'failed';
+        runState.needsUser = null;
+        runState.error = redactAndCap(result.error, 500);
+        if (result.details) runState.details = redactAndCap(result.details, 1000);
+      }
+      runState.finishedAt = timestamp();
+      return result;
+    }).catch((error) => {
+      runState.status = controller.signal.aborted ? 'canceled' : 'failed';
+      runState.needsUser = null;
+      runState.error = redactAndCap(error?.message || 'Onboarding failed', 500);
+      runState.finishedAt = timestamp();
+      return { ok: false, error: runState.error };
+    }).finally(() => {
+      if (activeOnboardingRunId === runId) activeOnboardingRunId = null;
+    });
+    activeOnboardingRunId = runId;
+    onboardingRuns.set(runId, { state: runState, controller, promise, confirmSignedIn: () => resolveConfirm?.() });
+    return { runId };
+  }
   function agentCapabilities(agent) {
     if (agent.id === 'codex' || agent.id === 'agy' || agent.providerId === 'codex' || agent.providerId === 'gemini') {
       return { executable: true, workspaceWrite: true };
@@ -1363,13 +1474,200 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             return handoffDetails(existingQuotaHandoff ? saved : checkpoint(current, job, 'Quota handoff'), job.task);
           });
         });
-      case 'agents.list':
-        return {
-          agents: agentRegistry.listPublic().map((agent) => ({
+      case 'agents.list': {
+        reloadAgentsAndAllocation();
+        const agents = await Promise.all(agentRegistry.listPublic().map(async (agent) => {
+          const caps = agentCapabilities(agent);
+          const isBuiltIn = agent.source === 'builtin';
+          const discovered = discoveredProviders.find((provider) => provider.id === agent.providerId);
+          const live = isBuiltIn
+            ? { installed: Boolean(discovered?.installed), version: discovered?.version ?? null }
+            : await detectBinaryVersion(agent.binary, agent.providerId);
+          const version = live.version ?? agent.fingerprint?.version ?? null;
+          const verified = isBuiltIn ? true : Boolean(agent.headless?.verified !== false);
+          const changedSinceOnboarding = isBuiltIn
+            ? false
+            : Boolean(agent.headless?.verified === false || (agent.fingerprint?.version && live.version && live.version !== agent.fingerprint.version));
+          const readOnlyEnforcement = isBuiltIn
+            ? 'verified'
+            : (agent.readOnlyEnforcement ?? (agent.headless && Object.hasOwn(agent.headless.access, 'workspace-write') ? 'verified' : null));
+          return {
             ...agent,
-            ...agentCapabilities(agent),
-          })),
+            ...caps,
+            canWrite: caps.workspaceWrite,
+            verified,
+            version,
+            changedSinceOnboarding,
+            rulesDelivery: agent.rulesDelivery ?? 'native',
+            readOnlyEnforcement,
+          };
+        }));
+        return { agents };
+      }
+      case 'agents.catalog': {
+        reloadAgentsAndAllocation();
+        const { entries, invalid } = await loadAgentCatalog();
+        const results = await Promise.all(entries.map(async (entry) => {
+          const detection = await detectBinaryVersion(entry.binary, entry.providerId);
+          const existing = agentRegistry.byId.get(entry.id) ?? agentRegistry.byProviderId.get(entry.providerId);
+          const alreadyAdded = Boolean(existing);
+          const verified = existing ? (existing.source === 'builtin' || existing.headless?.verified !== false) : false;
+          const changedSinceOnboarding = Boolean(
+            existing && existing.source !== 'builtin' && (
+              existing.headless?.verified === false
+              || (existing.fingerprint?.version && detection.version && detection.version !== existing.fingerprint.version)
+            ),
+          );
+          return {
+            id: entry.id,
+            label: entry.label,
+            vendor: entry.vendor,
+            binary: entry.binary,
+            providerId: entry.providerId,
+            planNote: entry.planNote,
+            docsUrl: entry.docsUrl ?? null,
+            autoInstall: entry.autoInstall,
+            personalAccounts: entry.personalAccounts,
+            defaults: entry.defaults,
+            caveats: entry.caveats,
+            status: entry.status,
+            shipped: entry.shipped,
+            installed: detection.installed,
+            version: detection.version,
+            alreadyAdded,
+            verified,
+            changedSinceOnboarding,
+          };
+        }));
+        return { entries: results, invalid };
+      }
+      case 'agents.add.start': {
+        if (input?.consent !== true) {
+          throw makeError(400, 'Explicit user consent is required before adding an agent');
+        }
+        if (activeOnboardingRunId !== null) {
+          throw makeError(409, 'Another agent onboarding run is already in progress');
+        }
+        let entry;
+        if (typeof input.catalogId === 'string' && input.catalogId.trim()) {
+          const { entries } = await loadAgentCatalog();
+          entry = entries.find((item) => item.id === input.catalogId.trim());
+          if (!entry) throw makeError(404, 'Catalog agent was not found');
+        } else if (input.custom && typeof input.custom === 'object' && !Array.isArray(input.custom)) {
+          const binary = typeof input.custom.binary === 'string' ? input.custom.binary.trim() : '';
+          const providerId = typeof input.custom.providerId === 'string' ? input.custom.providerId.trim().toLowerCase() : '';
+          const label = typeof input.custom.label === 'string' ? input.custom.label.trim() : '';
+          const id = typeof input.custom.id === 'string' && input.custom.id.trim() ? input.custom.id.trim().toLowerCase() : providerId;
+          if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(providerId) || !/^[a-zA-Z0-9._-]{1,64}$/.test(binary) || !label || label.length > 80) {
+            throw makeError(400, 'Provide valid custom agent binary, providerId, and label');
+          }
+          entry = {
+            id,
+            providerId,
+            binary,
+            label,
+            shipped: false,
+            autoInstall: false,
+            install: {},
+            knownPaths: {},
+            signIn: input.custom.signIn ?? null,
+            recipe: input.custom.recipe ?? null,
+            defaults: input.custom.defaults ?? { preset: 'everything', placement: 'secondary', subscriptionLabel: label, tier: 'paid' },
+          };
+        } else {
+          throw makeError(400, 'Provide catalogId or custom agent details');
+        }
+        return startOnboardingRun({
+          entry,
+          preset: input.preset,
+          placement: input.placement,
+          force: input.force === true,
+        });
+      }
+      case 'agents.add.status': {
+        const run = onboardingRuns.get(input?.runId);
+        if (!run) throw makeError(404, 'Onboarding run was not found');
+        return { ...run.state, phases: structuredClone(run.state.phases) };
+      }
+      case 'agents.add.confirmSignedIn': {
+        const run = onboardingRuns.get(input?.runId);
+        if (!run) throw makeError(404, 'Onboarding run was not found');
+        if (run.state.status !== 'running') throw makeError(409, 'Onboarding run is not active');
+        run.confirmSignedIn();
+        return { ok: true, runId: run.state.runId };
+      }
+      case 'agents.add.cancel': {
+        const run = onboardingRuns.get(input?.runId);
+        if (!run) throw makeError(404, 'Onboarding run was not found');
+        run.controller.abort();
+        run.confirmSignedIn();
+        await run.promise;
+        return { ok: true, runId: run.state.runId, status: run.state.status };
+      }
+      case 'agents.change': {
+        const id = typeof input?.id === 'string' ? input.id.trim().toLowerCase() : '';
+        if (!id) throw makeError(400, 'Agent id is required');
+        if (input.preset === undefined && input.placement === undefined) {
+          throw makeError(400, 'Provide preset or placement to update');
+        }
+        reloadAgentsAndAllocation();
+        const agent = agentRegistry.byId.get(id) ?? agentRegistry.byProviderId.get(id);
+        if (!agent) throw makeError(404, 'Agent was not found');
+        const canWriteAgent = agentCapabilities(agent).workspaceWrite;
+        try {
+          updateAgentAllocation({
+            id: agent.providerId,
+            preset: input.preset,
+            placement: input.placement,
+            canWriteAgent,
+            validateAfterWrite: adapters?.validateAllocationAfterWrite,
+          });
+        } catch (error) {
+          throw makeError(400, error.message);
+        }
+        reloadAgentsAndAllocation();
+        return { ok: true, id: agent.id, providerId: agent.providerId, routes: allocation.routes };
+      }
+      case 'agents.reverify': {
+        const id = typeof input?.id === 'string' ? input.id.trim().toLowerCase() : '';
+        if (!id) throw makeError(400, 'Agent id is required');
+        reloadAgentsAndAllocation();
+        const agent = agentRegistry.byId.get(id);
+        if (!agent) throw makeError(404, 'Agent was not found');
+        if (agent.source === 'builtin') throw makeError(400, 'Built-in agents do not need reverification');
+        const { entries } = await loadAgentCatalog();
+        const catalogEntry = entries.find((item) => item.id === agent.id || item.providerId === agent.providerId);
+        const entry = {
+          id: agent.id,
+          providerId: agent.providerId,
+          binary: agent.binary,
+          label: agent.label,
+          shipped: false,
+          autoInstall: false,
+          install: {},
+          knownPaths: catalogEntry?.knownPaths ?? {},
+          signIn: catalogEntry?.signIn ?? null,
+          recipe: {
+            headless: agent.headless,
+            ...(agent.quota ? { quota: agent.quota } : {}),
+            ...(agent.models?.length ? { models: agent.models } : {}),
+          },
+          defaults: catalogEntry?.defaults ?? { preset: 'everything', placement: 'secondary', subscriptionLabel: agent.label, tier: 'paid' },
         };
+        return startOnboardingRun({ entry, force: true });
+      }
+      case 'agents.disable': {
+        const id = typeof input?.id === 'string' ? input.id.trim().toLowerCase() : '';
+        if (!id) throw makeError(400, 'Agent id is required');
+        reloadAgentsAndAllocation();
+        const agent = agentRegistry.byId.get(id);
+        if (!agent) throw makeError(404, 'Agent was not found');
+        if (agent.source === 'builtin') throw makeError(400, 'Built-in agents cannot be disabled');
+        const result = await disableAgent(agent.id, { validateAfterWrite: adapters?.validateAllocationAfterWrite });
+        reloadAgentsAndAllocation();
+        if (!closing) void refresh().catch(() => {});
+        return { ok: true, id: result.id, providerId: result.providerId, disabledFile: result.disabledFile };
+      }
       case 'profile.load':
         return loadProjectProfile(root);
       case 'race.list':
@@ -1510,7 +1808,14 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     async close() {
       closing = true;
       for (const run of active.values()) run.controller.abort();
-      await Promise.allSettled([...active.values()].map((run) => run.promise));
+      for (const run of onboardingRuns.values()) {
+        run.controller.abort();
+        run.confirmSignedIn();
+      }
+      await Promise.allSettled([
+        ...[...active.values()].map((run) => run.promise),
+        ...[...onboardingRuns.values()].map((run) => run.promise),
+      ]);
       await refreshPromise?.catch(() => {});
       db.close();
     },
