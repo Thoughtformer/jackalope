@@ -4,6 +4,12 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- One-click in-app agent onboarding (**Accounts → Agents → Add**) with a consent dialog, live phase progress (find, install, sign in, verify, save), shipped and user agent catalogs, routing preset/placement controls, re-verification, and non-destructive disable (`<id>.json.disabled`).
+
+### Security
+- In-app agent onboarding requires explicit user consent and an authenticated session, allows auto-install only from the shipped catalog (`kit/AGENT_CATALOG.json`), writes manifests and `allocation.toml` atomically with backup/rollback, and fails closed if read-only enforcement (P3) fails.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

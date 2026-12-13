@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,246 @@ const HEADROOM_RANK = { STRONG: 3, FAIR: 2, WEAK: 1 };
 const RATING_RANK = { TOP: 4, STRONG: 3, FAIR: 2, WEAK: 1, NONE: 0 };
 const VALID_TASKS = new Set(Object.keys(taskRoutes));
 const DEFAULT_ALLOCATION_PATH = fileURLToPath(new URL('../kit/ALLOCATION.toml', import.meta.url));
+
+const BUILDING_TASKS = ['requirements', 'scaffold', 'implementation', 'frontend', 'testing', 'conversation'];
+const REVIEWING_TASKS = ['research', 'analysis', 'architecture', 'strategy', 'review', 'defensive', 'writing', 'launch'];
+const EVERYTHING_TASKS = [...new Set([...BUILDING_TASKS, ...REVIEWING_TASKS])];
+
+export function normalizePreset(preset) {
+  const value = String(preset ?? 'everything').trim().toLowerCase();
+  if (value === 'building' || value === 'builder') return 'building';
+  if (value === 'reviewing' || value === 'reviewer') return 'reviewing';
+  if (value === 'everything' || value === 'general') return 'everything';
+  throw new Error(`Unknown preset "${preset}"`);
+}
+
+export function presetTasksFor(preset, allocation, canWriteAgent = true) {
+  const normalized = normalizePreset(preset);
+  const base = normalized === 'building' ? BUILDING_TASKS : normalized === 'reviewing' ? REVIEWING_TASKS : EVERYTHING_TASKS;
+  return base.filter((task) => canWriteAgent || !canWrite(task, allocation));
+}
+
+function atomicWriteFileSync(filePath, content) {
+  const dir = path.dirname(filePath);
+  mkdirSync(dir, { recursive: true });
+  const tempPath = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`);
+  try {
+    writeFileSync(tempPath, content, { encoding: 'utf8', flag: 'wx' });
+    renameSync(tempPath, filePath);
+  } catch (error) {
+    rmSync(tempPath, { force: true });
+    throw error;
+  }
+}
+
+export function backupAllocationFile(filePath, now = new Date()) {
+  if (!existsSync(filePath)) return null;
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const base = `${filePath}.bak-${stamp}`;
+  for (let suffix = 0; suffix < 1000; suffix += 1) {
+    const candidate = suffix === 0 ? base : `${base}-${suffix}`;
+    try {
+      copyFileSync(filePath, candidate, constants.COPYFILE_EXCL);
+      return candidate;
+    } catch (error) {
+      if (error.code === 'EEXIST') continue;
+      throw error;
+    }
+  }
+  throw new Error('Could not create a unique backup for allocation.toml');
+}
+
+export function serializeAllocationToml(config) {
+  const lines = [];
+  const customTasks = Object.entries(config.tasks ?? {});
+  if (customTasks.length) {
+    lines.push('[tasks]');
+    for (const [id, task] of customTasks) {
+      lines.push(`${id} = { label = ${JSON.stringify(task.label)}, writes = ${task.writes ? 'true' : 'false'} }`);
+    }
+    lines.push('');
+  }
+  for (const sub of config.subscriptions ?? []) {
+    lines.push('[[subscription]]');
+    lines.push(`id = ${JSON.stringify(sub.id)}`);
+    lines.push(`label = ${JSON.stringify(sub.label || sub.id)}`);
+    lines.push(`tier = ${JSON.stringify(sub.tier)}`);
+    lines.push(`headroom = ${JSON.stringify(sub.headroom)}`);
+    lines.push('');
+  }
+  for (const surface of config.surfaces ?? []) {
+    lines.push('[[surface]]');
+    lines.push(`id = ${JSON.stringify(surface.id)}`);
+    lines.push(`subscription = ${JSON.stringify(surface.subscription)}`);
+    lines.push(`kind = ${JSON.stringify(surface.kind)}`);
+    lines.push(`label = ${JSON.stringify(surface.label || surface.id)}`);
+    if (surface.url) lines.push(`url = ${JSON.stringify(surface.url)}`);
+    const ratings = Object.entries(surface.ratings ?? {});
+    if (ratings.length) {
+      const pairs = ratings.map(([task, rating]) => `${task} = ${JSON.stringify(rating)}`).join(', ');
+      lines.push(`ratings = { ${pairs} }`);
+    }
+    lines.push('');
+  }
+  const routeEntries = Object.entries(config.routes ?? {});
+  if (routeEntries.length) {
+    lines.push('[routes]');
+    for (const [task, order] of routeEntries) {
+      lines.push(`${task} = [${order.map((entry) => JSON.stringify(entry)).join(', ')}]`);
+    }
+    lines.push('');
+  }
+  const customPacketRoles = Object.entries(config.packetRoles ?? {}).filter(([role, value]) => {
+    const builtin = packetRoles[role];
+    return !builtin || builtin.template !== value.template || builtin.account_role !== value.account_role;
+  });
+  if (customPacketRoles.length) {
+    lines.push('[packet_roles]');
+    for (const [role, value] of customPacketRoles) {
+      lines.push(`${role} = { template = ${JSON.stringify(value.template)}, account_role = ${JSON.stringify(value.account_role)} }`);
+    }
+    lines.push('');
+  }
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+function mutateAllocationAtomically(transform, { file, validateAfterWrite } = {}) {
+  const directory = process.env.MUX_HOME || path.join(os.homedir(), '.mux');
+  const targetFile = file ? path.resolve(file) : path.join(directory, 'allocation.toml');
+  const existed = existsSync(targetFile);
+  const previous = existed ? readFileSync(targetFile, 'utf8') : null;
+  const baseAllocation = existed ? loadAllocation({ file: targetFile }) : loadAllocation({ file: DEFAULT_ALLOCATION_PATH });
+  const backupPath = existed ? backupAllocationFile(targetFile) : null;
+
+  try {
+    const nextConfig = transform(structuredClone(baseAllocation));
+    const serialized = serializeAllocationToml(nextConfig);
+    atomicWriteFileSync(targetFile, serialized);
+    const validated = loadAllocation({ file: targetFile });
+    if (typeof validateAfterWrite === 'function') validateAfterWrite(validated, targetFile);
+    return { allocation: validated, file: targetFile, backupPath };
+  } catch (error) {
+    if (existed && previous !== null) atomicWriteFileSync(targetFile, previous);
+    else rmSync(targetFile, { force: true });
+    throw error;
+  }
+}
+
+function insertSurfaceIntoRoute(order, surfaceId, placement) {
+  const filtered = order.filter((entry) => entry !== surfaceId);
+  if (placement === 'primary') return [surfaceId, ...filtered];
+  if (placement === 'fallback') return [...filtered, surfaceId];
+  // Default 'secondary': insert after first existing choice, never displacing index 0.
+  if (filtered.length === 0) return [surfaceId];
+  return [filtered[0], surfaceId, ...filtered.slice(1)];
+}
+
+export function upsertAgentAllocation({
+  id,
+  label,
+  subscription,
+  preset = 'everything',
+  placement = 'secondary',
+  canWriteAgent = true,
+  file,
+  validateAfterWrite,
+} = {}) {
+  if (!['primary', 'secondary', 'fallback'].includes(placement)) {
+    throw new Error(`Invalid placement "${placement}"`);
+  }
+  return mutateAllocationAtomically((current) => {
+    const sub = typeof subscription === 'string'
+      ? { id: subscription, label: subscription, tier: 'paid', headroom: 'STRONG' }
+      : {
+          id: subscription?.id || id,
+          label: subscription?.label || subscription?.id || label || id,
+          tier: subscription?.tier === 'free' ? 'free' : 'paid',
+          headroom: subscription?.headroom || (subscription?.tier === 'free' ? 'WEAK' : 'STRONG'),
+        };
+    if (!current.subscriptions.some((entry) => entry.id === sub.id)) {
+      current.subscriptions.push(sub);
+    }
+    const tasks = presetTasksFor(preset, current, canWriteAgent);
+    const ratingValue = placement === 'primary' ? 'TOP' : 'STRONG';
+    const nextRatings = Object.fromEntries(tasks.map((task) => [task, ratingValue]));
+    const existingSurface = current.surfaces.find((entry) => entry.id === id);
+    if (existingSurface) {
+      existingSurface.label = label || existingSurface.label;
+      existingSurface.subscription = sub.id;
+      existingSurface.kind = 'cli';
+      existingSurface.ratings = nextRatings;
+    } else {
+      current.surfaces.push({
+        id,
+        subscription: sub.id,
+        kind: 'cli',
+        label: label || id,
+        url: '',
+        ratings: nextRatings,
+      });
+    }
+    // Always materialize effective routes so explicit [routes] includes the surface.
+    const nextRoutes = {};
+    const taskSet = new Set(tasks);
+    for (const [task, order] of Object.entries(current.routes)) {
+      if (taskSet.has(task)) {
+        nextRoutes[task] = insertSurfaceIntoRoute(order, id, placement);
+      } else {
+        nextRoutes[task] = order.filter((entry) => entry !== id);
+      }
+    }
+    current.routes = nextRoutes;
+    return current;
+  }, { file, validateAfterWrite });
+}
+
+export function updateAgentAllocation({
+  id,
+  preset,
+  placement,
+  canWriteAgent = true,
+  file,
+  validateAfterWrite,
+} = {}) {
+  if (placement !== undefined && !['primary', 'secondary', 'fallback'].includes(placement)) {
+    throw new Error(`Invalid placement "${placement}"`);
+  }
+  return mutateAllocationAtomically((current) => {
+    const surface = current.surfaces.find((entry) => entry.id === id);
+    if (!surface) throw new Error(`Allocation surface "${id}" was not found`);
+    const effectiveTasks = preset !== undefined
+      ? presetTasksFor(preset, current, canWriteAgent)
+      : Object.entries(current.routes)
+          .filter(([task, order]) => order.includes(id) && (canWriteAgent || !canWrite(task, current)))
+          .map(([task]) => task);
+    const targetPlacement = placement ?? 'secondary';
+    const ratingValue = targetPlacement === 'primary' ? 'TOP' : 'STRONG';
+    surface.ratings = Object.fromEntries(effectiveTasks.map((task) => [task, ratingValue]));
+    const taskSet = new Set(effectiveTasks);
+    const nextRoutes = {};
+    for (const [task, order] of Object.entries(current.routes)) {
+      if (taskSet.has(task)) {
+        nextRoutes[task] = insertSurfaceIntoRoute(order, id, targetPlacement);
+      } else {
+        nextRoutes[task] = order.filter((entry) => entry !== id);
+      }
+    }
+    current.routes = nextRoutes;
+    return current;
+  }, { file, validateAfterWrite });
+}
+
+export function removeSurfaceFromRoutes(id, { file, validateAfterWrite } = {}) {
+  return mutateAllocationAtomically((current) => {
+    const nextRoutes = {};
+    for (const [task, order] of Object.entries(current.routes)) {
+      nextRoutes[task] = order.filter((entry) => entry !== id);
+    }
+    current.routes = nextRoutes;
+    return current;
+  }, { file, validateAfterWrite });
+}
 
 export function appendSurface({ id, subscription, label }) {
   const directory = process.env.MUX_HOME || path.join(os.homedir(), '.mux');

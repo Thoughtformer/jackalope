@@ -1,0 +1,24 @@
+[
+  {
+    "id": "claude-code",
+    "label": "Claude Code",
+    "vendor": "Anthropic",
+    "binary": "claude",
+    "providerId": "claude-code",
+    "planNote": "Requires Claude Pro, Max, Team or Enterprise. Claude Free does not include Claude Code.",
+    "install": { "win32": "irm https://claude.ai/install.ps1 | iex", "darwin": "curl -fsSL https://claude.ai/install.sh | bash", "linux": "curl -fsSL https://claude.ai/install.sh | bash" },
+    "docsUrl": "https://claude.ai/install.ps1",
+    "autoInstall": true,
+    "knownPaths": { "win32": ["%USERPROFILE%/.local/bin"], "darwin": ["~/.local/bin"], "linux": ["~/.local/bin"] },
+    "signIn": { "login": ["auth", "login"], "status": ["auth", "status"] },
+    "personalAccounts": true,
+    "recipe": { "headless": { "enabled": true, "verified": true, "prompt": "stdin", "args": ["--print", "--output-format", "text", "--safe-mode"], "output": "text", "access": { "read-only": ["--permission-mode", "plan"], "workspace-write": ["--permission-mode", "acceptEdits"] }, "model": ["--model", "{model}"], "resume": ["--resume", "{session}"], "timeoutMinutes": 10 } },
+    "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Claude subscription", "tier": "paid" },
+    "caveats": [],
+    "status": "supported"
+  },
+  { "id": "codex", "label": "Codex", "vendor": "OpenAI", "binary": "codex", "providerId": "codex", "planNote": "Built into Jackalope.", "install": {}, "docsUrl": null, "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": true, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "ChatGPT", "tier": "paid" }, "caveats": ["Already built in."], "status": "supported" },
+  { "id": "agy", "label": "Antigravity", "vendor": "Google", "binary": "agy", "providerId": "gemini", "planNote": "Built into Jackalope.", "install": {}, "docsUrl": null, "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": true, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Google", "tier": "paid" }, "caveats": ["Already built in."], "status": "supported" },
+  { "id": "gemini-cli", "label": "Gemini CLI", "vendor": "Google", "binary": "gemini", "providerId": "gemini-cli", "planNote": "Personal Google accounts are unsupported; use Antigravity instead.", "install": {}, "docsUrl": null, "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": false, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Google", "tier": "paid" }, "caveats": ["Personal Google accounts are unsupported; use Antigravity instead."], "status": "advanced" },
+  { "id": "aider", "label": "Aider", "vendor": "Aider", "binary": "aider", "providerId": "aider", "planNote": "Requires a model backend; Jackalope strips API keys from agent environments.", "install": {}, "docsUrl": null, "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": false, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Model backend", "tier": "paid" }, "caveats": ["Requires a model backend; API keys are stripped by design."], "status": "advanced" }
+]

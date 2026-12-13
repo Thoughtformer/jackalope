@@ -162,6 +162,7 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
   let rulesDelivery = source === 'project' ? null : 'native';
   let quota = null;
   let fingerprint = null;
+  let readOnlyEnforcement = null;
   if (source !== 'project') {
     try {
       if (raw.fingerprint !== undefined && raw.fingerprint !== null) {
@@ -170,6 +171,12 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
         fingerprint = { version: value.version, helpSha256: value.helpSha256 };
       }
     } catch (error) { if (strict) throw error; onInvalid?.('fingerprint', error); }
+    try {
+      if (raw.readOnlyEnforcement !== undefined && raw.readOnlyEnforcement !== null) {
+        if (!['verified', 'untested'].includes(raw.readOnlyEnforcement)) throw new Error('Invalid readOnlyEnforcement.');
+        readOnlyEnforcement = raw.readOnlyEnforcement;
+      }
+    } catch (error) { if (strict) throw error; onInvalid?.('readOnlyEnforcement', error); }
     try {
       if (raw.rulesFile !== undefined) {
         if (typeof raw.rulesFile !== 'string' || !/^[A-Za-z0-9._-]{1,64}\.md$/.test(raw.rulesFile) || ['agents.md', 'gemini.md'].includes(raw.rulesFile.toLowerCase())) throw new Error('Invalid rulesFile.');
@@ -208,6 +215,7 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
     rulesDelivery,
     quota,
     fingerprint,
+    readOnlyEnforcement,
     source,
   };
 }
@@ -254,7 +262,7 @@ function readManifestDir(directory, target, invalid, { strict = false, allowHead
           if (parsed.headless != null || (parsed.binary !== undefined && manifest.binary !== existing.binary) || (parsed.providerId !== undefined && manifest.providerId !== existing.providerId)) {
             console.warn(`Ignoring execution fields in project agent "${manifest.id}".`);
           }
-          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, rulesFile: existing.rulesFile, rulesDelivery: existing.rulesDelivery, quota: existing.quota, fingerprint: existing.fingerprint, source: existing.source };
+          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, rulesFile: existing.rulesFile, rulesDelivery: existing.rulesDelivery, quota: existing.quota, fingerprint: existing.fingerprint, readOnlyEnforcement: existing.readOnlyEnforcement, source: existing.source };
         } else if (parsed.headless != null) {
           console.warn(`Ignoring headless block in project agent "${manifest.id}".`);
         }

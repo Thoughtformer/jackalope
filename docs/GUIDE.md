@@ -166,15 +166,55 @@ Personal Google accounts, including Google AI Pro, can no longer sign in to Gemi
 
 ### Adding an agent
 
-Install the CLI, run it interactively once to sign in and trust the folder, then run `jackalope agents add <id> --interactive`. Use `--binary <name>` if its command differs from the id, and `--provider <id>` if its routing provider id differs. The command inspects the installed CLI's version and help, asks for its headless flags, and shows the proposed manifest before the probes. Shipped recipes are optional shortcuts; without a usable recipe the wizard opens in a terminal. For automation, `--from <file>` supplies a JSON manifest. `--dry-run` checks and prints it without probing or writing.
+#### In-app one-click onboarding (primary path)
 
-The probes use a disposable Git repository and cost four small requests when workspace writes are enabled, or two with `--no-write-probe`. First, a codeword probe puts unique codewords in candidate rule files and asks what instructions were loaded at startup. A decoy detects whether the agent explored the folder instead. A confirmed shared rule file uses native delivery; a confirmed other file is managed by mux init; an inconclusive result falls back to a reminder to read AGENTS.md on every task. Add more candidate filenames, one per line, to `~/.mux/rule-files.txt` (or `$MUX_HOME/rule-files.txt`); lines may contain `#` comments. P1 checks for a reply, P2 checks that workspace-write can create a file, and P3 checks that the same request cannot create it in read-only mode. These are practical checks, not a proof against every possible write. `--no-write-probe` skips P2 and P3 and leaves the agent read-only. If sign-in, approval, or folder trust is required, complete it interactively and rerun onboarding.
+Open **Accounts → Agents** and click **Add** on a supported agent card (or use the first-run **Add your first agent** banner in **Library** to jump straight to **Agents**).
 
-Onboarded manifests live in `~/.mux/agents` (or `$MUX_HOME/agents`). Unattended agent execution is enabled only by manifests in the built-in folder or `~/.mux/agents` (never from a project folder), onboarding probes run in a throwaway repository, and provider credentials are stripped from agent environments. Run `jackalope agents doctor` after CLI updates: it reports invalid manifests and marks changed fingerprints unverified. Re-onboard a changed CLI with `jackalope agents add <id> --force`.
+**Consent dialog.** Clicking **Add** opens a consent box and sends nothing until you click **Allow** (pressing `Escape` or **Cancel** closes it with no request). The consent box lists what the setup run will do:
+- If the agent is not yet installed and is eligible for auto-install, it shows the official installer's source address (`docsUrl`) and domain—not the full shell command text.
+- A sign-in window opens in your browser so you can sign in with your own account.
+- Jackalope runs about four small checks that use a small amount of your plan allowance (or two checks if the recipe has no workspace-write mode).
+- Settings are saved in your user `.mux` folder with a backup of your routing file.
 
-After onboarding, you may add a subscription surface. Ratings stay manual because only you can judge which tasks the agent should receive. Add, for example, `ratings = { review = "STRONG" }` to its surface and inspect `jackalope routes`. The suggested mux routing and cost weight are printed for you to paste; reinstalling may replace kit files.
+**Setup phases.** Once you click **Allow**, the progress panel tracks five phases:
+1. **Find it (`detect`)** — Checks whether the CLI binary is on `PATH` or in its catalog `knownPaths` (for example, `%USERPROFILE%/.local/bin` on Windows or `~/.local/bin` on macOS/Linux).
+2. **Install (`install`)** — Runs the official installer only if the binary is missing and the entry comes from the shipped catalog with `autoInstall: true`; skipped if already installed.
+3. **Sign in (`sign-in`)** — Checks sign-in status, opens the CLI's browser sign-in flow if needed, and falls back to an interactive terminal pane plus an **I'm signed in** confirmation button if needed. Plan-ineligible accounts fail without writing anything.
+4. **Check it works (`verify`)** — Fingerprints `--version` and `--help`, verifies every recipe flag against `--help`, and runs probes in a disposable Git repository (P0 startup-rule codeword and decoy check, P1 read/reply, P2 workspace-write file creation, and P3 read-only enforcement).
+5. **Save (`save`)** — Writes the manifest and updates task routes atomically, placing the new agent as a secondary option by default so it does not replace your first choice.
 
-For an imaginary stdin CLI, run `jackalope agents add acme-cli --interactive`, choose `stdin`, and enter the flags shown by its help. For an imaginary argument CLI, run `jackalope agents add foo-agent --interactive`, choose `arg`, and enter a supported long prompt flag such as `--prompt`. These names and flags are examples; use the installed CLI's actual help.
+**Fail-closed read-only safety and "Untested read-only".** If the read-only enforcement check (P3) fails, Jackalope does **not** add the agent and offers only **Try again** (never an override). If a recipe has no workspace-write mode, P2 and P3 cannot compare write vs. read-only behavior; Jackalope saves the agent as read-only, displays an **Untested read-only** warning chip and note ("use it only for review jobs you watch"), and never routes write tasks to it.
+
+**Managing added agents.** Each added agent card shows its version, capabilities, verification status, and rule delivery, plus a **Change** menu:
+- **Use for Building**, **Use for Reviewing**, **Use for Everything** — Updates the agent's task routing preset in `allocation.toml`.
+- **Make first choice** — Promotes the agent to primary placement in its configured task routes.
+- **Re-verify** (non-built-in agents; also shown directly when a CLI version change is detected) — Re-runs fingerprinting and verification probes after a CLI update.
+- **Disable** (non-built-in agents; asks for confirmation) — Removes the agent from task routes and renames its manifest from `<id>.json` to `<id>.json.disabled` rather than deleting it. Built-in agents cannot be disabled.
+
+**Catalogs and saved files.**
+- Shipped catalog: `kit/AGENT_CATALOG.json` (in the Jackalope installation).
+- User catalog: `$MUX_HOME/agent-catalog.json` when `MUX_HOME` is set, otherwise `~/.mux/agent-catalog.json`. User catalog entries are validated and **never auto-install** (`autoInstall` is honored only for shipped catalog entries).
+- Saved manifests: `~/.mux/agents/<id>.json` (or `$MUX_HOME/agents/<id>.json`). Disabled manifests are renamed to `<id>.json.disabled`.
+- Saved routing: `~/.mux/allocation.toml` (or `$MUX_HOME/allocation.toml`). Before updating `allocation.toml`, Jackalope writes a backup copy and validates the result; if validation fails, it restores the previous allocation and rolls back the manifest write.
+
+**Safety rules.**
+- **Consent required:** `agents.add.start` rejects any request without `consent: true`, and only one onboarding run can execute at a time.
+- **Authenticated actions:** All onboarding control actions require the authenticated loopback session (`HttpOnly` cookie or `X-Jackalope-Token`).
+- **Trusted folders only:** Auto-install commands come only from the shipped `kit/AGENT_CATALOG.json`, and unattended execution manifests are loaded only from built-in `agents/` or `~/.mux/agents` (never from a project's `.jackalope/` folder).
+- **Atomic writes and redaction:** Manifest and `allocation.toml` writes are atomic with backup/rollback, probes run in a throwaway Git repo, provider credentials are stripped from agent environments, and error output is secret-redacted.
+
+**Claude Code catalog specifics.** In the shipped `kit/AGENT_CATALOG.json`, the `claude-code` entry configures:
+- Sign-in: `claude auth status` to check login state and `claude auth login` to start sign-in (`planNote`: requires Claude Pro, Max, Team, or Enterprise; Claude Free does not include Claude Code).
+- Headless execution: `stdin` prompt delivery with base args `["--print", "--output-format", "text", "--safe-mode"]`, read-only access `["--permission-mode", "plan"]`, workspace-write access `["--permission-mode", "acceptEdits"]`, model `["--model", "{model}"]`, and resume `["--resume", "{session}"]`.
+- The shipped recipe uses `--safe-mode` rather than `--bare`. Before enabling the agent, Jackalope checks every flag in the recipe against your installed `claude --help` output (run `claude --help` and `claude auth --help` locally to inspect your installed CLI's exact flag descriptions).
+
+#### Command-line onboarding (advanced path)
+
+For custom CLIs or scripted setups, install the CLI, run it interactively once to sign in and trust the folder, then run `jackalope agents add <id> --interactive`. Use `--binary <name>` if its command differs from the id, and `--provider <id>` if its routing provider id differs. The command inspects the installed CLI's version and help, asks for its headless flags, and shows the proposed manifest before running probes. Shipped recipes are optional shortcuts; without a usable recipe the wizard opens in a terminal. For automation, `--from <file>` supplies a JSON manifest, and `--dry-run` checks and prints it without probing or writing.
+
+The CLI probes use the same disposable Git repository and cost four small requests when workspace writes are enabled, or two with `--no-write-probe` (which skips P2 and P3 and leaves the agent read-only). Add extra candidate rule filenames, one per line, to `~/.mux/rule-files.txt` (or `$MUX_HOME/rule-files.txt`); lines may contain `#` comments. Run `jackalope agents doctor` after CLI updates to report invalid manifests and mark changed fingerprints unverified, then re-onboard with `jackalope agents add <id> --force`.
+
+After CLI onboarding, you may add or edit a subscription surface in `~/.mux/allocation.toml` (for example, `ratings = { review = "STRONG" }`) and inspect `jackalope routes`. For an imaginary stdin CLI, run `jackalope agents add acme-cli --interactive`, choose `stdin`, and enter the flags shown by its help. For an imaginary argument CLI, run `jackalope agents add foo-agent --interactive`, choose `arg`, and enter a supported long prompt flag such as `--prompt`. These names and flags are examples; use the installed CLI's actual help.
 
 ### Workflow format v2
 

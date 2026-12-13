@@ -6,7 +6,7 @@ A local, Windows-first control room for running and coordinating AI coding agent
 
 ## What It Does
 - **Unified Tiling Workbench**: Arrange Terminals, docked Web Chat accounts, Files, Editor, Changes, Log Editor (with expandable inline editor toggle), Parallel Compare, and Live Preview in one draggable, linkable, savable pane tree.
-- **Config-Driven Agent Registry (`agents/*.json`)**: Built-in and trusted global manifests configure unattended agents; project manifests can add terminal-pane agents but cannot enable unattended execution or change a trusted agent's binary.
+- **Config-Driven Agent Registry (`agents/*.json`)**: Built-in and trusted global manifests configure unattended agents; project manifests can add terminal-pane agents but cannot enable unattended execution or change a trusted agent's binary. Add supported CLI agents in-app via **Accounts → Agents → Add**, or use `jackalope agents add` for custom setups.
 - **Parallel Multi-Agent Compare & Merge Guards**: Dispatch one task to 2–4 agents in isolated Git worktrees, run your project's declared `jackalope.toml` `verify_command` per worktree, enforce glob-aware `protected_paths` / `owned_paths` / secret scanning / verify-before-merge, and apply the winning worktree in one click. Compare runs agents that have an executable headless adapter.
 - **Session Ledger, Headless CLI & Read-Only Status**: Searchable per-Range timeline (`Ledger` pane), headless `jackalope` CLI (`status`, `agents`, `verify`, `handoff`, `serve`), and a loopback-only read-only `/status` view (reachable remotely via SSH port forwarding, e.g. `ssh -L 4177:127.0.0.1:4177 <host>`).
 - **Range & Dogie Model**:
