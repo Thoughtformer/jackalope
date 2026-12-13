@@ -1,5 +1,6 @@
 {
   "name": "flow-state",
+  "description": "Best for everyone (default)",
   "version": 1,
   "layout": {
     "direction": "right",
@@ -16,15 +17,16 @@
               {
                 "id": "00000000-0000-4000-8000-000000000001",
                 "tabs": [
-                  { "id": "00000000-0000-4000-8000-000000000002", "kind": "terminal" },
-                  { "id": "00000000-0000-4000-8000-000000000003", "kind": "terminal" },
-                  { "id": "00000000-0000-4000-8000-000000000004", "kind": "terminal" }
+                  { "id": "00000000-0000-4000-8000-000000000002", "kind": "terminal", "label": "Terminal" },
+                  { "id": "00000000-0000-4000-8000-000000000003", "kind": "terminal", "label": "Terminal" },
+                  { "id": "00000000-0000-4000-8000-000000000004", "kind": "terminal", "label": "Terminal" }
                 ],
                 "active": "00000000-0000-4000-8000-000000000002"
               },
               {
                 "id": "00000000-0000-4000-8000-000000000005",
-                "kind": "chat"
+                "kind": "chat",
+                "slotCount": 1
               }
             ]
           },

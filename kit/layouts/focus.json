@@ -1,0 +1,12 @@
+{
+  "name": "focus",
+  "description": "Best for small screens and no distractions",
+  "version": 1,
+  "layout": {
+    "id": "00000000-0000-4000-8000-000000000601",
+    "tabs": [
+      { "id": "00000000-0000-4000-8000-000000000602", "kind": "terminal", "label": "Terminal" }
+    ],
+    "active": "00000000-0000-4000-8000-000000000602"
+  }
+}

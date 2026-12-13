@@ -104,8 +104,8 @@ export const WIZARD_COPY = Object.freeze({
     {
       id: 'layout',
       title: 'Move things around',
-      text: "Drag a tab or a panel to move it. Save a layout to come back to it later, and delete layouts you don't need.",
-      controlsNote: 'Right-click any tab header for Save Layout, Load Layout, and Reset Layout, or click the + button in a panel header to add a new tab.',
+      text: 'Jackalope comes with ready-made starter layouts under Load Layout, and you can drag any tab or panel to save your own.',
+      controlsNote: 'Right-click any tab header for Save Layout, Load Layout, Reset to flow-state, or Clear all panes, or click + in a panel header to add a new tab.',
     },
     {
       id: 'review',

@@ -1,0 +1,28 @@
+{
+  "name": "crew",
+  "description": "Best for running a team workflow",
+  "version": 1,
+  "layout": {
+    "direction": "right",
+    "ratio": 60,
+    "children": [
+      {
+        "id": "00000000-0000-4000-8000-000000000201",
+        "tabs": [
+          { "id": "00000000-0000-4000-8000-000000000202", "kind": "terminal", "label": "Planner" },
+          { "id": "00000000-0000-4000-8000-000000000203", "kind": "terminal", "label": "Builder" },
+          { "id": "00000000-0000-4000-8000-000000000204", "kind": "terminal", "label": "Reviewer" }
+        ],
+        "active": "00000000-0000-4000-8000-000000000202"
+      },
+      {
+        "direction": "below",
+        "ratio": 35,
+        "children": [
+          { "id": "00000000-0000-4000-8000-000000000205", "kind": "changes" },
+          { "id": "00000000-0000-4000-8000-000000000206", "kind": "log-editor" }
+        ]
+      }
+    ]
+  }
+}

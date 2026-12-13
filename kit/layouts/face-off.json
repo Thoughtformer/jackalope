@@ -1,0 +1,20 @@
+{
+  "name": "face-off",
+  "description": "Best for comparing agents on one task",
+  "version": 1,
+  "layout": {
+    "direction": "below",
+    "ratio": 65,
+    "children": [
+      { "id": "00000000-0000-4000-8000-000000000401", "kind": "compare" },
+      {
+        "direction": "right",
+        "ratio": 40,
+        "children": [
+          { "id": "00000000-0000-4000-8000-000000000402", "kind": "changes" },
+          { "id": "00000000-0000-4000-8000-000000000403", "kind": "log-editor" }
+        ]
+      }
+    ]
+  }
+}
