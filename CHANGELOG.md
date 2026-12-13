@@ -5,6 +5,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Library shows a Start button beside the Workflow dropdown and a Jobs section with per-job approval.
 - `jackalope agents add` onboarding, interactive wizard, fingerprint and read/write enforcement probes, and `agents doctor` drift checks.
 - Automatic rule-file detection with a decoy and prompt fallback, allocation `appendSurface`, and invalid-manifest reporting.
 - Trusted global agent registry layered between built-in and project manifests; project manifests cannot override trusted execution settings.
@@ -18,6 +19,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - Full-color agent logos, dialog transitions, file paste and drop, and confirmation before opening outside the Range.
 
 ### Changed
+- mux init explains how to include .agent/** in jackalope.toml ownership rules for agent plan and checkpoint files.
 - Compare offers executable agents with workspace-write access; task routes and capabilities follow the configured allocation.
 - Agent quota, rule-file delivery and fingerprints are configurable in trusted manifests, with doctor reporting drift and invalid entries.
 

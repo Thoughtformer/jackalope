@@ -756,7 +756,15 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 #workflow-steps { display: grid; gap: 8px; padding-left: 22px; }
 .workflow-step { display: grid; gap: 5px; }
 .skills-workflow label { display: block; }
-.skills-workflow select { flex: 1; }
+.skills-workflow select { flex: 1; min-width: 0; }
+#workflow-start { flex-shrink: 0; }
+#view-library > section.library-workflows { display: flex; flex-direction: column; overflow: hidden; }
+.library-workflows > :not(.workflow-scroll) { flex-shrink: 0; }
+.workflow-scroll { min-height: 0; overflow: auto; }
+#view-library > .library-jobs { grid-area: 1 / 2 / 3 / 3; }
+.library-job { padding: 5px 6px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.library-job .skills-header { flex-wrap: wrap; padding: 0; border: 0; }
+.library-job .library-location { padding: 0; }
 .skills-actions { margin-left: auto; display: flex; }
 .skill-filters input, .skill-filters select, .skills-workflow select { height: 28px; font-size: 12px; padding: 2px 5px; }
 .skill-filters input { flex: 1; }
