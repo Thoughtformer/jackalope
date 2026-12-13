@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startWorkspace } from '../src/server.mjs';
+import { browserSession } from '../src/test-browser.mjs';
+
+test('Library screen uses the shared .btn button system and 32px/28px control heights', () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+
+  for (const id of [
+    'workflow-new',
+    'workflow-add-step',
+    'role-new',
+    'role-upload',
+    'skill-new',
+    'skill-import',
+    'skill-export',
+    'skill-sort',
+    'skill-cancel',
+    'workflow-folder-choose',
+  ]) {
+    const tagMatch = html.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`));
+    assert.ok(tagMatch, `Missing button #${id} in public/index.html`);
+    assert.match(tagMatch[0], /\bclass="[^"]*\bbtn\b/, `Button #${id} must use shared .btn class`);
+  }
+
+  for (const iconId of ['skill-import', 'skill-export', 'skill-sort']) {
+    const tagMatch = html.match(new RegExp(`<button[^>]*id="${iconId}"[^>]*>`));
+    assert.match(tagMatch[0], /\bbtn-icon\b/, `Icon button #${iconId} must use .btn-icon`);
+  }
+
+  assert.match(css, /\.btn\s*\{[^}]*height:\s*32px;/s);
+  assert.match(css, /\.btn\.btn-compact\s*\{[^}]*height:\s*28px;/s);
+  assert.match(css, /\.btn\.btn-icon\s*\{[^}]*width:\s*32px;/s);
+});
+
+test('Library buttons and inline inputs/selects have equal computed 32px heights, aligned right edges, and no horizontal scroll at 900px', { skip: process.platform !== 'win32' }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'jackalope-lib-btns-'));
+  const workspaceRoot = join(dir, 'workspace');
+  const stateDirectory = join(dir, 'state');
+  await mkdir(workspaceRoot, { recursive: true });
+  await mkdir(stateDirectory, { recursive: true });
+
+  const runtime = await startWorkspace({
+    port: 0,
+    workspaceRoot,
+    stateDirectory,
+    adapters: { discoverProviders: async () => [] },
+  });
+  let browser;
+  try {
+    browser = await browserSession(join(dir, 'edge'));
+    const { cdp, evaluate, wait } = browser;
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    await cdp('Page.navigate', { url: runtime.bootstrapUrl });
+    await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
+    await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome');
+    await evaluate('document.getElementById("welcome-start").click()');
+    await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+    await evaluate('document.querySelector("button[data-view=library]").click()');
+    await wait('!document.getElementById("view-library").hidden', 'library visible');
+
+    const metrics1280 = await evaluate(`(() => {
+      const btnIds = ['workflow-new', 'role-new', 'skill-new', 'skill-import', 'skill-export', 'workflow-start', 'workflow-folder-choose', 'skill-sort'];
+      const buttons = btnIds.map((id) => {
+        const el = document.getElementById(id);
+        const r = el.getBoundingClientRect();
+        return { id, hasBtn: el.classList.contains('btn'), height: Math.round(r.height), width: Math.round(r.width), right: Math.round(r.right) };
+      });
+      const saveBtn = document.querySelector('#workflow-folder-form button[type="submit"]');
+      const saveRect = saveBtn.getBoundingClientRect();
+      buttons.push({ id: 'workflow-folder-save', hasBtn: saveBtn.classList.contains('btn'), height: Math.round(saveRect.height), width: Math.round(saveRect.width), right: Math.round(saveRect.right) });
+
+      const controlSelectors = ['#workflows', '#workflow-folder-form input[name="folder"]', '#skill-search', '#skill-source', '#skill-filter', '#skill-agent-filter'];
+      const controls = controlSelectors.map((sel) => {
+        const el = document.querySelector(sel);
+        return { sel, height: Math.round(el.getBoundingClientRect().height) };
+      });
+      return { buttons, controls, overflowX: document.documentElement.scrollWidth > window.innerWidth };
+    })()`);
+
+    for (const b of metrics1280.buttons) {
+      assert.equal(b.hasBtn, true, `${b.id} must have .btn class`);
+      assert.equal(b.height, 32, `${b.id} height should be 32px, got ${b.height}px`);
+    }
+    for (const iconId of ['skill-import', 'skill-export', 'skill-sort']) {
+      const b = metrics1280.buttons.find((item) => item.id === iconId);
+      assert.equal(b.width, 32, `Icon button ${iconId} should be 32px square, got ${b.width}px`);
+    }
+    for (const c of metrics1280.controls) {
+      assert.equal(c.height, 32, `Control ${c.sel} height should match 32px buttons, got ${c.height}px`);
+    }
+    const rightEdges = ['workflow-new', 'role-new', 'skill-export', 'workflow-start', 'workflow-folder-save']
+      .map((id) => metrics1280.buttons.find((b) => b.id === id).right);
+    const maxDiff = Math.max(...rightEdges) - Math.min(...rightEdges);
+    assert.ok(maxDiff <= 2, `Expected aligned right edges across Library headers/rows, got ${JSON.stringify(rightEdges)}`);
+    assert.equal(metrics1280.overflowX, false);
+
+    // Check 900px width: no horizontal overflow
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 1, mobile: false });
+    await new Promise((r) => setTimeout(r, 150));
+    const overflow900 = await evaluate('document.documentElement.scrollWidth > window.innerWidth');
+    assert.equal(overflow900, false, 'Library must not horizontally scroll at 900px');
+    assert.equal(browser.errors.length, 0);
+  } finally {
+    if (browser) await browser.close();
+    await runtime.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

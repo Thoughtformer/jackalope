@@ -11,6 +11,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - One-click in-app agent onboarding (**Accounts → Agents → Add**) with a consent dialog, live phase progress (find, install, sign in, verify, save), shipped and user agent catalogs, routing preset/placement controls, re-verification, and non-destructive disable (`<id>.json.disabled`).
 
 ### Changed
+- Unified Library screen buttons and inline controls onto a shared `.btn` system (`32px` standard, `28px` compact for list rows; default, `.btn-primary`, and `.btn-icon` variants), aligning section headers, Workflow/Folder rows, and a fixed-width Skills `Install`/`Installed` right column with no horizontal scroll down to `900px`.
 - Launch splash now plays in full on the very first launch, then skips immediately on any mouse click or key press on subsequent launches (remembered in `localStorage` inside `try/catch`) and skips automatically when `prefers-reduced-motion` is enabled.
 - Redesigned **Accounts → Agents** into compact, aligned single-row lists (**Your agents**, **Add an agent**, and a collapsed **More agents** disclosure) with one status pill per row (`Ready`, `Needs sign-in`, `Check failed`, `Disabled`, `Not set up`, or `Not installed`), a `...` actions menu (closing on `Escape` and outside click), expandable `Details` toggles for long notes, deduplicated entries across sections (reconciling `claude` and `claude-code` into one Claude Code row), and exclusion of non-runnable web-chat placeholder manifests such as Grok.
 

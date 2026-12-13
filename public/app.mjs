@@ -680,7 +680,7 @@ function renderWorkflows() {
   syncWorkflowStart();
   $('workflow-location').textContent = state.preferences.workflowsFolder ? `Save to ${state.preferences.workflowsFolder}` : '';
   setContent($('workflow-library-list'), list(state.workflows).map(({ id, name, label, description }) =>
-    libraryRow(name || label, description, [button('Start', () => startWorkflow(id), { key: `workflow-${id}` })])), 'No workflows.');
+    libraryRow(name || label, description, [button('Start', () => startWorkflow(id), { key: `workflow-${id}`, variant: 'btn btn-primary btn-compact' })])), 'No workflows.');
 }
 
 function syncWorkflowStart() {
@@ -722,7 +722,7 @@ function renderJobs() {
           approve.disabled = true;
           try { await approveJob(job.id); }
           finally { approve.disabled = false; }
-        }, { variant: 'primary', key: 'approve-job-' + job.id }));
+        }, { variant: 'btn btn-primary btn-compact primary', key: 'approve-job-' + job.id }));
         heading.append(approve);
       }
       const provider = getProviders().find(({ id }) => id === job.providerId)?.label || job.providerId || 'Assigned at dispatch';
@@ -792,7 +792,7 @@ function renderRoles() {
   if (roleTarget) {
     const { name, project } = roleTarget;
     banner.append(item('span', `Assigning role for: ${name}${project ? ` (${project})` : ''}`));
-    if (assignedRole(roleTarget)) banner.append(button('Clear role', () => assign(roleTarget, null)));
+    if (assignedRole(roleTarget)) banner.append(button('Clear role', () => assign(roleTarget, null), { variant: 'btn' }));
   } else if (pendingRole) {
     const picker = item('select');
     const targets = workbenchPanes.roleTargets();
@@ -805,13 +805,13 @@ function renderRoles() {
     });
     banner.append(picker);
   }
-  if (!banner.hidden) banner.append(button('Cancel', cancel));
+  if (!banner.hidden) banner.append(button('Cancel', cancel, { variant: 'btn' }));
   const current = roleTarget && assignedRole(roleTarget);
   setContent($('role-library-list'), roleLibrary.roles.map(({ id, name, description }) =>
     libraryRow(name, description, [button(current?.id === id ? 'Assigned' : 'Assign', () => {
       if (roleTarget) assign(roleTarget, id);
       else { pendingRole = id; renderRoles(); $('role-target').querySelector('select')?.focus(); }
-    }, { disabled: current?.id === id, key: `role-${id}` })])), 'No roles.');
+    }, { disabled: current?.id === id, key: `role-${id}`, variant: 'btn btn-compact' })])), 'No roles.');
 }
 
 function renderRefreshedSkills() {
@@ -879,7 +879,7 @@ function renderSkills() {
       row.addEventListener('click', (event) => {
         if (!event.target.closest('button')) selectSkill(key);
       });
-      const marker = item('span', '(installed)', 'skill-installed');
+      const marker = item('span', 'Installed', 'skill-installed');
       const sourceChip = item('span', chip, 'skill-source-chip');
       const column = item('span', '', 'skill-install');
       const install = button('Install', () => {
@@ -887,9 +887,9 @@ function renderSkills() {
           selectSkill(key);
           showSkillInstall(record.skill, record.eligible);
         }
-      });
-      column.append(install);
-      row.append(name, marker, sourceChip, column);
+      }, { variant: 'btn btn-primary btn-compact' });
+      column.append(marker, install);
+      row.append(name, sourceChip, column);
       record = { row, name, marker, sourceChip, install };
       skillRows.set(key, record);
     }
@@ -1307,7 +1307,7 @@ function pick(kind, options = {}) {
 const workflowSelect = /** @type {HTMLSelectElement} */ ($('workflows'));
 const workflowStart = /** @type {HTMLButtonElement} */ (button('Start', () => {
   if (workflowSelect.value) return startWorkflow(workflowSelect.value);
-}, { variant: 'primary', disabled: true }));
+}, { variant: 'btn btn-primary primary', disabled: true }));
 workflowStart.id = 'workflow-start';
 const workflowControls = workflowSelect.closest('.skills-workflow');
 const workflowSection = workflowControls.closest('section');
