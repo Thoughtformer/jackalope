@@ -5,11 +5,16 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import { spawnSync } from 'node:child_process';
 import {
   CLAUDE_LOCAL_USAGE_NOTE,
   CLAUDE_MANUAL_USAGE_HINT,
+  parseClaudeRateLimits,
   readClaudeLocalUsage,
+  readClaudeRateLimits,
+  writeClaudeRateLimitsSnapshot,
 } from '../src/claude-usage.mjs';
+import { readProviderQuota } from '../src/providers.mjs';
 import { startWorkspace } from '../src/server.mjs';
 
 test('readClaudeLocalUsage totals Today and This week tokens, deduplicates requestId, ignores old/corrupt lines, and never opens credential paths', async () => {
@@ -345,4 +350,133 @@ test('UI renders Claude Code checkbox and usage rows for opted-out, opted-in wit
   fns.renderUsage();
   assert.ok(allText(containers.usage).includes(CLAUDE_MANUAL_USAGE_HINT));
   assert.equal(walk(containers.usage, (n) => n.className === 'usage-bar').length, 0);
+
+  // 4. Real statusLine rate_limits present -> real percentage bars + alert bell take priority over Path B
+  state.usage = [{
+    providerId: 'claude-code',
+    label: 'Claude Code',
+    remaining: 66,
+    limited: false,
+    source: 'provider',
+    windows: [
+      { id: 'five_hour', group: 'claude', label: '5-hour', durationMinutes: 300, remainingPercent: 66, resetAt: '2026-12-13T18:00:00.000Z' },
+      { id: 'seven_day', group: 'claude', label: '7-day', durationMinutes: 10080, remainingPercent: 88, resetAt: '2026-12-20T00:00:00.000Z' },
+    ],
+    localUsage: { supported: true, enabled: true, todayTokens: 12_400, weekTokens: 148_200, note: CLAUDE_LOCAL_USAGE_NOTE },
+  }];
+  fns.renderProviders();
+  fns.renderUsage();
+  assert.equal(walk(containers.providers, (n) => n.tag === 'button' && n.textContent === '🔔').length, 1);
+  assert.equal(walk(containers.usage, (n) => n.className === 'usage-bar').length, 2);
+  assert.ok(allText(containers.usage).includes('66.0%'));
+  assert.ok(allText(containers.usage).includes('88.0%'));
+});
+
+test('parseClaudeRateLimits handles Unix seconds resets_at, optional windows, and ignores expired windows', () => {
+  const now = Date.parse('2026-12-13T12:00:00Z');
+  const future5hSec = Math.floor(Date.parse('2026-12-13T17:00:00Z') / 1000);
+  const future7dSec = Math.floor(Date.parse('2026-12-19T12:00:00Z') / 1000);
+  const pastSec = Math.floor(Date.parse('2026-12-13T11:59:00Z') / 1000);
+
+  // Both valid
+  const both = parseClaudeRateLimits({
+    rate_limits: {
+      five_hour: { used_percentage: 34, resets_at: future5hSec },
+      seven_day: { used_percentage: 12.5, resets_at: future7dSec },
+    },
+  }, { now });
+  assert.ok(both);
+  assert.equal(both.status, 'known');
+  assert.equal(both.remainingPercent, 66);
+  assert.equal(both.windows.length, 2);
+  assert.equal(both.windows[0].durationMinutes, 300);
+  assert.equal(both.windows[0].remainingPercent, 66);
+  assert.equal(both.windows[0].resetAt, '2026-12-13T17:00:00.000Z');
+  assert.equal(both.windows[1].durationMinutes, 10080);
+  assert.equal(both.windows[1].remainingPercent, 87.5);
+  assert.equal(both.windows[1].resetAt, '2026-12-19T12:00:00.000Z');
+
+  // Expired five_hour ignored, valid seven_day kept
+  const partial = parseClaudeRateLimits({
+    rate_limits: {
+      five_hour: { used_percentage: 95, resets_at: pastSec },
+      seven_day: { used_percentage: 20, resets_at: future7dSec },
+    },
+  }, { now });
+  assert.ok(partial);
+  assert.equal(partial.windows.length, 1);
+  assert.equal(partial.windows[0].id, 'seven_day');
+  assert.equal(partial.remainingPercent, 80);
+
+  // Both expired or absent -> null
+  assert.equal(parseClaudeRateLimits({
+    rate_limits: {
+      five_hour: { used_percentage: 50, resets_at: pastSec },
+      seven_day: { used_percentage: 50, resets_at: pastSec },
+    },
+  }, { now }), null);
+  assert.equal(parseClaudeRateLimits({ model: { display_name: 'Claude' } }, { now }), null);
+});
+
+test('writeClaudeRateLimitsSnapshot, readProviderQuota, and jackalope claude-statusline CLI persist only rate_limits and enforce trusted manifest rule', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jackalope-statusline-'));
+  const snapshotFile = join(root, 'claude-rate-limits.json');
+  const future5hSec = Math.floor((Date.now() + 3_600_000) / 1000);
+  const future7dSec = Math.floor((Date.now() + 86_400_000 * 5) / 1000);
+
+  try {
+    const payload = {
+      model: { display_name: 'Claude Opus' },
+      secretField: 'must-not-be-saved',
+      rate_limits: {
+        five_hour: { used_percentage: 40, resets_at: future5hSec },
+        seven_day: { used_percentage: 15, resets_at: future7dSec },
+      },
+    };
+    const line = writeClaudeRateLimitsSnapshot(payload, { file: snapshotFile });
+    assert.equal(line, '[Claude Opus] | 5h: 40% 7d: 15%');
+
+    // Verify saved JSON contains ONLY rate_limits + observedAt (no extra fields)
+    const savedRaw = readFileSync(snapshotFile, 'utf8');
+    assert.equal(savedRaw.includes('must-not-be-saved'), false);
+
+    // readProviderQuota returns real known quota for trusted claude-code
+    const quota = await readProviderQuota('claude-code', {
+      refresh: true,
+      claudeRateLimitsFile: snapshotFile,
+      manifest: { id: 'claude-code', providerId: 'claude-code', source: 'user', binary: 'claude' },
+    });
+    assert.equal(quota.status, 'known');
+    assert.equal(quota.remainingPercent, 60);
+    assert.equal(quota.windows.length, 2);
+
+    // Untrusted project-layer manifest must NOT be honored
+    const untrusted = await readProviderQuota('claude-code', {
+      refresh: true,
+      claudeRateLimitsFile: snapshotFile,
+      manifest: { id: 'claude-code', providerId: 'claude-code', source: 'project', binary: 'claude' },
+    });
+    assert.equal(untrusted.status, 'unknown');
+
+    // CLI subcommand: jackalope claude-statusline --out <file>
+    const cliFile = join(root, 'cli-rate-limits.json');
+    const run = spawnSync(process.execPath, ['bin/jackalope.mjs', 'claude-statusline', '--out', cliFile], {
+      input: JSON.stringify(payload),
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0);
+    assert.equal(run.stdout.trim(), '[Claude Opus] | 5h: 40% 7d: 15%');
+    const fromCli = readClaudeRateLimits({ file: cliFile });
+    assert.ok(fromCli);
+    assert.equal(fromCli.remainingPercent, 60);
+
+    // Corrupt stdin fails silently with exit 0
+    const badRun = spawnSync(process.execPath, ['bin/jackalope.mjs', 'claude-statusline', '--out', cliFile], {
+      input: '{not-json',
+      encoding: 'utf8',
+    });
+    assert.equal(badRun.status, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  }
 });

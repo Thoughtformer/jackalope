@@ -10,6 +10,7 @@ import { loadProjectProfile } from '../src/project-profile.mjs';
 import { startWorkspace } from '../src/server.mjs';
 import { runProjectVerify } from '../src/verify.mjs';
 import { addAgent, doctorAgents } from '../src/onboard.mjs';
+import { writeClaudeRateLimitsSnapshot } from '../src/claude-usage.mjs';
 
 function parseFlags(argv) {
   const flags = {};
@@ -45,6 +46,7 @@ function usage() {
     '  jackalope verify [--cwd <dir>]               Run verify_command from jackalope.toml',
     '  jackalope handoff <file> [--out <path>]      Produce a secret-redacted handoff packet',
     '  jackalope guide [--json]                     Print the path to docs/GUIDE.md',
+    '  jackalope claude-statusline                  Read Claude Code statusLine JSON from stdin and cache rate_limits',
     '  jackalope serve [--port <n>] [--cwd <dir>]   Start loopback server in headless mode',
   ].join('\n'));
 }
@@ -69,6 +71,28 @@ async function main() {
       console.log(guidePath);
     }
     if (!exists) process.exitCode = 1;
+    return;
+  }
+
+  if (command === 'claude-statusline') {
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of process.stdin) {
+      total += chunk.length;
+      if (total > 64 * 1024) break;
+      chunks.push(chunk);
+    }
+    const raw = Buffer.concat(chunks).toString('utf8').trim();
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      const line = writeClaudeRateLimitsSnapshot(parsed, {
+        ...(typeof flags.out === 'string' ? { file: resolve(cwd, flags.out) } : {}),
+      });
+      if (line) console.log(line);
+    } catch {
+      // Fail silently so Claude Code's statusLine never breaks
+    }
     return;
   }
 

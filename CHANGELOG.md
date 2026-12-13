@@ -5,6 +5,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Claude Code statusLine `rate_limits` quota reader (`jackalope claude-statusline`): parses Anthropic's documented `rate_limits.five_hour` and `rate_limits.seven_day` (`used_percentage` and Unix-second `resets_at`, ignoring expired windows and optional missing fields) into `~/.mux/claude-rate-limits.json` and surfaces real Today/This week usage bars and alerts when present, falling back cleanly to opt-in local token totals or the `/usage` hint when absent or expired.
 - Opt-in local token usage totals for Claude Code in **Accounts → CLI providers** and the usage table (off by default via **Show usage under agent**): reads only token-count and timestamp metadata from `~/.claude/projects/**/*.jsonl` (never credential files or message contents), displays Today and This week token totals labeled `tokens used here (not your plan limit)` with no fake percentage bar, and shows `Plan usage: type /usage inside Claude Code` when opted out or when no local transcripts exist.
 - One-click in-app agent onboarding (**Accounts → Agents → Add**) with a consent dialog, live phase progress (find, install, sign in, verify, save), shipped and user agent catalogs, routing preset/placement controls, re-verification, and non-destructive disable (`<id>.json.disabled`).
 

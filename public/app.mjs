@@ -319,7 +319,15 @@ function renderUsage() {
   const table = item('table', null, 'usage-table'), head = item('tr'); for (const label of ['Provider', 'Today', 'This week']) head.append(item('th', label)); table.append(head);
   for (const entry of state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && p.mode === 'cli'))) {
     const row = item('tr');
-    if (hasLocalUsageData(entry)) {
+    if (measurable(entry)) {
+      row.append(item('th', entry.label || entry.providerId));
+      for (const period of ['day', 'week']) {
+        const cell = item('td');
+        const { percent, resetAt } = windowFor(entry, period);
+        cell.append(usageBar(percent, { resetAt, showPercent: true }));
+        row.append(cell);
+      }
+    } else if (hasLocalUsageData(entry)) {
       const th = item('th');
       th.append(
         item('span', entry.label || entry.providerId),

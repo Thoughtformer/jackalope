@@ -6,6 +6,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { loadTrustedRegistry, isHeadlessActive } from './agent-registry.mjs';
 import { loadAllocation } from './allocation-config.mjs';
+import { isClaudeProviderId, readClaudeRateLimits } from './claude-usage.mjs';
 import { redactSecrets } from './guards.mjs';
 
 const SHIPPED_CATALOG_PATH = fileURLToPath(new URL('../kit/AGENT_CATALOG.json', import.meta.url));
@@ -447,10 +448,10 @@ function quotaSummary(providerId, windows, now, selectedGroup, details = {}) {
 }
 
 const quotaCache = new Map();
-export async function readProviderQuota(providerId, { refresh = false, model = '', manifest: candidate, registry: candidateRegistry, launcher = launch } = {}) {
+export async function readProviderQuota(providerId, { refresh = false, model = '', manifest: candidate, registry: candidateRegistry, launcher = launch, claudeRateLimitsFile } = {}) {
   const cacheKey = `${providerId}:${/^(claude-|gpt-oss)/.test(model)}`;
   const cached = quotaCache.get(cacheKey);
-  const candidateRead = candidate && providerId !== 'codex' && providerId !== 'gemini';
+  const candidateRead = Boolean((candidate || claudeRateLimitsFile) && providerId !== 'codex' && providerId !== 'gemini');
   if (!candidateRead && !refresh && cached && Date.now() - cached.at < 30000) return cached.result;
   const read = async () => {
     const now = new Date();
@@ -471,6 +472,14 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
     } else {
       const registry = candidateRegistry ?? (candidate ? { binaryFor: () => candidate.binary } : loadTrustedRegistry());
       const manifest = candidate ?? registry.byProviderId.get(providerId);
+      if (isClaudeProviderId(providerId) && manifest?.source !== 'project') {
+        const rateLimits = readClaudeRateLimits({
+          ...(claudeRateLimitsFile ? { file: claudeRateLimitsFile } : {}),
+          now: now.getTime(),
+          providerId,
+        });
+        if (rateLimits) return rateLimits;
+      }
       if (manifest?.quota && manifest.source !== 'project') {
         const resolved = resolveProviderCommand(providerId, registry);
         if (resolved.command) {
