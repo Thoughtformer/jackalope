@@ -1426,11 +1426,10 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       if (!layout || typeof layout !== 'object' || Array.isArray(layout)) {
         throw fault(400, 'Layout data is invalid.');
       }
-      const cleanLayout = paneShape(layout);
       const data = readSaved(savedLayoutsFile, { layouts: [] });
       const layouts = Array.isArray(data?.layouts) ? data.layouts.slice() : [];
       const idx = layouts.findIndex((entry) => entry.name.toLowerCase() === trimmed.toLowerCase());
-      const entry = { name: trimmed, layout: cleanLayout, savedAt: new Date().toISOString() };
+      const entry = { name: trimmed, layout, savedAt: new Date().toISOString() };
       if (idx >= 0) layouts[idx] = entry;
       else layouts.push(entry);
       save(savedLayoutsFile, { layouts });
