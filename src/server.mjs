@@ -410,7 +410,7 @@ export async function startWorkspace({
         const docName = pathname.endsWith('/welcome') ? 'WELCOME.md' : 'GUIDE.md';
         const docPath = join(root, 'docs', docName);
         const pkgPath = join(root, 'package.json');
-        let version = '0.1.0';
+        let version = '0.2.0';
         try { version = JSON.parse(readFileSync(pkgPath, 'utf8')).version || version; } catch {}
         const markdown = existsSync(docPath) ? readFileSync(docPath, 'utf8') : '';
         return send(response, 200, { version, name: docName, path: docPath, markdown });
