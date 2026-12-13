@@ -2,11 +2,27 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createJobWorktree, git, hasOwnRepository } from './git-workspace.mjs';
-import { checkMergeGuards } from './guards.mjs';
+import { checkMergeGuards, redactSecrets } from './guards.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 import { runVerifyCommand } from './verify.mjs';
 
 const DIFF_LIMIT = 200 * 1024;
+
+function redactDiagnostic(value, limit) {
+  return value == null ? null : redactSecrets(value).replace(/[A-Za-z0-9_-]{40,}/g, '[credential removed]').slice(0, limit);
+}
+
+function runDiagnostics(result) {
+  return {
+    ok: result?.ok ?? null,
+    exitCode: result?.exitCode ?? null,
+    durationMs: result?.durationMs ?? null,
+    text: redactDiagnostic(result?.text, 4000),
+    error: redactDiagnostic(result?.error, 500),
+    needsInput: result?.needsInput ?? null,
+    quotaLimited: result?.quotaLimited ?? null,
+  };
+}
 
 function makeError(statusCode, message) {
   return Object.assign(new Error(message), { statusCode });
@@ -67,6 +83,7 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
         label: c.label,
         status: c.status,
         error: c.error,
+        diagnostics: c.diagnostics,
         verify: c.verify,
         stat: c.stat,
         diff: c.diff,
@@ -112,6 +129,7 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
           worktree,
           status: 'running',
           error: null,
+          diagnostics: null,
           verify: null,
           stat: '',
           diff: '',
@@ -134,9 +152,10 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
           worktree: contender.worktree.path,
           prompt: race.prompt,
         });
+        contender.diagnostics = runDiagnostics(result);
         if (result && result.ok === false) {
           contender.status = 'failed';
-          contender.error = result.error || 'Contender run failed.';
+          contender.error = contender.diagnostics.error || 'Contender run failed.';
         } else {
           contender.status = 'completed';
         }
@@ -147,7 +166,9 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
         }
       } catch (error) {
         contender.status = 'failed';
-        contender.error = error instanceof Error ? error.message : String(error);
+        const message = error instanceof Error ? error.message : String(error);
+        contender.diagnostics ??= runDiagnostics({ ok: false, error: message });
+        contender.error = redactDiagnostic(message, 500);
       }
     }));
 

@@ -22,6 +22,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - Agent quota, rule-file delivery and fingerprints are configurable in trusted manifests, with doctor reporting drift and invalid entries.
 
 ### Fixed
+- Compare shows redacted agent replies and run diagnostics for each contender, including runs that make no file changes.
 - Text-mode agent failures include redacted diagnostics, and onboarding reports failed probes and interactive sign-in requirements.
 - Protected built-in identities and generic provider invocation preserve their intended launch bindings.
 - Dogies synchronize after layout undo and redo; terminal filename actions open Explorer within the Range.

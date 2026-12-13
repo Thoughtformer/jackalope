@@ -167,7 +167,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           };
         }
       }
-      return adapters.runProvider({
+      const started = performance.now();
+      const result = await adapters.runProvider({
         providerId: resolvedProviderId,
         prompt,
         cwd: worktree,
@@ -175,6 +176,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         root: worktree,
         registry: agentRegistry,
       });
+      return result && { ...result, durationMs: result.durationMs ?? Math.round(performance.now() - started) };
     },
   });
   function mergeDetectedProviders() {

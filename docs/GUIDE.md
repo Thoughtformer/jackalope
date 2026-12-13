@@ -75,6 +75,8 @@ Per Herdr's documentation, its installers cover Linux and macOS, the macOS build
 3. **Verify command (optional):** Leave blank to automatically run the `verify_command` declared in your project's `jackalope.toml` (or skip verification if none is set). To override it for a single run, type a space-separated command such as `npm test`, `node --test test/router.test.mjs`, `pytest`, `cargo test`, or `go test ./...`.
 4. Click **Run Compare**. Each agent works in its own isolated Git worktree, then Jackalope runs the verify command inside each worktree (60 s timeout, no shell) and badges each card `VERIFY PASS` or `VERIFY FAIL (exit code)`. Inspect the side-by-side diffs, then click **Keep this one** on the winner (or **Discard** to delete all temporary worktrees).
 
+Open **Agent output** on any contender card to see the redacted reply, exit code, elapsed time, and any sign-in, input, or quota flags. **Agent finished without editing files** means the worktree has no diff and the agent left a reply you can read there.
+
 **Keep a winner.** Before anything is applied, the merge guards run (section 6). If a guard blocks the merge, the message names the rule and the file.
 
 **Find things.** `Alt + F` searches the focused pane: whole-project files, terminal scrollback, changes and the editor.
