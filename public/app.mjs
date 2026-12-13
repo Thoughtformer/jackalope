@@ -1966,7 +1966,11 @@ document.addEventListener('keydown', (event) => {
  *   id: string,
  *   label: string,
  *   providerId?: string,
+ *   binary?: string,
+ *   mode?: string,
+ *   protocol?: string,
  *   source?: string,
+ *   installed?: boolean,
  *   version?: string | null,
  *   canWrite?: boolean,
  *   workspaceWrite?: boolean,
@@ -1974,6 +1978,7 @@ document.addEventListener('keydown', (event) => {
  *   changedSinceOnboarding?: boolean,
  *   rulesDelivery?: string | null,
  *   readOnlyEnforcement?: string | null,
+ *   headless?: { enabled?: boolean, verified?: boolean } | null,
  * }} AddedAgentEntry
  */
 
@@ -2017,6 +2022,14 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
   let pollTimer = null;
   /** @type {string | null} */
   let pendingDisableId = null;
+  /** @type {string | null} */
+  let openMenuKey = null;
+  /** @type {Set<string>} */
+  const expandedDetails = new Set();
+  /** @type {Map<string, HTMLElement>} */
+  const menuWraps = new Map();
+  /** @type {Map<string, HTMLElement>} */
+  const menuTriggers = new Map();
   let customCommandDraft = '';
 
   function isBannerDismissed() {
@@ -2105,15 +2118,23 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
   progressPanel.setAttribute('aria-label', 'Agent setup progress');
   progressPanel.hidden = true;
 
-  const addedSubhead = item('h3', 'Added agents', 'agent-subhead');
-  const addedList = item('div', undefined, 'agent-cards-grid');
+  const addedSubhead = item('h3', 'Your agents', 'agent-subhead');
+  const addedList = item('div', undefined, 'agent-list');
   addedList.id = 'agents-added-list';
 
-  const catalogSubhead = item('h3', 'Available to add', 'agent-subhead');
-  const catalogList = item('div', undefined, 'agent-cards-grid');
+  const catalogSubhead = item('h3', 'Add an agent', 'agent-subhead');
+  const catalogList = item('div', undefined, 'agent-list');
   catalogList.id = 'agents-catalog-list';
 
-  agentsSection.append(agentsHead, progressPanel, addedSubhead, addedList, catalogSubhead, catalogList);
+  const moreDisclosure = /** @type {HTMLDetailsElement} */ (item('details', undefined, 'agent-more-disclosure'));
+  moreDisclosure.id = 'agents-more-disclosure';
+  moreDisclosure.open = false;
+  const moreSummary = item('summary', 'More agents', 'agent-more-summary');
+  const moreList = item('div', undefined, 'agent-list agent-more-list');
+  moreList.id = 'agents-more-list';
+  moreDisclosure.append(moreSummary, moreList);
+
+  agentsSection.append(agentsHead, progressPanel, addedSubhead, addedList, catalogSubhead, catalogList, moreDisclosure);
 
   // Consent dialog (one consent box per run; never sends anything before Allow)
   const consentDialog = /** @type {HTMLDialogElement} */ (item('dialog', undefined, 'doc-dialog agent-consent-dialog'));
@@ -2461,63 +2482,417 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
 
     progressPanel.replaceChildren(...nodes);
     if (focusPanel) progressPanel.focus?.();
+    renderAllLists();
   }
 
   function renderBanner() {
-    const hasCustomAgent = addedAgents.some((agent) => agent.source !== 'builtin');
+    const hasCustomAgent = addedAgents.some((agent) => agent.source !== 'builtin' && isRunnableAgentManifest(agent));
     firstRunBanner.hidden = hasCustomAgent || isBannerDismissed();
   }
 
-  function appendAgentChangeControls(container, card, targetAgent, rerender) {
-    const menu = item('details', undefined, 'agent-change-menu');
-    const summary = item('summary', 'Change');
-    summary.setAttribute('aria-label', `Change settings for ${targetAgent.label}`);
-    const menuList = item('div', undefined, 'agent-change-items');
+  /**
+   * Decide from manifest capabilities whether an agents.list entry is a real
+   * runnable CLI agent rather than a web-chat or unverified built-in placeholder
+   * (e.g. grok, or built-in claude/gemini/aider stubs with headless disabled).
+   * @param {AddedAgentEntry} agent
+   */
+  function isRunnableAgentManifest(agent) {
+    if (!agent || agent.mode === 'manual' || agent.protocol === 'manual') return false;
+    if (agent.source === 'builtin') {
+      // Native built-ins (codex, agy) have no headless block; built-in placeholders
+      // like grok/claude/gemini/aider ship with headless.enabled === false.
+      return !agent.headless || (agent.headless.enabled === true && agent.headless.verified !== false);
+    }
+    return true;
+  }
 
-    const changeAction = async (fields, successMsg) => {
-      try {
-        await post('agents.change', { id: targetAgent.id, ...fields });
-        menu.open = false;
-        tell(successMsg);
-        await refreshAgents();
-        onAgentsChanged?.();
-      } catch (error) {
-        tell(error instanceof Error ? error.message : String(error), true);
+  function matchesActiveRun(id, agentId, binary) {
+    if (!activeRunEntry || !lastRunStatus) return false;
+    if (activeRunEntry.id && (activeRunEntry.id === id || activeRunEntry.id === agentId)) return true;
+    if (activeRunEntry.binary && binary && activeRunEntry.binary === binary) return true;
+    return false;
+  }
+
+  function liveRunState(id, agentId, binary) {
+    if (!matchesActiveRun(id, agentId, binary)) return null;
+    if (lastRunStatus.status === 'running' && lastRunStatus.needsUser) return 'needs_signin';
+    if (lastRunStatus.status === 'failed') return 'failed';
+    return null;
+  }
+
+  function closeOpenMenu(returnFocus = false) {
+    if (!openMenuKey) return;
+    const prevKey = openMenuKey;
+    openMenuKey = null;
+    renderAllLists();
+    if (returnFocus) {
+      menuTriggers.get(prevKey)?.focus?.();
+    }
+  }
+
+  const onDocKeydown = (event) => {
+    if (event.key === 'Escape' && openMenuKey) {
+      event.preventDefault?.();
+      closeOpenMenu(true);
+    }
+  };
+  const onDocClick = (event) => {
+    if (!openMenuKey) return;
+    const wrap = menuWraps.get(openMenuKey);
+    if (wrap && typeof wrap.contains === 'function' && wrap.contains(event.target)) return;
+    closeOpenMenu(false);
+  };
+  document?.addEventListener?.('keydown', onDocKeydown);
+  document?.addEventListener?.('click', onDocClick);
+
+  function buildAgentRows() {
+    /** @type {any[]} */
+    const yourRows = [];
+    /** @type {any[]} */
+    const addRows = [];
+    /** @type {any[]} */
+    const moreRows = [];
+    const consumedAdded = new Set();
+
+    const rankAdded = (a) => (isRunnableAgentManifest(a) ? 2 : 0) + (a.source !== 'builtin' ? 1 : 0);
+
+    for (const entry of catalogEntries) {
+      const matches = [];
+      addedAgents.forEach((agent, index) => {
+        const same = (entry.agentId && agent.id === entry.agentId)
+          || agent.id === entry.id
+          || (entry.providerId && agent.providerId && agent.providerId === entry.providerId)
+          || (entry.binary && agent.binary && agent.binary === entry.binary);
+        if (same) {
+          consumedAdded.add(index);
+          matches.push(agent);
+        }
+      });
+      matches.sort((a, b) => rankAdded(b) - rankAdded(a));
+      const matched = matches[0] || null;
+
+      const rawState = entry.state
+        ?? (entry.alreadyAdded ? 'ready' : entry.installed ? 'installed_unverified' : 'not_installed');
+      const liveOverride = liveRunState(entry.id, entry.agentId || matched?.id || entry.id, entry.binary);
+      const drifted = Boolean(entry.changedSinceOnboarding || matched?.changedSinceOnboarding || (matched && matched.verified === false));
+      const trulyReady = rawState === 'ready' && entry.installed !== false && entry.verified !== false && !drifted;
+
+      let uiState;
+      if (liveOverride) {
+        uiState = liveOverride;
+      } else if (rawState === 'ready' && drifted) {
+        uiState = 'failed';
+      } else if (trulyReady) {
+        uiState = 'ready';
+      } else if (rawState === 'disabled') {
+        uiState = 'disabled';
+      } else if (rawState === 'installed_unverified' || entry.installed === true) {
+        uiState = 'installed_unverified';
+      } else {
+        uiState = 'not_installed';
       }
-    };
 
-    menuList.append(
-      button('Use for Building', () => { void changeAction({ preset: 'building' }, `${targetAgent.label} set for Building.`); }),
-      button('Use for Reviewing', () => { void changeAction({ preset: 'reviewing' }, `${targetAgent.label} set for Reviewing.`); }),
-      button('Use for Everything', () => { void changeAction({ preset: 'everything' }, `${targetAgent.label} set for Everything.`); }),
-      button('Make first choice', () => { void changeAction({ placement: 'primary' }, `${targetAgent.label} is now first choice.`); }),
-    );
+      const row = {
+        key: entry.id,
+        catalogId: entry.id,
+        agentId: entry.agentId || matched?.id || entry.id,
+        label: entry.label,
+        binary: entry.binary || matched?.binary || entry.id,
+        providerId: entry.providerId || matched?.providerId || entry.id,
+        version: entry.version ?? matched?.version ?? null,
+        source: entry.builtIn ? 'builtin' : (matched?.source || 'user'),
+        builtIn: Boolean(entry.builtIn),
+        canWrite: Boolean(matched ? (matched.canWrite ?? matched.workspaceWrite) : entry.builtIn),
+        readOnlyEnforcement: entry.readOnlyEnforcement ?? matched?.readOnlyEnforcement ?? null,
+        rulesDelivery: matched?.rulesDelivery ?? null,
+        changedSinceOnboarding: drifted,
+        planNote: entry.planNote || '',
+        caveats: Array.isArray(entry.caveats) ? entry.caveats : [],
+        docsUrl: entry.docsUrl || null,
+        autoInstall: Boolean(entry.autoInstall),
+        advanced: entry.status === 'advanced',
+        uiState,
+        catalogEntry: entry,
+        addedAgent: matched,
+      };
 
-    if (targetAgent.source !== 'builtin') {
-      menuList.append(
-        button('Re-verify', () => {
-          menu.open = false;
-          void startReverify(targetAgent);
-        }),
-        button('Disable', () => {
-          pendingDisableId = targetAgent.id;
-          menu.open = false;
-          rerender();
-        }),
-      );
+      if (uiState === 'ready' || uiState === 'needs_signin' || uiState === 'failed' || uiState === 'disabled') {
+        yourRows.push(row);
+      } else if (row.advanced) {
+        moreRows.push(row);
+      } else {
+        addRows.push(row);
+      }
     }
 
-    menu.append(summary, menuList);
-    container.append(menu);
+    addedAgents.forEach((agent, index) => {
+      if (consumedAdded.has(index)) return;
+      if (!isRunnableAgentManifest(agent)) return;
 
-    if (pendingDisableId === targetAgent.id) {
+      const liveOverride = liveRunState(agent.id, agent.id, agent.binary);
+      const drifted = Boolean(agent.changedSinceOnboarding || agent.verified === false);
+      let uiState;
+      if (liveOverride) {
+        uiState = liveOverride;
+      } else if (agent.installed === false) {
+        uiState = 'not_installed';
+      } else if (drifted) {
+        uiState = 'failed';
+      } else if (agent.verified === true) {
+        uiState = 'ready';
+      } else {
+        uiState = 'installed_unverified';
+      }
+
+      const row = {
+        key: agent.id,
+        catalogId: null,
+        agentId: agent.id,
+        label: agent.label,
+        binary: agent.binary || agent.id,
+        providerId: agent.providerId || agent.id,
+        version: agent.version ?? null,
+        source: agent.source || 'user',
+        builtIn: agent.source === 'builtin',
+        canWrite: Boolean(agent.canWrite ?? agent.workspaceWrite),
+        readOnlyEnforcement: agent.readOnlyEnforcement ?? null,
+        rulesDelivery: agent.rulesDelivery ?? null,
+        changedSinceOnboarding: drifted,
+        planNote: '',
+        caveats: [],
+        docsUrl: null,
+        autoInstall: false,
+        advanced: false,
+        uiState,
+        catalogEntry: null,
+        addedAgent: agent,
+      };
+
+      if (uiState === 'ready' || uiState === 'needs_signin' || uiState === 'failed' || uiState === 'disabled') {
+        yourRows.push(row);
+      } else {
+        addRows.push(row);
+      }
+    });
+
+    return { yourRows, addRows, moreRows };
+  }
+
+  function pillMeta(uiState) {
+    switch (uiState) {
+      case 'ready': return { label: 'Ready', cls: 'agent-pill is-ready' };
+      case 'needs_signin': return { label: 'Needs sign-in', cls: 'agent-pill is-attention' };
+      case 'failed': return { label: 'Check failed', cls: 'agent-pill is-failed' };
+      case 'disabled': return { label: 'Disabled', cls: 'agent-pill is-muted' };
+      case 'installed_unverified': return { label: 'Not set up', cls: 'agent-pill is-attention' };
+      default: return { label: 'Not installed', cls: 'agent-pill is-muted' };
+    }
+  }
+
+  function agentInitial(label) {
+    const trimmed = String(label || '').trim();
+    return trimmed ? trimmed[0].toUpperCase() : '?';
+  }
+
+  function renderAgentMenu(row) {
+    const wrap = item('div', undefined, 'agent-menu-wrap');
+    const isOpen = openMenuKey === row.key;
+    const trigger = button('...', (event) => {
+      event?.stopPropagation?.();
+      openMenuKey = isOpen ? null : row.key;
+      renderAllLists();
+    });
+    trigger.className = 'agent-menu-btn';
+    trigger.setAttribute('aria-label', `Actions for ${row.label}`);
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    trigger.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && openMenuKey === row.key) {
+        event.preventDefault?.();
+        closeOpenMenu(true);
+      }
+    });
+
+    const popover = item('div', undefined, 'agent-menu-popover');
+    popover.setAttribute('role', 'menu');
+    popover.hidden = !isOpen;
+    popover.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault?.();
+        closeOpenMenu(true);
+      }
+    });
+
+    const targetAgent = {
+      id: row.agentId,
+      label: row.label,
+      binary: row.binary,
+      providerId: row.providerId,
+      source: row.source,
+    };
+
+    const addMenuItem = (label, onClick) => {
+      const btn = button(label, (event) => {
+        event?.stopPropagation?.();
+        onClick(event);
+      });
+      btn.setAttribute('role', 'menuitem');
+      popover.append(btn);
+      return btn;
+    };
+
+    if (row.uiState === 'disabled' && row.catalogEntry) {
+      addMenuItem('Set up', () => {
+        openMenuKey = null;
+        renderAllLists();
+        openConsent(row.catalogEntry, trigger);
+      });
+    } else {
+      const changeAction = async (fields, successMsg) => {
+        try {
+          await post('agents.change', { id: targetAgent.id, ...fields });
+          openMenuKey = null;
+          tell(successMsg);
+          await refreshAgents();
+          onAgentsChanged?.();
+        } catch (error) {
+          tell(error instanceof Error ? error.message : String(error), true);
+        }
+      };
+
+      addMenuItem('Use for Building', () => { void changeAction({ preset: 'building' }, `${targetAgent.label} set for Building.`); });
+      addMenuItem('Use for Reviewing', () => { void changeAction({ preset: 'reviewing' }, `${targetAgent.label} set for Reviewing.`); });
+      addMenuItem('Use for Everything', () => { void changeAction({ preset: 'everything' }, `${targetAgent.label} set for Everything.`); });
+      addMenuItem('Make first choice', () => { void changeAction({ placement: 'primary' }, `${targetAgent.label} is now first choice.`); });
+
+      if (targetAgent.source !== 'builtin') {
+        addMenuItem('Re-verify', () => {
+          openMenuKey = null;
+          renderAllLists();
+          void startReverify(targetAgent);
+        });
+        addMenuItem('Disable', () => {
+          openMenuKey = null;
+          pendingDisableId = targetAgent.id;
+          renderAllLists();
+        });
+      }
+    }
+
+    wrap.append(trigger, popover);
+    menuWraps.set(row.key, wrap);
+    menuTriggers.set(row.key, trigger);
+    return wrap;
+  }
+
+  function renderAgentRow(row, section) {
+    const group = item('div', undefined, 'agent-row-group');
+    group.dataset.agentId = row.agentId;
+    if (row.catalogId) group.dataset.catalogId = row.catalogId;
+    group.dataset.agentState = row.uiState;
+
+    const rowEl = item('div', undefined, 'agent-row');
+
+    const icon = item('span', agentInitial(row.label), 'agent-icon');
+    icon.setAttribute('aria-hidden', 'true');
+
+    const info = item('div', undefined, 'agent-info');
+    const titleLine = item('div', undefined, 'agent-title-line');
+    titleLine.append(item('strong', row.label));
+    if (row.version && row.uiState !== 'not_installed') {
+      titleLine.append(item('span', row.version, 'agent-version'));
+    }
+    info.append(titleLine);
+
+    const subLine = item('div', undefined, 'agent-sub');
+    const detailLines = [];
+    if (section === 'your') {
+      let subText;
+      if (row.uiState === 'disabled') {
+        subText = 'Disabled in task routes';
+      } else if (row.uiState === 'needs_signin') {
+        subText = 'Finish signing in to continue';
+      } else if (row.uiState === 'failed') {
+        subText = row.changedSinceOnboarding ? 'CLI changed since setup — re-verify' : 'Verification check failed';
+      } else {
+        subText = row.canWrite ? 'Can edit files' : 'Read-only';
+      }
+      subLine.append(item('span', subText, 'agent-sub-text'));
+      if (row.readOnlyEnforcement === 'untested') {
+        const untestedNote = item('span', 'read-only check untested', 'agent-untested-note');
+        untestedNote.title = UNTESTED_READONLY_NOTE;
+        subLine.append(item('span', '·', 'agent-sub-sep'), untestedNote);
+      }
+    } else {
+      const reason = row.uiState === 'installed_unverified' ? 'Installed - not set up' : 'Not installed';
+      subLine.append(item('span', reason, 'agent-sub-text'));
+      if (row.planNote) detailLines.push(row.planNote);
+      for (const caveat of row.caveats) {
+        if (caveat && !detailLines.includes(caveat)) detailLines.push(caveat);
+      }
+    }
+
+    const hasDetails = section !== 'your' && (detailLines.length > 0 || Boolean(row.docsUrl));
+    const detailsOpen = expandedDetails.has(row.key);
+    if (hasDetails) {
+      const detailsBtn = button(detailsOpen ? 'Hide details' : 'Details', () => {
+        if (expandedDetails.has(row.key)) expandedDetails.delete(row.key);
+        else expandedDetails.add(row.key);
+        renderAllLists();
+      });
+      detailsBtn.className = 'agent-details-toggle';
+      detailsBtn.setAttribute('aria-expanded', detailsOpen ? 'true' : 'false');
+      detailsBtn.setAttribute('aria-label', `${detailsOpen ? 'Hide' : 'Show'} details for ${row.label}`);
+      subLine.append(detailsBtn);
+    }
+    info.append(subLine);
+
+    const pillInfo = pillMeta(row.uiState);
+    const pill = item('span', pillInfo.label, pillInfo.cls);
+
+    const actions = item('div', undefined, 'agent-actions');
+    if (section === 'your') {
+      actions.append(renderAgentMenu(row));
+    } else if (!row.advanced && row.catalogEntry) {
+      if (row.uiState === 'installed_unverified') {
+        const setupBtn = button('Set up', (event) => {
+          openConsent(row.catalogEntry, event?.currentTarget || null);
+        }, { variant: 'primary' });
+        setupBtn.setAttribute('aria-label', `Set up ${row.label}`);
+        actions.append(setupBtn);
+      } else if (row.uiState === 'not_installed' && row.autoInstall) {
+        const addBtn = button('Add', (event) => {
+          openConsent(row.catalogEntry, event?.currentTarget || null);
+        }, { variant: 'primary' });
+        addBtn.setAttribute('aria-label', `Add ${row.label}`);
+        actions.append(addBtn);
+      }
+    }
+
+    rowEl.append(icon, info, pill, actions);
+    group.append(rowEl);
+
+    if (hasDetails) {
+      const detailsPanel = item('div', undefined, 'agent-details-panel');
+      detailsPanel.hidden = !detailsOpen;
+      for (const line of detailLines) {
+        detailsPanel.append(item('p', line));
+      }
+      if (row.docsUrl) {
+        const link = externalLink('Install & docs', row.docsUrl);
+        if (link) detailsPanel.append(link);
+      }
+      group.append(detailsPanel);
+    }
+
+    if (section === 'your' && pendingDisableId === row.agentId) {
       const confirmRow = item('div', undefined, 'agent-disable-confirm');
-      confirmRow.append(item('span', `Disable ${targetAgent.label} and remove it from task routes?`));
+      confirmRow.append(item('span', `Disable ${row.label} and remove it from task routes?`));
       const confirmBtn = button('Confirm disable', async () => {
         try {
-          await post('agents.disable', { id: targetAgent.id });
+          await post('agents.disable', { id: row.agentId });
           pendingDisableId = null;
-          tell(`${targetAgent.label} disabled.`);
+          tell(`${row.label} disabled.`);
           await refreshAgents();
           onAgentsChanged?.();
         } catch (error) {
@@ -2526,147 +2901,32 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
       }, { variant: 'primary' });
       const cancelBtn = button('Cancel', () => {
         pendingDisableId = null;
-        rerender();
+        renderAllLists();
       });
       confirmRow.append(confirmBtn, cancelBtn);
-      card.append(confirmRow);
+      group.append(confirmRow);
     }
+
+    return group;
   }
 
-  function renderAddedAgents() {
-    const cards = addedAgents.map((agent) => {
-      const card = item('article', undefined, 'agent-card');
-      card.dataset.agentId = agent.id;
+  function renderCustomCliRow() {
+    const group = item('div', undefined, 'agent-row-group agent-custom-group');
+    group.dataset.catalogId = 'other-cli';
 
-      const top = item('div', undefined, 'agent-card-top');
-      const titleGroup = item('div', undefined, 'agent-card-title');
-      titleGroup.append(item('strong', agent.label));
-      if (agent.version) titleGroup.append(item('span', agent.version, 'agent-version'));
-      top.append(titleGroup);
+    const rowEl = item('div', undefined, 'agent-row agent-custom-header');
+    const icon = item('span', '+', 'agent-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    const info = item('div', undefined, 'agent-info');
+    const titleLine = item('div', undefined, 'agent-title-line');
+    titleLine.append(item('strong', 'Other CLI'));
+    const subLine = item('div', undefined, 'agent-sub');
+    subLine.append(item('span', 'Add another command-line agent you already installed.', 'agent-sub-text'));
+    info.append(titleLine, subLine);
+    const pill = item('span', 'Advanced', 'agent-pill is-attention');
+    const actions = item('div', undefined, 'agent-actions');
+    rowEl.append(icon, info, pill, actions);
 
-      const chips = item('div', undefined, 'agent-card-chips');
-      const canEdit = Boolean(agent.canWrite ?? agent.workspaceWrite);
-      chips.append(item('span', canEdit ? 'Can edit files' : 'Read-only', 'agent-chip'));
-      if (agent.readOnlyEnforcement === 'untested') {
-        chips.append(item('span', 'Untested read-only', 'agent-chip is-warn'));
-      }
-      if (agent.changedSinceOnboarding || agent.verified === false) {
-        chips.append(item('span', 'Changed since you added it', 'agent-chip is-warn'));
-      } else {
-        chips.append(item('span', 'Verified', 'agent-chip is-ok'));
-      }
-      top.append(chips);
-      card.append(top);
-
-      card.append(item('p', rulesSentence(agent.rulesDelivery), 'agent-card-rules'));
-      if (agent.readOnlyEnforcement === 'untested') {
-        card.append(item('p', UNTESTED_READONLY_NOTE, 'agent-card-caveat'));
-      }
-
-      const controls = item('div', undefined, 'agent-card-controls');
-      if (agent.source !== 'builtin' && (agent.changedSinceOnboarding || agent.verified === false)) {
-        const reverifyBtn = button('Re-verify', () => { void startReverify(agent); }, { variant: 'primary' });
-        reverifyBtn.setAttribute('aria-label', `Re-verify ${agent.label}`);
-        controls.append(reverifyBtn);
-      }
-
-      card.append(controls);
-      appendAgentChangeControls(controls, card, agent, renderAddedAgents);
-
-      return card;
-    });
-
-    if (cards.length) {
-      addedList.replaceChildren(...cards);
-    } else {
-      addedList.replaceChildren(item('p', 'No agents added yet.', 'empty'));
-    }
-  }
-
-  function renderCatalog() {
-    const cards = catalogEntries.map((entry) => {
-      const card = item('article', undefined, 'agent-card agent-catalog-card');
-      card.dataset.catalogId = entry.id;
-      const cardState = entry.state
-        ?? (entry.alreadyAdded ? 'ready' : entry.installed ? 'installed_unverified' : 'not_installed');
-      card.dataset.agentState = cardState;
-
-      const top = item('div', undefined, 'agent-card-top');
-      const titleGroup = item('div', undefined, 'agent-card-title');
-      titleGroup.append(item('strong', entry.label));
-      if (entry.installed && entry.version) titleGroup.append(item('span', entry.version, 'agent-version'));
-      top.append(titleGroup);
-
-      const chips = item('div', undefined, 'agent-card-chips');
-      if (entry.builtIn) {
-        chips.append(item('span', 'Built in', 'agent-chip'));
-      }
-      if (entry.status === 'advanced' && cardState !== 'ready') {
-        chips.append(item('span', 'Advanced', 'agent-chip is-warn'));
-      }
-      if (cardState === 'ready') {
-        chips.append(item('span', 'Ready', 'agent-chip is-ok'));
-        if (entry.readOnlyEnforcement === 'untested') {
-          chips.append(item('span', 'Untested read-only', 'agent-chip is-warn'));
-        }
-      } else if (cardState === 'installed_unverified') {
-        chips.append(item('span', 'Installed - not set up', 'agent-chip is-warn'));
-      } else if (cardState === 'disabled') {
-        chips.append(item('span', 'Disabled', 'agent-chip is-warn'));
-      } else {
-        chips.append(item('span', 'Not installed', 'agent-chip'));
-      }
-      top.append(chips);
-      card.append(top);
-
-      if (entry.planNote) card.append(item('p', entry.planNote, 'agent-card-plan'));
-      if (Array.isArray(entry.caveats) && entry.caveats.length) {
-        card.append(item('p', entry.caveats[0], 'agent-card-caveat'));
-      }
-
-      const actions = item('div', undefined, 'agent-card-controls');
-      if (cardState === 'ready') {
-        card.append(actions);
-        const targetAgent = {
-          id: entry.agentId || entry.id,
-          label: entry.label,
-          binary: entry.binary,
-          providerId: entry.providerId,
-          source: entry.builtIn ? 'builtin' : 'user',
-        };
-        appendAgentChangeControls(actions, card, targetAgent, renderCatalog);
-      } else if (entry.status === 'advanced') {
-        if (entry.docsUrl) {
-          const link = externalLink('Install & docs', entry.docsUrl);
-          if (link) actions.append(link);
-        }
-        if (actions.children.length) card.append(actions);
-      } else if (cardState === 'installed_unverified' || cardState === 'disabled' || (cardState === 'not_installed' && entry.autoInstall)) {
-        const addBtn = button(`Add ${entry.label}`, (event) => {
-          openConsent(entry, event?.currentTarget || null);
-        }, { variant: 'primary' });
-        addBtn.setAttribute('aria-label', `Add ${entry.label}`);
-        actions.append(addBtn);
-        card.append(actions);
-      } else if (entry.docsUrl) {
-        const link = externalLink('Install & docs', entry.docsUrl);
-        if (link) {
-          actions.append(link);
-          card.append(actions);
-        }
-      }
-      return card;
-    });
-
-    // Custom CLI ("Other CLI") card
-    const customCard = item('article', undefined, 'agent-card agent-catalog-card agent-custom-card');
-    customCard.dataset.catalogId = 'other-cli';
-    const customTop = item('div', undefined, 'agent-card-top');
-    customTop.append(item('strong', 'Other CLI'), item('span', 'Advanced', 'agent-chip is-warn'));
-    customCard.append(
-      customTop,
-      item('p', 'Add another command-line agent you already installed.', 'agent-card-plan'),
-    );
     const customRow = item('div', undefined, 'agent-custom-row');
     const customInput = /** @type {HTMLInputElement} */ (item('input'));
     customInput.type = 'text';
@@ -2693,10 +2953,31 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
     });
     customAddBtn.setAttribute('aria-label', 'Add custom CLI');
     customRow.append(customInput, customAddBtn);
-    customCard.append(customRow);
-    cards.push(customCard);
 
-    catalogList.replaceChildren(...cards);
+    group.append(rowEl, customRow);
+    return group;
+  }
+
+  function renderAllLists() {
+    menuWraps.clear();
+    menuTriggers.clear();
+    const { yourRows, addRows, moreRows } = buildAgentRows();
+
+    if (yourRows.length) {
+      addedList.replaceChildren(...yourRows.map((row) => renderAgentRow(row, 'your')));
+    } else {
+      addedList.replaceChildren(item('p', 'No agents ready yet.', 'empty agent-empty'));
+    }
+
+    if (addRows.length) {
+      catalogList.replaceChildren(...addRows.map((row) => renderAgentRow(row, 'add')));
+    } else {
+      catalogList.replaceChildren(item('p', 'All supported agents are set up.', 'empty agent-empty'));
+    }
+
+    const moreNodes = moreRows.map((row) => renderAgentRow(row, 'more'));
+    moreNodes.push(renderCustomCliRow());
+    moreList.replaceChildren(...moreNodes);
   }
 
   async function refreshAgents() {
@@ -2708,11 +2989,16 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
       addedAgents = Array.isArray(listResult?.agents) ? listResult.agents : [];
       catalogEntries = Array.isArray(catalogResult?.entries) ? catalogResult.entries : [];
       renderBanner();
-      renderAddedAgents();
-      renderCatalog();
+      renderAllLists();
     } catch {
       // Keep existing UI state if server is temporarily unavailable.
     }
+  }
+
+  function destroy() {
+    stopPolling();
+    document?.removeEventListener?.('keydown', onDocKeydown);
+    document?.removeEventListener?.('click', onDocClick);
   }
 
   return {
@@ -2722,10 +3008,12 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
     progressPanel,
     addedList,
     catalogList,
+    moreDisclosure,
+    moreList,
     refresh: refreshAgents,
     openConsent,
     closeConsent,
-    destroy: stopPolling,
+    destroy,
   };
 }
 
