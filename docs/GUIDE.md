@@ -207,6 +207,7 @@ Open **Accounts → Agents** and click **Add** or **Set up** on a supported agen
 - Sign-in: `claude auth status` to check login state and `claude auth login` to start sign-in (`planNote`: requires Claude Pro, Max, Team, or Enterprise; Claude Free does not include Claude Code).
 - Headless execution: `stdin` prompt delivery with base args `["--print", "--output-format", "text", "--safe-mode"]`, read-only access `["--permission-mode", "plan"]`, workspace-write access `["--permission-mode", "acceptEdits"]`, model `["--model", "{model}"]`, and resume `["--resume", "{session}"]`.
 - The shipped recipe uses `--safe-mode` rather than `--bare`. Before enabling the agent, Jackalope checks every flag in the recipe against your installed `claude --help` output (run `claude --help` and `claude auth --help` locally to inspect your installed CLI's exact flag descriptions).
+- **Claude Code usage display:** Claude Code does not expose a credential-free CLI subcommand for remaining plan percentage or reset time, so Jackalope never reads Claude credential files and never shows a percentage bar for Claude Code. By default, **Show usage under agent** is unchecked and the **Usage** table shows `Plan usage: type /usage inside Claude Code`. Checking **Show usage under agent** opts in to reading only token-count and timestamp metadata from `~/.claude/projects/**/*.jsonl` (never prompts, replies, or auth files) to show Today and This week totals labeled `tokens used here (not your plan limit)`.
 
 #### Command-line onboarding (advanced path)
 

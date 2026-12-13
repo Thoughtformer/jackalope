@@ -5,6 +5,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Opt-in local token usage totals for Claude Code in **Accounts → CLI providers** and the usage table (off by default via **Show usage under agent**): reads only token-count and timestamp metadata from `~/.claude/projects/**/*.jsonl` (never credential files or message contents), displays Today and This week token totals labeled `tokens used here (not your plan limit)` with no fake percentage bar, and shows `Plan usage: type /usage inside Claude Code` when opted out or when no local transcripts exist.
 - One-click in-app agent onboarding (**Accounts → Agents → Add**) with a consent dialog, live phase progress (find, install, sign in, verify, save), shipped and user agent catalogs, routing preset/placement controls, re-verification, and non-destructive disable (`<id>.json.disabled`).
 
 ### Changed

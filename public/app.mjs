@@ -245,6 +245,15 @@ let testToolsEnabled = localStorage.getItem('jackalope-test-tools') === 'true';
 function usageSettings(id) { return state.preferences.usageSettings?.[id] ?? {}; }
 function saveUsageSettings(id, settings) { return perform('preference.save', { preferences: { usageSettings: { [id]: settings } } }); }
 function measurable(entry) { return Number.isFinite(entry?.remaining) || entry?.limited || list(entry?.windows).some((window) => Number.isFinite(window.remainingPercent)); }
+function hasLocalUsageData(entry) {
+  return Boolean(entry?.localUsage?.enabled && Number.isFinite(entry.localUsage.todayTokens) && Number.isFinite(entry.localUsage.weekTokens));
+}
+function formatTokenCount(value) {
+  if (!Number.isFinite(value) || value < 0) return '0';
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  return String(Math.round(value));
+}
 function windowFor(entry, period) {
   const windows = list(entry?.windows).filter((w) => Number.isFinite(w.remainingPercent) && (period === 'day' ? w.durationMinutes <= 1440 : w.durationMinutes > 1440));
   if (windows.length) {
@@ -290,7 +299,10 @@ function renderProviders() {
     const info = item('div', null, 'provider-info');
     info.append(item('span', status), item('span', provider.auth || provider.signIn || provider.authMode || ''));
     details.append(workbenchPanes.paneMark(provider.id), item('span', provider.label, 'provider-name'), info);
-    row.append(details); if (measurable(usage)) row.append(showLabel, bell); row.append(focusLabel); wrap.append(row);
+    row.append(details);
+    if (measurable(usage)) row.append(showLabel, bell);
+    else if (usage?.localUsage?.supported) row.append(showLabel);
+    row.append(focusLabel); wrap.append(row);
     if (measurable(usage) && openProvider === provider.id) {
       const form = item('form', null, 'usage-popover'), selected = new Set(usageSettings(provider.id).thresholds || []), chips = item('div', null, 'usage-chips');
       for (const value of [25, 10, 5]) { const label = item('label', null, 'usage-chip'), check = item('input'); check.type = 'checkbox'; check.checked = selected.has(value); check.addEventListener('change', () => { check.checked ? selected.add(value) : selected.delete(value); saveUsageSettings(provider.id, { thresholds: [...selected] }); }); label.append(check, document.createTextNode(`${value}%`)); chips.append(label); }
@@ -307,12 +319,36 @@ function renderUsage() {
   const table = item('table', null, 'usage-table'), head = item('tr'); for (const label of ['Provider', 'Today', 'This week']) head.append(item('th', label)); table.append(head);
   for (const entry of state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && p.mode === 'cli'))) {
     const row = item('tr');
-    row.append(item('th', entry.label || entry.providerId));
-    for (const period of ['day', 'week']) {
-      const cell = item('td');
-      const { percent, resetAt } = windowFor(entry, period);
-      cell.append(usageBar(percent, { resetAt, showPercent: true }));
+    if (hasLocalUsageData(entry)) {
+      const th = item('th');
+      th.append(
+        item('span', entry.label || entry.providerId),
+        item('span', entry.localUsage.note || 'tokens used here (not your plan limit)', 'usage-local-note'),
+      );
+      row.append(th);
+      for (const [tokens, periodLabel] of [[entry.localUsage.todayTokens, 'Today'], [entry.localUsage.weekTokens, 'This week']]) {
+        const cell = item('td');
+        const label = item('span', `${formatTokenCount(tokens)} tokens`, 'usage-token-count');
+        const tip = `${periodLabel}: ${tokens.toLocaleString()} ${entry.localUsage.note || 'tokens used here (not your plan limit)'}`;
+        label.dataset.tip = tip;
+        label.title = tip;
+        cell.append(label);
+        row.append(cell);
+      }
+    } else if (entry.localUsage?.supported) {
+      row.append(item('th', entry.label || entry.providerId));
+      const cell = /** @type {HTMLTableCellElement} */ (item('td'));
+      cell.colSpan = 2;
+      cell.append(item('span', entry.localUsage.note || 'Plan usage: type /usage inside Claude Code', 'usage-local-hint'));
       row.append(cell);
+    } else {
+      row.append(item('th', entry.label || entry.providerId));
+      for (const period of ['day', 'week']) {
+        const cell = item('td');
+        const { percent, resetAt } = windowFor(entry, period);
+        cell.append(usageBar(percent, { resetAt, showPercent: true }));
+        row.append(cell);
+      }
     }
     table.append(row);
   }
@@ -471,12 +507,35 @@ function updateDogieUsage() {
     const isAgent = Boolean(row.closest('.dogie-actions'));
     const agent = row.dataset.agentId;
     const key = isAgent ? agent === 'agy' ? 'gemini' : agent === 'gemini' ? 'gemini-cli' : agent : null;
-    const entry = key ? state.usage.find((u) => u.providerId === key) : null;
-    const signature = key && measurable(entry) && usageSettings(key).showUnderAgent ? JSON.stringify([key, percentFor(entry, 'day'), percentFor(entry, 'week')]) : '';
+    const entry = key
+      ? (state.usage.find((u) => u.providerId === key)
+        ?? (key === 'claude' ? state.usage.find((u) => u.providerId === 'claude-code')
+          : key === 'claude-code' ? state.usage.find((u) => u.providerId === 'claude') : null))
+      : null;
+    const settingsKey = entry?.providerId ?? key;
+    const showLocal = Boolean(entry && hasLocalUsageData(entry) && usageSettings(settingsKey).showUnderAgent);
+    const showQuota = Boolean(entry && measurable(entry) && usageSettings(settingsKey).showUnderAgent);
+    const signature = showQuota
+      ? JSON.stringify([settingsKey, percentFor(entry, 'day'), percentFor(entry, 'week')])
+      : showLocal
+        ? JSON.stringify([settingsKey, 'local', entry.localUsage.todayTokens, entry.localUsage.weekTokens])
+        : '';
     const existing = row.querySelector('.dogie-usage');
     if (existing?.dataset.signature === signature) continue;
     existing?.remove(); row.classList.toggle('dogie-has-usage', Boolean(signature));
     if (!signature) continue;
+    if (showLocal) {
+      const today = entry.localUsage.todayTokens;
+      const week = entry.localUsage.weekTokens;
+      const tip = `Today: ${today.toLocaleString()} · This week: ${week.toLocaleString()} ${entry.localUsage.note || 'tokens used here (not your plan limit)'}`;
+      const wrap = item('span', null, 'dogie-usage dogie-usage-tokens');
+      wrap.dataset.signature = signature;
+      wrap.dataset.tip = tip;
+      wrap.title = tip;
+      wrap.append(item('span', `D ${formatTokenCount(today)} · W ${formatTokenCount(week)}`, 'dogie-usage-token-text'));
+      row.append(wrap);
+      continue;
+    }
     const dayPct = percentFor(entry, 'day');
     const weekPct = percentFor(entry, 'week');
     const fmtPct = (v) => Number.isFinite(v) ? `${Math.round(v)}% remaining` : 'No data';
