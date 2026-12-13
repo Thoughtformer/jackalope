@@ -45,11 +45,16 @@ const ROLE_TO_TASK = {
   researcher: 'research',
 };
 
+function folderBaseName(projectPath, fallback = 'project') {
+  const parts = String(projectPath || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) || fallback;
+}
+
 /**
  * Generate a predictable, hc-compatible terminal name: <project>-<agent> (1-32 chars, a-z 0-9 - _).
  */
 export function predictableTerminalName(projectNameOrRoot, agentId, existingNames = new Set()) {
-  const rawProj = basename(String(projectNameOrRoot || 'project'))
+  const rawProj = folderBaseName(projectNameOrRoot, 'project')
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '') || 'project';
@@ -233,7 +238,7 @@ export function computeWorkflowRequirements({
 
   const allOpen = unready.length === 0 && missing.length === 0;
   const canStart = unready.length === 0;
-  const folderName = projectRoot ? basename(projectRoot) : 'this folder';
+  const folderName = projectRoot ? folderBaseName(projectRoot, 'this folder') : 'this folder';
 
   return {
     folderName,
