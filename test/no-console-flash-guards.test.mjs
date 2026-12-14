@@ -134,7 +134,7 @@ test('desktop/build.ps1 compiles as winexe to stable path and never points short
 });
 
 test('repair-taskbar-pin.ps1 backs up and repairs only Jackalope pins, leaving other pins untouched', { skip: process.platform !== 'win32' }, async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jackalope-pin-test-'));
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'jackalope-pin-test-')));
   try {
     const pinDir = path.join(dir, 'pins');
     const backupDir = path.join(dir, 'backups');
