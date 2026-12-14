@@ -333,26 +333,59 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     update();
     saveLayout();
   }
+  let layoutTipTimer;
+  function hideLayoutTooltip() {
+    clearTimeout(layoutTipTimer);
+    layoutTipTimer = undefined;
+    if (tooltip) tooltip.hidden = true;
+  }
+  function scheduleLayoutTooltip(target, text) {
+    hideLayoutTooltip();
+    if (!text || !tooltip) return;
+    layoutTipTimer = setTimeout(() => {
+      if (subMenu.hidden || !target.isConnected) return;
+      tooltip.textContent = text;
+      tooltip.hidden = false;
+      const menuRect = subMenu.getBoundingClientRect();
+      const rowRect = target.getBoundingClientRect();
+      const box = tooltip.getBoundingClientRect();
+      const gap = 6;
+      const fitsRight = menuRect.right + gap + box.width <= innerWidth - gap;
+      const fitsLeft = menuRect.left - gap - box.width >= gap;
+      let left;
+      if (fitsRight) left = menuRect.right + gap;
+      else if (fitsLeft) left = menuRect.left - gap - box.width;
+      else left = Math.max(gap, Math.min(menuRect.right + gap, innerWidth - box.width - gap));
+      const top = Math.max(gap, Math.min(rowRect.top, innerHeight - box.height - gap));
+      tooltip.style.setProperty('left', `${Math.round(left)}px`);
+      tooltip.style.setProperty('top', `${Math.round(top)}px`);
+    }, 300);
+  }
   function openLayoutSubmenu(anchor) {
     subMenu.replaceChildren();
     deleteMenu.hidden = true;
-    if (starterLayoutsCache.length) {
+    hideLayoutTooltip();
+    const savedNames = new Set(savedLayoutsCache.map((e) => String(e.name || '').toLowerCase()));
+    const visibleStarters = starterLayoutsCache.filter((e) => !savedNames.has(String(e.name || '').toLowerCase()));
+    if (visibleStarters.length) {
       subMenu.append(element('div', 'Starter layouts', 'pane-menu-label'));
-      for (const entry of starterLayoutsCache) {
-        const itemBtn = element('button', '', 'pane-menu-starter-layout');
-        itemBtn.type = 'button';
-        itemBtn.dataset.starterLayout = entry.name;
-        itemBtn.append(
-          element('span', entry.name, 'layout-item-name'),
-          ...(entry.description ? [element('small', entry.description, 'layout-item-desc')] : []),
-        );
-        itemBtn.addEventListener('click', () => {
+      for (const entry of visibleStarters) {
+        const itemBtn = button(entry.name, () => {
           dismissMenu();
           applyLoadedLayout(entry.layout);
           tell(`Loaded starter layout "${entry.name}".`);
         });
+        itemBtn.dataset.starterLayout = entry.name;
+        if (entry.description) {
+          itemBtn.setAttribute('aria-description', entry.description);
+          itemBtn.addEventListener('pointerenter', () => scheduleLayoutTooltip(itemBtn, entry.description));
+          itemBtn.addEventListener('pointerleave', hideLayoutTooltip);
+          itemBtn.addEventListener('focus', () => scheduleLayoutTooltip(itemBtn, entry.description));
+          itemBtn.addEventListener('blur', hideLayoutTooltip);
+        }
         subMenu.append(itemBtn);
       }
+      subMenu.append(element('div', '', 'pane-menu-divider'));
     }
     subMenu.append(element('div', 'Saved layouts', 'pane-menu-label'));
     if (!savedLayoutsCache.length) {
@@ -366,9 +399,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           tell(`Loaded layout "${entry.name}".`);
         });
         itemBtn.dataset.savedLayout = entry.name;
+        itemBtn.addEventListener('pointerenter', hideLayoutTooltip);
+        itemBtn.addEventListener('focus', hideLayoutTooltip);
         itemBtn.addEventListener('contextmenu', (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
+          hideLayoutTooltip();
           deleteMenu.replaceChildren();
           const del = button('Delete', async () => {
             dismissMenu();
@@ -386,6 +422,17 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         subMenu.append(itemBtn);
       }
     }
+    subMenu.onkeydown = (ev) => {
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+      const items = [...subMenu.querySelectorAll('button')];
+      if (!items.length) return;
+      ev.preventDefault();
+      const idx = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
+      const next = ev.key === 'ArrowDown'
+        ? items[(idx + 1 + items.length) % items.length]
+        : items[(idx - 1 + items.length) % items.length];
+      next.focus();
+    };
     subMenu.hidden = false;
     const rect = anchor.getBoundingClientRect();
     const rightSpace = innerWidth - rect.right;
@@ -1300,6 +1347,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     menu.hidden = true;
     subMenu.hidden = true;
     deleteMenu.hidden = true;
+    hideLayoutTooltip();
     scheduleNativeLayout();
   }
 

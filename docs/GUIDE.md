@@ -93,7 +93,7 @@ Open **Agent output** on any contender card to see the redacted reply, exit code
 
 Right-click any pane or tab header to **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**. Seven read-only **Starter layouts** appear at the top of **Load Layout** (saving a layout with the same name overrides the starter locally without modifying built-ins):
 
-- **`flow-state`** — Best for everyone (default):
+- **`flow-state`** — Best for: everyone. The balanced starting layout.
   `[ Terminal tabs / Chat | Files / Editor | Changes / Log Editor ]`
 - **`solo`** — Best for one agent, or a first project:
   `[ Files 20% | Terminal 45% | Editor 35% ]`

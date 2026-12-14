@@ -28,6 +28,8 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - One-click in-app agent onboarding (**Accounts → Agents → Add**) with a consent dialog, live phase progress (find, install, sign in, verify, save), shipped and user agent catalogs, routing preset/placement controls, re-verification, and non-destructive disable (`<id>.json.disabled`).
 
 ### Changed
+- Load Layout submenu now lists Starter layouts and Saved layouts as names only (one row per layout, thin divider between sections) and shows starter descriptions on hover or keyboard focus after 300 ms in a side-positioned dark tooltip (also exposed via `aria-description`).
+- Exported the owner's balanced `flow-state` layout into `kit/layouts/flow-state.json` (first entry in `kit/layouts/index.json` with `"Best for: everyone. The balanced starting layout."`) via `scripts/export-layout.mjs`.
 - Standardized every button on the Settings page (Preferences, Alert sounds, Theme editor, Keybindings, Help & Documentation) onto the shared compact `.btn.btn-compact` style matching the Library `Install` button (`22px` height), keeping **Map pasted palette** full width.
 - Moved the Activity dialog's recording explanation out of the dialog body into a reusable header info ("i") popover that closes on Escape, outside click, or re-clicking the icon.
 - Planner now owns all git write commands (Builders and Explorers never run git writes), commits only files inside `owned_paths` with `Agent:`, `Committed-by:`, and `Reviewed-by-agent:` trailers, and the Activity view parses and attributes all three trailers.
