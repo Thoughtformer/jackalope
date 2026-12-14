@@ -201,9 +201,14 @@ test('New user gets flow-state when skipping wizard, and wizard chat setup write
       })()`);
       assert.match(s2Info.otherNote, /ChatGPT/i, 'Chats screen explains Other uses ChatGPT profile');
 
-      // Advance to Step 11 (review) — nothing written to accounts.toml yet!
+      // Advance to Step 11 (review), picking a choice on each question screen — nothing written to accounts.toml yet!
       for (let i = 0; i < 9; i++) {
-        await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary").click()');
+        await evaluate(`(() => {
+          const dlg = document.getElementById('guided-setup-dialog');
+          const next = dlg.querySelector('.guided-setup-foot .primary');
+          if (next?.disabled) dlg.querySelector('.guided-setup-choice')?.click();
+          dlg.querySelector('.guided-setup-foot .primary').click();
+        })()`);
       }
       await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 11 of 11"', 'step 11');
       const existsBeforeConfirm = await fs.access(accountsFile).then(() => true).catch(() => false);
@@ -251,7 +256,12 @@ test('New user gets flow-state when skipping wizard, and wizard chat setup write
         document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
         Array.from(document.querySelectorAll('#guided-setup-dialog .guided-setup-choice-row button')).find((b) => b.textContent === 'Yes').click();
         document.querySelector('#guided-setup-dialog .guided-setup-option input[type=checkbox]').click();
-        for (let i = 0; i < 10; i++) document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
+        for (let i = 0; i < 10; i++) {
+          const dlg = document.querySelector('#guided-setup-dialog');
+          const next = dlg.querySelector('.guided-setup-foot .primary');
+          if (next?.disabled) dlg.querySelector('.guided-setup-choice')?.click();
+          dlg.querySelector('.guided-setup-foot .primary').click();
+        }
         const end = Date.now() + 3000;
         while (Date.now() < end && !document.querySelector('#guided-setup-dialog .guided-setup-done')) {
           await new Promise((r) => setTimeout(r, 20));

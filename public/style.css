@@ -71,6 +71,9 @@ button:disabled { opacity: .54; cursor: default; }
 .btn.btn-icon { width: 28px; height: 28px; min-height: 28px; padding: 0; }
 .btn.btn-compact { height: 22px; min-height: 22px; padding: 0 6px; font-weight: 400; }
 .btn.btn-icon.btn-compact { width: 22px; height: 22px; min-height: 22px; padding: 0; }
+.btn.primary { color: var(--phosphor-ink); background: var(--phosphor); border-color: var(--phosphor); font-weight: 700; }
+.btn.primary:not(:disabled):hover { background: var(--phosphor-bright); }
+.settings-btn-full { width: 100%; }
 a { color: var(--phosphor); text-underline-offset: 3px; }
 
 input:not([type="checkbox"]), select, textarea {
@@ -934,7 +937,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 #preferences-form > section h3 { font: bold 12px var(--body); margin: 0 0 6px; }
 .preferences-section { display: grid; align-content: start; gap: 6px; }
 .preferences-section label { display: flex; align-items: center; gap: 6px; }
-.preferences-section select, #preferences-form button, #preferences-form select { min-height: 28px; font-size: 12px; }
+.preferences-section select, #preferences-form select { min-height: 28px; font-size: 12px; }
 .theme-editor, .test-tools-section, .chat-settings { grid-column: 1 / -1; }
 .chat-settings label, .theme-editor > .theme-select-label, .theme-editor > .logo-chroma-label { display: grid; grid-template-columns: 100px minmax(0, 40ch) auto; gap: 8px; align-items: center; }
 .chat-settings select, .theme-select-label select { width: 100%; min-width: 0; }
@@ -1768,6 +1771,54 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .guided-setup-note { margin: 0; font-size: 12px; color: var(--muted); }
 .guided-setup-subheading { margin: 6px 0 2px; font-size: 14px; }
 .guided-setup-choice-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.guided-setup-choice.is-selected,
+.guided-setup-choice[aria-pressed="true"] {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+  font-weight: 600;
+}
+.guided-setup-choice.is-selected:not(:disabled):hover,
+.guided-setup-choice[aria-pressed="true"]:not(:disabled):hover {
+  background: #1d4ed8;
+  border-color: #93c5fd;
+}
+.guided-setup-confirm {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.guided-setup-foot-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.guided-setup-next-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+.btn.guided-setup-next-ready {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+  font-weight: 600;
+}
+.btn.guided-setup-next-ready:not(:disabled):hover {
+  background: #1d4ed8;
+  border-color: #93c5fd;
+}
+@keyframes guided-setup-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7); }
+  70% { box-shadow: 0 0 0 8px rgba(59, 130, 246, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+}
+.btn.guided-setup-next-ready.is-pulsing {
+  animation: guided-setup-pulse 550ms ease-out 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn.guided-setup-next-ready.is-pulsing { animation: none; }
+}
 .guided-setup-list { display: grid; gap: 6px; }
 .guided-setup-option {
   display: flex;

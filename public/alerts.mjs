@@ -320,11 +320,13 @@ export function createAlertController({ post, tell }) {
 
       const uploadBtn = document.createElement('button');
       uploadBtn.type = 'button';
+      uploadBtn.className = 'btn btn-compact';
       uploadBtn.textContent = 'Upload';
       uploadBtn.addEventListener('click', () => fileInput.click());
 
       const previewBtn = document.createElement('button');
       previewBtn.type = 'button';
+      previewBtn.className = 'btn btn-compact';
       previewBtn.textContent = 'Preview';
       previewBtn.addEventListener('click', () => {
         ensureAudio();
@@ -334,6 +336,7 @@ export function createAlertController({ post, tell }) {
 
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
+      removeBtn.className = 'btn btn-compact';
       removeBtn.textContent = 'Reset';
       removeBtn.hidden = !cfg.custom;
       removeBtn.addEventListener('click', async () => {
