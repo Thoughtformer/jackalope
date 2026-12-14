@@ -5,38 +5,41 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
-  windows:
-    runs-on: windows-latest
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Node.js 24
-        uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          fetch-depth: 2
 
-      - name: Syntax check ESM modules
-        shell: pwsh
+      - name: Classify changed files
+        id: classify
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $files = Get-ChildItem -Path src, public -Recurse -Filter *.mjs | Where-Object { $_.FullName -notmatch '\\vendor\\' }
-          foreach ($f in $files) {
-            node --check $f.FullName
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-
-      - name: Type check JSDoc modules (CI-only, zero runtime deps)
-        run: npx -y -p typescript tsc --noEmit --allowJs --target es2022 --module esnext --moduleResolution bundler public/pane-tree.mjs public/keybindings.mjs public/theme-editor.mjs public/pane-changes.mjs public/pane-files.mjs public/pane-terminal.mjs public/pane-chat.mjs public/pane-race.mjs public/pane-ledger.mjs public/status.mjs public/terminal-theme.mjs public/terminal-media.mjs public/pane-finder.mjs
-
-      - name: Build Windows desktop host
-        shell: pwsh
-        run: pwsh -NoProfile -File desktop/build.ps1
-
-      - name: Run unit and integration tests
-        run: npm test
-
-      - name: Run headless Edge UI feature proof
-        run: npm run test:ui
+          set -euo pipefail
+          FILES=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            FILES=$(gh pr view "${{ github.event.pull_request.number }}" --json files --jq '.files[].path' 2>/dev/null || true)
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            FILES=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" 2>/dev/null || true)
+          fi
+          if [ -z "$FILES" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$FILES" | node scripts/ci-classify-changes.mjs >> "$GITHUB_OUTPUT"
+          fi
 
   linux-core:
     runs-on: ubuntu-latest
@@ -48,8 +51,97 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Cache npm/npx for TypeScript check
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-tsc-${{ runner.os }}-node24-v1
+          restore-keys: |
+            npm-tsc-${{ runner.os }}-node24-
+
       - name: Runtime integrity check
         run: npm run check:baseline
 
+      - name: Syntax check ESM modules
+        run: find src public -name '*.mjs' -not -path '*/vendor/*' -print0 | xargs -0 -n1 node --check
+
+      - name: Type check JSDoc modules (CI-only, zero runtime deps)
+        run: npx --prefer-offline --no-audit --no-fund -y -p typescript tsc --noEmit --allowJs --target es2022 --module esnext --moduleResolution bundler public/pane-tree.mjs public/keybindings.mjs public/theme-editor.mjs public/pane-changes.mjs public/pane-files.mjs public/pane-terminal.mjs public/pane-chat.mjs public/pane-race.mjs public/pane-ledger.mjs public/status.mjs public/terminal-theme.mjs public/terminal-media.mjs public/pane-finder.mjs
+
       - name: Run cross-platform unit and integration tests
         run: npm test
+
+  windows-build-ui:
+    runs-on: windows-latest
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Cache WebView2 SDK
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\jackalope-webview2-1.0.4370.26
+          key: webview2-sdk-1.0.4370.26
+
+      - name: Build Windows desktop host
+        shell: pwsh
+        run: pwsh -NoProfile -File desktop/build.ps1
+
+      - name: Run headless Edge UI feature proof
+        run: npm run test:ui
+
+  windows-tests:
+    runs-on: windows-latest
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run unit and integration tests (shard ${{ matrix.shard }}/2)
+        shell: pwsh
+        run: |
+          $shard = ${{ matrix.shard }}
+          $all = Get-ChildItem -Path test -Filter *.test.mjs | Sort-Object Name
+          $ui = @($all | Where-Object { (Get-Content -Raw $_.FullName) -match 'test-browser' })
+          $unit = @($all | Where-Object { (Get-Content -Raw $_.FullName) -notmatch 'test-browser' })
+          $picked = [System.Collections.Generic.List[string]]::new()
+          for ($i = 0; $i -lt $ui.Count; $i++) {
+            if (($i % 2) -eq ($shard - 1)) { $picked.Add($ui[$i].FullName) }
+          }
+          for ($i = 0; $i -lt $unit.Count; $i++) {
+            if (($i % 2) -eq ($shard - 1)) { $picked.Add($unit[$i].FullName) }
+          }
+          Write-Host "Shard $shard/2 running $($picked.Count) test files"
+          node --test @picked
+
+  windows:
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [changes, windows-build-ui, windows-tests]
+    steps:
+      - name: Check Windows CI status
+        run: |
+          if [ "${{ needs.changes.outputs.code }}" != "true" ]; then
+            echo "Docs-only change: skipped heavy Windows build and UI tests."
+            exit 0
+          fi
+          if [ "${{ needs.windows-build-ui.result }}" != "success" ] || [ "${{ needs.windows-tests.result }}" != "success" ]; then
+            echo "Windows CI failed (build-ui=${{ needs.windows-build-ui.result }}, tests=${{ needs.windows-tests.result }})."
+            exit 1
+          fi
+          echo "All Windows CI jobs passed."
