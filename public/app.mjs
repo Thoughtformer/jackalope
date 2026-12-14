@@ -2,7 +2,7 @@ import { createWorkbenchPanes, createWorkbenchUi, defaultLogoChroma, logoChromaV
 import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController } from './alerts.mjs';
-import { workflowRequirementsDialog } from './agent-dialogs.mjs';
+import { createInfoPopover, workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
 import { measureChromeRects } from './window-chrome.mjs';
 
@@ -1550,6 +1550,64 @@ const showRoutes = button('Show all', () => {
   routingEditor.showModal();
 });
 routingForm.append(showRoutes);
+
+const restoreBackupsBtn = button('Restore previous', async () => {
+  try {
+    const res = await post('allocation.backups', {});
+    const backups = Array.isArray(res?.backups) ? res.backups : [];
+    const listBox = item('div', null, 'routing-entries');
+    if (!backups.length) {
+      listBox.append(item('p', 'No previous routing backups found yet.', 'empty'));
+    } else {
+      for (const b of backups) {
+        const row = item('div', null, 'routing-row');
+        row.append(item('span', b.label || b.name));
+        const pickBtn = button('Restore', async () => {
+          const ok = await askRouting(`Restore routing from backup ${b.label || b.name}? Your current allocation.toml will be backed up first.`, null, 'Restore', 'Cancel');
+          if (!ok) return;
+          try {
+            await post('allocation.restore', { name: b.name });
+            routingEditor.close();
+            await refresh();
+            tell(`Restored routing from ${b.label || b.name}.`);
+          } catch (err) {
+            tell(err instanceof Error ? err.message : String(err), true);
+          }
+        });
+        pickBtn.className = 'btn btn-compact';
+        row.append(pickBtn);
+        listBox.append(row);
+      }
+    }
+    const footer = item('div', null, 'routing-row');
+    const closeBtn = button('Close', () => routingEditor.close());
+    closeBtn.className = 'btn btn-compact';
+    footer.append(closeBtn);
+    routingEditor.replaceChildren(item('h2', 'Restore previous routing'), listBox, footer);
+    routingEditor.showModal();
+  } catch (err) {
+    tell(err instanceof Error ? err.message : String(err), true);
+  }
+});
+restoreBackupsBtn.className = 'btn btn-compact';
+restoreBackupsBtn.id = 'routing-restore-previous';
+routingForm.append(restoreBackupsBtn);
+
+const routingInfo = createInfoPopover({
+  label: 'How Jackalope chooses a helper',
+  id: 'routing-explain-popover',
+  container: routingForm,
+  paragraphs: ['Loading routing explanation…'],
+});
+routingInfo.button.addEventListener('click', () => {
+  if (routingInfo.popover.hidden) return;
+  post('routing.explain', {}).then((info) => {
+    const paras = Array.isArray(info?.paragraphs) && info.paragraphs.length ? info.paragraphs : [];
+    if (!paras.length) return;
+    routingInfo.popover.replaceChildren(...paras.map((text) => item('p', text)));
+  }).catch(() => {});
+});
+routingForm.append(routingInfo.button, routingInfo.popover);
 
 function renderRoutingChips() {
   const { routes = {}, blankTaskRoutes = {} } = state.preferences;

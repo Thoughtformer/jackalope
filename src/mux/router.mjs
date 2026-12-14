@@ -111,6 +111,17 @@ function balanceDelta(text) {
   return delta;
 }
 
+function unquoteTomlKey(raw) {
+  const key = raw.trim();
+  if (key.startsWith('"') && key.endsWith('"') && key.length >= 2) {
+    try { return JSON.parse(key); } catch { return key.slice(1, -1); }
+  }
+  if (key.startsWith("'") && key.endsWith("'") && key.length >= 2) {
+    return key.slice(1, -1);
+  }
+  return key;
+}
+
 function parseTomlValue(raw) {
   const value = raw.trim();
   if (value === 'true') return true;
@@ -135,7 +146,7 @@ function parseTomlValue(raw) {
     for (const pair of splitTopLevel(inner, ',')) {
       const eq = pair.indexOf('=');
       if (eq === -1) continue;
-      const key = pair.slice(0, eq).trim();
+      const key = unquoteTomlKey(pair.slice(0, eq));
       const val = pair.slice(eq + 1).trim();
       table[key] = parseTomlValue(val);
     }
@@ -146,7 +157,12 @@ function parseTomlValue(raw) {
 
 function setSectionTarget(root, dottedSection) {
   let target = root;
-  for (const part of dottedSection.split('.').map((p) => p.trim()).filter(Boolean)) {
+  const parts = splitTopLevel(dottedSection, '.').map(unquoteTomlKey).filter(Boolean);
+  for (const part of parts) {
+    if (Array.isArray(target[part]) && target[part].length > 0) {
+      target = target[part][target[part].length - 1];
+      continue;
+    }
     if (!target[part] || typeof target[part] !== 'object') {
       target[part] = {};
     }
@@ -196,7 +212,7 @@ export function parseRoutingToml(tomlText) {
 
     const eq = line.indexOf('=');
     if (eq === -1) continue;
-    const key = line.slice(0, eq).trim();
+    const key = unquoteTomlKey(line.slice(0, eq));
     const val = line.slice(eq + 1).trim();
     const delta = balanceDelta(val);
     if (delta > 0) {

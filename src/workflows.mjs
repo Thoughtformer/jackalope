@@ -153,3 +153,62 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
         : `First eligible provider in the ${job.task} preference order${provider.mode === 'manual' ? ' (manual handoff)' : ''}`,
   };
 }
+
+/**
+ * Plain-language explanation of how Jackalope picks an agent, generated from live router data.
+ */
+export function buildRoutingExplanation({ allocation = null, preferences = {}, providers = [] } = {}) {
+  const savedTaskCount = Object.keys(preferences?.routes ?? {}).length;
+  const explicitRouteCount = Object.keys(allocation?.explicitRoutes ?? {}).length;
+  const ratedTaskCount = Object.values(allocation?.routeSources ?? {}).filter((src) => src === 'ratings').length;
+  const readyCount = Array.isArray(providers) ? providers.filter((p) => p?.available).length : 0;
+
+  const steps = [
+    `1. Your explicit assignments first: pinned agent, saved in-app task routes (${savedTaskCount} configured), then [routes] in allocation.toml (${explicitRouteCount} configured).`,
+    `2. Roles and provisional ratings (${ratedTaskCount} tasks currently ranked by ratings): TOP > STRONG > FAIR > WEAK, with subscription headroom, paid-before-free tier, and file order as tie-breaks. Ratings are provisional until measured on your own tasks (measured ratings are not yet implemented).`,
+    `3. Availability and remaining usage (${readyCount} helper${readyCount === 1 ? '' : 's'} currently ready): skips helpers that are unavailable, cannot edit files for write tasks, or have hit their usage block threshold (default 5% left). Remaining usage above that threshold does not yet re-rank helpers.`,
+  ];
+  return {
+    title: 'How Jackalope chooses a helper',
+    paragraphs: steps,
+    notYetImplemented: [
+      'Measured ratings from your own past task outcomes (ratings are provisional).',
+      'Dynamic re-ranking by remaining usage above the block threshold.',
+    ],
+    counts: { savedTaskCount, explicitRouteCount, ratedTaskCount, readyCount },
+  };
+}
+
+/**
+ * Single "Why this agent?" line for a routed task, derived from the same router data as buildRoutingExplanation.
+ */
+export function explainRouteChoice(job, route, allocation = null, preferences = {}) {
+  if (!job || !route?.providerId) return '';
+  const taskName = taskLabelFor(job.task, allocation) || job.task || 'this task';
+  const agent = route.providerId;
+  if (job.providerPinned) {
+    return `${agent}: pinned by you for ${taskName} (available and within usage limit).`;
+  }
+  if (job.sessionId && job.providerId === agent) {
+    return `${agent}: continued existing session for ${taskName}.`;
+  }
+  const savedOrder = preferences?.routes?.[job.task];
+  if (Array.isArray(savedOrder) && savedOrder.length) {
+    const pos = savedOrder.indexOf(agent);
+    const rank = pos === 0 ? 'first choice' : pos > 0 ? `fallback #${pos}` : 'in order';
+    return `${agent}: ${rank} in your saved route for ${taskName} (available and within usage limit).`;
+  }
+  const routeSource = allocation?.routeSources?.[job.task];
+  if (routeSource === 'routes table') {
+    const order = allocation?.explicitRoutes?.[job.task] ?? [];
+    const pos = order.indexOf(agent);
+    const rank = pos === 0 ? 'first choice' : pos > 0 ? `fallback #${pos}` : 'in order';
+    return `${agent}: ${rank} in your allocation [routes] for ${taskName} (available and within usage limit).`;
+  }
+  if (routeSource === 'ratings') {
+    const surface = allocation?.surfaces?.find((s) => s.id === agent);
+    const rating = surface?.ratings?.[job.task];
+    return `${agent}: highest eligible provisional rating${rating ? ` (${rating})` : ''} for ${taskName} (available and within usage limit).`;
+  }
+  return `${agent}: first eligible helper in the ${taskName} order${route.mode === 'manual' ? ' (manual handoff)' : ''}.`;
+}

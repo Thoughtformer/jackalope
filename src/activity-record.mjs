@@ -15,6 +15,7 @@ export const ACTIVITY_EVENT_TYPES = new Set([
   'files.changed',
   'commit.recorded',
   'project.setup',
+  'config.restored',
 ]);
 
 export const ACTIVITY_RECORD_NOTE =
@@ -41,6 +42,7 @@ export function appendActivity(projectRoot, {
   paneName = '',
   eventType,
   detail = '',
+  why = '',
 } = {}) {
   if (!projectRoot || typeof projectRoot !== 'string') {
     throw new Error('projectRoot is required for activity logging.');
@@ -66,6 +68,8 @@ export function appendActivity(projectRoot, {
     eventType,
     detail: safeDetail,
   };
+  const safeWhy = cleanShortString(String(why ?? ''), 240);
+  if (safeWhy) record.why = safeWhy;
 
   const filePath = activityFilePath(projectRoot);
   mkdirSync(join(projectRoot, '.jackalope'), { recursive: true });
@@ -95,6 +99,7 @@ export function readActivity(projectRoot, { agentId = '', limit = 200 } = {}) {
         paneName: String(parsed.paneName ?? ''),
         eventType: String(parsed.eventType ?? ''),
         detail: String(parsed.detail ?? ''),
+        ...(typeof parsed.why === 'string' && parsed.why ? { why: parsed.why } : {}),
       });
     } catch {
       // Skip malformed lines in append-only log.
