@@ -4,6 +4,7 @@ import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController } from './alerts.mjs';
 import { workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
+import { measureChromeRects } from './window-chrome.mjs';
 
 const $ = (id) => document.getElementById(id);
 const list = (value) => Array.isArray(value) ? value : [];
@@ -2082,29 +2083,60 @@ if (window.chrome?.webview) {
   const winMax = $('win-maximize');
   const winClose = $('win-close');
   const masthead = document.querySelector('.masthead');
+  let usingNativeFrame = false;
+  let chromeSyncFrame = 0;
+  const syncChromeRects = () => {
+    chromeSyncFrame = 0;
+    if (usingNativeFrame || !masthead) return;
+    const rects = measureChromeRects({
+      masthead,
+      maxButton: winMax,
+      dpr: window.devicePixelRatio || 1,
+    });
+    window.chrome.webview.postMessage({ action: 'window.chromeRects', ...rects });
+  };
+  const scheduleChromeSync = () => {
+    if (chromeSyncFrame || usingNativeFrame) return;
+    chromeSyncFrame = requestAnimationFrame(syncChromeRects);
+  };
   if (winControls) winControls.hidden = false;
   winMin?.addEventListener('click', () => window.chrome.webview.postMessage({ action: 'window.minimize' }));
   winMax?.addEventListener('click', () => window.chrome.webview.postMessage({ action: 'window.maximize' }));
   winClose?.addEventListener('click', () => window.chrome.webview.postMessage({ action: 'window.close' }));
-  masthead?.addEventListener('mousedown', (event) => {
-    if (event.button !== 0 || event.detail > 1) return;
-    if (event.target.closest('button, a, input, select, textarea, .window-controls')) return;
-    window.chrome.webview.postMessage({ action: 'window.drag' });
-  });
-  masthead?.addEventListener('dblclick', (event) => {
-    if (event.target.closest('button, a, input, select, textarea, .window-controls')) return;
-    window.chrome.webview.postMessage({ action: 'window.maximize' });
-  });
+  if (masthead && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(scheduleChromeSync).observe(masthead);
+  }
+  window.addEventListener('resize', scheduleChromeSync);
+  window.visualViewport?.addEventListener('resize', scheduleChromeSync);
+  const watchDpi = () => {
+    const mq = window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    mq?.addEventListener?.('change', () => {
+      scheduleChromeSync();
+      watchDpi();
+    }, { once: true });
+  };
+  watchDpi();
+  scheduleChromeSync();
   window.chrome.webview.addEventListener('message', ({ data }) => {
-    if (data?.type !== 'window.state' || !winMax) return;
-    const isMax = Boolean(data.maximized);
-    const maxIcon = winMax.querySelector('.icon-maximize');
-    const restoreIcon = winMax.querySelector('.icon-restore');
-    if (maxIcon) maxIcon.hidden = isMax;
-    if (restoreIcon) restoreIcon.hidden = !isMax;
-    const label = isMax ? 'Restore' : 'Maximize';
-    winMax.setAttribute('aria-label', label);
-    winMax.title = label;
+    if (data?.type === 'window.maxHover' && winMax) {
+      winMax.classList.toggle('is-hovered', Boolean(data.hovered));
+      return;
+    }
+    if (data?.type !== 'window.state') return;
+    usingNativeFrame = Boolean(data.nativeFrame);
+    document.body.dataset.nativeFrame = usingNativeFrame ? 'true' : 'false';
+    if (winControls) winControls.hidden = usingNativeFrame;
+    if (winMax) {
+      const isMax = Boolean(data.maximized);
+      const maxIcon = winMax.querySelector('.icon-maximize');
+      const restoreIcon = winMax.querySelector('.icon-restore');
+      if (maxIcon) maxIcon.hidden = isMax;
+      if (restoreIcon) restoreIcon.hidden = !isMax;
+      const label = isMax ? 'Restore' : 'Maximize';
+      winMax.setAttribute('aria-label', label);
+      winMax.title = label;
+    }
+    scheduleChromeSync();
   });
 }
 
