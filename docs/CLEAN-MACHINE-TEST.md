@@ -128,6 +128,13 @@ Before starting, open `Desktop\environment.txt` and keep its facts handy for the
 - **What I saw:**
   >
 
+### 13. No Git installed: clean startup, clear notices, and one-click Git install
+- Confirm `environment.txt` shows `git` is missing, then launch `Jackalope.Desktop.exe`.
+- Confirm the app starts and opens the Welcome dialog without crashing, Git-dependent panes (**Changes**, **Compare**, **Ledger**) show a plain inline notice with an **Install Git** button (no error stack or blank pane), and guided setup / **Settings → About & Updates** offer the consent-gated **Install Git** flow (showing the exact `winget` command or the Git download page fallback).
+- **Result:** `[ ] Pass  [ ] Fail`
+- **What I saw:**
+  >
+
 ---
 
 ## 4. Final Results Table (Copy Back)
@@ -153,4 +160,5 @@ Copy and paste the block below (plus `Desktop\environment.txt`) when reporting y
 | 10 | Settings > About & Updates (version, release ZIP, Check now) | Pass / Fail | |
 | 11 | No developer-machine files or paths appear anywhere | Pass / Fail | |
 | 12 | Closing app leaves no stray node processes | Pass / Fail | |
+| 13 | No Git installed (clean start, inline notices, Install Git flow) | Pass / Fail | |
 ```

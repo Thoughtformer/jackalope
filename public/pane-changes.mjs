@@ -7,6 +7,7 @@ import {
   selectTextareaMatch,
   showFileItemMenu,
 } from './terminal-media.mjs';
+import { createGitMissingNotice, showInstallGitDialog } from './agent-dialogs.mjs';
 
 /**
  * @typedef {{
@@ -140,14 +141,24 @@ export function mountChangesPane({
         lastChanges = [];
         lastSignature = '';
         list.replaceChildren();
-        list.append(element('p', result.gitError || versionHistoryMessage));
-        if (!result.gitError) {
-          const start = button('Start version history', async () => {
-            start.disabled = true;
-            try { await startVersionHistory(post, rangeId); await refresh(); }
-            finally { start.disabled = false; }
-          });
-          list.append(start);
+        if (result.gitAvailable === false) {
+          list.append(createGitMissingNotice({
+            message: result.gitError || "Git isn't installed, so change tracking is off. Install Git to turn it on.",
+            onInstallGit: async () => {
+              await showInstallGitDialog({ post, tell });
+              await refresh();
+            },
+          }));
+        } else {
+          list.append(element('p', result.gitError || versionHistoryMessage));
+          if (!result.gitError) {
+            const start = button('Start version history', async () => {
+              start.disabled = true;
+              try { await startVersionHistory(post, rangeId); await refresh(); }
+              finally { start.disabled = false; }
+            });
+            list.append(start);
+          }
         }
       } else {
         lastChanges = result.changes;
@@ -157,6 +168,8 @@ export function mountChangesPane({
   }
 
   section.append(list);
+  const onGitChanged = () => { void safe(refresh)(); };
+  window.addEventListener('jackalope:git-changed', onGitChanged);
   const timer = setInterval(() => safe(refresh)(), 3000);
   requestAnimationFrame(() => safe(refresh)());
 
@@ -190,7 +203,10 @@ export function mountChangesPane({
 
   return {
     find,
-    dispose: () => clearInterval(timer),
+    dispose: () => {
+      clearInterval(timer);
+      window.removeEventListener('jackalope:git-changed', onGitChanged);
+    },
   };
 }
 
@@ -350,18 +366,28 @@ export function mountLogEditorPane({
       if (!result.repository) {
         detail.textContent = '';
         editor.disabled = true;
-        onramp.append(element('p', result.gitError || versionHistoryMessage));
-        if (!result.gitError) {
-          const start = button('Start version history', async () => {
-            start.disabled = true;
-            try {
-              await startVersionHistory(post, rangeId);
+        if (result.gitAvailable === false) {
+          onramp.append(createGitMissingNotice({
+            message: result.gitError || "Git isn't installed, so change tracking is off. Install Git to turn it on.",
+            onInstallGit: async () => {
+              await showInstallGitDialog({ post });
               await refresh();
-            } finally {
-              start.disabled = false;
-            }
-          });
-          onramp.append(start);
+            },
+          }));
+        } else {
+          onramp.append(element('p', result.gitError || versionHistoryMessage));
+          if (!result.gitError) {
+            const start = button('Start version history', async () => {
+              start.disabled = true;
+              try {
+                await startVersionHistory(post, rangeId);
+                await refresh();
+              } finally {
+                start.disabled = false;
+              }
+            });
+            onramp.append(start);
+          }
         }
       }
     } finally { pending = false; }
@@ -399,6 +425,8 @@ export function mountLogEditorPane({
 
   section.append(onramp, detail, editor);
   detail.textContent = 'Select a file in Changes to inspect its diff and edit.';
+  const onGitChanged = () => { void safe(refresh)(); };
+  window.addEventListener('jackalope:git-changed', onGitChanged);
   requestAnimationFrame(() => safe(refresh)());
-  return { openChange: selectChange, find: logFinder, dispose: () => {} };
+  return { openChange: selectChange, find: logFinder, dispose: () => window.removeEventListener('jackalope:git-changed', onGitChanged) };
 }

@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { getGitCapability } from './git-workspace.mjs';
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_PKG_PATH = fileURLToPath(new URL('../package.json', import.meta.url));
@@ -45,6 +46,9 @@ export async function detectInstallInfo(appRoot = DEFAULT_APP_ROOT, { execGit = 
   const gitMarker = join(rootPath, '.git');
   if (!existsSync(gitMarker)) {
     return { type: 'zip', repoPath: null, commit: null, branch: null };
+  }
+  if (execGit === defaultExecGit && !getGitCapability().available) {
+    return { type: 'git', repoPath: rootPath, commit: null, branch: null };
   }
   let commit = null;
   let branch = null;
@@ -108,6 +112,7 @@ export function formatAboutDetails(about, { userProfile = homedir(), platform = 
     `Jackalope: v${about?.version || APP_VERSION}`,
     `Install: ${installLine}`,
     `Node: ${about?.nodeVersion || process.version}`,
+    `Git: ${about?.gitVersion || 'not installed'}`,
     `herdr-core: ${about?.herdrVersion || 'not installed'}`,
     `Settings folder: ${redact(about?.settingsDir || '')}`,
     `Backups folder: ${redact(about?.backupsDir || '')}`,

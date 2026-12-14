@@ -84,6 +84,7 @@ export function confirmAutoApproveDialog(agentLabel, folderName) {
  * @param {string} folderName
  * @param {{
  *   needsInitialCommit?: boolean,
+ *   gitAvailable?: boolean,
  *   gitIdentityConfigured?: boolean,
  *   needsStarterProfile?: boolean,
  *   detectedVerifyCommand?: string[] | null,
@@ -104,7 +105,11 @@ export function confirmProjectSetupDialog(folderName, options = {}) {
     /** @type {HTMLInputElement | null} */
     let profileBox = null;
 
-    if (options.needsInitialCommit) {
+    if (options.gitAvailable === false) {
+      const row = el('div', '', 'agent-check-row');
+      row.append(el('small', "Git isn't installed, so branch and commit setup steps are off. You can install Git later in Settings.", 'workflow-req-status'));
+      extras.append(row);
+    } else if (options.needsInitialCommit) {
       const row = el('div', '', 'agent-check-row');
       const label = el('label', '', 'check');
       commitBox = /** @type {HTMLInputElement} */ (document.createElement('input'));
@@ -628,7 +633,15 @@ export async function showActivityDialog({ folderName, rangeId, post, tell, agen
       }
 
       const commits = Array.isArray(res.commits) ? res.commits : [];
-      if (commits.length) {
+      if (res.gitAvailable === false) {
+        listEl.append(createGitMissingNotice({
+          message: "Git isn't installed, so commit tracking is off. Install Git to turn it on.",
+          onInstallGit: async () => {
+            await showInstallGitDialog({ post, tell });
+            await load();
+          },
+        }));
+      } else if (commits.length) {
         listEl.append(el('h4', 'Attributed commits (Agent trailers)'));
         const cul = el('ul', '', 'activity-entries');
         for (const commit of commits) {
@@ -662,4 +675,188 @@ export async function showActivityDialog({ folderName, rangeId, post, tell, agen
 
   dialog.showModal();
   await load();
+}
+
+export const GIT_MISSING_DEFAULT_MESSAGE = "Git isn't installed, so change tracking is off. Install Git to turn it on.";
+
+/**
+ * Compact inline notice for any feature that degrades when Git is not installed.
+ * @param {{
+ *   message?: string,
+ *   onInstallGit: () => any,
+ * }} opts
+ * @returns {HTMLElement}
+ */
+export function createGitMissingNotice({ message = GIT_MISSING_DEFAULT_MESSAGE, onInstallGit }) {
+  const box = el('div', '', 'git-missing-notice');
+  box.setAttribute('role', 'status');
+  const text = el('p', message, 'git-missing-notice-text');
+  const installBtn = /** @type {HTMLButtonElement} */ (el('button', 'Install Git', 'btn btn-compact'));
+  installBtn.type = 'button';
+  installBtn.addEventListener('click', () => { void onInstallGit(); });
+  box.append(text, installBtn);
+  return box;
+}
+
+/**
+ * Consent-gated one-click Git installer dialog (winget when available, download fallback otherwise).
+ * Pure DOM + textContent only. Re-detects Git without restarting Jackalope.
+ *
+ * @param {{
+ *   post: (action: string, payload?: any) => Promise<any>,
+ *   tell?: (message: string, isError?: boolean) => void,
+ * }} opts
+ * @returns {Promise<{ available: boolean, version?: string | null }>}
+ */
+export function showInstallGitDialog({ post, tell }) {
+  return new Promise((resolve) => {
+    const dialog = getDialog('jackalope-install-git-dialog', 'routing-prompt agent-dialog');
+    let settled = false;
+    /** @type {{ available: boolean, version?: string | null }} */
+    let lastStatus = { available: false, version: null };
+
+    /** @param {{ available: boolean, version?: string | null }} status */
+    const finish = (status) => {
+      if (settled) return;
+      settled = true;
+      if (dialog.open) dialog.close();
+      resolve(status);
+    };
+
+    const emitGitChanged = (/** @type {any} */ gitInfo) => {
+      try {
+        window.dispatchEvent(new CustomEvent('jackalope:git-changed', { detail: gitInfo }));
+      } catch {}
+    };
+
+    /** @param {any} status @param {{ note?: string, isError?: boolean }} [extra] */
+    const render = (status, extra = {}) => {
+      dialog.replaceChildren();
+      lastStatus = { available: Boolean(status?.available), version: status?.version ?? null };
+      const install = status?.install || {};
+      const downloadUrl = install.downloadUrl || 'https://git-scm.com/download/win';
+
+      dialog.append(el('h3', status?.available ? 'Git is ready' : 'Install Git'));
+
+      if (status?.available) {
+        const versionLabel = status.version ? ` (${status.version})` : '';
+        dialog.append(el('p', `Git${versionLabel} is installed and ready. Change tracking, Compare, and branch features are now on — no restart needed.`));
+        const actions = el('div', '', 'dialog-actions');
+        const closeBtn = /** @type {HTMLButtonElement} */ (el('button', 'Close', 'btn primary'));
+        closeBtn.type = 'button';
+        closeBtn.addEventListener('click', () => finish(lastStatus));
+        actions.append(closeBtn);
+        dialog.append(actions);
+        closeBtn.focus();
+        return;
+      }
+
+      dialog.append(el('p', 'Git lets Jackalope track file changes, run side-by-side comparisons, and let helpers work safely on branches.'));
+
+      const statusMsg = el('p', extra.note || '', extra.isError ? 'guided-setup-warning' : 'guided-setup-note');
+      statusMsg.hidden = !extra.note;
+      statusMsg.setAttribute('aria-live', 'polite');
+
+      const actions = el('div', '', 'dialog-actions');
+      const cancelBtn = /** @type {HTMLButtonElement} */ (el('button', 'Close', 'btn'));
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => finish(lastStatus));
+
+      const checkAgainBtn = /** @type {HTMLButtonElement} */ (el('button', 'Check again', 'btn btn-compact'));
+      checkAgainBtn.type = 'button';
+      checkAgainBtn.addEventListener('click', async () => {
+        checkAgainBtn.disabled = true;
+        statusMsg.hidden = false;
+        statusMsg.className = 'guided-setup-note';
+        statusMsg.textContent = 'Checking for Git...';
+        try {
+          const next = await post('git.recheck', {});
+          if (next?.available) {
+            emitGitChanged(next);
+            tell?.('Git detected — change tracking is now on.');
+            render(next);
+          } else {
+            render(next, { note: 'Git was not found yet. Finish the installer, then click Check again.' });
+          }
+        } catch (error) {
+          render(status, { note: error instanceof Error ? error.message : String(error), isError: true });
+        } finally {
+          checkAgainBtn.disabled = false;
+        }
+      });
+
+      if (install.wingetAvailable && install.command) {
+        dialog.append(el('p', 'Click Install Git to run this command:', 'guided-setup-note'));
+        dialog.append(el('pre', install.command, 'update-commands'));
+        dialog.append(statusMsg);
+
+        const installBtn = /** @type {HTMLButtonElement} */ (el('button', 'Install Git', 'btn primary'));
+        installBtn.type = 'button';
+        installBtn.addEventListener('click', async () => {
+          installBtn.disabled = true;
+          cancelBtn.disabled = true;
+          checkAgainBtn.disabled = true;
+          statusMsg.hidden = false;
+          statusMsg.className = 'guided-setup-note';
+          statusMsg.textContent = 'Installing Git via winget... This may take a minute.';
+          try {
+            const res = await post('git.install', { consent: true });
+            if (res?.ok && res?.git?.available) {
+              emitGitChanged(res.git);
+              tell?.('Git installed and ready — no restart needed.');
+              render({ ...res.git, install });
+            } else {
+              const latest = await post('git.recheck', {}).catch(() => status);
+              if (latest?.available) {
+                emitGitChanged(latest);
+                render(latest);
+              } else {
+                render(latest, {
+                  note: res?.error || 'Could not finish installing Git automatically. You can install it from the download page and click Check again.',
+                  isError: true,
+                });
+              }
+            }
+          } catch (error) {
+            render(status, { note: error instanceof Error ? error.message : String(error), isError: true });
+          }
+        });
+        actions.append(cancelBtn, checkAgainBtn, installBtn);
+      } else {
+        dialog.append(el('p', 'Windows Package Manager (winget) is not available here. Follow these steps to install Git:', 'guided-setup-note'));
+        const steps = Array.isArray(install.manualSteps) && install.manualSteps.length
+          ? install.manualSteps
+          : [
+              `Open the Git download page (${downloadUrl}) and run the 64-bit Windows installer.`,
+              'Accept the default options and finish the installer.',
+              'Return to Jackalope and click "Check again" — no restart needed.',
+            ];
+        const ol = el('ol', '', 'guided-setup-checklist');
+        for (const step of steps) ol.append(el('li', step));
+        dialog.append(ol, statusMsg);
+
+        const downloadBtn = /** @type {HTMLButtonElement} */ (el('button', 'Open the Git download page', 'btn primary'));
+        downloadBtn.type = 'button';
+        downloadBtn.addEventListener('click', () => {
+          post('tool.openExternal', { url: downloadUrl }).catch(() => {});
+        });
+        actions.append(cancelBtn, checkAgainBtn, downloadBtn);
+      }
+
+      dialog.append(actions);
+    };
+
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      finish(lastStatus);
+    }, { once: true });
+
+    dialog.append(el('h3', 'Install Git'), el('p', 'Checking Git availability...'));
+    dialog.showModal();
+
+    post('git.status', {}).then(
+      (status) => render(status),
+      (error) => render({ available: false, install: {} }, { note: error instanceof Error ? error.message : String(error), isError: true }),
+    );
+  });
 }

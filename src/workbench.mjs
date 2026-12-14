@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { CoreStream, kind } from './core-stream.mjs';
 import { browserSession } from './test-browser.mjs';
-import { git, hasOwnRepository, initVersionHistory, isPrivateSegment } from './git-workspace.mjs';
+import { GIT_MISSING_MESSAGE, getGitCapability, git, hasOwnRepository, initVersionHistory, isPrivateSegment, requireGitAvailable } from './git-workspace.mjs';
 import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mjs';
 import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts } from './starter-templates.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
@@ -928,10 +928,13 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
 
     'tool.changes': ({ rangeId }) => {
       const projectRoot = rangeRoot(rangeId);
+      if (!getGitCapability().available) {
+        return { repository: false, changes: [], gitAvailable: false, gitError: GIT_MISSING_MESSAGE };
+      }
       try {
-        if (!hasOwnRepository(projectRoot, { requireGit: true })) return { repository: false, changes: [] };
+        if (!hasOwnRepository(projectRoot, { requireGit: true })) return { repository: false, changes: [], gitAvailable: true };
       } catch (error) {
-        return { repository: false, changes: [], gitError: error.message };
+        return { repository: false, changes: [], gitAvailable: error.code !== 'git-missing', gitError: error.message };
       }
       const changes = [];
       const observed = new Set();
@@ -964,9 +967,10 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       }
       for (const key of firstSeen.keys()) if (key.startsWith(projectRoot + '\0') && !observed.has(key)) firstSeen.delete(key);
       changes.sort((a, b) => b.firstSeen - a.firstSeen);
-      return { repository: true, changes };
+      return { repository: true, changes, gitAvailable: true };
     },
     'tool.diff': ({ path, jobId, rangeId }) => {
+      requireGitAvailable();
       const root = changeRoot(rangeId, jobId);
       const file = scoped(root, path, { create: true });
       if (file.stat && !file.stat.isFile()) throw fault(400, 'Choose a file.');
@@ -1271,10 +1275,12 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     },
     'tool.activityList': ({ rangeId, agentId = '', limit = 200 }) => {
       const root = rangeRoot(rangeId);
+      const gitAvailable = getGitCapability().available;
       return {
         root,
         entries: readActivity(root, { agentId, limit }),
-        commits: scanAgentCommits(root, { limit: 30 }),
+        commits: gitAvailable ? scanAgentCommits(root, { limit: 30 }) : [],
+        gitAvailable,
         note: ACTIVITY_RECORD_NOTE,
       };
     },
@@ -1572,6 +1578,9 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     'tool.integration': async ({ kind: integration, operation = 'version' }) => {
       let command, argv;
       if (integration === 'git' && ['version', 'status'].includes(operation)) {
+        if (!getGitCapability().available) {
+          return { available: false, ok: false, output: GIT_MISSING_MESSAGE };
+        }
         command = 'git';
         argv = operation === 'version' ? ['--version'] : ['--no-optional-locks', 'status', '--short', '--branch'];
       } else if (integration === 'cloudflare' && operation === 'version') {
@@ -1604,7 +1613,9 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       const range = registeredRanges.get(rangeId);
       let diff;
       try {
-        if (hasOwnRepository(root, { requireGit: true })) {
+        if (!getGitCapability().available) {
+          diff = 'Git is not installed — file changes are not tracked.';
+        } else if (hasOwnRepository(root, { requireGit: true })) {
           const result = git(root, ['diff', '--no-ext-diff']);
           diff = result.status === 0 ? result.stdout.slice(0, 200 * 1024) : 'Could not read the Range git diff.';
         } else {

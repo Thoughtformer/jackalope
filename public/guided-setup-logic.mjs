@@ -37,6 +37,15 @@ export const WIZARD_COPY = Object.freeze({
   errorMessage: 'Something went wrong. You can close this and try again from Settings.',
   pickToContinueHint: 'Pick one to continue',
   noChatPaneNote: 'Your current layout does not have a chat panel, so your chats were not placed yet. Click + on any panel header and choose Chat to add one.',
+  gitStep: Object.freeze({
+    id: 'git',
+    title: 'Install Git (optional, recommended)',
+    text: 'Git tracks file changes and lets your helpers work on safe copies of your project. You can install it now or skip this step and install it later in Settings.',
+    installedText: 'Git is installed and ready on this computer.',
+    installButton: 'Install Git',
+    checkAgainButton: 'Check again',
+    skipNote: 'Click Next to skip for now. Jackalope still works without Git.',
+  }),
   steps: Object.freeze([
     {
       id: 'helpers',
@@ -209,13 +218,16 @@ function defaultHelperDescription(id) {
  * @param {{
  *   helpers?: any[],
  *   currentThemeId?: string,
+ *   gitAvailable?: boolean,
  * }} [opts]
  */
-export function createInitialWizardState({ helpers = [], currentThemeId = 'green-crt' } = {}) {
+export function createInitialWizardState({ helpers = [], currentThemeId = 'green-crt', gitAvailable = true } = {}) {
   const normalizedHelpers = helpers.map(normalizeHelperOption);
   const preTicked = normalizedHelpers.filter((h) => h.found && !h.unsupported).map((h) => h.id);
   return {
     step: 0,
+    gitAvailable: Boolean(gitAvailable),
+    showGitStep: gitAvailable === false,
     helpers: normalizedHelpers,
     selectedHelpers: preTicked,
     customHelperEnabled: false,

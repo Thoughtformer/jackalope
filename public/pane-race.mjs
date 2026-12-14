@@ -1,5 +1,6 @@
 // @ts-check
 import { renderDiffLines } from './terminal-media.mjs';
+import { createGitMissingNotice, showInstallGitDialog } from './agent-dialogs.mjs';
 
 /**
  * @typedef {{
@@ -33,6 +34,7 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
   header?.append(statusEl, reload);
 
   const body = element('div', '', 'race-pane-body');
+  const gitNoticeSlot = element('div', '', 'race-git-notice');
   const form = /** @type {HTMLFormElement} */ (element('form', '', 'composer race-form'));
 
   const promptField = element('label', '', 'race-field race-field-prompt');
@@ -192,6 +194,18 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
       post('race.list', {}),
       post('agents.list', {}).catch(() => null),
     ]);
+    const gitMissing = res?.gitAvailable === false;
+    gitNoticeSlot.replaceChildren();
+    if (gitMissing) {
+      gitNoticeSlot.append(createGitMissingNotice({
+        message: "Git isn't installed, so side-by-side Compare is off. Install Git to turn it on.",
+        onInstallGit: async () => {
+          await showInstallGitDialog({ post, tell });
+          await refresh();
+        },
+      }));
+    }
+    runBtn.disabled = gitMissing;
     if (Array.isArray(agentsRes?.agents)) populateAgentSelects(agentsRes.agents);
     renderRaces(res?.races ?? []);
   }
@@ -219,8 +233,10 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
     })();
   });
 
-  body.append(form, results);
+  body.append(gitNoticeSlot, form, results);
   section.append(body);
+  const onGitChanged = () => { void safe(refresh)(); };
+  window.addEventListener('jackalope:git-changed', onGitChanged);
   requestAnimationFrame(() => safe(refresh)());
-  return { dispose: () => {} };
+  return { dispose: () => window.removeEventListener('jackalope:git-changed', onGitChanged) };
 }

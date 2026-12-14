@@ -158,16 +158,25 @@ sealed class WorkbenchHost : Form
         try {
             server = StartHiddenNodeServer(projectRoot, port, nodeResolution, toolsDir, startupLogPath, serverLogs, serverLogLock);
             if (!WaitForServerReady(origin, server, 12000)) {
-                NodeRuntime.AppendStartupLog(startupLogPath, "Startup failed: local server did not become ready on port " + port + ".");
+                var exitedEarly = server == null || server.HasExited;
+                int? exitCode = null;
+                if (server != null && server.HasExited) {
+                    try { server.WaitForExit(300); } catch {}
+                    try { exitCode = server.ExitCode; } catch {}
+                }
+                NodeRuntime.AppendStartupLog(startupLogPath, exitedEarly
+                    ? "Startup failed: local server exited early while starting" + (exitCode.HasValue ? " (exit code " + exitCode.Value + ")" : "") + "."
+                    : "Startup failed: local server did not become ready on port " + port + ".");
                 string tail;
                 lock (serverLogLock) {
                     tail = serverLogs.Count > 0
                         ? String.Join(Environment.NewLine, serverLogs.ToArray())
                         : NodeRuntime.ReadStartupLogTail(startupLogPath, 15);
                 }
+                var failure = NodeRuntime.DescribeServerStartFailure(exitedEarly, exitCode, tail, null);
                 NodeRuntime.ShowStartupErrorDialog(
-                    "J.A.C.K.A.L.O.P.E. could not start its local server",
-                    "The local workbench server did not respond in time. Try closing any stuck Jackalope processes and opening the app again, or re-extract the release ZIP.",
+                    failure.Heading,
+                    failure.Explanation,
                     tail,
                     null,
                     startupLogPath);

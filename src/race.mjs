@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { createJobWorktree, git, hasOwnRepository } from './git-workspace.mjs';
+import { createJobWorktree, getGitCapability, git, hasOwnRepository, requireGitAvailable } from './git-workspace.mjs';
 import { checkMergeGuards, redactSecrets } from './guards.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 import { runVerifyCommand } from './verify.mjs';
@@ -30,8 +30,9 @@ function makeError(statusCode, message) {
 
 function removeWorktree(root, worktree) {
   if (!worktree) return;
+  const gitAvailable = getGitCapability().available;
   try {
-    if (existsSync(worktree.path)) {
+    if (gitAvailable && existsSync(worktree.path)) {
       git(root, ['worktree', 'remove', '--force', worktree.path]);
     }
   } catch {}
@@ -39,7 +40,7 @@ function removeWorktree(root, worktree) {
     if (existsSync(worktree.path)) rmSync(worktree.path, { recursive: true, force: true, maxRetries: 4 });
   } catch {}
   try {
-    if (worktree.branch) git(root, ['branch', '-D', worktree.branch]);
+    if (gitAvailable && worktree.branch) git(root, ['branch', '-D', worktree.branch]);
   } catch {}
 }
 
@@ -177,6 +178,7 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
   }
 
   function keep({ raceId, contenderId } = {}) {
+    requireGitAvailable();
     const race = races.get(raceId);
     if (!race) throw makeError(404, 'Unknown comparison race.');
     if (race.status === 'applied') throw makeError(409, 'A winner was already applied for this comparison.');
@@ -260,7 +262,7 @@ export function createRaceManager({ root, stateDirectory, runContender }) {
         removedDirs += 1;
       }
     }
-    if (hasOwnRepository(root, { requireGit: true })) {
+    if (getGitCapability().available && hasOwnRepository(root)) {
       try {
         git(root, ['worktree', 'prune']);
       } catch {}
