@@ -158,7 +158,13 @@ function updateAppIcon(idleDataUrl, accentColor) {
     const link = document.querySelector('link[rel="icon"]');
     if (link) link.href = dataUrl;
     if (window.chrome?.webview) {
-      window.chrome.webview.postMessage({ action: 'window.icon', png: dataUrl.split(',')[1] });
+      window.chrome.webview.postMessage({
+        action: 'window.icon',
+        png: dataUrl.split(',')[1],
+        theme: document.documentElement.dataset.theme || 'green-crt',
+        chroma: accentColor,
+        well: bg,
+      });
     }
   };
   img.src = idleDataUrl;

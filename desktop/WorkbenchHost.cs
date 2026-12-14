@@ -36,6 +36,8 @@ sealed class WorkbenchHost : Form
     bool closingForm;
     bool shutdownFinished;
     Rectangle updatePill;
+    readonly string userDataDir = ThemedIcon.GetUserDataDir(Environment.GetEnvironmentVariable("JACKALOPE_USER_DATA_DIR"), null);
+    string currentIconPath;
     NotifyIcon trayIcon;
     IntPtr dynamicIconHandle;
     Icon dynamicIcon;
@@ -194,8 +196,18 @@ sealed class WorkbenchHost : Form
         Text = "J.A.C.K.A.L.O.P.E.";
         ShowInTaskbar = true;
         try {
-            var savedIco = Path.Combine(workspace, ".jackalope", "app-theme.ico");
-            Icon = File.Exists(savedIco) ? new Icon(savedIco) : Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            var savedIco = ThemedIcon.ReadSavedIconPath(userDataDir);
+            if (String.IsNullOrEmpty(savedIco)) {
+                var legacyIco = Path.Combine(workspace, ".jackalope", "app-theme.ico");
+                if (File.Exists(legacyIco)) savedIco = legacyIco;
+            }
+            if (!String.IsNullOrEmpty(savedIco) && File.Exists(savedIco)) {
+                currentIconPath = savedIco;
+                dynamicIcon = new Icon(savedIco);
+                Icon = dynamicIcon;
+            } else {
+                Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            }
         } catch {}
         BackColor = Color.FromArgb(10, 14, 12);
         FormBorderStyle = FormBorderStyle.Sizable;
@@ -212,7 +224,11 @@ sealed class WorkbenchHost : Form
             screen.Top + (screen.Height - height) / 2, width, height);
         WindowState = FormWindowState.Maximized;
         Padding = Padding.Empty;
-        HandleCreated += (sender, args) => ApplyDwmFrame();
+        HandleCreated += (sender, args) => {
+            ApplyDwmFrame();
+            ApplyWindowIconHandles();
+            SyncWindowRelaunchProperties();
+        };
         SizeChanged += (sender, args) => PostWindowState();
         workbench.DefaultBackgroundColor = Color.FromArgb(10, 14, 12);
         Controls.Add(workbench);
@@ -319,7 +335,77 @@ sealed class WorkbenchHost : Form
         return ico;
     }
 
-    void ApplyDynamicIcon(string base64Png)
+    void ApplyWindowIconHandles()
+    {
+        if (!IsHandleCreated || Icon == null) return;
+        try {
+            SetClassLongPtr(Handle, -14, Icon.Handle);
+            SetClassLongPtr(Handle, -34, Icon.Handle);
+            SendMessage(Handle, 0x0080, (IntPtr)1, Icon.Handle); // ICON_BIG
+            SendMessage(Handle, 0x0080, (IntPtr)0, Icon.Handle); // ICON_SMALL
+        } catch {}
+    }
+
+    void SyncWindowRelaunchProperties()
+    {
+        if (!IsHandleCreated) return;
+        var iconResource = !String.IsNullOrEmpty(currentIconPath) && File.Exists(currentIconPath)
+            ? currentIconPath + ",0"
+            : Application.ExecutablePath + ",0";
+        ThemedIcon.ApplyWindowRelaunchProperties(
+            Handle,
+            AppUserModelId,
+            Quote(Application.ExecutablePath),
+            "J.A.C.K.A.L.O.P.E.",
+            iconResource);
+    }
+
+    void UpdateShortcutIcons(string icoPath)
+    {
+        try {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) return;
+            dynamic shell = Activator.CreateInstance(shellType);
+            var candidates = new List<string>();
+            var rootLnk = Path.Combine(workspace, "Open JACKALOPE Desktop.lnk");
+            if (File.Exists(rootLnk)) candidates.Add(rootLnk);
+            foreach (var folder in new[] {
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+            }) {
+                if (String.IsNullOrEmpty(folder)) continue;
+                var candidate = Path.Combine(folder, "Open JACKALOPE Desktop.lnk");
+                if (File.Exists(candidate)) candidates.Add(candidate);
+            }
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var pinDir = String.IsNullOrEmpty(appData) ? null : Path.Combine(appData, @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+            var exeFull = Path.GetFullPath(Application.ExecutablePath);
+            if (!String.IsNullOrEmpty(pinDir) && Directory.Exists(pinDir)) {
+                foreach (var lnk in Directory.GetFiles(pinDir, "*.lnk")) {
+                    try {
+                        dynamic pin = shell.CreateShortcut(lnk);
+                        var target = (string)pin.TargetPath ?? "";
+                        if (!String.IsNullOrEmpty(target) && String.Equals(Path.GetFullPath(target), exeFull, StringComparison.OrdinalIgnoreCase)) {
+                            candidates.Add(lnk);
+                        }
+                    } catch {}
+                }
+            }
+            var wanted = icoPath + ",0";
+            foreach (var lnkPath in candidates) {
+                try {
+                    dynamic shortcut = shell.CreateShortcut(lnkPath);
+                    if (!String.Equals((string)shortcut.IconLocation, wanted, StringComparison.OrdinalIgnoreCase)) {
+                        shortcut.IconLocation = wanted;
+                        shortcut.Save();
+                        ThemedIcon.NotifyIconUpdated(lnkPath);
+                    }
+                } catch {}
+            }
+        } catch {}
+    }
+
+    void ApplyDynamicIcon(string base64Png, string theme, string chroma, string well)
     {
         try {
             var pngBytes = Convert.FromBase64String(base64Png);
@@ -331,30 +417,21 @@ sealed class WorkbenchHost : Form
             var prevIcon = dynamicIcon;
             dynamicIcon = nextIcon;
             Icon = nextIcon;
-            SetClassLongPtr(Handle, -14, nextIcon.Handle);
-            SetClassLongPtr(Handle, -34, nextIcon.Handle);
-            SendMessage(Handle, 0x0080, (IntPtr)1, nextIcon.Handle);
-            SendMessage(Handle, 0x0080, (IntPtr)0, nextIcon.Handle);
+            ApplyWindowIconHandles();
             if (trayIcon != null) trayIcon.Icon = nextIcon;
             if (prevIcon != null) prevIcon.Dispose();
 
-            var stateDir = Path.Combine(workspace, ".jackalope");
-            Directory.CreateDirectory(stateDir);
-            var icoPath = Path.Combine(stateDir, "app-theme.ico");
-            File.WriteAllBytes(icoPath, icoBytes);
-            var lnkPath = Path.Combine(workspace, "Open JACKALOPE Desktop.lnk");
-            if (File.Exists(lnkPath)) {
-                var shellType = Type.GetTypeFromProgID("WScript.Shell");
-                if (shellType != null) {
-                    dynamic shell = Activator.CreateInstance(shellType);
-                    dynamic shortcut = shell.CreateShortcut(lnkPath);
-                    if (!String.Equals((string)shortcut.IconLocation, icoPath + ",0", StringComparison.OrdinalIgnoreCase)) {
-                        shortcut.IconLocation = icoPath + ",0";
-                        shortcut.Save();
-                        SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero);
-                    }
-                }
-            }
+            var icoPath = ThemedIcon.GetThemedIconPath(userDataDir, theme, chroma);
+            Directory.CreateDirectory(Path.GetDirectoryName(icoPath));
+            var tmpPath = icoPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllBytes(tmpPath, icoBytes);
+            if (File.Exists(icoPath)) File.Delete(icoPath);
+            File.Move(tmpPath, icoPath);
+            currentIconPath = icoPath;
+            ThemedIcon.WriteIconSettings(userDataDir, theme, chroma, well, icoPath);
+            SyncWindowRelaunchProperties();
+            ThemedIcon.NotifyIconUpdated(icoPath);
+            UpdateShortcutIcons(icoPath);
         } catch {}
     }
 
@@ -605,7 +682,9 @@ sealed class WorkbenchHost : Form
             Close();
         } else if (action == "window.icon") {
             var png = TextValue(message, "png");
-            if (!String.IsNullOrEmpty(png) && png.Length <= 262144) ApplyDynamicIcon(png);
+            if (!String.IsNullOrEmpty(png) && png.Length <= 262144) {
+                ApplyDynamicIcon(png, TextValue(message, "theme"), TextValue(message, "chroma"), TextValue(message, "well"));
+            }
         } else if (action == "window.chromeRects") {
             UpdateChromeRects(message);
         } else if (action == "window.drag") {

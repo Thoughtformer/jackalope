@@ -6,19 +6,21 @@ $desktop = Join-Path $project 'output/desktop'
 $app = Join-Path $desktop 'Jackalope.Desktop.exe'
 $hostSource = Join-Path $PSScriptRoot 'WorkbenchHost.cs'
 $hitTestSource = Join-Path $PSScriptRoot 'WindowChromeHitTest.cs'
+$themedIconSource = Join-Path $PSScriptRoot 'ThemedIcon.cs'
 $latestSourceUtc = (Get-Item -LiteralPath $hostSource).LastWriteTimeUtc
-if (Test-Path -LiteralPath $hitTestSource) {
-    $htUtc = (Get-Item -LiteralPath $hitTestSource).LastWriteTimeUtc
-    if ($htUtc -gt $latestSourceUtc) { $latestSourceUtc = $htUtc }
+foreach ($extra in @($hitTestSource, $themedIconSource)) {
+    if (Test-Path -LiteralPath $extra) {
+        $u = (Get-Item -LiteralPath $extra).LastWriteTimeUtc
+        if ($u -gt $latestSourceUtc) { $latestSourceUtc = $u }
+    }
 }
 if (-not (Test-Path -LiteralPath $app) -or (Get-Item -LiteralPath $app).LastWriteTimeUtc -lt $latestSourceUtc) {
     $app = & (Join-Path $PSScriptRoot 'build.ps1')
 }
 
 . (Join-Path $PSScriptRoot 'repair-taskbar-pin.ps1')
-$themeIco = Join-Path $project '.jackalope\app-theme.ico'
 $icon = Join-Path $PSScriptRoot 'jackalope.ico'
-$iconLocation = if (Test-Path -LiteralPath $themeIco) { "$themeIco,0" } elseif (Test-Path -LiteralPath $icon) { "$icon,0" } else { '' }
+$iconLocation = Resolve-ThemedIconLocation -ProjectRoot $project -FallbackIcon $icon
 try {
     [void](Repair-JackalopeTaskbarPins -ProjectRoot $project -StableExe $app -IconLocation $iconLocation -AppUserModelId $appUserModelId)
 } catch {}
