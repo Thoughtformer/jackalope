@@ -193,6 +193,7 @@ export function createThemeEditor({
         const row = item('label', null, 'theme-token');
         row.append(item('span', '--' + key));
         const reset = button('↺', () => { themeColors[key] = baseline().colors[key]; renderTheme(); saveAppearance(); });
+        reset.className = 'btn btn-icon btn-compact';
         reset.title = 'Reset ' + key;
         reset.hidden = themeColors[key] === current.colors[key];
         const input = /** @type {HTMLInputElement} */ (item('input'));
@@ -271,11 +272,13 @@ export function createThemeEditor({
   }
 
   const saveTheme = button('Save Theme', () => saveCustomTheme());
+  saveTheme.className = 'btn btn-compact';
   const deleteTheme = button('Delete Theme', () => {
     if (!customThemes[themeId] || !confirm('Delete this theme?')) return;
     delete customThemes[themeId];
     selectTheme('green-crt');
   });
+  deleteTheme.className = 'btn btn-compact';
   const importTheme = button('Import', async () => {
     const paths = await pick('pickFiles', { filter: 'JSON files (*.json)|*.json' });
     if (!paths?.length) return;
@@ -291,6 +294,7 @@ export function createThemeEditor({
       tell('Could not import theme: ' + (error instanceof Error ? error.message : String(error)), true);
     }
   });
+  importTheme.className = 'btn btn-compact';
 
   const paletteMapping = item('div', null, 'palette-mapping');
   paletteMapping.hidden = true;
@@ -334,13 +338,14 @@ export function createThemeEditor({
       paletteMapping.append(label);
     }
     const actions = item('div', null, 'row');
-    actions.append(
-      button('Save mapped theme', () => {
-        const mapped = Object.fromEntries(tokenNames.map((key) => [key, selects[key].value]));
-        if (saveCustomTheme(mapped, mapped.phosphor, true)) paletteMapping.hidden = true;
-      }),
-      button('Cancel', () => { paletteMapping.hidden = true; }),
-    );
+    const saveMappedBtn = button('Save mapped theme', () => {
+      const mapped = Object.fromEntries(tokenNames.map((key) => [key, selects[key].value]));
+      if (saveCustomTheme(mapped, mapped.phosphor, true)) paletteMapping.hidden = true;
+    });
+    saveMappedBtn.className = 'btn btn-compact';
+    const cancelMappedBtn = button('Cancel', () => { paletteMapping.hidden = true; });
+    cancelMappedBtn.className = 'btn btn-compact';
+    actions.append(saveMappedBtn, cancelMappedBtn);
     paletteMapping.append(actions);
     paletteMapping.hidden = false;
   }
@@ -356,6 +361,7 @@ export function createThemeEditor({
       tell("Couldn't read this palette file", true);
     }
   });
+  importPalette.className = 'btn btn-compact';
   const parsePaste = button('Map pasted palette', () => {
     try {
       mapPalette(parsePalette(pastePalette.value, 'txt'));
@@ -363,6 +369,7 @@ export function createThemeEditor({
       tell("Couldn't read this palette file", true);
     }
   });
+  parsePaste.className = 'btn btn-compact settings-btn-full';
   const exportTheme = button('Export', () => {
     const name = baseline().name;
     const blob = new Blob([JSON.stringify({ name, colors: themeColors, logo: themeLogo }, null, 2)], { type: 'application/json' });
@@ -373,11 +380,13 @@ export function createThemeEditor({
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
+  exportTheme.className = 'btn btn-compact';
   const restoreTheme = button('Restore Defaults', () => {
     if (confirm('This will erase all your current color customization and restore defaults. Are you sure you want to proceed?')) {
       selectTheme('green-crt');
     }
   });
+  restoreTheme.className = 'btn btn-compact';
 
   const themeActions = item('div', null, 'row');
   themeActions.append(saveTheme, deleteTheme, importTheme, exportTheme, restoreTheme, importPalette);

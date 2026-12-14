@@ -138,7 +138,7 @@ export function createKeybindingsController({ $, item, button, post, tell, onAct
         recordingAction = recordingAction === def.id ? null : def.id;
         render();
       });
-      bindBtn.className = 'keybind-capture' + (isRecording ? ' recording' : '') + (!current ? ' unbound' : '');
+      bindBtn.className = 'btn btn-compact keybind-capture' + (isRecording ? ' recording' : '') + (!current ? ' unbound' : '');
       tdKey.append(bindBtn);
       const tdReset = document.createElement('td');
       const resetBtn = button('↺', () => {
@@ -147,6 +147,7 @@ export function createKeybindingsController({ $, item, button, post, tell, onAct
         render();
         saveKeybindings();
       });
+      resetBtn.className = 'btn btn-icon btn-compact';
       resetBtn.title = `Reset to ${def.defaultCombo}`;
       resetBtn.hidden = current === def.defaultCombo;
       tdReset.append(resetBtn);
@@ -162,6 +163,7 @@ export function createKeybindingsController({ $, item, button, post, tell, onAct
       saveKeybindings();
       tell('Keybindings restored to defaults.');
     });
+    restoreBtn.className = 'btn btn-compact';
     actions.append(restoreBtn);
     host.append(table, actions);
   }

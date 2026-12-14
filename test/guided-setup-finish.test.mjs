@@ -86,6 +86,11 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
       for (let step = 1; step <= 11; step++) {
         const snap = await evaluate(`(() => {
           const dlg = document.getElementById('guided-setup-dialog');
+          if (${step} === 1) {
+            for (const box of dlg?.querySelectorAll('.guided-setup-option input[type=checkbox]') || []) {
+              if (box.checked) box.click();
+            }
+          }
           const noBtn = Array.from(dlg?.querySelectorAll('.guided-setup-choice-row button') || []).find((b) => /^No/i.test(b.textContent || ''));
           if (noBtn) noBtn.click();
           const body = dlg?.querySelector('.guided-setup-body');
@@ -286,7 +291,10 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
         });
         await errWizard.open();
         for (let i = 0; i < 7; i++) {
-          document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
+          const dlg = document.querySelector('#guided-setup-dialog');
+          const next = dlg.querySelector('.guided-setup-foot .primary');
+          if (next?.disabled) dlg.querySelector('.guided-setup-choice')?.click();
+          dlg.querySelector('.guided-setup-foot .primary').click();
         }
         const errDlg = document.getElementById('guided-setup-dialog');
         const errText = errDlg?.querySelector('.guided-setup-body .guided-setup-text')?.textContent || '';
@@ -329,7 +337,12 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
         const escDlg = document.getElementById('guided-setup-dialog');
         const box = escDlg.querySelector('.guided-setup-option:not(.guided-setup-custom) input[type=checkbox]');
         if (box && !box.checked) box.click();
-        for (let i = 0; i < 10; i++) document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
+        for (let i = 0; i < 10; i++) {
+          const dlg = document.querySelector('#guided-setup-dialog');
+          const next = dlg.querySelector('.guided-setup-foot .primary');
+          if (next?.disabled) dlg.querySelector('.guided-setup-choice')?.click();
+          dlg.querySelector('.guided-setup-foot .primary').click();
+        }
         document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click(); // start Apply
         await waitFor(() => Boolean(document.querySelector('#guided-setup-dialog .guided-setup-progress')));
         document.getElementById('guided-setup-dialog').dispatchEvent(new Event('cancel', { cancelable: true }));

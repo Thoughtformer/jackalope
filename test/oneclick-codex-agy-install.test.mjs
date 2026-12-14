@@ -330,7 +330,10 @@ test('Wizard consent shows exact commands, nothing runs before confirm, and non-
           if (!box.checked) box.click();
         }
         for (let i = 0; i < 10; i++) {
-          document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
+          const dlg = document.querySelector('#guided-setup-dialog');
+          const next = dlg.querySelector('.guided-setup-foot .primary');
+          if (next?.disabled) dlg.querySelector('.guided-setup-choice')?.click();
+          dlg.querySelector('.guided-setup-foot .primary').click();
         }
 
         const reviewCmds = Array.from(document.querySelectorAll('#guided-setup-dialog .guided-setup-cmd')).map((n) => n.textContent);

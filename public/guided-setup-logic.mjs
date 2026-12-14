@@ -35,6 +35,7 @@ export const WIZARD_COPY = Object.freeze({
   skipStepButton: 'Skip this one',
   errorTitle: 'Setup paused',
   errorMessage: 'Something went wrong. You can close this and try again from Settings.',
+  pickToContinueHint: 'Pick one to continue',
   noChatPaneNote: 'Your current layout does not have a chat panel, so your chats were not placed yet. Click + on any panel header and choose Chat to add one.',
   steps: Object.freeze([
     {
@@ -223,10 +224,10 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'green
     selectedChats: /** @type {string[]} */ ([]),
     chatTiers: /** @type {Record<string, 'free' | 'paid'>} */ ({}),
     otherChatName: '',
-    useWorkflow: /** @type {boolean | null} */ (true),
+    useWorkflow: /** @type {boolean | null} */ (null),
     useRoles: /** @type {boolean | null} */ (null),
     roleAssignments: suggestRoleAssignments(preTicked),
-    useRouting: /** @type {boolean | null} */ (true),
+    useRouting: /** @type {boolean | null} */ (null),
     useSkills: /** @type {boolean | null} */ (null),
     selectedSkills: /** @type {string[]} */ ([]),
     initialThemeId: currentThemeId,
@@ -290,7 +291,60 @@ export function suggestRoutingFromRoles(roles, selectedHelpers) {
 }
 
 /**
+ * Build one plain confirmation sentence for a question step based on real wizard state.
+ * Returns empty string when no choice has been made yet.
+ * @param {string} stepId
+ * @param {ReturnType<typeof createInitialWizardState>} state
+ * @returns {string}
+ */
+export function buildChoiceConfirmation(stepId, state) {
+  /** @param {string} id */
+  const labelFor = (id) => {
+    if (!id) return '';
+    const found = state.helpers.find((h) => h.id === id);
+    if (found?.label) return found.label;
+    if (state.customHelperEnabled && state.customHelperCommand.trim()) {
+      const safe = state.customHelperCommand.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+      if (safe === id) return state.customHelperCommand.trim();
+    }
+    return id;
+  };
+
+  if (stepId === 'chats') {
+    if (state.useChats === true) return 'Good. Tick the browser chats you use below and choose Free or Paid for each.';
+    if (state.useChats === false) return 'Okay. No browser chats for now. You can add them later in Accounts.';
+  }
+  if (stepId === 'workflows') {
+    if (state.useWorkflow === true) return "Good. I'll add the recommended workflow: Plan, Explore, Build, Verify, Review, Accept.";
+    if (state.useWorkflow === false) return 'Okay. No workflow for now. You can add one later.';
+  }
+  if (stepId === 'roles') {
+    if (state.useRoles === true) return "Next you'll see my suggestion for who does what.";
+    if (state.useRoles === false) return 'Okay. You can give helpers jobs later.';
+  }
+  if (stepId === 'routing') {
+    if (state.useRouting === true) {
+      const r = state.roleAssignments;
+      const planner = labelFor(r.planner);
+      const builder = labelFor(r.builder);
+      const reviewer = labelFor(r.reviewer);
+      if (planner && builder && reviewer) {
+        return `Planning goes to ${planner}, building to ${builder}, checking to ${reviewer}. This is only a starting point and you can change it any time.`;
+      }
+      return 'Good. Once you add helpers, Jackalope will suggest who gets each job. This is only a starting point.';
+    }
+    if (state.useRouting === false) return "Okay. You'll choose who gets which job yourself.";
+  }
+  if (stepId === 'skills') {
+    if (state.useSkills === true) return 'Pick the ones you want below. Nothing is installed unless you tick it.';
+    if (state.useSkills === false) return 'Okay. No extra skills for now. You can add them later in Library.';
+  }
+  return '';
+}
+
+/**
  * Build plain-language checklist items for S11 ("Here's what I'll set up").
+ * Includes skipped choices explicitly as "Skipped: ...".
  * @param {ReturnType<typeof createInitialWizardState>} state
  * @param {{ themeNames?: Record<string, string> }} [opts]
  * @returns {string[]}
@@ -311,7 +365,7 @@ export function buildReviewChecklist(state, { themeNames = {} } = {}) {
     items.push('No AI helpers selected yet (you can add them later in Accounts).');
   }
 
-  if (state.useChats && state.selectedChats.length) {
+  if (state.useChats === true && state.selectedChats.length) {
     const names = state.selectedChats.map((id) => {
       const base = id === 'other' && state.otherChatName.trim()
         ? state.otherChatName.trim()
@@ -320,25 +374,35 @@ export function buildReviewChecklist(state, { themeNames = {} } = {}) {
       return `${base} (${tier})`;
     });
     items.push(`Add browser chat tabs for: ${names.join(', ')} — set as second opinion for reviews.`);
+  } else if (state.useChats === false) {
+    items.push('Skipped: browser chat tabs.');
   }
 
-  if (state.useWorkflow) {
+  if (state.useWorkflow === true) {
     items.push('Keep the recommended workflow ready in your Library.');
+  } else if (state.useWorkflow === false) {
+    items.push('Skipped: recommended workflow.');
   }
 
-  if (state.useRoles && state.selectedHelpers.length) {
+  if (state.useRoles === true && state.selectedHelpers.length) {
     const r = state.roleAssignments;
     items.push(
       `Set up helper jobs: Planner (${labelFor(r.planner)}), Explorer (${labelFor(r.explorer)}), Builder (${labelFor(r.builder)}), Reviewer (${labelFor(r.reviewer)}).`,
     );
+  } else if (state.useRoles === false) {
+    items.push('Skipped: helper jobs.');
   }
 
-  if (state.useRouting && state.selectedHelpers.length) {
+  if (state.useRouting === true && state.selectedHelpers.length) {
     items.push('Save suggested routing so each kind of task goes to the right helper.');
+  } else if (state.useRouting === false) {
+    items.push('Skipped: automatic job routing.');
   }
 
-  if (state.useSkills && state.selectedSkills.length) {
+  if (state.useSkills === true && state.selectedSkills.length) {
     items.push(`Install ${state.selectedSkills.length} selected ${state.selectedSkills.length === 1 ? 'skill' : 'skills'}: ${state.selectedSkills.join(', ')}.`);
+  } else if (state.useSkills === false) {
+    items.push('Skipped: extra skills.');
   }
 
   if (state.selectedThemeId && state.selectedThemeId !== state.initialThemeId) {

@@ -3305,6 +3305,7 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         const checkBtn = button('Check again', () => {
           void refreshAgents();
         });
+        checkBtn.className = 'btn btn-compact';
         checkBtn.setAttribute('aria-label', `Check again for ${row.label}`);
         actions.append(checkBtn);
       }

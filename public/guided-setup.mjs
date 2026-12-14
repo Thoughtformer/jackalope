@@ -6,6 +6,7 @@ import {
   TOTAL_STEPS,
   WIZARD_COPY,
   applyWizardPlan,
+  buildChoiceConfirmation,
   buildReviewChecklist,
   createInitialWizardState,
   normalizeHelperOption,
@@ -354,16 +355,47 @@ export function createGuidedSetup(deps) {
       return;
     }
 
-    if (stepDef.id === 'chats') {
+    /**
+     * Build a Yes/No choice button pair with aria-pressed, visible selected state,
+     * and one-sentence confirmation directly underneath.
+     * @param {{
+     *   yesLabel?: string,
+     *   noLabel?: string,
+     *   value: boolean | null,
+     *   onPick: (val: boolean) => void,
+     *   stepId: string,
+     * }} opts
+     */
+    const appendChoiceButtons = ({ yesLabel = 'Yes', noLabel = 'No', value, onPick, stepId }) => {
       const choiceRow = el('div', '', 'guided-setup-choice-row');
-      const yesBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.yesLabel, `btn${state.useChats === true ? ' primary' : ''}`));
+      choiceRow.setAttribute('role', 'group');
+      const yesBtn = /** @type {HTMLButtonElement} */ (el('button', yesLabel, `btn guided-setup-choice${value === true ? ' is-selected' : ''}`));
       yesBtn.type = 'button';
-      const noBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.noLabel, `btn${state.useChats === false ? ' primary' : ''}`));
+      yesBtn.setAttribute('aria-pressed', String(value === true));
+      const noBtn = /** @type {HTMLButtonElement} */ (el('button', noLabel, `btn guided-setup-choice${value === false ? ' is-selected' : ''}`));
       noBtn.type = 'button';
-      yesBtn.addEventListener('click', () => { if (state) { state.useChats = true; render(); } });
-      noBtn.addEventListener('click', () => { if (state) { state.useChats = false; render(); } });
+      noBtn.setAttribute('aria-pressed', String(value === false));
+      yesBtn.addEventListener('click', () => { onPick(true); render({ focusNext: true, pulseNext: true }); });
+      noBtn.addEventListener('click', () => { onPick(false); render({ focusNext: true, pulseNext: true }); });
       choiceRow.append(yesBtn, noBtn);
       body.append(choiceRow);
+
+      const confirmation = state ? buildChoiceConfirmation(stepId, state) : '';
+      if (confirmation) {
+        const confirmEl = el('p', confirmation, 'guided-setup-confirm');
+        confirmEl.setAttribute('aria-live', 'polite');
+        body.append(confirmEl);
+      }
+    };
+
+    if (stepDef.id === 'chats') {
+      appendChoiceButtons({
+        yesLabel: stepDef.yesLabel,
+        noLabel: stepDef.noLabel,
+        value: state.useChats,
+        onPick: (val) => { if (state) state.useChats = val; },
+        stepId: 'chats',
+      });
 
       if (state.useChats === true) {
         const list = el('div', '', 'guided-setup-list');
@@ -423,28 +455,25 @@ export function createGuidedSetup(deps) {
     }
 
     if (stepDef.id === 'workflows') {
-      const choiceRow = el('div', '', 'guided-setup-choice-row');
-      const yesBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.yesLabel, `btn${state.useWorkflow === true ? ' primary' : ''}`));
-      yesBtn.type = 'button';
-      const noBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.noLabel, `btn${state.useWorkflow === false ? ' primary' : ''}`));
-      noBtn.type = 'button';
-      yesBtn.addEventListener('click', () => { if (state) { state.useWorkflow = true; render(); } });
-      noBtn.addEventListener('click', () => { if (state) { state.useWorkflow = false; render(); } });
-      choiceRow.append(yesBtn, noBtn);
-      body.append(choiceRow, el('p', stepDef.note, 'guided-setup-note'));
+      appendChoiceButtons({
+        yesLabel: stepDef.yesLabel,
+        noLabel: stepDef.noLabel,
+        value: state.useWorkflow,
+        onPick: (val) => { if (state) state.useWorkflow = val; },
+        stepId: 'workflows',
+      });
+      body.append(el('p', stepDef.note, 'guided-setup-note'));
       return;
     }
 
     if (stepDef.id === 'roles') {
-      const choiceRow = el('div', '', 'guided-setup-choice-row');
-      const yesBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.yesLabel, `btn${state.useRoles === true ? ' primary' : ''}`));
-      yesBtn.type = 'button';
-      const noBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.noLabel, `btn${state.useRoles === false ? ' primary' : ''}`));
-      noBtn.type = 'button';
-      yesBtn.addEventListener('click', () => { if (state) { state.useRoles = true; render(); } });
-      noBtn.addEventListener('click', () => { if (state) { state.useRoles = false; render(); } });
-      choiceRow.append(yesBtn, noBtn);
-      body.append(choiceRow);
+      appendChoiceButtons({
+        yesLabel: stepDef.yesLabel,
+        noLabel: stepDef.noLabel,
+        value: state.useRoles,
+        onPick: (val) => { if (state) state.useRoles = val; },
+        stepId: 'roles',
+      });
 
       if (state.useRoles === true) {
         const picked = [
@@ -486,28 +515,24 @@ export function createGuidedSetup(deps) {
     }
 
     if (stepDef.id === 'routing') {
-      const choiceRow = el('div', '', 'guided-setup-choice-row');
-      const yesBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.yesLabel, `btn${state.useRouting === true ? ' primary' : ''}`));
-      yesBtn.type = 'button';
-      const noBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.noLabel, `btn${state.useRouting === false ? ' primary' : ''}`));
-      noBtn.type = 'button';
-      yesBtn.addEventListener('click', () => { if (state) { state.useRouting = true; render(); } });
-      noBtn.addEventListener('click', () => { if (state) { state.useRouting = false; render(); } });
-      choiceRow.append(yesBtn, noBtn);
-      body.append(choiceRow);
+      appendChoiceButtons({
+        yesLabel: stepDef.yesLabel,
+        noLabel: stepDef.noLabel,
+        value: state.useRouting,
+        onPick: (val) => { if (state) state.useRouting = val; },
+        stepId: 'routing',
+      });
       return;
     }
 
     if (stepDef.id === 'skills') {
-      const choiceRow = el('div', '', 'guided-setup-choice-row');
-      const yesBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.yesLabel, `btn${state.useSkills === true ? ' primary' : ''}`));
-      yesBtn.type = 'button';
-      const noBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.noLabel, `btn${state.useSkills === false ? ' primary' : ''}`));
-      noBtn.type = 'button';
-      yesBtn.addEventListener('click', () => { if (state) { state.useSkills = true; render(); } });
-      noBtn.addEventListener('click', () => { if (state) { state.useSkills = false; render(); } });
-      choiceRow.append(yesBtn, noBtn);
-      body.append(choiceRow);
+      appendChoiceButtons({
+        yesLabel: stepDef.yesLabel,
+        noLabel: stepDef.noLabel,
+        value: state.useSkills,
+        onPick: (val) => { if (state) state.useSkills = val; },
+        stepId: 'skills',
+      });
 
       if (state.useSkills === true) {
         const list = el('div', '', 'guided-setup-list');
@@ -759,7 +784,22 @@ export function createGuidedSetup(deps) {
     openProjBtn.focus();
   }
 
-  function render() {
+  /**
+   * Check whether a question step requires a Yes/No choice before Next is enabled.
+   * @param {string} stepId
+   */
+  function stepChoiceState(stepId) {
+    if (!state) return { requiresChoice: false, answered: true };
+    if (stepId === 'chats') return { requiresChoice: true, answered: state.useChats !== null };
+    if (stepId === 'workflows') return { requiresChoice: true, answered: state.useWorkflow !== null };
+    if (stepId === 'roles') return { requiresChoice: true, answered: state.useRoles !== null };
+    if (stepId === 'routing') return { requiresChoice: true, answered: state.useRouting !== null };
+    if (stepId === 'skills') return { requiresChoice: true, answered: state.useSkills !== null };
+    return { requiresChoice: false, answered: true };
+  }
+
+  /** @param {{ focusNext?: boolean, pulseNext?: boolean }} [opts] */
+  function render(opts = {}) {
     if (!state) return;
     const dlg = ensureDialog();
     try {
@@ -795,10 +835,16 @@ export function createGuidedSetup(deps) {
       });
 
       const isLast = state.step === TOTAL_STEPS - 1;
-      const nextBtn = /** @type {HTMLButtonElement} */ (el('button', isLast ? WIZARD_COPY.applyButton : WIZARD_COPY.nextButton, 'btn primary'));
+      const choiceCheck = stepChoiceState(stepDef.id);
+      const nextDisabled = choiceCheck.requiresChoice && !choiceCheck.answered;
+      const nextClasses = ['btn', 'primary'];
+      if (!nextDisabled) nextClasses.push('guided-setup-next-ready');
+      if (opts.pulseNext && !nextDisabled) nextClasses.push('is-pulsing');
+      const nextBtn = /** @type {HTMLButtonElement} */ (el('button', isLast ? WIZARD_COPY.applyButton : WIZARD_COPY.nextButton, nextClasses.join(' ')));
       nextBtn.type = 'button';
+      nextBtn.disabled = nextDisabled;
       nextBtn.addEventListener('click', () => {
-        if (!state) return;
+        if (!state || nextBtn.disabled) return;
         if (!isLast) {
           state.step += 1;
           render();
@@ -809,11 +855,21 @@ export function createGuidedSetup(deps) {
         }
       });
 
-      footer.append(backBtn, nextBtn);
+      const footRight = el('div', '', 'guided-setup-foot-right');
+      if (nextDisabled) {
+        footRight.append(el('span', WIZARD_COPY.pickToContinueHint, 'guided-setup-next-hint'));
+      }
+      footRight.append(nextBtn);
+      footer.append(backBtn, footRight);
       shell.append(header, title, body, footer);
       dlg.replaceChildren(shell);
       if (!dlg.open) dlg.showModal();
-      nextBtn.focus();
+      if (opts.focusNext || !nextDisabled) {
+        nextBtn.focus();
+      } else {
+        const firstChoice = /** @type {HTMLButtonElement | null} */ (body.querySelector('.guided-setup-choice'));
+        (firstChoice || backBtn).focus();
+      }
       ensureBodyVisible(dlg, body);
     } catch {
       renderErrorState(dlg);
