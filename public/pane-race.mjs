@@ -1,6 +1,7 @@
 // @ts-check
 import { renderDiffLines } from './terminal-media.mjs';
 import { createGitMissingNotice, showInstallGitDialog } from './agent-dialogs.mjs';
+import { NO_AGENT_DETECTED_NOTE, hasDetectedAgent } from './guided-setup-logic.mjs';
 
 /**
  * @typedef {{
@@ -195,6 +196,7 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
       post('agents.list', {}).catch(() => null),
     ]);
     const gitMissing = res?.gitAvailable === false;
+    const noAgents = Array.isArray(agentsRes?.agents) && !hasDetectedAgent(agentsRes.agents);
     gitNoticeSlot.replaceChildren();
     if (gitMissing) {
       gitNoticeSlot.append(createGitMissingNotice({
@@ -204,8 +206,11 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
           await refresh();
         },
       }));
+    } else if (noAgents) {
+      gitNoticeSlot.append(element('p', NO_AGENT_DETECTED_NOTE, 'no-agent-note'));
     }
-    runBtn.disabled = gitMissing;
+    runBtn.disabled = gitMissing || noAgents;
+    form.classList.toggle('is-agent-disabled', noAgents);
     if (Array.isArray(agentsRes?.agents)) populateAgentSelects(agentsRes.agents);
     renderRaces(res?.races ?? []);
   }
@@ -237,6 +242,12 @@ export function mountRacePane({ section, element, button, safe, post, tell }) {
   section.append(body);
   const onGitChanged = () => { void safe(refresh)(); };
   window.addEventListener('jackalope:git-changed', onGitChanged);
+  window.addEventListener('jackalope:agents-changed', onGitChanged);
   requestAnimationFrame(() => safe(refresh)());
-  return { dispose: () => window.removeEventListener('jackalope:git-changed', onGitChanged) };
+  return {
+    dispose: () => {
+      window.removeEventListener('jackalope:git-changed', onGitChanged);
+      window.removeEventListener('jackalope:agents-changed', onGitChanged);
+    },
+  };
 }

@@ -9,6 +9,7 @@ import {
   buildByHelperSummary,
   buildChoiceConfirmation,
   buildReviewChecklist,
+  computeMascotProgress,
   countPlannedWizardSteps,
   createInitialWizardState,
   formatFinishTitle,
@@ -83,7 +84,7 @@ function trapFocus(dialog, event) {
  *     opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void },
  *   ) => Promise<{ ok: boolean, message?: string, details?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
  *   cancelOnboardingRun?: (runId: string) => Promise<any>,
- *   openLogFolder?: () => Promise<any>,
+ *   openLogFolder?: (filePath?: string | null) => Promise<any>,
  *   copyDetails?: (text: string) => Promise<boolean> | boolean,
  *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
@@ -828,11 +829,16 @@ export function createGuidedSetup(deps) {
       const overallWrap = el('div', '', 'guided-setup-overall');
       const overallText = el('span', plannedTotal > 0 ? `0 of ${plannedTotal} done` : 'Finishing setup…', 'guided-setup-overall-text');
       overallText.setAttribute('aria-live', 'polite');
-      const overallBar = /** @type {HTMLProgressElement} */ (document.createElement('progress'));
-      overallBar.className = 'guided-setup-overall-bar';
-      overallBar.max = Math.max(1, plannedTotal);
-      overallBar.value = 0;
-      overallWrap.append(overallText, overallBar);
+      const progressTrack = el('div', '', 'guided-setup-progress-track');
+      progressTrack.setAttribute('role', 'progressbar');
+      progressTrack.setAttribute('aria-valuemin', '0');
+      progressTrack.setAttribute('aria-valuemax', String(Math.max(1, plannedTotal)));
+      progressTrack.setAttribute('aria-valuenow', '0');
+      const progressFill = el('div', '', 'guided-setup-progress-fill');
+      const progressMascot = el('span', '', 'guided-setup-mascot');
+      progressMascot.setAttribute('aria-hidden', 'true');
+      progressTrack.append(progressFill, progressMascot);
+      overallWrap.append(overallText, progressTrack);
 
       const progressList = el('ul', '', 'guided-setup-progress');
       const signInBox = el('div', '', 'guided-setup-signin');
@@ -842,18 +848,32 @@ export function createGuidedSetup(deps) {
       /** @type {Map<string, { li: HTMLLIElement, status: string, startedAt: number, endedAt: number | null, elapsedEl: HTMLElement | null }>} */
       const rows = new Map();
 
-      const updateOverall = () => {
+      const updateOverall = (indeterminate = false) => {
         const total = Math.max(plannedTotal, rows.size);
         let completedCount = 0;
         for (const r of rows.values()) {
           if (r.status === 'done' || r.status === 'skipped') completedCount += 1;
         }
+        const waitingSignIn = indeterminate || !signInBox.hidden;
+        const barWidth = progressTrack.clientWidth || 240;
+        const pos = computeMascotProgress({
+          completed: completedCount,
+          total,
+          indeterminate: waitingSignIn,
+          barWidthPx: barWidth,
+          spriteWidthPx: 20,
+        });
+        progressTrack.dataset.mode = pos.mode;
+        progressTrack.setAttribute('aria-valuemax', String(Math.max(1, total)));
+        progressTrack.setAttribute('aria-valuenow', String(completedCount));
+        progressFill.style.width = `${pos.fillPercent}%`;
+        progressMascot.style.left = `${pos.leftPx}px`;
+        progressMascot.dataset.running = (applying && (waitingSignIn || completedCount < total)) ? 'true' : 'false';
         if (total > 0) {
-          overallBar.max = total;
-          overallBar.value = completedCount;
           overallText.textContent = `${completedCount} of ${total} done`;
         }
       };
+      updateOverall(false);
 
       elapsedTimer = setInterval(() => {
         if (signal.aborted || !dlg.isConnected) {
@@ -869,7 +889,7 @@ export function createGuidedSetup(deps) {
       }, 1000);
 
       /**
-       * @param {{ key: string, label: string, status: 'running' | 'done' | 'skipped' | 'pending' | 'failed', phase?: string, message?: string, details?: string, activeRun?: any, retry?: () => Promise<any> }} step
+       * @param {{ key: string, label: string, status: 'running' | 'done' | 'skipped' | 'pending' | 'failed', phase?: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, retry?: () => Promise<any> }} step
        */
       const updateRow = (step) => {
         if (signal.aborted || !dlg.isConnected) return;
@@ -931,7 +951,7 @@ export function createGuidedSetup(deps) {
             });
             btnRow.append(retryBtn);
           }
-          const copyPayload = step.details || step.message || '';
+          const copyPayload = step.logTail || step.details || step.message || '';
           if (copyPayload) {
             const copyBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.copyDetailsButton, 'btn btn-compact'));
             copyBtn.type = 'button';
@@ -945,7 +965,7 @@ export function createGuidedSetup(deps) {
           if (typeof deps.openLogFolder === 'function') {
             const logBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.openLogFolderButton, 'btn btn-compact'));
             logBtn.type = 'button';
-            logBtn.addEventListener('click', () => { void deps.openLogFolder?.().catch(() => {}); });
+            logBtn.addEventListener('click', () => { void deps.openLogFolder?.(step.logFile).catch(() => {}); });
             btnRow.append(logBtn);
           }
           detailRow.append(btnRow);
@@ -975,6 +995,7 @@ export function createGuidedSetup(deps) {
           stepOpts?.onPhase?.('Waiting for you to sign in in your browser');
           signInBox.replaceChildren();
           signInBox.hidden = false;
+          updateOverall(true);
           signInBox.append(el('p', `Waiting for you to sign in to ${label} (a page opened in your browser).`));
           const actionsRow = el('div', '', 'guided-setup-signin-actions');
           const confirmBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.signedInButton, 'btn btn-compact primary'));
@@ -1063,7 +1084,7 @@ export function createGuidedSetup(deps) {
 
   /**
    * @param {HTMLElement} container
-   * @param {{ chatDockSkipped?: boolean, summary?: Array<{ key: string, label: string, ok: boolean, status: string, message?: string, details?: string, activeRun?: any, retry?: () => Promise<any> }> }} [opts]
+   * @param {{ chatDockSkipped?: boolean, summary?: Array<{ key: string, label: string, ok: boolean, status: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, retry?: () => Promise<any> }> }} [opts]
    */
   function renderDone(container, opts = {}) {
     const existingDone = container.querySelector('.guided-setup-done');
@@ -1102,7 +1123,7 @@ export function createGuidedSetup(deps) {
           });
           rowBtns.append(retryBtn);
         }
-        const copyPayload = item.details || item.message || '';
+        const copyPayload = item.logTail || item.details || item.message || '';
         if (copyPayload) {
           const copyBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.copyDetailsButton, 'btn btn-compact'));
           copyBtn.type = 'button';
@@ -1116,7 +1137,7 @@ export function createGuidedSetup(deps) {
         if (typeof deps.openLogFolder === 'function') {
           const logBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.openLogFolderButton, 'btn btn-compact'));
           logBtn.type = 'button';
-          logBtn.addEventListener('click', () => { void deps.openLogFolder?.().catch(() => {}); });
+          logBtn.addEventListener('click', () => { void deps.openLogFolder?.(item.logFile).catch(() => {}); });
           rowBtns.append(logBtn);
         }
         li.append(rowBtns);

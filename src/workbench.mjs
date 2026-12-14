@@ -1114,16 +1114,24 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       child.unref();
       return { path: display, opened: true };
     },
-    'tool.openLogFolder': async () => {
+    'tool.openLogFolder': async ({ filePath = '' } = {}) => {
       const logDir = join(userDataDir(), 'logs');
       mkdirSync(logDir, { recursive: true });
+      let selectFile = null;
+      if (typeof filePath === 'string' && filePath.trim()) {
+        const candidate = resolve(filePath.trim());
+        const rel = relative(logDir, candidate);
+        if (!isAbsolute(rel) && !rel.startsWith('..') && existsSync(candidate)) {
+          selectFile = candidate;
+        }
+      }
       let bin, args;
       if (windows) {
         bin = 'explorer.exe';
-        args = [logDir];
+        args = selectFile ? ['/select,', selectFile] : [logDir];
       } else if (process.platform === 'darwin') {
         bin = 'open';
-        args = [logDir];
+        args = selectFile ? ['-R', selectFile] : [logDir];
       } else {
         bin = 'xdg-open';
         args = [logDir];
@@ -1131,7 +1139,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
       await once(child, 'spawn');
       child.unref();
-      return { path: logDir, opened: true };
+      return { path: selectFile || logDir, opened: true };
     },
     'tool.copyFile': async ({ path = '', rangeId, jobId }) => {
       if (!windows) throw fault(501, 'File clipboard copy is available on Windows.');

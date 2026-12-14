@@ -142,6 +142,12 @@ Before starting, open `Desktop\environment.txt` and keep its facts handy for the
 - **What I saw:**
   >
 
+### 15. Separate per-agent locks, install logs, true agent sign-in status, disabled-without-agent controls, and progress mascot
+- Confirm installs run before sign-ins without blocking each other, clicking **Try again** on an already-installed agent marks it Done (or attaches if still installing), `%LOCALAPPDATA%\Jackalope\logs\install-*.log` is written and selected by **Open log folder**, Accounts shows true status (`Not installed` / `Installed, sign-in needed` / `Installed` / `Signed in`) with row and `...` menu **Sign in**, agent-dependent controls (Skills, Compare, Workflows, Routing, Dogies) are disabled with the Settings > Agents note when 0 agents are installed and re-enable automatically once one is installed, and the running jackalope mascot stays inside the progress bar.
+- **Result:** `[ ] Pass  [ ] Fail`
+- **What I saw:**
+  >
+
 ---
 
 ## 4. Final Results Table (Copy Back)
@@ -169,4 +175,5 @@ Copy and paste the block below (plus `Desktop\environment.txt`) when reporting y
 | 12 | Closing app leaves no stray node processes | Pass / Fail | |
 | 13 | No Git installed (clean start, inline notices, Install Git flow) | Pass / Fail | |
 | 14 | Guided setup Apply (progress, sign-in wait, no stale lock, routing, chat auto-add, honest finish) | Pass / Fail | |
+| 15 | Separate locks, install logs, true agent status + Sign in, 0-agent disabled controls, mascot progress bar | Pass / Fail | |
 ```

@@ -2065,6 +2065,61 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
   flex: 1;
   height: 6px;
 }
+.guided-setup-progress-track {
+  position: relative;
+  flex: 1;
+  height: 20px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.guided-setup-progress-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  background: color-mix(in srgb, var(--phosphor) 28%, transparent);
+  transition: width 180ms ease-out;
+}
+.guided-setup-progress-track[data-mode="indeterminate"] .guided-setup-progress-fill {
+  width: 100%;
+  opacity: 0.35;
+}
+.guided-setup-mascot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 20px;
+  height: 20px;
+  background-color: var(--logo-chroma, var(--phosphor));
+  -webkit-mask: url('/assets/jackalope-run-sheet.png') no-repeat 0 0 / 80px 20px;
+  mask: url('/assets/jackalope-run-sheet.png') no-repeat 0 0 / 80px 20px;
+  image-rendering: pixelated;
+  transition: left 180ms ease-out;
+}
+.guided-setup-mascot[data-running="true"] {
+  animation: terminal-jackalope-run .55s steps(4) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .guided-setup-mascot[data-running="true"] {
+    animation: none;
+  }
+  .guided-setup-progress-fill,
+  .guided-setup-mascot {
+    transition: none;
+  }
+}
+.no-agent-note {
+  margin: 4px 0 8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.is-agent-disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
 .guided-setup-progress-top {
   display: flex;
   align-items: center;

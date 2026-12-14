@@ -455,7 +455,7 @@ test('agent rows show untested read-only note, action menu items, and disable co
   const rowText = allText(row);
   assert.ok(rowText.includes('Read-only'));
   assert.ok(rowText.includes('read-only check untested'));
-  assert.ok(rowText.includes('Ready'));
+  assert.ok(rowText.includes('Signed in'));
   assert.equal(rowText.includes('Verified'), false);
 
   // Open "..." menu and test actions
@@ -577,7 +577,7 @@ test('end-to-end UI flow through real authenticated /api/control actions with in
     const addedRow = walk(ui.addedList, (n) => n.dataset?.agentId === 'claude-code')[0];
     assert.ok(addedRow);
     assert.ok(allText(addedRow).includes('Can edit files'));
-    assert.ok(allText(addedRow).includes('Ready'));
+    assert.ok(allText(addedRow).includes('Signed in'));
     assert.equal(allText(addedRow).includes('Verified'), false);
     assert.equal(walk(ui.catalogList, (n) => n.dataset?.catalogId === 'claude-code').length, 0);
 
@@ -717,7 +717,7 @@ test('catalog cards render each true state (not_installed, installed_unverified,
   const codexRow = walk(ui.addedList, (n) => n.dataset?.catalogId === 'codex')[0];
   assert.ok(codexRow);
   assert.equal(walk(ui.catalogList, (n) => n.dataset?.catalogId === 'codex').length, 0);
-  assert.ok(allText(codexRow).includes('Ready'));
+  assert.ok(allText(codexRow).includes('Signed in'));
   assert.equal(walk(codexRow, (n) => n.tag === 'button' && n.textContent === '...').length, 1);
   assert.equal(walk(codexRow, (n) => n.tag === 'button' && n.textContent === 'Disable').length, 0);
 
@@ -732,7 +732,7 @@ test('catalog cards render each true state (not_installed, installed_unverified,
   // ready + untested read-only -> in Your agents with "Ready" + muted "read-only check untested" + Re-verify/Disable in menu
   const roRow = walk(ui.addedList, (n) => n.dataset?.catalogId === 'readonly-agent')[0];
   assert.ok(roRow);
-  assert.ok(allText(roRow).includes('Ready'));
+  assert.ok(allText(roRow).includes('Signed in'));
   assert.ok(allText(roRow).includes('read-only check untested'));
   assert.equal(walk(roRow, (n) => n.tag === 'button' && n.textContent === 'Disable').length, 1);
   assert.equal(walk(roRow, (n) => n.tag === 'button' && n.textContent === 'Re-verify').length, 1);
@@ -869,7 +869,7 @@ test('live onboarding needsUser and failure states surface Needs sign-in and Che
   // While needsUser is active, row moves to Your agents with "Needs sign-in" pill
   const signInRow = walk(ui.addedList, (n) => n.dataset?.catalogId === 'claude-code')[0];
   assert.ok(signInRow);
-  assert.ok(allText(signInRow).includes('Needs sign-in'));
+  assert.ok(allText(signInRow).includes('Installed, sign-in needed'));
 
   // When run fails, row shows "Check failed" pill
   statusPayload = {

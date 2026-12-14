@@ -174,9 +174,9 @@ test('onboarding lock exposes active owner, releases on cancel, and auto-expires
       });
       assert.ok(started.runId);
 
-      // Concurrent start for Codex fails with structured onboarding-busy naming Claude Code
+      // Concurrent start for the same agent (without attachIfRunning) fails with structured onboarding-busy naming Claude Code
       await assert.rejects(
-        () => control.handle('agents.add.start', { consent: true, catalogId: 'codex', mode: 'install-only' }),
+        () => control.handle('agents.add.start', { consent: true, catalogId: 'claude-code', mode: 'install-only' }),
         (err) => err.statusCode === 409 && err.code === 'onboarding-busy' && err.activeRun?.label === 'Claude Code',
       );
 
