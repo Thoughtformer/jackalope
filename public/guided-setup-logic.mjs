@@ -76,7 +76,7 @@ export const WIZARD_COPY = Object.freeze({
     {
       id: 'routing',
       title: 'Want Jackalope to choose who gets which job?',
-      text: 'Routing is how work gets sent to the right helper. For example, questions about your code can go to one helper and new features to another. I can suggest this from the helpers you picked.',
+      text: 'Jackalope follows your chosen helper order for each job and skips to your next backup if a helper is not ready or runs low on usage. These are starter suggestions based on general strengths that you can change any time, and later Jackalope can measure what works best on your own projects.',
       yesLabel: 'Yes, suggest it',
       noLabel: "No, I'll do it myself",
     },
@@ -226,7 +226,9 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'green
     otherChatName: '',
     useWorkflow: /** @type {boolean | null} */ (null),
     useRoles: /** @type {boolean | null} */ (null),
+    rolesSubScreen: false,
     roleAssignments: suggestRoleAssignments(preTicked),
+    roleLists: suggestRoleLists(preTicked),
     useRouting: /** @type {boolean | null} */ (null),
     useSkills: /** @type {boolean | null} */ (null),
     selectedSkills: /** @type {string[]} */ ([]),
@@ -266,19 +268,102 @@ export function suggestRoleAssignments(selectedHelpers) {
 }
 
 /**
- * Build task routing order from role assignments + selected helpers.
- * @param {{ planner: string, explorer: string, builder: string, reviewer: string }} roles
+ * Build initial ordered helper lists (up to 3 choices per job, starting with the suggested first choice).
+ * @param {string[]} selectedHelpers
+ * @returns {{ planner: string[], explorer: string[], builder: string[], reviewer: string[] }}
+ */
+export function suggestRoleLists(selectedHelpers) {
+  const first = suggestRoleAssignments(selectedHelpers);
+  return {
+    planner: first.planner ? [first.planner] : [],
+    explorer: first.explorer ? [first.explorer] : [],
+    builder: first.builder ? [first.builder] : [],
+    reviewer: first.reviewer ? [first.reviewer] : [],
+  };
+}
+
+/**
+ * Build one short muted reason line for a job's first choice from the real suggestion logic.
+ * Never invents text; returns a plain sentence grounded in the actual selected helpers.
+ * @param {'planner' | 'explorer' | 'builder' | 'reviewer'} jobId
+ * @param {string} agentId
+ * @param {Array<{ id: string, label: string }>} picked
+ * @param {{ planner: string, explorer: string, builder: string, reviewer: string }} suggested
+ * @returns {string}
+ */
+export function getJobSuggestionReason(jobId, agentId, picked, suggested) {
+  if (!agentId) return '';
+  const name = picked.find((p) => p.id === agentId)?.label || agentId;
+  if (picked.length === 1) {
+    return `${name} is the only helper picked, so it handles this job.`;
+  }
+  if (suggested[jobId] !== agentId) {
+    return `You picked ${name} first for this job.`;
+  }
+  if (jobId === 'planner') {
+    return `${name} is suggested first for planning and checking the final result.`;
+  }
+  if (jobId === 'builder') {
+    return `${name} is suggested first for writing code and running tests.`;
+  }
+  if (jobId === 'explorer') {
+    return `${name} is suggested first for exploring code and writing docs.`;
+  }
+  if (jobId === 'reviewer') {
+    const builderName = picked.find((p) => p.id === suggested.builder)?.label || suggested.builder;
+    if (builderName && suggested.builder && suggested.builder !== agentId) {
+      return `${name} is suggested first so a different helper checks ${builderName}'s work.`;
+    }
+    return `${name} is suggested first for checking finished work.`;
+  }
+  return '';
+}
+
+/**
+ * Build compact "By helper" summary lines from ordered roleLists.
+ * @param {Array<{ id: string, label: string }>} picked
+ * @param {{ planner: string[], explorer: string[], builder: string[], reviewer: string[] }} roleLists
+ * @returns {Array<{ id: string, label: string, text: string }>}
+ */
+export function buildByHelperSummary(picked, roleLists) {
+  return picked.map((helper) => {
+    /** @type {string[]} */
+    const primaryJobs = [];
+    /** @type {string[]} */
+    const backupJobs = [];
+    for (const job of STARTER_JOBS) {
+      const list = roleLists[/** @type {keyof typeof roleLists} */ (job.id)] ?? [];
+      if (list[0] === helper.id) primaryJobs.push(job.label);
+      else if (list.includes(helper.id)) backupJobs.push(job.label);
+    }
+    let summary = 'No job yet';
+    if (primaryJobs.length && backupJobs.length) {
+      summary = `${primaryJobs.join(', ')} (backup: ${backupJobs.join(', ')})`;
+    } else if (primaryJobs.length) {
+      summary = primaryJobs.join(', ');
+    } else if (backupJobs.length) {
+      summary = `Backup for ${backupJobs.join(', ')}`;
+    }
+    return { id: helper.id, label: helper.label, text: `${helper.label}: ${summary}` };
+  });
+}
+
+/**
+ * Build task routing order from role assignments (single strings OR ordered backup lists) + selected helpers.
+ * @param {{ planner: string | string[], explorer: string | string[], builder: string | string[], reviewer: string | string[] }} roles
  * @param {string[]} selectedHelpers
  * @returns {Record<string, string[]>}
  */
 export function suggestRoutingFromRoles(roles, selectedHelpers) {
+  /** @param {string | string[] | undefined} val */
+  const asList = (val) => (Array.isArray(val) ? val : (val ? [val] : []));
   /** @param {string[]} arr */
   const unique = (arr) => [...new Set(arr.filter(Boolean))];
   const all = unique(selectedHelpers ?? []);
   /** @param {string} id */
   const toSurface = (id) => (id === 'agy' ? 'gemini' : id);
-  /** @param {string} first @param {...string} rest */
-  const order = (first, ...rest) => unique([first, ...rest, ...all]).map(toSurface);
+  /** @param {...(string | string[] | undefined)} parts */
+  const order = (...parts) => unique([...parts.flatMap(asList), ...all]).map(toSurface);
 
   return {
     architecture: order(roles.planner, roles.explorer, roles.builder),
@@ -385,9 +470,14 @@ export function buildReviewChecklist(state, { themeNames = {} } = {}) {
   }
 
   if (state.useRoles === true && state.selectedHelpers.length) {
-    const r = state.roleAssignments;
+    const lists = state.roleLists ?? suggestRoleLists(state.selectedHelpers);
+    /** @param {'planner' | 'explorer' | 'builder' | 'reviewer'} key */
+    const formatJob = (key) => {
+      const ids = lists[key]?.length ? lists[key] : (state.roleAssignments?.[key] ? [state.roleAssignments[key]] : []);
+      return ids.map(labelFor).join(' → ');
+    };
     items.push(
-      `Set up helper jobs: Planner (${labelFor(r.planner)}), Explorer (${labelFor(r.explorer)}), Builder (${labelFor(r.builder)}), Reviewer (${labelFor(r.reviewer)}).`,
+      `Set up helper jobs: Planner (${formatJob('planner')}), Explorer (${formatJob('explorer')}), Builder (${formatJob('builder')}), Reviewer (${formatJob('reviewer')}).`,
     );
   } else if (state.useRoles === false) {
     items.push('Skipped: helper jobs.');
@@ -558,7 +648,8 @@ export async function applyWizardPlan(state, handlers) {
 
   // 3. Routing & jobs
   if (!signal?.aborted && (state.useRouting || state.useRoles) && state.selectedHelpers.length) {
-    const routes = suggestRoutingFromRoles(state.roleAssignments, state.selectedHelpers);
+    const sourceRoles = state.roleLists ?? state.roleAssignments;
+    const routes = suggestRoutingFromRoles(sourceRoles, state.selectedHelpers);
     await runTask('routing', 'Save helper jobs and routing', () => handlers.saveRouting(routes));
   }
 

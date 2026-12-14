@@ -5,6 +5,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Guided setup roles & routing upgrades: separate Yes/No and role-suggestion screens, up to 3 ordered choices per job (`+ Add a backup`, no duplicates, several jobs per helper), live **By helper** summary, Reviewer/Builder same-helper tip, real-logic reason lines, honest routing explanation, and atomic `allocation.toml` ordered-route saving (`saveAllocationRoutes`).
 - Starter layout export tool (`scripts/export-layout.mjs` and `npm run export:layout`) plus `kit/layouts/index.json` manifest: reads a named layout from `.jackalope/saved-layouts.json`, strips personal/machine data, validates via `validatePaneLayout`, refuses unknown names or overwrites without `--force`, and updates `kit/layouts/index.json`.
 - Terminal tab **Rename tab** context menu item, chat pane **+ Slot** / **×** controls for adding and removing empty `Add a chat` slots, stripping chat account IDs from saved layouts (`cloneCleanLayout`), and hiding **Reset to flow-state** when `kit/layouts/flow-state.json` is absent.
 - Seven read-only built-in **Starter layouts** (`flow-state`, `solo`, `crew`, `review-desk`, `face-off`, `think-tank`, `focus`) in `kit/layouts/` shown above user saved layouts in **Load Layout** (user layouts with the same name win; built-ins are never written into `saved-layouts.json`).

@@ -218,6 +218,10 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
             if (step === 3) {
               const btn = Array.from(dlg.querySelectorAll('.guided-setup-choice-row button')).find((b) => (opts.roles ? b.textContent === 'Yes' : b.textContent === 'No'));
               btn?.click();
+              if (opts.roles) {
+                // Separate Roles Yes/No and suggestion screens: advance from Yes/No to suggestions
+                dlg.querySelector('.guided-setup-foot .primary').click();
+              }
             }
             if (step === 4) {
               const btn = Array.from(dlg.querySelectorAll('.guided-setup-choice-row button')).find((b) => (opts.routing ? /Yes/i.test(b.textContent) : /No/i.test(b.textContent)));
@@ -290,8 +294,9 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
           onOpenProject: () => {},
         });
         await errWizard.open();
-        for (let i = 0; i < 7; i++) {
+        for (let i = 0; i < 8; i++) {
           const dlg = document.querySelector('#guided-setup-dialog');
+          if (dlg?.querySelector('.guided-setup-error')) break;
           const next = dlg.querySelector('.guided-setup-foot .primary');
           if (next?.disabled) dlg.querySelector('.guided-setup-choice')?.click();
           dlg.querySelector('.guided-setup-foot .primary').click();
@@ -337,8 +342,9 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
         const escDlg = document.getElementById('guided-setup-dialog');
         const box = escDlg.querySelector('.guided-setup-option:not(.guided-setup-custom) input[type=checkbox]');
         if (box && !box.checked) box.click();
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < 12; i++) {
           const dlg = document.querySelector('#guided-setup-dialog');
+          if (dlg.querySelector('.guided-setup-progress-text')?.textContent === 'Step 11 of 11') break;
           const next = dlg.querySelector('.guided-setup-foot .primary');
           if (next?.disabled) dlg.querySelector('.guided-setup-choice')?.click();
           dlg.querySelector('.guided-setup-foot .primary').click();

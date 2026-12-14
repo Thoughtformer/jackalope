@@ -2321,6 +2321,7 @@ const guidedSetup = createGuidedSetup({
   },
   async saveRouting(routes) {
     await post('preference.save', { preferences: { routes } });
+    await post('allocation.routesSave', { routes }).catch(() => {});
     const primaryBuilder = routes?.implementation?.[0];
     if (primaryBuilder) {
       await post('agents.change', { id: primaryBuilder, preset: 'building', placement: 'primary' }).catch(() => {});

@@ -329,10 +329,11 @@ test('Wizard consent shows exact commands, nothing runs before confirm, and non-
         for (const box of document.querySelectorAll('#guided-setup-dialog .guided-setup-option:not(.guided-setup-custom) input[type=checkbox]')) {
           if (!box.checked) box.click();
         }
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < 12; i++) {
           const dlg = document.querySelector('#guided-setup-dialog');
+          if (dlg.querySelector('.guided-setup-progress-text')?.textContent === 'Step 11 of 11') break;
           const next = dlg.querySelector('.guided-setup-foot .primary');
-          if (next?.disabled) dlg.querySelector('.guided-setup-choice')?.click();
+          if (next?.disabled) dlg.querySelectorAll('.guided-setup-choice')[1]?.click();
           dlg.querySelector('.guided-setup-foot .primary').click();
         }
 
