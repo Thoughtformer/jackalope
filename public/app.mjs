@@ -4,6 +4,7 @@ import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController } from './alerts.mjs';
 import { createInfoPopover, showInstallGitDialog, workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
+import { NO_AGENT_DETECTED_NOTE, hasDetectedAgent } from './guided-setup-logic.mjs';
 import { measureChromeRects } from './window-chrome.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -1726,6 +1727,48 @@ $('settings-recheck-git-btn')?.addEventListener('click', async () => {
 
 window.addEventListener('jackalope:git-changed', () => { void loadAboutInfo(); });
 
+let lastHasDetectedAgent = true;
+
+function syncAgentDependentControls(hasAgent) {
+  lastHasDetectedAgent = Boolean(hasAgent);
+  const targets = [
+    { container: $('workflow-library-list')?.parentElement, noteId: 'no-agent-note-workflows', controls: () => [...document.querySelectorAll('#workflow-library-list button'), $('workflow-new')].filter(Boolean) },
+    { container: $('library-roles'), noteId: 'no-agent-note-roles', controls: () => [...document.querySelectorAll('#role-library-list button')].filter(Boolean) },
+    { container: document.querySelector('.library-skills'), noteId: 'no-agent-note-skills', controls: () => [...document.querySelectorAll('#skills button'), $('skill-new'), $('skill-import'), $('skill-export')].filter(Boolean) },
+    { container: $('routing-form')?.parentElement, noteId: 'no-agent-note-routing', controls: () => [...document.querySelectorAll('#routing-form button, #routing-form select')] },
+    { container: $('dogie-list')?.parentElement, noteId: 'no-agent-note-dogies', controls: () => [...document.querySelectorAll('#dogie-list button')] },
+  ];
+  for (const { container, noteId, controls } of targets) {
+    if (!container) continue;
+    let note = $(noteId);
+    if (!lastHasDetectedAgent) {
+      if (!note) {
+        note = item('p', NO_AGENT_DETECTED_NOTE, 'no-agent-note');
+        note.id = noteId;
+        container.append(note);
+      }
+      note.hidden = false;
+      for (const ctrl of controls()) {
+        ctrl.disabled = true;
+        ctrl.classList.add('is-agent-disabled');
+      }
+    } else {
+      if (note) note.hidden = true;
+      for (const ctrl of controls()) {
+        ctrl.classList.remove('is-agent-disabled');
+        if (ctrl.id !== 'workflow-new' || !ctrl.dataset.forceDisabled) ctrl.disabled = false;
+      }
+    }
+  }
+}
+
+window.addEventListener('jackalope:agents-changed', (event) => {
+  const detail = event?.detail;
+  if (detail && typeof detail.hasAgent === 'boolean') {
+    syncAgentDependentControls(detail.hasAgent);
+  }
+});
+
 loadAboutInfo();
 checkJackalopeUpdate();
 $('open-changes').addEventListener('click', () => workbenchPanes.add('changes'));
@@ -2662,8 +2705,8 @@ const guidedSetup = createGuidedSetup({
     const signal = opts?.signal;
     const onPhase = opts?.onPhase;
     const payload = helper.customBinary
-      ? { consent: true, mode: 'install-only', custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
-      : { consent: true, mode: 'install-only', catalogId: helper.catalogId || helper.id };
+      ? { consent: true, mode: 'install-only', attachIfRunning: true, custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
+      : { consent: true, mode: 'install-only', attachIfRunning: true, catalogId: helper.catalogId || helper.id };
     let started;
     try {
       started = await post('agents.add.start', payload);
@@ -2672,17 +2715,25 @@ const guidedSetup = createGuidedSetup({
     }
     const runId = started?.runId;
     if (!runId) return { ok: false, message: `Could not start installing ${helper.label}.` };
+    if (started?.attached) onPhase?.('Installing');
     try {
       while (!signal?.aborted) {
         const status = await post('agents.add.status', { runId });
         if (signal?.aborted) break;
         if (status?.phaseLabel) onPhase?.(status.phaseLabel);
         if (status?.status === 'completed' || status?.status === 'done') {
-          return { ok: true };
+          window.dispatchEvent(new CustomEvent('jackalope:agents-changed'));
+          return { ok: true, logFile: status.logFile ?? null, logTail: status.logTail ?? '' };
         }
         if (status?.status === 'failed' || status?.status === 'canceled' || status?.status === 'cancelled') {
           const msg = status.error || `Could not install ${helper.label}.`;
-          return { ok: false, message: String(msg).split(/\r?\n/)[0].slice(0, 140), details: status.details || msg };
+          return {
+            ok: false,
+            message: String(msg).split(/\r?\n/)[0].slice(0, 140),
+            details: status.details || msg,
+            logFile: status.logFile ?? null,
+            logTail: status.logTail ?? '',
+          };
         }
         await new Promise((r) => setTimeout(r, 400));
       }
@@ -2697,8 +2748,8 @@ const guidedSetup = createGuidedSetup({
     const signal = opts?.signal;
     const onPhase = opts?.onPhase;
     const payload = helper.customBinary
-      ? { consent: true, mode: 'connect-only', custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
-      : { consent: true, mode: 'connect-only', catalogId: helper.catalogId || helper.id };
+      ? { consent: true, mode: 'connect-only', attachIfRunning: true, custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
+      : { consent: true, mode: 'connect-only', attachIfRunning: true, catalogId: helper.catalogId || helper.id };
     let started;
     try {
       started = await post('agents.add.start', payload);
@@ -2716,11 +2767,18 @@ const guidedSetup = createGuidedSetup({
         if (status?.phaseLabel) onPhase?.(status.phaseLabel);
         if (status?.status === 'completed' || status?.status === 'done') {
           await refresh();
-          return { ok: true };
+          window.dispatchEvent(new CustomEvent('jackalope:agents-changed'));
+          return { ok: true, logFile: status.logFile ?? null, logTail: status.logTail ?? '' };
         }
         if (status?.status === 'failed' || status?.status === 'canceled' || status?.status === 'cancelled') {
           const msg = status.error || `Could not connect ${helper.label}.`;
-          return { ok: false, message: String(msg).split(/\r?\n/)[0].slice(0, 140), details: status.details || msg };
+          return {
+            ok: false,
+            message: String(msg).split(/\r?\n/)[0].slice(0, 140),
+            details: status.details || msg,
+            logFile: status.logFile ?? null,
+            logTail: status.logTail ?? '',
+          };
         }
         const waitingSignIn = Boolean(status?.waitingForUser || status?.needsUser || status?.phases?.['sign-in']?.status === 'waiting');
         if (waitingSignIn && !signInShown) {
@@ -2742,7 +2800,7 @@ const guidedSetup = createGuidedSetup({
     }
   },
   cancelOnboardingRun: (runId) => post('agents.add.cancel', { runId }),
-  openLogFolder: () => post('tool.openLogFolder', {}),
+  openLogFolder: (filePath) => post('tool.openLogFolder', filePath ? { filePath } : {}),
   copyDetails: (text) => copyPlainText(text),
   async addChatProfile({ provider, label, tier = 'free', role = 'reviewer' }) {
     const res = await muxChatAction('add', { provider, label, tier, role, autoCreatePane: true });
@@ -3448,6 +3506,10 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         uiState = 'failed';
       } else if (trulyReady) {
         uiState = 'ready';
+      } else if (rawState === 'needs_signin') {
+        uiState = 'needs_signin';
+      } else if (rawState === 'installed') {
+        uiState = 'installed';
       } else if (rawState === 'disabled') {
         uiState = 'disabled';
       } else if (rawState === 'installed_unverified' || entry.installed === true) {
@@ -3464,6 +3526,8 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         binary: entry.binary || matched?.binary || entry.id,
         providerId: entry.providerId || matched?.providerId || entry.id,
         version: entry.version ?? matched?.version ?? null,
+        signInState: entry.signInState ?? (trulyReady ? 'signed_in' : entry.installed ? 'unknown' : 'not_installed'),
+        signInCommand: entry.signInCommand ?? null,
         source: entry.builtIn ? 'builtin' : (matched?.source || 'user'),
         builtIn: Boolean(entry.builtIn),
         canWrite: Boolean(matched ? (matched.canWrite ?? matched.workspaceWrite) : entry.builtIn),
@@ -3480,7 +3544,7 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         addedAgent: matched,
       };
 
-      if (uiState === 'ready' || uiState === 'needs_signin' || uiState === 'failed' || uiState === 'disabled') {
+      if (uiState === 'ready' || uiState === 'installed' || uiState === 'needs_signin' || uiState === 'failed' || uiState === 'disabled') {
         yourRows.push(row);
       } else if (row.advanced) {
         moreRows.push(row);
@@ -3544,9 +3608,11 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
 
   function pillMeta(uiState) {
     switch (uiState) {
-      case 'ready': return { label: 'Ready', cls: 'agent-pill is-ready' };
+      case 'ready': return { label: 'Signed in', cls: 'agent-pill is-ready' };
       case 'installing': return { label: 'Installing', cls: 'agent-pill is-attention' };
-      case 'needs_signin': return { label: 'Needs sign-in', cls: 'agent-pill is-attention' };
+      case 'needs_signin': return { label: 'Installed, sign-in needed', cls: 'agent-pill is-attention' };
+      case 'installed': return { label: 'Installed', cls: 'agent-pill is-attention' };
+      case 'unknown': return { label: 'Unknown', cls: 'agent-pill is-muted' };
       case 'failed': return { label: 'Check failed', cls: 'agent-pill is-failed' };
       case 'disabled': return { label: 'Disabled', cls: 'agent-pill is-muted' };
       case 'installed_unverified': return { label: 'Not set up', cls: 'agent-pill is-attention' };
@@ -3625,6 +3691,25 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         }
       };
 
+      const startSignIn = async () => {
+        try {
+          const res = await post('agents.signIn', { id: targetAgent.id });
+          openMenuKey = null;
+          tell(`Opened terminal for ${targetAgent.label} (${res.commandText || targetAgent.binary}). Finish signing in, then click Check status.`);
+          if (typeof showView === 'function') showView('workbench');
+        } catch (error) {
+          tell(error instanceof Error ? error.message : String(error), true);
+        }
+      };
+
+      if (row.uiState === 'needs_signin' || row.uiState === 'installed' || row.signInState !== 'signed_in') {
+        addMenuItem('Sign in', () => { void startSignIn(); });
+      }
+      addMenuItem('Check status', () => {
+        openMenuKey = null;
+        void refreshAgents();
+      });
+
       addMenuItem('Use for Building', () => { void changeAction({ preset: 'building' }, `${targetAgent.label} set for Building.`); });
       addMenuItem('Use for Reviewing', () => { void changeAction({ preset: 'reviewing' }, `${targetAgent.label} set for Reviewing.`); });
       addMenuItem('Use for Everything', () => { void changeAction({ preset: 'everything' }, `${targetAgent.label} set for Everything.`); });
@@ -3676,7 +3761,9 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
       if (row.uiState === 'disabled') {
         subText = 'Disabled in task routes';
       } else if (row.uiState === 'needs_signin') {
-        subText = 'Finish signing in to continue';
+        subText = 'Sign in to use this agent';
+      } else if (row.uiState === 'installed') {
+        subText = 'Installed — sign in to use';
       } else if (row.uiState === 'failed') {
         subText = row.changedSinceOnboarding ? 'CLI changed since setup — re-verify' : 'Verification check failed';
       } else {
@@ -3717,6 +3804,20 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
 
     const actions = item('div', undefined, 'agent-actions');
     if (section === 'your') {
+      if (row.uiState === 'needs_signin' || row.uiState === 'installed') {
+        const signInBtn = button('Sign in', async () => {
+          try {
+            const res = await post('agents.signIn', { id: row.agentId });
+            tell(`Opened terminal for ${row.label} (${res.commandText || row.binary}). Finish signing in, then click Check status.`);
+            if (typeof showView === 'function') showView('workbench');
+          } catch (error) {
+            tell(error instanceof Error ? error.message : String(error), true);
+          }
+        });
+        signInBtn.className = 'btn btn-compact';
+        signInBtn.setAttribute('aria-label', `Sign in to ${row.label}`);
+        actions.append(signInBtn);
+      }
       actions.append(renderAgentMenu(row));
     } else if (!row.advanced && row.catalogEntry) {
       if (row.uiState === 'installed_unverified') {
@@ -3837,6 +3938,16 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
 
     if (yourRows.length) {
       addedList.replaceChildren(...yourRows.map((row) => renderAgentRow(row, 'your')));
+      const anyDetected = [...catalogEntries, ...addedAgents].some((entry) => entry && (
+        entry.installed === true
+        || entry.available === true
+        || ['ready', 'signed_in', 'installed', 'needs_signin', 'installed_unverified'].includes(String(entry.state ?? '').toLowerCase())
+      ));
+      try {
+        if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('jackalope:agents-changed', { detail: { hasAgent: anyDetected } }));
+        }
+      } catch {}
     } else {
       addedList.replaceChildren(item('p', 'No agents ready yet.', 'empty agent-empty'));
     }

@@ -708,7 +708,9 @@ test('agents.catalog computes true state (not_installed, installed_unverified, r
       assert.equal(byIdNone['claude-code'].state, 'not_installed');
       assert.equal(byIdNone['claude-code'].alreadyAdded, false);
 
-      // 2. Install codex, agy, claude, aider: codex & agy become ready; claude-code & aider stay installed_unverified
+      // 2. Install codex, agy, claude, aider: codex (stub status exit 0) becomes ready;
+      //    agy (no documented CLI status command) shows 'installed' instead of guessing ready;
+      //    claude-code & aider stay installed_unverified
       installedBins.add('codex');
       installedBins.add('agy');
       installedBins.add('claude');
@@ -717,8 +719,9 @@ test('agents.catalog computes true state (not_installed, installed_unverified, r
       const byIdInstalled = Object.fromEntries(catInstalled.json.result.entries.map((e) => [e.id, e]));
       assert.equal(byIdInstalled.codex.state, 'ready');
       assert.equal(byIdInstalled.codex.alreadyAdded, true);
-      assert.equal(byIdInstalled.agy.state, 'ready');
-      assert.equal(byIdInstalled.agy.alreadyAdded, true);
+      assert.equal(byIdInstalled.agy.state, 'installed');
+      assert.equal(byIdInstalled.agy.signInState, 'unknown');
+      assert.equal(byIdInstalled.agy.alreadyAdded, false);
       assert.equal(byIdInstalled['claude-code'].state, 'installed_unverified');
       assert.equal(byIdInstalled['claude-code'].alreadyAdded, false);
       assert.equal(byIdInstalled.aider.state, 'installed_unverified');

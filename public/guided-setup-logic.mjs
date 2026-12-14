@@ -592,6 +592,61 @@ export function findBannedJargon(text) {
 
 export const DEFAULT_STEP_TIMEOUT_MS = 45_000;
 export const DEFAULT_INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
+export const NO_AGENT_DETECTED_NOTE = 'Install at least one agent to use this. You can do that in Settings > Agents.';
+
+/**
+ * Pure check: returns true when at least one agent is installed or available.
+ * @param {Array<{ installed?: boolean, available?: boolean, state?: string, uiState?: string }> | null | undefined} agents
+ * @returns {boolean}
+ */
+export function hasDetectedAgent(agents) {
+  if (!Array.isArray(agents) || !agents.length) return false;
+  return agents.some((a) => {
+    if (!a || typeof a !== 'object') return false;
+    if (a.installed === true || a.available === true) return true;
+    const st = String(a.uiState ?? a.state ?? '').toLowerCase();
+    return ['ready', 'signed_in', 'installed', 'needs_signin', 'installed_unverified'].includes(st);
+  });
+}
+
+/**
+ * Pure positioning function for the progress bar mascot sprite.
+ * Keeps the sprite fully inside [0, barWidthPx - spriteWidthPx] at 0% and 100%,
+ * and returns mode: 'indeterminate' when progress cannot be measured.
+ * @param {{ completed?: number, total?: number, indeterminate?: boolean, barWidthPx?: number, spriteWidthPx?: number }} [opts]
+ */
+export function computeMascotProgress({
+  completed = 0,
+  total = 0,
+  indeterminate = false,
+  barWidthPx = 200,
+  spriteWidthPx = 20,
+} = {}) {
+  const safeSprite = Math.max(1, Number(spriteWidthPx) || 20);
+  const safeBar = Math.max(safeSprite, Number(barWidthPx) || 200);
+  const maxLeft = Math.max(0, safeBar - safeSprite);
+  if (indeterminate || !total || total <= 0) {
+    return {
+      percent: 0,
+      fillPercent: 0,
+      leftPx: Math.round(maxLeft / 2),
+      leftPercent: 50,
+      mode: /** @type {'indeterminate'} */ ('indeterminate'),
+    };
+  }
+  const ratio = Math.max(0, Math.min(1, completed / total));
+  const fillPercent = Math.round(ratio * 100);
+  const rawLeft = ratio * safeBar - safeSprite;
+  const leftPx = Math.max(0, Math.min(maxLeft, Math.round(rawLeft)));
+  const leftPercent = safeBar > 0 ? Math.max(0, Math.min(100, (leftPx / safeBar) * 100)) : 0;
+  return {
+    percent: fillPercent,
+    fillPercent,
+    leftPx,
+    leftPercent,
+    mode: /** @type {'determinate'} */ ('determinate'),
+  };
+}
 
 /**
  * Honest finish heading: only says "You're all set!" when zero items failed or are pending.
@@ -637,9 +692,9 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false } = {})
  *
  * @param {ReturnType<typeof createInitialWizardState>} state
  * @param {{
- *   onboardHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
- *   installHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, activeRun?: any }>,
- *   connectHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
+ *   onboardHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, logFile?: string | null, logTail?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
+ *   installHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any }>,
+ *   connectHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, logFile?: string | null, logTail?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
  *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<void>,
@@ -651,6 +706,8 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false } = {})
  *     phase?: string,
  *     message?: string,
  *     details?: string,
+ *     logFile?: string | null,
+ *     logTail?: string,
  *     activeRun?: any,
  *     retry?: () => Promise<any>,
  *   }) => void,
@@ -660,7 +717,7 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false } = {})
  * }} handlers
  */
 export async function applyWizardPlan(state, handlers) {
-  /** @type {Array<{ key: string, label: string, ok: boolean, status: 'done' | 'skipped' | 'pending' | 'failed', message?: string, details?: string, activeRun?: any, docked?: boolean, retry?: () => Promise<any> }>} */
+  /** @type {Array<{ key: string, label: string, ok: boolean, status: 'done' | 'skipped' | 'pending' | 'failed', message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, docked?: boolean, retry?: () => Promise<any> }>} */
   const summary = [];
   const timeoutMs = typeof handlers.stepTimeoutMs === 'number' && handlers.stepTimeoutMs > 0
     ? handlers.stepTimeoutMs
@@ -742,6 +799,8 @@ export async function applyWizardPlan(state, handlers) {
         const status = res.skipped ? 'skipped' : (res.pending ? 'pending' : 'failed');
         const msg = res.message || `Could not finish ${label.toLowerCase()}.`;
         const details = typeof res.details === 'string' ? res.details : '';
+        const logFile = typeof res.logFile === 'string' ? res.logFile : null;
+        const logTail = typeof res.logTail === 'string' ? res.logTail : '';
         handlers.onStepUpdate?.({
           key,
           label,
@@ -749,10 +808,12 @@ export async function applyWizardPlan(state, handlers) {
           phase: status === 'skipped' ? 'Skipped' : (status === 'pending' ? 'Sign in later' : 'Needs attention'),
           message: msg,
           details,
+          logFile,
+          logTail,
           activeRun: res.activeRun,
           retry,
         });
-        const entry = { key, label, ok: false, status, message: msg, details, activeRun: res.activeRun, retry };
+        const entry = { key, label, ok: false, status, message: msg, details, logFile, logTail, activeRun: res.activeRun, retry };
         upsertSummary(entry);
         return entry;
       }
@@ -794,32 +855,52 @@ export async function applyWizardPlan(state, handlers) {
   const useSplitAgentSteps = typeof installFn === 'function' && typeof connectFn === 'function';
 
   // 1. Onboard each ticked helper not yet ready (and optional custom helper)
-  for (const id of state.selectedHelpers) {
-    if (signal?.aborted) break;
-    const helper = state.helpers.find((h) => h.id === id);
-    if (!helper || helper.unsupported || helper.ready) continue;
-    if (!helper.found && !helper.autoInstall) continue;
-    const spec = { id: helper.id, label: helper.label, catalogId: helper.catalogId };
-    if (useSplitAgentSteps) {
-      let installed = helper.found;
-      if (!helper.found && helper.autoInstall) {
-        const installEntry = await runTask(
-          `helper-install-${id}`,
+  // When split Install/Connect handlers are supplied:
+  //   Phase 1a: Install EVERY selected uninstalled agent first (in parallel, independent per-agent locks)
+  //   Phase 1b: THEN Connect/sign in each installed agent one by one (each skippable)
+  if (useSplitAgentSteps) {
+    /** @type {Array<{ helper: any, spec: { id: string, label: string, catalogId: string | null } }>} */
+    const toInstall = [];
+    /** @type {Array<{ helper: any, spec: { id: string, label: string, catalogId: string | null } }>} */
+    const readyToConnect = [];
+    for (const id of state.selectedHelpers) {
+      const helper = state.helpers.find((h) => h.id === id);
+      if (!helper || helper.unsupported || helper.ready) continue;
+      if (!helper.found && !helper.autoInstall) continue;
+      const spec = { id: helper.id, label: helper.label, catalogId: helper.catalogId };
+      if (!helper.found && helper.autoInstall) toInstall.push({ helper, spec });
+      else readyToConnect.push({ helper, spec });
+    }
+    if (!signal?.aborted && toInstall.length) {
+      const installResults = await Promise.all(toInstall.map(async ({ helper, spec }) => {
+        const entry = await runTask(
+          `helper-install-${helper.id}`,
           `Install ${helper.label}`,
           (stepSignal, ctx) => installFn(spec, { signal: stepSignal, onPhase: ctx.onPhase }),
           { timeoutMs: installTimeoutMs, initialPhase: 'Downloading' },
         );
-        installed = Boolean(installEntry?.ok);
+        return { helper, spec, ok: Boolean(entry?.ok) };
+      }));
+      for (const item of installResults) {
+        if (item.ok) readyToConnect.push({ helper: item.helper, spec: item.spec });
       }
-      if (installed && !signal?.aborted) {
-        await runTask(
-          `helper-connect-${id}`,
-          `Connect ${helper.label}`,
-          (stepSignal, ctx) => connectFn(spec, { signal: stepSignal, onPhase: ctx.onPhase }),
-          { timeoutMs: null, initialPhase: 'Checking' },
-        );
-      }
-    } else if (typeof onboardFn === 'function') {
+    }
+    for (const { helper, spec } of readyToConnect) {
+      if (signal?.aborted) break;
+      await runTask(
+        `helper-connect-${helper.id}`,
+        `Connect ${helper.label}`,
+        (stepSignal, ctx) => connectFn(spec, { signal: stepSignal, onPhase: ctx.onPhase }),
+        { timeoutMs: null, initialPhase: 'Checking' },
+      );
+    }
+  } else if (typeof onboardFn === 'function') {
+    for (const id of state.selectedHelpers) {
+      if (signal?.aborted) break;
+      const helper = state.helpers.find((h) => h.id === id);
+      if (!helper || helper.unsupported || helper.ready) continue;
+      if (!helper.found && !helper.autoInstall) continue;
+      const spec = { id: helper.id, label: helper.label, catalogId: helper.catalogId };
       await runTask(
         `helper-${id}`,
         helper.found ? `Connect ${helper.label}` : `Install and connect ${helper.label}`,

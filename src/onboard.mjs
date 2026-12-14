@@ -475,6 +475,36 @@ function existsSafe(filePath) {
   }
 }
 
+export async function probeAgentSignInStatus(entry, resolved, {
+  launcher = launch,
+  timeoutMs = 4_000,
+} = {}) {
+  const binary = entry?.binary || entry?.id || '';
+  const loginArgs = Array.isArray(entry?.signIn?.login) && entry.signIn.login.length ? entry.signIn.login : null;
+  const signInCommand = binary ? (loginArgs ? `${binary} ${loginArgs.join(' ')}` : binary) : null;
+  if (!resolved?.command) {
+    return { signInState: 'not_installed', signInCommand };
+  }
+  const statusArgs = Array.isArray(entry?.signIn?.status) && entry.signIn.status.length ? entry.signIn.status : null;
+  if (!statusArgs) {
+    // No documented CLI status command for this agent — never read credential files or guess.
+    return { signInState: 'unknown', signInCommand };
+  }
+  try {
+    const result = await launcher(resolved.command, [...(resolved.prefixArgs ?? []), ...statusArgs], {
+      timeout: timeoutMs,
+    });
+    if (result?.timedOut || /timed out/i.test(String(result?.reason || ''))) {
+      return { signInState: 'unknown', signInCommand };
+    }
+    const parsed = parseSignInStatus(result);
+    if (parsed.signedIn) return { signInState: 'signed_in', signInCommand };
+    return { signInState: 'sign_in_needed', signInCommand };
+  } catch {
+    return { signInState: 'unknown', signInCommand };
+  }
+}
+
 export async function onboardAgent({
   entry,
   preset,
@@ -552,10 +582,13 @@ export async function onboardAgent({
       signal?.throwIfAborted();
       emit('install', 'running', `Downloading and installing ${label}...`);
       let installResult;
+      let installCommandStr = '';
       if (typeof installer === 'function') {
+        installCommandStr = entry.install[platform] || '';
         installResult = await installer({ entry, platform, signal, timeout: installTimeoutMs });
       } else {
-        const invocation = buildInstallInvocation(entry.install[platform], { platform });
+        installCommandStr = entry.install[platform] || '';
+        const invocation = buildInstallInvocation(installCommandStr, { platform });
         installResult = await launcher(invocation.cmd, invocation.args, {
           signal,
           timeout: installTimeoutMs,
@@ -563,6 +596,7 @@ export async function onboardAgent({
         });
       }
       signal?.throwIfAborted();
+      const rawInstallOutput = `${installResult?.stdout || ''}\n${installResult?.stderr || ''}\n${installResult?.reason || ''}`.trim();
       // Always probe whether the agent binary actually got installed (known paths + PATH)
       // before reporting an install failure or timeout.
       resolved = resolver(providerId, { binaryFor: () => binary });
@@ -585,9 +619,27 @@ export async function onboardAgent({
           ? (timedOut ? `Installing ${label} timed out before the tool appeared.` : `Could not install ${label}.`)
           : `${label} finished installing, but Jackalope could not find the ${binary} binary.`;
         emit('install', 'failed', message, { details });
-        return { ok: false, phase: 'install', error: message, details };
+        return {
+          ok: false,
+          phase: 'install',
+          error: message,
+          details,
+          installCommand: installCommandStr,
+          exitCode: installResult?.code ?? null,
+          rawOutput: rawInstallOutput,
+        };
       }
       emit('install', 'passed', `${label} installed successfully.`);
+      if (mode === 'install-only') {
+        return {
+          ok: true,
+          installedOnly: true,
+          binary: resolved.command,
+          installCommand: installCommandStr,
+          exitCode: installResult?.code ?? 0,
+          rawOutput: rawInstallOutput,
+        };
+      }
     } else {
       const message = `${label} is not installed. Install ${binary} first, then try again.`;
       emit('detect', 'failed', message, { details: resolved.error || '' });
