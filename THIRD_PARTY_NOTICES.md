@@ -11,6 +11,11 @@ J.A.C.K.A.L.O.P.E. is licensed under the MIT License (`LICENSE`, Copyright (c) 2
 
 ## Build-Time / Release-Only Components (Windows Desktop ZIP)
 
+### Node.js
+- **Files (in compiled Windows release ZIP only; not committed to Git)**: `runtime/node/` (`node.exe`, `npm`, `npx`, and supporting runtime files)
+- **License**: MIT — full license text is included at `runtime/node/LICENSE` inside the release ZIP (downloaded and SHA-256 verified during `desktop/package-release.ps1` from `desktop/node-runtime.json`).
+- **Source**: https://nodejs.org/
+
 ### Microsoft Edge WebView2 SDK
 - **Files (in compiled Windows release ZIP only; not committed to Git)**: `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll`
 - **License**: Microsoft Edge WebView2 SDK License (downloaded during `desktop/build.ps1` from NuGet).

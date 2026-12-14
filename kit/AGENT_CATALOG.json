@@ -25,7 +25,7 @@
     "providerId": "codex",
     "planNote": "Requires ChatGPT Plus, Pro, Business, Edu, or Enterprise (or an OpenAI API key).",
     "install": {
-      "win32": "npm install -g @openai/codex",
+      "win32": "npm install -g --prefix \"$env:LOCALAPPDATA\\Jackalope\\tools\" @openai/codex",
       "darwin": "npm install -g @openai/codex",
       "linux": "npm install -g @openai/codex"
     },
@@ -33,7 +33,7 @@
     "docsUrl": "https://developers.openai.com/codex/cli/",
     "autoInstall": true,
     "knownPaths": {
-      "win32": ["%APPDATA%/npm", "%USERPROFILE%/.local/bin"],
+      "win32": ["%LOCALAPPDATA%/Jackalope/tools", "%APPDATA%/npm", "%USERPROFILE%/.local/bin"],
       "darwin": ["~/.npm-global/bin", "/usr/local/bin", "/opt/homebrew/bin"],
       "linux": ["~/.npm-global/bin", "~/.local/bin"]
     },

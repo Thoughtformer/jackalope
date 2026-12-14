@@ -148,10 +148,34 @@ test('package-release.ps1 builds self-contained ZIP extractable to path with spa
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'jackalope-pkg-check-')));
   const outDir = path.join(dir, 'release-out');
   const extractDir = path.join(dir, 'Jackalope Zip Test');
+  const fakeNodeStage = path.join(dir, 'fake-node', 'node-v24.0.0-win-x64');
+  const fakeNodeZip = path.join(dir, 'node-v24.0.0-win-x64.zip');
+  const fakeNodeCfg = path.join(dir, 'node-runtime.json');
   try {
+    await fs.mkdir(fakeNodeStage, { recursive: true });
+    await fs.writeFile(path.join(fakeNodeStage, 'node.exe'), 'fake-node-binary', 'utf8');
+    await fs.writeFile(path.join(fakeNodeStage, 'npm.cmd'), '@echo off\r\n', 'utf8');
+    await fs.writeFile(path.join(fakeNodeStage, 'LICENSE'), 'Node.js MIT License fixture\n', 'utf8');
+    execFileSync('pwsh', [
+      '-NoProfile', '-Command',
+      `Compress-Archive -Path '${path.join(dir, 'fake-node', '*').replace(/'/g, "''")}' -DestinationPath '${fakeNodeZip.replace(/'/g, "''")}' -Force`,
+    ], { stdio: 'pipe', windowsHide: true });
+    const fakeSha = execFileSync('pwsh', [
+      '-NoProfile', '-Command',
+      `(Get-FileHash -LiteralPath '${fakeNodeZip.replace(/'/g, "''")}' -Algorithm SHA256).Hash.ToLowerInvariant()`,
+    ], { encoding: 'utf8', windowsHide: true }).trim();
+    await fs.writeFile(fakeNodeCfg, JSON.stringify({
+      version: '24.0.0',
+      platform: 'win-x64',
+      url: 'https://nodejs.org/dist/v24.0.0/node-v24.0.0-win-x64.zip',
+      sha256: fakeSha,
+    }), 'utf8');
+
     execFileSync('pwsh', [
       '-NoProfile', '-File', path.resolve('desktop/package-release.ps1'),
       '-OutputDir', outDir,
+      '-NodeRuntimeConfig', fakeNodeCfg,
+      '-NodeArchivePath', fakeNodeZip,
     ], { stdio: 'pipe', windowsHide: true });
 
     const pkg = JSON.parse(await fs.readFile(path.resolve('package.json'), 'utf8'));

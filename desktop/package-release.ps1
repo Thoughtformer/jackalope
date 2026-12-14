@@ -1,35 +1,35 @@
 param(
-    [string]$OutputDir = ''
+    [string]$OutputDir = '',
+    [string]$NodeRuntimeConfig = '',
+    [string]$NodeArchivePath = '',
+    [string]$NodeCacheDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $prebuiltExe = Join-Path $project 'output\desktop\Jackalope.Desktop.exe'
 $desktopExe = $null
+$desktopBinDir = Join-Path $project 'output\desktop'
+$tempBuildDir = $null
+$isLocked = $false
 if (Test-Path -LiteralPath $prebuiltExe) {
-    $isLocked = $false
     try {
         $lockStream = [System.IO.File]::Open($prebuiltExe, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
         $lockStream.Close()
     } catch {
         $isLocked = $true
     }
-    if ($isLocked) {
-        $exeTime = (Get-Item -LiteralPath $prebuiltExe).LastWriteTimeUtc
-        $inputs = @('WorkbenchHost.cs', 'WindowChromeHitTest.cs', 'ThemedIcon.cs', 'jackalope.ico') |
-            ForEach-Object { Join-Path $PSScriptRoot $_ } |
-            Where-Object { Test-Path -LiteralPath $_ }
-        $newestInput = ($inputs | ForEach-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } | Sort-Object -Descending | Select-Object -First 1)
-        if (-not $newestInput -or $exeTime -ge $newestInput) {
-            Write-Warning "Jackalope is running; reusing up-to-date $prebuiltExe."
-            $desktopExe = $prebuiltExe
-        }
-    }
 }
-if (-not $desktopExe) {
+if ($isLocked) {
+    $tempBuildDir = Join-Path ([System.IO.Path]::GetTempPath()) ("jackalope-pkg-bin-" + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tempBuildDir | Out-Null
+    Write-Warning "Jackalope is running; compiling fresh Jackalope.Desktop.exe into temp staging folder."
+    $desktopExe = & (Join-Path $PSScriptRoot 'build.ps1') -OutExe (Join-Path $tempBuildDir 'Jackalope.Desktop.exe')
+    $desktopBinDir = $tempBuildDir
+} else {
     $desktopExe = & (Join-Path $PSScriptRoot 'build.ps1')
+    $desktopBinDir = Split-Path -Parent $desktopExe
 }
-$desktopBinDir = Split-Path -Parent $desktopExe
 
 $pkgPath = Join-Path $project 'package.json'
 $pkg = Get-Content -Raw -LiteralPath $pkgPath | ConvertFrom-Json
@@ -68,12 +68,22 @@ if (Test-Path -LiteralPath (Join-Path $project 'docs')) {
 
 # Ship default icon + compiled host binary and WebView2 runtime DLLs at the release root
 Copy-Item -Path (Join-Path $PSScriptRoot 'jackalope.ico') -Destination (Join-Path $stage 'desktop') -Force
-foreach ($binName in @('Jackalope.Desktop.exe', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll')) {
+Copy-Item -LiteralPath $desktopExe -Destination (Join-Path $stage 'Jackalope.Desktop.exe') -Force
+foreach ($binName in @('Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll')) {
     $srcBin = Join-Path $desktopBinDir $binName
     if (Test-Path -LiteralPath $srcBin) {
         Copy-Item -LiteralPath $srcBin -Destination (Join-Path $stage $binName) -Force
     }
 }
+if ($tempBuildDir -and (Test-Path -LiteralPath $tempBuildDir)) {
+    Remove-Item -LiteralPath $tempBuildDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# Bundle pinned Node.js runtime (verified against SHA-256) into runtime\node
+. (Join-Path $PSScriptRoot 'node-runtime-verify.ps1')
+$resolvedNodeConfig = if ($NodeRuntimeConfig) { $NodeRuntimeConfig } else { Join-Path $PSScriptRoot 'node-runtime.json' }
+$nodeArchive = Get-NodeRuntimeArchive -ConfigPath $resolvedNodeConfig -CacheDir $NodeCacheDir -LocalArchivePath $NodeArchivePath
+Expand-NodeRuntime -ArchivePath $nodeArchive -DestinationDir (Join-Path $stage 'runtime\node')
 
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -CompressionLevel Optimal
 $info = Get-Item -LiteralPath $zipPath

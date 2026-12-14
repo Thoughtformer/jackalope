@@ -448,6 +448,28 @@ Because OS window snapping cannot be verified in headless CI, check these manual
 - `Alt+Space` opens the system menu; taskbar click minimizes and restores with remembered window size.
 - Moving and maximizing on a second monitor with different DPI scaling respects that monitor's work area and keeps hit-testing aligned.
 
+### What is in the ZIP
+
+The Windows release ZIP (`jackalope-v<version>-win-x64.zip`) is self-contained for a clean Windows 11 machine:
+
+- `Jackalope.Desktop.exe` and the WebView2 SDK loader DLLs (`Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll`).
+- `runtime\node\` — a pinned, SHA-256-verified Windows x64 Node.js LTS distribution (`node.exe`, `npm`, `npx`, and `runtime\node\LICENSE`). Jackalope resolves `runtime\node\node.exe` first, falling back to `node.exe` >= 24 on `PATH` for git-clone installs. When bundled Node is active, `runtime\node` and `%LOCALAPPDATA%\Jackalope\tools` are prepended to `PATH` for Jackalope's own server and terminals only (never modifying your system/user `PATH` or registry).
+- Application code (`src/`, `public/`, `bin/`, `kit/`, `agents/`, `browser-skin/`, `docs/`), `package.json`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`.
+
+### If Jackalope will not start
+
+Jackalope writes a rotated startup log (with your profile path redacted as `%USERPROFILE%`, no tokens or secrets) to `%LOCALAPPDATA%\Jackalope\logs\startup.log`. If a prerequisite is missing or the local server fails to start, Jackalope displays a plain-language dialog with **Copy details** (and **Open the download page** when a runtime download is needed):
+
+- **WebView2 Runtime missing:** Click **Open the download page** to install the Microsoft Edge WebView2 Evergreen Runtime (`https://developer.microsoft.com/microsoft-edge/webview2/`), then reopen Jackalope.
+- **Node.js missing or too old:** On a release ZIP install, re-extract the entire ZIP so `runtime\node\node.exe` is present. On a git clone, install Node.js 24 or newer.
+- **Local server failed to start:** Review the log tail in the dialog (or click **Copy details**), close any stray Jackalope processes, and reopen the app.
+
+### Updating the pinned Node.js version
+
+1. Pick a Windows x64 Node.js LTS release >= 24 from `https://nodejs.org/dist/` and copy the `node-v<version>-win-x64.zip` SHA-256 hash from that release's `SHASUMS256.txt`.
+2. Update `version`, `url`, and `sha256` in `desktop/node-runtime.json`.
+3. Rebuild with `pwsh -NoProfile -File desktop\package-release.ps1` (downloads are cached in `%LOCALAPPDATA%\Jackalope\build-cache` and fail closed on any SHA-256 mismatch).
+
 ## 8. For agents reading this file
 
 - Repository facts: Node ESM, zero npm runtime dependencies, tests with `npm test` (`node --test`).
