@@ -1,3 +1,7 @@
+param(
+    [string]$OutExe = ''
+)
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $appUserModelId = 'Thoughtformer.Jackalope.Desktop'
@@ -7,6 +11,12 @@ $managed = Join-Path $sdk 'lib/net462'
 $desktop = Join-Path $project 'output/desktop'
 New-Item -ItemType Directory -Path $desktop -Force | Out-Null
 $program = Join-Path $desktop 'Jackalope.Desktop.exe'
+$isCustomOut = -not [string]::IsNullOrWhiteSpace($OutExe)
+if ($isCustomOut) {
+    $outParent = Split-Path -Parent $OutExe
+    if ($outParent) { New-Item -ItemType Directory -Path $outParent -Force | Out-Null }
+    $program = $OutExe
+}
 $loader = Join-Path $sdk 'runtimes/win-x64/native/WebView2Loader.dll'
 
 if (-not (Test-Path -LiteralPath (Join-Path $managed 'Microsoft.Web.WebView2.WinForms.dll'))) {
@@ -48,9 +58,10 @@ if (Test-Path -LiteralPath $program) {
     }
 }
 
-$core = Join-Path $desktop 'Microsoft.Web.WebView2.Core.dll'
-$forms = Join-Path $desktop 'Microsoft.Web.WebView2.WinForms.dll'
-$loaderDest = Join-Path $desktop 'WebView2Loader.dll'
+$binDest = if ($isCustomOut -and $outParent) { $outParent } else { $desktop }
+$core = Join-Path $binDest 'Microsoft.Web.WebView2.Core.dll'
+$forms = Join-Path $binDest 'Microsoft.Web.WebView2.WinForms.dll'
+$loaderDest = Join-Path $binDest 'WebView2Loader.dll'
 foreach ($pair in @(
     @((Join-Path $managed 'Microsoft.Web.WebView2.Core.dll'), $core),
     @((Join-Path $managed 'Microsoft.Web.WebView2.WinForms.dll'), $forms),
@@ -67,6 +78,7 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $source = Join-Path $PSScriptRoot 'WorkbenchHost.cs'
 $hitTestSource = Join-Path $PSScriptRoot 'WindowChromeHitTest.cs'
 $themedIconSource = Join-Path $PSScriptRoot 'ThemedIcon.cs'
+$nodeRuntimeSource = Join-Path $PSScriptRoot 'NodeRuntime.cs'
 $icon = Join-Path $PSScriptRoot 'jackalope.ico'
 $iconArg = if (Test-Path -LiteralPath $icon) { "/win32icon:$icon" } else { $null }
 $cscArgs = @('/nologo', '/target:winexe', '/platform:x64', "/out:$program", "/reference:$core", "/reference:$forms", '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/reference:System.Management.dll', '/reference:System.Web.Extensions.dll', '/reference:Microsoft.CSharp.dll')
@@ -74,8 +86,14 @@ if ($iconArg) { $cscArgs += $iconArg }
 $cscArgs += $source
 $cscArgs += $hitTestSource
 $cscArgs += $themedIconSource
+$cscArgs += $nodeRuntimeSource
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile the JACKALOPE desktop host.' }
+
+if ($isCustomOut) {
+    Write-Output $program
+    exit 0
+}
 
 . (Join-Path $PSScriptRoot 'repair-taskbar-pin.ps1')
 

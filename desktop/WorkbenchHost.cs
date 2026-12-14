@@ -90,11 +90,55 @@ sealed class WorkbenchHost : Form
 
         if (args.Length > 1) return;
 
-        var projectRoot = FindProjectRoot(AppDomain.CurrentDomain.BaseDirectory);
+        var startupUserDataDir = ThemedIcon.GetUserDataDir(Environment.GetEnvironmentVariable("JACKALOPE_USER_DATA_DIR"), null);
+        var startupLogPath = NodeRuntime.GetStartupLogPath(startupUserDataDir);
+        var exeDir = AppDomain.CurrentDomain.BaseDirectory;
+
+        var projectRoot = FindProjectRoot(exeDir);
         if (projectRoot == null) {
-            MessageBox.Show("Could not locate src\\server.mjs from " + AppDomain.CurrentDomain.BaseDirectory, "J.A.C.K.A.L.O.P.E.");
+            NodeRuntime.AppendStartupLog(startupLogPath, "Startup failed: could not locate src\\server.mjs from " + exeDir);
+            NodeRuntime.ShowStartupErrorDialog(
+                "Installation is incomplete",
+                "J.A.C.K.A.L.O.P.E. could not find its application files (src\\server.mjs). Please extract the entire release ZIP into a folder and run Jackalope.Desktop.exe from there.",
+                NodeRuntime.ReadStartupLogTail(startupLogPath, 10),
+                null,
+                startupLogPath);
             return;
         }
+
+        if (!NodeRuntime.IsWebView2RuntimeInstalled()) {
+            NodeRuntime.AppendStartupLog(startupLogPath, "Startup failed: Microsoft Edge WebView2 Runtime is not installed.");
+            NodeRuntime.ShowStartupErrorDialog(
+                "Microsoft Edge WebView2 Runtime is required",
+                "J.A.C.K.A.L.O.P.E. needs the Microsoft Edge WebView2 Runtime to display its window. Click 'Open the download page' to install the Evergreen Standalone Installer, then open Jackalope again.",
+                null,
+                NodeRuntime.WebView2DownloadUrl,
+                startupLogPath);
+            return;
+        }
+
+        var nodeResolution = NodeRuntime.ResolveNode(exeDir);
+        if (nodeResolution.Status != "bundled" && nodeResolution.Status != "path") {
+            var isTooOld = nodeResolution.Status == "too-old";
+            NodeRuntime.AppendStartupLog(startupLogPath, isTooOld
+                ? "Startup failed: Node.js on PATH is v" + nodeResolution.MajorVersion + " (requires >= " + NodeRuntime.MinimumMajorVersion + ") and bundled runtime\\node\\node.exe was not found."
+                : "Startup failed: bundled runtime\\node\\node.exe was not found and no Node.js >= " + NodeRuntime.MinimumMajorVersion + " was found on PATH.");
+            var heading = isTooOld
+                ? "Node.js " + NodeRuntime.MinimumMajorVersion + " or newer is required"
+                : "Node.js runtime is missing";
+            var explanation = isTooOld
+                ? "This installation is missing its bundled Node.js runtime and the Node.js found on this computer (v" + nodeResolution.MajorVersion + ") is too old. If you downloaded the release ZIP, please re-extract the full ZIP. If you are running from a git clone, install Node.js " + NodeRuntime.MinimumMajorVersion + " or newer."
+                : "This installation is incomplete: the bundled Node.js runtime was not found. If you downloaded the release ZIP, please re-extract the full ZIP. If you are running from a git clone, install Node.js " + NodeRuntime.MinimumMajorVersion + " or newer.";
+            NodeRuntime.ShowStartupErrorDialog(
+                heading,
+                explanation,
+                null,
+                NodeRuntime.NodeDownloadUrl,
+                startupLogPath);
+            return;
+        }
+
+        NodeRuntime.AppendStartupLog(startupLogPath, "Resolved Node (" + nodeResolution.Status + ", v" + nodeResolution.MajorVersion + "): " + nodeResolution.NodePath);
         var workspaceRoot = args.Length == 1 && Directory.Exists(args[0]) ? Path.GetFullPath(args[0]) : projectRoot;
         var port = FindFreeLoopbackPort();
         var origin = new Uri("http://127.0.0.1:" + port + "/");
@@ -107,16 +151,37 @@ sealed class WorkbenchHost : Form
             Environment.SetEnvironmentVariable("JACKALOPE_API_TOKEN", sb.ToString());
         }
 
+        var toolsDir = NodeRuntime.GetToolsDir(startupUserDataDir);
+        var serverLogs = new Queue<string>();
+        var serverLogLock = new object();
         Process server = null;
         try {
-            server = StartHiddenNodeServer(projectRoot, port);
-            if (!WaitForServerReady(origin, server, 8000)) {
-                MessageBox.Show("J.A.C.K.A.L.O.P.E. server failed to start. Check that Node.js >= 24 is installed on PATH.", "J.A.C.K.A.L.O.P.E.");
+            server = StartHiddenNodeServer(projectRoot, port, nodeResolution, toolsDir, startupLogPath, serverLogs, serverLogLock);
+            if (!WaitForServerReady(origin, server, 12000)) {
+                NodeRuntime.AppendStartupLog(startupLogPath, "Startup failed: local server did not become ready on port " + port + ".");
+                string tail;
+                lock (serverLogLock) {
+                    tail = serverLogs.Count > 0
+                        ? String.Join(Environment.NewLine, serverLogs.ToArray())
+                        : NodeRuntime.ReadStartupLogTail(startupLogPath, 15);
+                }
+                NodeRuntime.ShowStartupErrorDialog(
+                    "J.A.C.K.A.L.O.P.E. could not start its local server",
+                    "The local workbench server did not respond in time. Try closing any stuck Jackalope processes and opening the app again, or re-extract the release ZIP.",
+                    tail,
+                    null,
+                    startupLogPath);
                 return;
             }
             Application.Run(new WorkbenchHost(origin, workspaceRoot));
         } catch (Exception error) {
-            MessageBox.Show(error.Message, "J.A.C.K.A.L.O.P.E.");
+            NodeRuntime.AppendStartupLog(startupLogPath, "Startup exception (" + error.GetType().Name + "): " + error.Message);
+            NodeRuntime.ShowStartupErrorDialog(
+                "J.A.C.K.A.L.O.P.E. could not start",
+                "An unexpected error prevented Jackalope from starting. Re-extract the release ZIP or use 'Copy details' below to share the startup log.",
+                NodeRuntime.ReadStartupLogTail(startupLogPath, 15),
+                null,
+                startupLogPath);
         } finally {
             if (server != null) {
                 try {
@@ -148,11 +213,18 @@ sealed class WorkbenchHost : Form
         }
     }
 
-    static Process StartHiddenNodeServer(string projectRoot, int port)
+    static Process StartHiddenNodeServer(
+        string projectRoot,
+        int port,
+        NodeResolution nodeResolution,
+        string toolsDir,
+        string startupLogPath,
+        Queue<string> serverLogs,
+        object serverLogLock)
     {
         var script = "import { startWorkspace } from './src/server.mjs'; await startWorkspace({ port: " + port + " });";
         var info = new ProcessStartInfo {
-            FileName = "node.exe",
+            FileName = nodeResolution.NodePath,
             Arguments = "--input-type=module -e " + Quote(script),
             WorkingDirectory = projectRoot,
             UseShellExecute = false,
@@ -162,11 +234,27 @@ sealed class WorkbenchHost : Form
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        var currentPath = info.EnvironmentVariables.ContainsKey("PATH")
+            ? info.EnvironmentVariables["PATH"]
+            : Environment.GetEnvironmentVariable("PATH");
+        info.EnvironmentVariables["PATH"] = NodeRuntime.BuildProcessPath(currentPath, nodeResolution.BundledDir, toolsDir);
+
         var proc = Process.Start(info);
         if (proc != null) {
             try { proc.StandardInput.Close(); } catch {}
-            proc.OutputDataReceived += (s, e) => {};
-            proc.ErrorDataReceived += (s, e) => {};
+            Action<string> capture = (line) => {
+                if (String.IsNullOrWhiteSpace(line)) return;
+                if (line.IndexOf("JACKALOPE_API_TOKEN", StringComparison.OrdinalIgnoreCase) >= 0) return;
+                if (line.IndexOf("/auth?n=", StringComparison.OrdinalIgnoreCase) >= 0) return;
+                var redacted = NodeRuntime.RedactUserProfile(line, null);
+                NodeRuntime.AppendStartupLog(startupLogPath, "[server] " + redacted);
+                lock (serverLogLock) {
+                    serverLogs.Enqueue(redacted);
+                    while (serverLogs.Count > 15) serverLogs.Dequeue();
+                }
+            };
+            proc.OutputDataReceived += (s, e) => capture(e.Data);
+            proc.ErrorDataReceived += (s, e) => capture(e.Data);
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
         }
@@ -265,7 +353,17 @@ sealed class WorkbenchHost : Form
                 }
                 workbench.CoreWebView2.Navigate(origin.AbsoluteUri);
             } catch (Exception error) {
-                MessageBox.Show(error.Message, "JACKALOPE");
+                var startupLogPath = NodeRuntime.GetStartupLogPath(userDataDir);
+                NodeRuntime.AppendStartupLog(startupLogPath, "WebView2 startup failed (" + error.GetType().Name + "): " + error.Message);
+                var missingRuntime = !NodeRuntime.IsWebView2RuntimeInstalled();
+                NodeRuntime.ShowStartupErrorDialog(
+                    missingRuntime ? "Microsoft Edge WebView2 Runtime is required" : "Could not initialize the desktop window",
+                    missingRuntime
+                        ? "J.A.C.K.A.L.O.P.E. needs the Microsoft Edge WebView2 Runtime to display its window. Click 'Open the download page' to install it, then open Jackalope again."
+                        : "The embedded WebView2 browser could not start. Make sure Microsoft Edge WebView2 Runtime is installed and try again, or use 'Copy details' to inspect the startup log.",
+                    NodeRuntime.ReadStartupLogTail(startupLogPath, 15),
+                    NodeRuntime.WebView2DownloadUrl,
+                    startupLogPath);
                 Close();
             }
         };
