@@ -154,7 +154,8 @@ test('package-release.ps1 builds self-contained ZIP extractable to path with spa
       '-OutputDir', outDir,
     ], { stdio: 'pipe', windowsHide: true });
 
-    const zipPath = path.join(outDir, 'jackalope-win-x64.zip');
+    const pkg = JSON.parse(await fs.readFile(path.resolve('package.json'), 'utf8'));
+    const zipPath = path.join(outDir, `jackalope-v${pkg.version}-win-x64.zip`);
     await fs.access(zipPath);
 
     // Extract into a different temp path with spaces

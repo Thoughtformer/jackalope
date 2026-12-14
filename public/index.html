@@ -23,6 +23,10 @@
       <h1 aria-label="J.A.C.K.A.L.O.P.E."><svg class="brand-wordmark" viewBox="0 0 71 7" aria-hidden="true" shape-rendering="crispEdges"><use href="#pixel-wordmark"/></svg></h1>
     </div>
     <nav class="navigation" aria-label="Workbench controls">
+      <div id="jackalope-update-pill" class="jackalope-update-pill" hidden>
+        <button type="button" id="jackalope-update-open" class="btn btn-compact jackalope-update-btn"><span class="update-pill-tag">Jackalope</span><span id="jackalope-update-label"></span></button>
+        <button type="button" id="jackalope-update-dismiss" class="btn btn-icon btn-compact jackalope-update-dismiss" aria-label="Dismiss Jackalope update notice" title="Dismiss this version">×</button>
+      </div>
       <button type="button" data-view="library">Library</button>
       <button type="button" data-view="providers">Accounts</button>
       <button type="button" data-view="activity">Settings</button>
@@ -193,6 +197,22 @@
               <button type="button" id="open-guide-btn" class="btn btn-compact">Open Guide (F1)</button>
             </div>
           </div>
+          <section id="about-section" class="composer about-section" aria-labelledby="about-heading">
+            <h3 id="about-heading">About &amp; Updates</h3>
+            <div class="about-update-row">
+              <label class="check"><input type="checkbox" id="check-for-updates-toggle" name="checkForUpdates" checked> Check for updates (once a day)</label>
+              <span id="update-check-info-slot"></span>
+            </div>
+            <div class="row about-actions">
+              <button type="button" id="check-updates-now-btn" class="btn btn-compact">Check now</button>
+              <span id="update-check-status" class="about-status" aria-live="polite"></span>
+            </div>
+            <dl id="about-details" class="about-details"></dl>
+            <div class="row about-actions">
+              <button type="button" id="copy-about-details-btn" class="btn btn-compact">Copy details</button>
+              <span id="copy-about-status" class="about-status" aria-live="polite"></span>
+            </div>
+          </section>
         </section>
         <section class="panel" aria-labelledby="keybindings-heading">
           <header class="panel-head"><div><h2 id="keybindings-heading">Keybindings</h2><p>Click any shortcut to rebind</p></div></header>
@@ -225,6 +245,20 @@
         <button type="button" id="guide-close" autofocus>Close</button>
       </header>
       <div id="guide-dialog-body" class="doc-dialog-body" tabindex="0"></div>
+    </div>
+  </dialog>
+
+  <dialog id="jackalope-update-dialog" class="doc-dialog update-dialog" aria-labelledby="jackalope-update-dialog-title">
+    <div class="doc-dialog-shell">
+      <header class="doc-dialog-head">
+        <h2 id="jackalope-update-dialog-title">Jackalope update available</h2>
+        <button type="button" id="jackalope-update-close" class="btn btn-compact">Close</button>
+      </header>
+      <div id="jackalope-update-body" class="doc-dialog-body" tabindex="0"></div>
+      <footer class="doc-dialog-foot">
+        <button type="button" id="jackalope-update-dismiss-dialog" class="btn btn-compact">Dismiss this version</button>
+        <button type="button" id="jackalope-update-close-foot" class="btn btn-compact">Close</button>
+      </footer>
     </div>
   </dialog>
 

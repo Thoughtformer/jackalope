@@ -391,6 +391,24 @@ ssh -L 4177:127.0.0.1:4177 <host>
 ```
 Then open `http://127.0.0.1:4177/status`. The server only accepts requests addressed to `127.0.0.1`, so a plain LAN address will not work.
 
+### 5.7 Updating Jackalope
+
+Jackalope has no installer and **never** downloads, installs, pulls, or runs updates by itself.
+
+**Update check:** By default, **Settings → About & Updates → Check for updates (once a day)** is on. At most once every 24 hours (and when you click **Check now**), the local server sends a single plain `GET` request to `https://api.github.com/repos/Thoughtformer/jackalope/releases/latest` with `User-Agent: Jackalope/<version>`, no token, no user data, and no identifiers — GitHub sees only your IP address, nothing else. Turning the toggle off stops all update requests.
+
+When a newer stable release exists, a compact **Jackalope** pill appears in the top bar (separate from the **herdr-core** pill). Clicking it shows release notes and manual instructions for your install type:
+
+- **Git clone install:** Close Jackalope first, then run in PowerShell:
+  ```powershell
+  git -C <repo> checkout main
+  git -C <repo> pull --ff-only origin main
+  pwsh -NoProfile -File <repo>\desktop\build.ps1
+  ```
+- **Release ZIP install:** Download the new ZIP from the GitHub release page, close Jackalope, extract it to a new folder, and launch it. Your settings, layouts-by-range, and backups live in your user data folder and are kept.
+
+You can check your current version, install type, Node version, `herdr-core` version, and data folders at any time in **Settings → About & Updates**, and use **Copy details** to copy a bug-report summary with `%USERPROFILE%` redacted.
+
 ## 6. Safety and trust
 
 - **Local only.** The server binds to `127.0.0.1`. Access needs a per-launch session (a one-time sign-in link or an HttpOnly cookie).

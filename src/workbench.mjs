@@ -863,6 +863,15 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       await Promise.allSettled([...previews.values()].map((preview) => preview.stop()));
       return { stopped: true };
     },
+    'tool.herdrVersion': async () => {
+      try {
+        const { stdout } = await execute(herdrExecutable(), ['--version'], { timeout: 3000, windowsHide: true });
+        const version = stdout.match(/\d+\.\d+\.\d+/)?.[0] || null;
+        return { version };
+      } catch {
+        return { version: null };
+      }
+    },
     'tool.coreUpdate': () => {
       if (Date.now() - updateCheckedAt >= 60 * 60 * 1000) {
         updateCheckedAt = Date.now();

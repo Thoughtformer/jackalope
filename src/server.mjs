@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { createControl } from './control.mjs';
@@ -13,6 +13,8 @@ import { importReply } from './mux/handoff.mjs';
 import { defaultAccountsFile } from './mux/router.mjs';
 import * as providerAdapters from './providers.mjs';
 import { openStore } from './store.mjs';
+import { createUpdateChecker, defaultUpdateCachePath } from './update-check.mjs';
+import { APP_VERSION, detectInstallInfo, formatAboutDetails, formatGitUpdateCommands, userDataDir } from './version.mjs';
 import { createWorkbench } from './workbench.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -326,9 +328,20 @@ function runBaselineCheck() {
 export async function startWorkspace({
   port = 4177, stateDirectory = join(root, '.jackalope'), workspaceRoot = root, adapters = providerAdapters,
   muxAccountsFile = defaultAccountsFile(), openChatProfile = openBrowserProfile,
+  appRoot = root, updateFetch, updateCacheFile,
 } = {}) {
   mkdirSync(stateDirectory, { recursive: true });
   const store = openStore(join(stateDirectory, 'workspace.db'));
+  const updateChecker = createUpdateChecker({
+    currentVersion: APP_VERSION,
+    cacheFile: updateCacheFile ?? defaultUpdateCachePath(),
+    ...(updateFetch ? { fetchFn: updateFetch } : {}),
+  });
+  let installInfoPromise = null;
+  const getInstallInfo = () => {
+    installInfoPromise ??= detectInstallInfo(appRoot);
+    return installInfoPromise;
+  };
   const control = createControl({
     root: workspaceRoot,
     stateDirectory,
@@ -427,11 +440,30 @@ export async function startWorkspace({
       if (request.method === 'GET' && (pathname === '/api/docs/welcome' || pathname === '/api/docs/guide')) {
         const docName = pathname.endsWith('/welcome') ? 'WELCOME.md' : 'GUIDE.md';
         const docPath = join(root, 'docs', docName);
-        const pkgPath = join(root, 'package.json');
-        let version = '0.2.0';
-        try { version = JSON.parse(readFileSync(pkgPath, 'utf8')).version || version; } catch {}
         const markdown = existsSync(docPath) ? readFileSync(docPath, 'utf8') : '';
-        return send(response, 200, { version, name: docName, path: docPath, markdown });
+        return send(response, 200, { version: APP_VERSION, name: docName, path: docPath, markdown });
+      }
+      if (request.method === 'GET' && pathname === '/api/about') {
+        const [install, herdr] = await Promise.all([
+          getInstallInfo(),
+          workbench.handle('tool.herdrVersion', {}).catch(() => ({ version: null })),
+        ]);
+        const appUserDataDir = userDataDir();
+        const backupsDir = dirname(muxAccountsFile);
+        const about = {
+          version: APP_VERSION,
+          install,
+          nodeVersion: process.version,
+          herdrVersion: herdr?.version || null,
+          settingsDir: stateDirectory,
+          userDataDir: appUserDataDir,
+          backupsDir,
+          gitUpdateCommands: install.type === 'git' ? formatGitUpdateCommands(install.repoPath) : [],
+        };
+        return send(response, 200, {
+          ...about,
+          copyText: formatAboutDetails(about),
+        });
       }
       if (request.method === 'GET' && pathname === '/api/workspace') {
         return send(response, 200, store.snapshot());
@@ -579,6 +611,16 @@ export async function startWorkspace({
         }
         if (pathname === '/api/control') {
           if (typeof input.action !== 'string') return send(response, 400, { error: 'Action is required' });
+          if (input.action === 'app.updateCheck') {
+            const enabled = control.snapshot().preferences.checkForUpdates !== false;
+            const status = await updateChecker.check({ enabled, force: input.force === true });
+            return send(response, 200, { result: { ...status, enabled } });
+          }
+          if (input.action === 'app.dismissUpdate') {
+            const enabled = control.snapshot().preferences.checkForUpdates !== false;
+            const status = updateChecker.dismiss(input.version);
+            return send(response, 200, { result: { ...status, enabled } });
+          }
           const chatBrowser = input.preferences?.chatBrowser;
           if (input.action === 'preference.save' && chatBrowser !== undefined && chatBrowser !== control.snapshot().preferences.chatBrowser &&
             chatBrowser !== 'default' && (!browserPaths.has(chatBrowser) || !browserExecutable(chatBrowser))) {
