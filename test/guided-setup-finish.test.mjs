@@ -357,11 +357,18 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
         return results;
       })()`);
 
-      for (const key of ['yesAll', 'noAll', 'mixed', 'skipChats', 'skipSkills']) {
+      for (const key of ['noAll', 'skipChats', 'skipSkills']) {
         const r = matrixResult[key];
         assert.equal(r.doneOk, true, `${key} should reach done screen`);
         assert.equal(r.doneTitle, WIZARD_COPY.doneTitle, `${key} done title`);
         assert.deepEqual(r.doneBtns, [WIZARD_COPY.openProjectButton, WIZARD_COPY.closeButton], `${key} done buttons`);
+        assert.equal(r.removed, true, `${key} X button must remove dialog`);
+      }
+      for (const key of ['yesAll', 'mixed']) {
+        const r = matrixResult[key];
+        assert.equal(r.doneOk, true, `${key} should reach honest finish screen`);
+        assert.match(r.doneTitle, /^Almost there: 1 thing needs attention$/, `${key} partly failed Apply must not say all set`);
+        assert.deepEqual(r.doneBtns, [WIZARD_COPY.openProjectButton, WIZARD_COPY.continueWithoutButton]);
         assert.equal(r.removed, true, `${key} X button must remove dialog`);
       }
       assert.ok(matrixResult.yesAll.failedRows.some((m) => /Aider failed/i.test(m)), 'Partly failed Apply still reaches done screen');

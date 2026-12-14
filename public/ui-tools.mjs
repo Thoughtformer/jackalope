@@ -2696,11 +2696,13 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       update();
     }
     leaves.get(pane.id)?.attachAccount?.(id);
-  }, attachChatAccountToExistingPane(id) {
+  }, attachChatAccountToExistingPane(id, { autoCreate = false } = {}) {
     let firstChat = null;
     let containingChat = null;
     let freeSlotChat = null;
+    let totalPanes = 0;
     visitPanes(layout, (pane) => {
+      totalPanes += 1;
       if (pane.kind !== 'chat') return;
       firstChat ??= pane;
       if (pane.accounts?.includes(id)) containingChat ??= pane;
@@ -2708,8 +2710,18 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       const slots = Number.isInteger(pane.slotCount) ? pane.slotCount : 0;
       if (slots > connectedCount) freeSlotChat ??= pane;
     });
-    const target = containingChat ?? freeSlotChat ?? firstChat;
-    if (!target) return false;
+    let target = containingChat ?? freeSlotChat ?? firstChat;
+    if (!target) {
+      if (!autoCreate || !ready || totalPanes >= 12) return false;
+      const created = newPane('chat');
+      addPane(created);
+      let foundCreated = null;
+      visitPanes(layout, (pane) => {
+        if (pane.id === created.id) foundCreated = pane;
+      });
+      if (!foundCreated) return false;
+      target = foundCreated;
+    }
     const leaf = leaves.get(target.id);
     if (leaf?.attachAccountTab) {
       leaf.attachAccountTab(id);

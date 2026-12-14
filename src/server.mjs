@@ -663,6 +663,7 @@ export async function startWorkspace({
       if (!response.headersSent) {
         const body = { error: error.statusCode ? error.message : 'Workspace request failed' };
         if (error.statusCode && typeof error.code === 'string') body.code = error.code;
+        if (error.statusCode && error.activeRun && typeof error.activeRun === 'object') body.activeRun = error.activeRun;
         send(response, error.statusCode ?? 500, body);
       }
     }

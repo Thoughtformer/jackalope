@@ -135,6 +135,13 @@ Before starting, open `Desktop\environment.txt` and keep its facts handy for the
 - **What I saw:**
   >
 
+### 14. Guided setup Apply: live progress, sign-in wait, independent retries, honest finish, and chat panel
+- Run guided setup through Step 11 (**Set it up**) with agents and browser chats selected.
+- Confirm the overall progress bar (`X of Y done`), per-item plain phase + elapsed time, and split **Install** / **Connect** steps work without timing out during browser sign-in (**Open again** and **Continue, I'll sign in later** are shown), one failure never leaves a stale lock blocking other agents, **Try again** / **Copy details** / **Open log folder** work, routing saves cleanly even with 0 or 1 ready agents, a chat panel is auto-added for selected browser chats, and any unfinished item shows **Almost there: N thing(s) need attention** (never "all set").
+- **Result:** `[ ] Pass  [ ] Fail`
+- **What I saw:**
+  >
+
 ---
 
 ## 4. Final Results Table (Copy Back)
@@ -161,4 +168,5 @@ Copy and paste the block below (plus `Desktop\environment.txt`) when reporting y
 | 11 | No developer-machine files or paths appear anywhere | Pass / Fail | |
 | 12 | Closing app leaves no stray node processes | Pass / Fail | |
 | 13 | No Git installed (clean start, inline notices, Install Git flow) | Pass / Fail | |
+| 14 | Guided setup Apply (progress, sign-in wait, no stale lock, routing, chat auto-add, honest finish) | Pass / Fail | |
 ```

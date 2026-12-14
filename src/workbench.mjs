@@ -19,6 +19,7 @@ import { predictableTerminalName } from './workflow-requirements.mjs';
 import { detectedSkillAgents } from './control.mjs';
 import { redactSecrets, scanSecrets } from './guards.mjs';
 import { createAlertSoundStore } from './alert-sounds.mjs';
+import { userDataDir } from './version.mjs';
 
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
@@ -1112,6 +1113,25 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       await once(child, 'spawn');
       child.unref();
       return { path: display, opened: true };
+    },
+    'tool.openLogFolder': async () => {
+      const logDir = join(userDataDir(), 'logs');
+      mkdirSync(logDir, { recursive: true });
+      let bin, args;
+      if (windows) {
+        bin = 'explorer.exe';
+        args = [logDir];
+      } else if (process.platform === 'darwin') {
+        bin = 'open';
+        args = [logDir];
+      } else {
+        bin = 'xdg-open';
+        args = [logDir];
+      }
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
+      await once(child, 'spawn');
+      child.unref();
+      return { path: logDir, opened: true };
     },
     'tool.copyFile': async ({ path = '', rangeId, jobId }) => {
       if (!windows) throw fault(501, 'File clipboard copy is available on Windows.');
