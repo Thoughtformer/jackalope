@@ -195,7 +195,70 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   let allocation = loadAllocation();
   let detectedLabels = agentRegistry.labels;
   const onboardingRuns = new Map();
-  let activeOnboardingRunId = null;
+  /** @type {{ runId: string, agentId: string, label: string, pid: number, startedAt: number, lastHeartbeatAt: number } | null} */
+  let activeOnboardingLock = null;
+  const onboardingLockMaxAgeMs = Number.isFinite(adapters?.onboardingLockMaxAgeMs)
+    ? adapters.onboardingLockMaxAgeMs
+    : 10 * 60 * 1000;
+  const onboardingLockAbsoluteMaxMs = Number.isFinite(adapters?.onboardingLockAbsoluteMaxMs)
+    ? adapters.onboardingLockAbsoluteMaxMs
+    : 35 * 60 * 1000;
+
+  function isPidAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    if (pid === process.pid) return true;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return error?.code === 'EPERM';
+    }
+  }
+
+  function getActiveOnboardingLock() {
+    if (!activeOnboardingLock) return null;
+    const lock = activeOnboardingLock;
+    const run = onboardingRuns.get(lock.runId);
+    const now = clock();
+    const isWaitingForUser = Boolean(run?.state?.waitingForUser);
+    const idleExpired = !isWaitingForUser && (now - lock.lastHeartbeatAt) > onboardingLockMaxAgeMs;
+    const absoluteExpired = (now - lock.startedAt) > onboardingLockAbsoluteMaxMs;
+    const deadOwner = !isPidAlive(lock.pid);
+    const finished = !run || run.state.status !== 'running';
+    if (finished || deadOwner || idleExpired || absoluteExpired) {
+      if (run && run.state.status === 'running') {
+        try { run.controller.abort(); } catch {}
+        try { run.confirmSignedIn?.(); } catch {}
+        run.state.status = 'failed';
+        run.state.waitingForUser = false;
+        run.state.needsUser = null;
+        run.state.error = 'Previous setup run expired and was cleared automatically.';
+        run.state.finishedAt = timestamp();
+      }
+      activeOnboardingLock = null;
+      return null;
+    }
+    return {
+      ...lock,
+      phase: run.state.phase,
+      phaseLabel: run.state.phaseLabel,
+      waitingForUser: Boolean(run.state.waitingForUser),
+    };
+  }
+
+  function phaseLabelFor(phase, status, message = '') {
+    if (status === 'completed' || status === 'done') return 'Done';
+    if (status === 'failed') return 'Needs attention';
+    if (status === 'canceled') return 'Canceled';
+    if (phase === 'detect') return 'Checking';
+    if (phase === 'install') return /download/i.test(message) ? 'Downloading' : 'Installing';
+    if (phase === 'sign-in') {
+      return status === 'waiting' ? 'Waiting for you to sign in in your browser' : 'Checking sign-in';
+    }
+    if (phase === 'verify') return 'Checking';
+    if (phase === 'save') return 'Saving';
+    return 'Working';
+  }
 
   function reloadAgentsAndAllocation() {
     agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -214,21 +277,40 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     return { installed: true, version };
   }
 
-  function startOnboardingRun({ entry, preset, placement, force = false }) {
-    if (activeOnboardingRunId !== null) {
-      throw makeError(409, 'Another agent onboarding run is already in progress');
+  function startOnboardingRun({ entry, preset, placement, force = false, mode = 'full' }) {
+    const existingLock = getActiveOnboardingLock();
+    if (existingLock) {
+      throw Object.assign(
+        new Error(`Another setup is already running for ${existingLock.label}.`),
+        {
+          statusCode: 409,
+          code: 'onboarding-busy',
+          activeRun: {
+            runId: existingLock.runId,
+            agentId: existingLock.agentId,
+            label: existingLock.label,
+            phase: existingLock.phase,
+            phaseLabel: existingLock.phaseLabel,
+            startedAt: existingLock.startedAt,
+          },
+        },
+      );
     }
     const runId = randomUUID();
     const controller = new AbortController();
     let resolveConfirm = null;
+    let reopenSignInFn = null;
     const confirmPromise = new Promise((resolve) => { resolveConfirm = resolve; });
+    const startedMs = clock();
     const runState = {
       runId,
       agentId: entry.id || entry.providerId,
       providerId: entry.providerId || entry.id,
       label: entry.label || entry.id,
+      mode,
       status: 'running',
       phase: 'detect',
+      phaseLabel: 'Checking',
       phases: {
         detect: { status: 'pending', message: '' },
         install: { status: 'pending', message: '' },
@@ -238,6 +320,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       },
       message: `Starting setup for ${entry.label || entry.id}...`,
       needsUser: null,
+      waitingForUser: false,
       details: '',
       error: null,
       note: null,
@@ -245,19 +328,35 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       startedAt: timestamp(),
       finishedAt: null,
     };
+    const lockRecord = {
+      runId,
+      agentId: runState.agentId,
+      label: runState.label,
+      pid: process.pid,
+      startedAt: startedMs,
+      lastHeartbeatAt: startedMs,
+    };
+    activeOnboardingLock = lockRecord;
     const promise = onboardAgent({
       entry,
       preset,
       placement,
       force,
+      mode,
       signal: controller.signal,
+      onRegisterReopenSignIn: (fn) => { reopenSignInFn = fn; },
       onProgress: (event) => {
+        if (activeOnboardingLock?.runId === runId) {
+          activeOnboardingLock.lastHeartbeatAt = clock();
+        }
         runState.phase = event.phase;
+        runState.phaseLabel = phaseLabelFor(event.phase, event.status, event.message);
         if (Object.hasOwn(runState.phases, event.phase)) {
           runState.phases[event.phase] = { status: event.status, message: redactAndCap(event.message, 500) };
         }
         runState.message = redactAndCap(event.message, 500);
         runState.needsUser = event.needsUser ? redactAndCap(event.needsUser, 500) : null;
+        runState.waitingForUser = Boolean(event.needsUser || (event.phase === 'sign-in' && event.status === 'waiting'));
         if (event.details) runState.details = redactAndCap(event.details, 1000);
       },
       waitForConfirmation: () => confirmPromise,
@@ -268,6 +367,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       installer: adapters?.installer,
       quotaReader: adapters?.readProviderQuota,
       pollIntervalMs: adapters?.pollIntervalMs,
+      installTimeoutMs: adapters?.installTimeoutMs,
       signInTimeoutMs: adapters?.signInTimeoutMs,
       ttyFallbackDelayMs: adapters?.ttyFallbackDelayMs,
       validateAllocationAfterWrite: adapters?.validateAllocationAfterWrite,
@@ -276,16 +376,22 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         reloadAgentsAndAllocation();
         if (!closing) void refresh().catch(() => {});
         runState.status = 'completed';
+        runState.phaseLabel = 'Done';
         runState.needsUser = null;
+        runState.waitingForUser = false;
         runState.note = result.note ?? null;
         runState.readOnlyEnforcement = result.readOnlyEnforcement ?? null;
       } else if (result.canceled) {
         runState.status = 'canceled';
+        runState.phaseLabel = 'Canceled';
         runState.needsUser = null;
+        runState.waitingForUser = false;
         runState.error = redactAndCap(result.error, 500);
       } else {
         runState.status = 'failed';
+        runState.phaseLabel = 'Needs attention';
         runState.needsUser = null;
+        runState.waitingForUser = false;
         runState.error = redactAndCap(result.error, 500);
         if (result.details) runState.details = redactAndCap(result.details, 1000);
       }
@@ -293,15 +399,22 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       return result;
     }).catch((error) => {
       runState.status = controller.signal.aborted ? 'canceled' : 'failed';
+      runState.phaseLabel = controller.signal.aborted ? 'Canceled' : 'Needs attention';
       runState.needsUser = null;
+      runState.waitingForUser = false;
       runState.error = redactAndCap(error?.message || 'Onboarding failed', 500);
       runState.finishedAt = timestamp();
       return { ok: false, error: runState.error };
     }).finally(() => {
-      if (activeOnboardingRunId === runId) activeOnboardingRunId = null;
+      if (activeOnboardingLock?.runId === runId) activeOnboardingLock = null;
     });
-    activeOnboardingRunId = runId;
-    onboardingRuns.set(runId, { state: runState, controller, promise, confirmSignedIn: () => resolveConfirm?.() });
+    onboardingRuns.set(runId, {
+      state: runState,
+      controller,
+      promise,
+      confirmSignedIn: () => resolveConfirm?.(),
+      reopenSignIn: () => Boolean(reopenSignInFn?.()),
+    });
     return { runId };
   }
   function agentCapabilities(agent) {
@@ -1735,9 +1848,25 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         if (input?.consent !== true) {
           throw makeError(400, 'Explicit user consent is required before adding an agent');
         }
-        if (activeOnboardingRunId !== null) {
-          throw makeError(409, 'Another agent onboarding run is already in progress');
+        const existingLock = getActiveOnboardingLock();
+        if (existingLock) {
+          throw Object.assign(
+            new Error(`Another setup is already running for ${existingLock.label}.`),
+            {
+              statusCode: 409,
+              code: 'onboarding-busy',
+              activeRun: {
+                runId: existingLock.runId,
+                agentId: existingLock.agentId,
+                label: existingLock.label,
+                phase: existingLock.phase,
+                phaseLabel: existingLock.phaseLabel,
+                startedAt: existingLock.startedAt,
+              },
+            },
+          );
         }
+        const mode = ['full', 'install-only', 'connect-only'].includes(input?.mode) ? input.mode : 'full';
         let entry;
         if (typeof input.catalogId === 'string' && input.catalogId.trim()) {
           const { entries } = await loadAgentCatalog();
@@ -1772,7 +1901,28 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           preset: input.preset,
           placement: input.placement,
           force: input.force === true,
+          mode,
         });
+      }
+      case 'agents.add.active': {
+        const lock = getActiveOnboardingLock();
+        return {
+          active: lock ? {
+            runId: lock.runId,
+            agentId: lock.agentId,
+            label: lock.label,
+            phase: lock.phase,
+            phaseLabel: lock.phaseLabel,
+            startedAt: lock.startedAt,
+            waitingForUser: lock.waitingForUser,
+          } : null,
+        };
+      }
+      case 'agents.add.reopenSignIn': {
+        const run = onboardingRuns.get(input?.runId);
+        if (!run) throw makeError(404, 'Onboarding run was not found');
+        if (run.state.status !== 'running') throw makeError(409, 'Onboarding run is not active');
+        return { ok: Boolean(run.reopenSignIn?.()), runId: run.state.runId };
       }
       case 'agents.add.status': {
         const run = onboardingRuns.get(input?.runId);
@@ -1997,10 +2147,29 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           }
           if (values.routes && typeof values.routes === 'object') {
             current.preferences.routes ??= {};
+            current.preferences.pendingRoutes ??= {};
+            const validSlug = (id) => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(id);
+            const knownIds = new Set(providers.map((provider) => provider.id));
+            const fallbackPool = providers.filter((provider) => provider.available || provider.installed).map((provider) => provider.id);
             for (const [task, ids] of Object.entries(values.routes)) {
-              if (!isKnownTask(task, allocation) || !Array.isArray(ids) || !ids.length ||
-                ids.some((id) => !providers.some((provider) => provider.id === id))) throw makeError(400, 'Invalid task route');
-              current.preferences.routes[task] = [...new Set(ids)];
+              if (!isKnownTask(task, allocation) || !Array.isArray(ids) || !ids.length || ids.some((id) => !validSlug(id))) {
+                throw makeError(400, 'Invalid task route');
+              }
+              const uniqueRequested = [...new Set(ids)];
+              const availableIds = uniqueRequested.filter((id) => knownIds.has(id));
+              const missingIds = uniqueRequested.filter((id) => !knownIds.has(id));
+              if (availableIds.length) {
+                current.preferences.routes[task] = availableIds;
+              } else if (fallbackPool.length) {
+                current.preferences.routes[task] = [...fallbackPool];
+              } else {
+                delete current.preferences.routes[task];
+              }
+              if (missingIds.length) {
+                current.preferences.pendingRoutes[task] = uniqueRequested;
+              } else {
+                delete current.preferences.pendingRoutes[task];
+              }
             }
           }
           const knownProvider = (id) => providers.some((provider) => provider.id === id);

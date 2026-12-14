@@ -9,7 +9,9 @@ import {
   buildByHelperSummary,
   buildChoiceConfirmation,
   buildReviewChecklist,
+  countPlannedWizardSteps,
   createInitialWizardState,
+  formatFinishTitle,
   getJobSuggestionReason,
   normalizeHelperOption,
   suggestRoleAssignments,
@@ -66,17 +68,30 @@ function trapFocus(dialog, event) {
  *   getCurrentThemeId: () => string,
  *   previewTheme: (themeId: string) => void,
  *   saveTheme: (themeId: string) => Promise<void>,
- *   onboardHelper: (
+ *   onboardHelper?: (
  *     helper: { id: string, label: string, catalogId: string | null, customBinary?: string },
- *     onSignInPrompt: (info: { label: string, onConfirm: () => Promise<void>, onSkip?: () => void }) => void,
- *     opts?: { signal?: AbortSignal },
- *   ) => Promise<{ ok: boolean, message?: string }>,
+ *     onSignInPrompt: (info: { label: string, onConfirm: () => Promise<void>, onSkip?: () => void, onReopen?: () => Promise<void> | void, onLater?: () => void }) => void,
+ *     opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void },
+ *   ) => Promise<{ ok: boolean, message?: string, details?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
+ *   installHelper?: (
+ *     helper: { id: string, label: string, catalogId: string | null, customBinary?: string },
+ *     opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void },
+ *   ) => Promise<{ ok: boolean, message?: string, details?: string, activeRun?: any }>,
+ *   connectHelper?: (
+ *     helper: { id: string, label: string, catalogId: string | null, customBinary?: string },
+ *     onSignInPrompt: (info: { label: string, onConfirm: () => Promise<void>, onSkip?: () => void, onReopen?: () => Promise<void> | void, onLater?: () => void }) => void,
+ *     opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void },
+ *   ) => Promise<{ ok: boolean, message?: string, details?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
+ *   cancelOnboardingRun?: (runId: string) => Promise<any>,
+ *   openLogFolder?: () => Promise<any>,
+ *   copyDetails?: (text: string) => Promise<boolean> | boolean,
  *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<void>,
  *   onOpenProject: () => void,
  *   onComplete?: (status: 'completed' | 'skipped') => void,
  *   stepTimeoutMs?: number,
+ *   installTimeoutMs?: number,
  * }} deps
  */
 export function createGuidedSetup(deps) {
@@ -93,6 +108,37 @@ export function createGuidedSetup(deps) {
   let previousFocus = null;
   /** @type {AbortController | null} */
   let applyAbort = null;
+  /** @type {ReturnType<typeof setInterval> | null} */
+  let elapsedTimer = null;
+
+  function stopElapsedTimer() {
+    if (elapsedTimer) {
+      clearInterval(elapsedTimer);
+      elapsedTimer = null;
+    }
+  }
+
+  /** @param {number} ms */
+  function formatElapsed(ms) {
+    const secs = Math.max(0, Math.floor(ms / 1000));
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${mins}:${String(rem).padStart(2, '0')}`;
+  }
+
+  /** @param {string} text */
+  async function copyTextSafe(text) {
+    if (typeof deps.copyDetails === 'function') {
+      try { return Boolean(await deps.copyDetails(text)); } catch {}
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
 
   /** @param {KeyboardEvent} event */
   function onDialogKeyDown(event) {
@@ -152,6 +198,7 @@ export function createGuidedSetup(deps) {
 
   /** @param {'completed' | 'skipped'} status */
   function closeWizard(status) {
+    stopElapsedTimer();
     if (applyAbort) {
       applyAbort.abort();
       applyAbort = null;
@@ -774,80 +821,212 @@ export function createGuidedSetup(deps) {
 
     try {
       container.replaceChildren();
+      stopElapsedTimer();
+
+      const useSplit = typeof deps.installHelper === 'function' && typeof deps.connectHelper === 'function';
+      const plannedTotal = countPlannedWizardSteps(state, { splitAgentSteps: useSplit });
+      const overallWrap = el('div', '', 'guided-setup-overall');
+      const overallText = el('span', plannedTotal > 0 ? `0 of ${plannedTotal} done` : 'Finishing setup…', 'guided-setup-overall-text');
+      overallText.setAttribute('aria-live', 'polite');
+      const overallBar = /** @type {HTMLProgressElement} */ (document.createElement('progress'));
+      overallBar.className = 'guided-setup-overall-bar';
+      overallBar.max = Math.max(1, plannedTotal);
+      overallBar.value = 0;
+      overallWrap.append(overallText, overallBar);
 
       const progressList = el('ul', '', 'guided-setup-progress');
       const signInBox = el('div', '', 'guided-setup-signin');
       signInBox.hidden = true;
-      container.append(el('p', 'Setting things up for you…', 'guided-setup-text'), progressList, signInBox);
+      container.append(el('p', 'Setting things up for you…', 'guided-setup-text'), overallWrap, progressList, signInBox);
 
-      /** @type {Map<string, HTMLLIElement>} */
+      /** @type {Map<string, { li: HTMLLIElement, status: string, startedAt: number, endedAt: number | null, elapsedEl: HTMLElement | null }>} */
       const rows = new Map();
-      const updateRow = (/** @type {{ key: string, label: string, status: 'running' | 'done' | 'failed', message?: string, retry?: () => Promise<void> }} */ step) => {
-        if (signal.aborted || !dlg.isConnected) return;
-        let li = rows.get(step.key);
-        if (!li) {
-          li = /** @type {HTMLLIElement} */ (el('li', '', 'guided-setup-progress-row'));
-          rows.set(step.key, li);
-          progressList.append(li);
+
+      const updateOverall = () => {
+        const total = Math.max(plannedTotal, rows.size);
+        let completedCount = 0;
+        for (const r of rows.values()) {
+          if (r.status === 'done' || r.status === 'skipped') completedCount += 1;
         }
-        li.replaceChildren();
-        li.className = `guided-setup-progress-row is-${step.status}`;
-        const icon = step.status === 'done' ? '✓' : step.status === 'failed' ? '!' : '…';
-        li.append(el('span', icon, 'guided-setup-progress-icon'), el('span', step.label, 'guided-setup-progress-label'));
-        if (step.status === 'failed') {
-          li.append(el('span', step.message || 'Something went wrong.', 'guided-setup-warning'));
-          if (step.retry) {
-            const retryBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.tryAgainButton, 'btn btn-compact'));
-            retryBtn.type = 'button';
-            retryBtn.addEventListener('click', () => { void step.retry?.(); });
-            li.append(retryBtn);
-          }
+        if (total > 0) {
+          overallBar.max = total;
+          overallBar.value = completedCount;
+          overallText.textContent = `${completedCount} of ${total} done`;
         }
       };
 
-      const summary = await applyWizardPlan(state, {
-        onboardHelper: (helper, stepOpts) => new Promise((resolve, reject) => {
-          let settled = false;
-          /** @param {{ ok: boolean, message?: string }} res */
-          const finishStep = (res) => {
+      elapsedTimer = setInterval(() => {
+        if (signal.aborted || !dlg.isConnected) {
+          stopElapsedTimer();
+          return;
+        }
+        const now = Date.now();
+        for (const row of rows.values()) {
+          if (row.status === 'running' && row.elapsedEl) {
+            row.elapsedEl.textContent = formatElapsed(now - row.startedAt);
+          }
+        }
+      }, 1000);
+
+      /**
+       * @param {{ key: string, label: string, status: 'running' | 'done' | 'skipped' | 'pending' | 'failed', phase?: string, message?: string, details?: string, activeRun?: any, retry?: () => Promise<any> }} step
+       */
+      const updateRow = (step) => {
+        if (signal.aborted || !dlg.isConnected) return;
+        let rec = rows.get(step.key);
+        if (!rec) {
+          const li = /** @type {HTMLLIElement} */ (el('li', '', 'guided-setup-progress-row'));
+          rec = { li, status: step.status, startedAt: Date.now(), endedAt: null, elapsedEl: null };
+          rows.set(step.key, rec);
+          progressList.append(li);
+        }
+        if (step.status === 'running' && rec.status !== 'running') {
+          rec.startedAt = Date.now();
+          rec.endedAt = null;
+        } else if (step.status !== 'running' && rec.endedAt === null) {
+          rec.endedAt = Date.now();
+        }
+        rec.status = step.status;
+
+        const li = rec.li;
+        li.replaceChildren();
+        li.className = `guided-setup-progress-row is-${step.status}`;
+        const icon = step.status === 'done' ? '✓' : (step.status === 'failed' || step.status === 'pending') ? '!' : step.status === 'skipped' ? '–' : '…';
+        const phaseText = step.phase || (step.status === 'done' ? 'Done' : step.status === 'failed' ? 'Needs attention' : step.status === 'pending' ? 'Sign in later' : 'Working');
+        const elapsedMs = (rec.endedAt ?? Date.now()) - rec.startedAt;
+        const elapsedEl = el('span', formatElapsed(elapsedMs), 'guided-setup-progress-elapsed');
+        rec.elapsedEl = elapsedEl;
+
+        const top = el('div', '', 'guided-setup-progress-top');
+        top.append(
+          el('span', icon, 'guided-setup-progress-icon'),
+          el('span', step.label, 'guided-setup-progress-label'),
+          el('span', phaseText, 'guided-setup-progress-phase'),
+          elapsedEl,
+        );
+        li.append(top);
+
+        if (step.status === 'failed' || step.status === 'pending') {
+          const detailRow = el('div', '', 'guided-setup-progress-detail');
+          detailRow.append(el('span', step.message || 'Something went wrong.', 'guided-setup-warning'));
+          const btnRow = el('div', '', 'guided-setup-progress-actions');
+          if (step.activeRun?.runId && typeof deps.cancelOnboardingRun === 'function') {
+            const cancelOther = /** @type {HTMLButtonElement} */ (el('button', `Cancel ${step.activeRun.label || 'other setup'}`, 'btn btn-compact'));
+            cancelOther.type = 'button';
+            cancelOther.addEventListener('click', async () => {
+              cancelOther.disabled = true;
+              updateRow({ key: step.key, label: step.label, status: 'running', phase: 'Canceling previous setup…' });
+              await deps.cancelOnboardingRun?.(step.activeRun.runId).catch(() => {});
+              void step.retry?.();
+            });
+            btnRow.append(cancelOther);
+          }
+          if (step.retry) {
+            const retryBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.tryAgainButton, 'btn btn-compact'));
+            retryBtn.type = 'button';
+            retryBtn.addEventListener('click', () => {
+              retryBtn.disabled = true;
+              updateRow({ key: step.key, label: step.label, status: 'running', phase: 'Retrying…' });
+              void step.retry?.();
+            });
+            btnRow.append(retryBtn);
+          }
+          const copyPayload = step.details || step.message || '';
+          if (copyPayload) {
+            const copyBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.copyDetailsButton, 'btn btn-compact'));
+            copyBtn.type = 'button';
+            copyBtn.addEventListener('click', async () => {
+              const ok = await copyTextSafe(`${step.label}: ${step.message || ''}\n${copyPayload}`.trim());
+              copyBtn.textContent = ok ? 'Copied' : 'Copy failed';
+              setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = WIZARD_COPY.copyDetailsButton; }, 2000);
+            });
+            btnRow.append(copyBtn);
+          }
+          if (typeof deps.openLogFolder === 'function') {
+            const logBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.openLogFolderButton, 'btn btn-compact'));
+            logBtn.type = 'button';
+            logBtn.addEventListener('click', () => { void deps.openLogFolder?.().catch(() => {}); });
+            btnRow.append(logBtn);
+          }
+          detailRow.append(btnRow);
+          li.append(detailRow);
+        }
+        updateOverall();
+      };
+
+      /**
+       * Wrap a sign-in capable helper runner with the inline sign-in prompt UI.
+       * @param {NonNullable<typeof deps.onboardHelper>} runnerFn
+       */
+      const wrapWithSignIn = (runnerFn) => (
+        /** @type {{ id: string, label: string, catalogId: string | null, customBinary?: string }} */ helper,
+        /** @type {{ signal?: AbortSignal, onPhase?: (phase: string) => void } | undefined} */ stepOpts,
+      ) => new Promise((resolve, reject) => {
+        let settled = false;
+        /** @param {{ ok: boolean, message?: string, details?: string, pending?: boolean, skipped?: boolean, activeRun?: any }} res */
+        const finishStep = (res) => {
+          if (settled) return;
+          settled = true;
+          signInBox.hidden = true;
+          resolve(res);
+        };
+        Promise.resolve(runnerFn(helper, ({ label, onConfirm, onSkip, onReopen, onLater }) => {
+          if (settled || signal.aborted) return;
+          stepOpts?.onPhase?.('Waiting for you to sign in in your browser');
+          signInBox.replaceChildren();
+          signInBox.hidden = false;
+          signInBox.append(el('p', `Waiting for you to sign in to ${label} (a page opened in your browser).`));
+          const actionsRow = el('div', '', 'guided-setup-signin-actions');
+          const confirmBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.signedInButton, 'btn btn-compact primary'));
+          confirmBtn.type = 'button';
+          confirmBtn.addEventListener('click', async () => {
+            confirmBtn.disabled = true;
+            try { await onConfirm(); } catch {}
+            signInBox.hidden = true;
+          });
+          actionsRow.append(confirmBtn);
+          if (typeof onReopen === 'function') {
+            const reopenBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.openAgainButton, 'btn btn-compact'));
+            reopenBtn.type = 'button';
+            reopenBtn.addEventListener('click', () => { void onReopen(); });
+            actionsRow.append(reopenBtn);
+          }
+          const laterLabel = typeof onLater === 'function' ? WIZARD_COPY.signInLaterButton : WIZARD_COPY.skipStepButton;
+          const skipBtn = /** @type {HTMLButtonElement} */ (el('button', laterLabel, 'btn btn-compact'));
+          skipBtn.type = 'button';
+          skipBtn.addEventListener('click', () => {
+            try { (onLater || onSkip)?.(); } catch {}
+            finishStep({
+              ok: false,
+              pending: typeof onLater === 'function',
+              skipped: typeof onLater !== 'function',
+              message: typeof onLater === 'function'
+                ? `Sign in to ${label} later in Accounts.`
+                : `Skipped ${label}. You can add it later in Accounts.`,
+            });
+          });
+          actionsRow.append(skipBtn);
+          signInBox.append(actionsRow);
+        }, stepOpts)).then(
+          (res) => finishStep(res),
+          (err) => {
             if (settled) return;
             settled = true;
             signInBox.hidden = true;
-            resolve(res);
-          };
-          Promise.resolve(deps.onboardHelper(helper, ({ label, onConfirm, onSkip }) => {
-            if (settled || signal.aborted) return;
-            signInBox.replaceChildren();
-            signInBox.hidden = false;
-            signInBox.append(el('p', `Sign in to ${label} in the window that just opened.`));
-            const actionsRow = el('div', '', 'guided-setup-signin-actions');
-            const confirmBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.signedInButton, 'btn primary'));
-            confirmBtn.type = 'button';
-            confirmBtn.addEventListener('click', async () => {
-              confirmBtn.disabled = true;
-              try {
-                await onConfirm();
-              } catch {}
-              signInBox.hidden = true;
-            });
-            const skipBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.skipStepButton, 'btn'));
-            skipBtn.type = 'button';
-            skipBtn.addEventListener('click', () => {
-              try { onSkip?.(); } catch {}
-              finishStep({ ok: false, message: `Skipped ${label}. You can add it later in Accounts.` });
-            });
-            actionsRow.append(confirmBtn, skipBtn);
-            signInBox.append(actionsRow);
-          }, stepOpts)).then(
-            (res) => finishStep(res),
-            (err) => {
-              if (settled) return;
-              settled = true;
-              signInBox.hidden = true;
-              reject(err);
-            },
-          );
-        }),
+            reject(err);
+          },
+        );
+      });
+
+      const summary = await applyWizardPlan(state, {
+        ...(useSplit
+          ? {
+              installHelper: deps.installHelper,
+              connectHelper: wrapWithSignIn(/** @type {NonNullable<typeof deps.connectHelper>} */ (deps.connectHelper)),
+            }
+          : {
+              onboardHelper: wrapWithSignIn(/** @type {NonNullable<typeof deps.onboardHelper>} */ (deps.onboardHelper)),
+            }),
         addChatProfile: deps.addChatProfile,
         saveRouting: deps.saveRouting,
         installSkill: deps.installSkill,
@@ -857,34 +1036,95 @@ export function createGuidedSetup(deps) {
         },
         onStepUpdate: updateRow,
         stepTimeoutMs: deps.stepTimeoutMs,
+        installTimeoutMs: deps.installTimeoutMs,
         signal,
       });
 
+      stopElapsedTimer();
       if (signal.aborted || !dlg.isConnected || !dlg.open) return;
 
       applying = false;
       finished = true;
       signInBox.hidden = true;
       const chatDockSkipped = summary.some((s) => s.key.startsWith('chat-') && s.ok && s.docked === false);
-      renderDone(container, { chatDockSkipped });
+      renderDone(container, { chatDockSkipped, summary });
       ensureBodyVisible(dlg, container);
     } catch {
+      stopElapsedTimer();
       applying = false;
       if (dlg.isConnected && dlg.open) {
         renderErrorState(dlg);
       }
     } finally {
+      stopElapsedTimer();
       applyAbort = null;
     }
   }
 
   /**
    * @param {HTMLElement} container
-   * @param {{ chatDockSkipped?: boolean }} [opts]
+   * @param {{ chatDockSkipped?: boolean, summary?: Array<{ key: string, label: string, ok: boolean, status: string, message?: string, details?: string, activeRun?: any, retry?: () => Promise<any> }> }} [opts]
    */
   function renderDone(container, opts = {}) {
+    const existingDone = container.querySelector('.guided-setup-done');
+    if (existingDone) existingDone.remove();
+    const summary = Array.isArray(opts.summary) ? opts.summary : [];
+    const attention = summary.filter((item) => !item.ok && item.status !== 'skipped');
     const doneWrap = el('div', '', 'guided-setup-done');
-    doneWrap.append(el('h3', WIZARD_COPY.doneTitle));
+    doneWrap.append(el('h3', formatFinishTitle(attention.length)));
+
+    if (attention.length > 0) {
+      const list = el('ul', '', 'guided-setup-attention-list');
+      for (const item of attention) {
+        const li = el('li', '', 'guided-setup-attention-item');
+        li.append(
+          el('strong', item.label),
+          el('span', item.message || 'Needs attention.', 'guided-setup-warning'),
+        );
+        const rowBtns = el('div', '', 'guided-setup-progress-actions');
+        if (typeof item.retry === 'function') {
+          const retryBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.tryAgainButton, 'btn btn-compact'));
+          retryBtn.type = 'button';
+          retryBtn.addEventListener('click', async () => {
+            retryBtn.disabled = true;
+            retryBtn.textContent = 'Retrying…';
+            try {
+              const res = await item.retry?.();
+              if (res) {
+                item.ok = Boolean(res.ok);
+                item.status = res.status || (res.ok ? 'done' : 'failed');
+                item.message = res.message;
+                item.details = res.details;
+              }
+            } finally {
+              renderDone(container, { chatDockSkipped: opts.chatDockSkipped, summary });
+            }
+          });
+          rowBtns.append(retryBtn);
+        }
+        const copyPayload = item.details || item.message || '';
+        if (copyPayload) {
+          const copyBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.copyDetailsButton, 'btn btn-compact'));
+          copyBtn.type = 'button';
+          copyBtn.addEventListener('click', async () => {
+            const ok = await copyTextSafe(`${item.label}: ${item.message || ''}\n${copyPayload}`.trim());
+            copyBtn.textContent = ok ? 'Copied' : 'Copy failed';
+            setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = WIZARD_COPY.copyDetailsButton; }, 2000);
+          });
+          rowBtns.append(copyBtn);
+        }
+        if (typeof deps.openLogFolder === 'function') {
+          const logBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.openLogFolderButton, 'btn btn-compact'));
+          logBtn.type = 'button';
+          logBtn.addEventListener('click', () => { void deps.openLogFolder?.().catch(() => {}); });
+          rowBtns.append(logBtn);
+        }
+        li.append(rowBtns);
+        list.append(li);
+      }
+      doneWrap.append(list);
+    }
+
     if (opts.chatDockSkipped) {
       doneWrap.append(el('p', WIZARD_COPY.noChatPaneNote, 'guided-setup-note guided-setup-no-chat-note'));
     }
@@ -895,13 +1135,13 @@ export function createGuidedSetup(deps) {
       closeWizard('completed');
       deps.onOpenProject();
     });
-    const closeBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.closeButton, 'btn'));
+    const closeBtn = /** @type {HTMLButtonElement} */ (el('button', attention.length > 0 ? WIZARD_COPY.continueWithoutButton : WIZARD_COPY.closeButton, 'btn'));
     closeBtn.type = 'button';
     closeBtn.addEventListener('click', () => closeWizard('completed'));
     actions.append(openProjBtn, closeBtn);
     doneWrap.append(actions);
     container.append(doneWrap);
-    openProjBtn.focus();
+    (attention.length > 0 ? closeBtn : openProjBtn).focus();
   }
 
   /**

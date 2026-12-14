@@ -425,12 +425,62 @@ function isAbortError(error, signal) {
   return Boolean(signal?.aborted || error?.name === 'AbortError');
 }
 
+export function buildInstallInvocation(installText, { platform = process.platform, env = process.env, execPath = process.execPath } = {}) {
+  const childEnv = { ...env };
+  const nodeDir = execPath ? dirname(execPath) : '';
+  if (nodeDir && isAbsolute(nodeDir)) {
+    const pathKey = platform === 'win32'
+      ? (Object.keys(childEnv).find((k) => k.toLowerCase() === 'path') || 'PATH')
+      : 'PATH';
+    const current = String(childEnv[pathKey] || '');
+    const parts = current.split(delimiter).map((p) => p.trim().replace(/^"|"$/g, '')).filter(Boolean);
+    const hasNodeDir = parts.some((p) => (platform === 'win32' ? p.toLowerCase() === nodeDir.toLowerCase() : p === nodeDir));
+    if (!hasNodeDir) {
+      childEnv[pathKey] = [nodeDir, ...parts].join(delimiter);
+    }
+  }
+  if (platform === 'win32') {
+    let commandText = String(installText || '').trim();
+    // On Windows with default Restricted PowerShell ExecutionPolicy, invoking `npm`
+    // resolves `npm.ps1` before `npm.cmd` and fails with PSSecurityException.
+    // Use `npm.cmd` and ensure the per-user tools prefix folder exists first.
+    if (/^npm\s+/i.test(commandText)) {
+      const npmCmd = nodeDir && isAbsolute(nodeDir) ? join(nodeDir, 'npm.cmd') : 'npm.cmd';
+      const npmRef = existsSafe(npmCmd) ? `& '${npmCmd.replace(/'/g, "''")}'` : '& npm.cmd';
+      const rest = commandText.replace(/^npm\s+/i, '');
+      const ensureTools = '$toolsDir = Join-Path $env:LOCALAPPDATA "Jackalope\\tools"; if ($env:LOCALAPPDATA -and -not (Test-Path -LiteralPath $toolsDir)) { New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null }; ';
+      commandText = `${ensureTools}${npmRef} ${rest}`;
+    }
+    return {
+      cmd: 'powershell.exe',
+      args: ['-NoProfile', '-NonInteractive', '-Command', commandText],
+      env: childEnv,
+    };
+  }
+  return {
+    cmd: 'bash',
+    args: ['-c', String(installText || '').trim()],
+    env: childEnv,
+  };
+}
+
+function existsSafe(filePath) {
+  try {
+    accessSync(filePath, fsConstants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function onboardAgent({
   entry,
   preset,
   placement,
   force = false,
+  mode = 'full',
   onProgress = () => {},
+  onRegisterReopenSignIn,
   signal,
   waitForConfirmation,
   terminalFallback,
@@ -439,8 +489,9 @@ export async function onboardAgent({
   runner = runProvider,
   installer,
   quotaReader = readProviderQuota,
-  pollIntervalMs = 10_000,
-  signInTimeoutMs = 5 * 60 * 1000,
+  pollIntervalMs = 3_000,
+  installTimeoutMs = 5 * 60 * 1000,
+  signInTimeoutMs = 30 * 60 * 1000,
   ttyFallbackDelayMs = 15_000,
   platform = process.platform,
   validateAllocationAfterWrite,
@@ -489,40 +540,64 @@ export async function onboardAgent({
     if (resolved.command) {
       emit('detect', 'passed', `Found ${label} on this computer.`);
       emit('install', 'skipped', `${label} is already installed.`);
+    } else if (mode === 'connect-only') {
+      const message = `${label} is not installed yet. Install ${label} first, then connect.`;
+      emit('detect', 'failed', message, { details: resolved.error || '' });
+      return { ok: false, phase: 'detect', error: message };
     } else if (canAutoInstall) {
       emit('detect', 'passed', `${label} is not installed yet. Jackalope will install it now.`);
       // Phase 2: install (shipped autoInstall catalog entries only)
       signal?.throwIfAborted();
-      emit('install', 'running', `Installing ${label}...`);
+      emit('install', 'running', `Downloading and installing ${label}...`);
       let installResult;
       if (typeof installer === 'function') {
-        installResult = await installer({ entry, platform, signal });
+        installResult = await installer({ entry, platform, signal, timeout: installTimeoutMs });
       } else {
-        const installText = entry.install[platform];
-        const cmd = platform === 'win32' ? 'powershell.exe' : 'bash';
-        const args = platform === 'win32'
-          ? ['-NoProfile', '-NonInteractive', '-Command', installText]
-          : ['-c', installText];
-        installResult = await launcher(cmd, args, { signal, timeout: 5 * 60 * 1000 });
+        const invocation = buildInstallInvocation(entry.install[platform], { platform });
+        installResult = await launcher(invocation.cmd, invocation.args, {
+          signal,
+          timeout: installTimeoutMs,
+          env: invocation.env,
+        });
       }
       signal?.throwIfAborted();
-      if (!installResult || installResult.code !== 0) {
+      // Always probe whether the agent binary actually got installed (known paths + PATH)
+      // before reporting an install failure or timeout.
+      resolved = resolver(providerId, { binaryFor: () => binary });
+      let installedVerified = false;
+      if (resolved.command) {
+        if (installResult?.code === 0) {
+          installedVerified = true;
+        } else {
+          const probeRes = await launcher(resolved.command, [...(resolved.prefixArgs ?? []), '--version'], {
+            signal,
+            timeout: 10_000,
+          }).catch(() => ({ code: 1 }));
+          installedVerified = probeRes?.code === 0;
+        }
+      }
+      if (!installedVerified) {
+        const timedOut = Boolean(installResult?.timedOut || /timed out/i.test(String(installResult?.reason || '')));
         const details = redactAndCap(installResult?.stderr || installResult?.stdout || installResult?.reason || 'Installer exited with an error');
-        const message = `Could not install ${label}.`;
+        const message = !installResult || installResult.code !== 0
+          ? (timedOut ? `Installing ${label} timed out before the tool appeared.` : `Could not install ${label}.`)
+          : `${label} finished installing, but Jackalope could not find the ${binary} binary.`;
         emit('install', 'failed', message, { details });
         return { ok: false, phase: 'install', error: message, details };
-      }
-      resolved = resolver(providerId, { binaryFor: () => binary });
-      if (!resolved.command) {
-        const message = `${label} finished installing, but Jackalope could not find the ${binary} binary.`;
-        emit('install', 'failed', message);
-        return { ok: false, phase: 'install', error: message };
       }
       emit('install', 'passed', `${label} installed successfully.`);
     } else {
       const message = `${label} is not installed. Install ${binary} first, then try again.`;
       emit('detect', 'failed', message, { details: resolved.error || '' });
       return { ok: false, phase: 'detect', error: message };
+    }
+
+    if (mode === 'install-only') {
+      return {
+        ok: true,
+        installedOnly: true,
+        binary: resolved.command,
+      };
     }
 
     // Load recipe early so no-status sign-in can use a cheap read probe if needed
@@ -585,9 +660,25 @@ export async function onboardAgent({
         ? Promise.resolve(waitForConfirmation()).then(() => ({ kind: 'confirmed' }), () => ({ kind: 'confirm-aborted' }))
         : null;
 
+      const reopenLogin = () => {
+        if (Array.isArray(entry.signIn?.login) && entry.signIn.login.length) {
+          void launcher(resolved.command, [...resolved.prefixArgs, ...entry.signIn.login], {
+            signal,
+            timeout: signInTimeoutMs,
+          }).catch(() => {});
+          return true;
+        }
+        if (typeof terminalFallback === 'function') {
+          void terminalFallback({ commandText: binary }).catch(() => {});
+          return true;
+        }
+        return false;
+      };
+      onRegisterReopenSignIn?.(reopenLogin);
+
       if (Array.isArray(entry.signIn?.login) && entry.signIn.login.length) {
-        emit('sign-in', 'waiting', 'Finish signing in in the browser window that just opened.', {
-          needsUser: 'Finish signing in in the browser window that just opened',
+        emit('sign-in', 'waiting', 'Waiting for you to sign in (a page opened in your browser).', {
+          needsUser: 'Waiting for you to sign in (a page opened in your browser)',
         });
         const loginAbort = new AbortController();
         const onParentAbort = () => loginAbort.abort(signal.reason);
@@ -597,7 +688,24 @@ export async function onboardAgent({
           timeout: signInTimeoutMs,
         }).then((result) => ({ kind: 'login-exit', result }));
 
-        const races = [loginPromise];
+        // Poll sign-in status concurrently while browser login is open so sign-in finishes automatically.
+        let pollStop = false;
+        const pollPromise = (async () => {
+          while (!pollStop && !signal?.aborted && Date.now() < deadline) {
+            try {
+              await sleepOrAbort(Math.max(20, pollIntervalMs), loginAbort.signal);
+            } catch {
+              return { kind: 'poll-stopped' };
+            }
+            if (pollStop || signal?.aborted) return { kind: 'poll-stopped' };
+            const polled = await checkStatus().catch(() => ({ signedIn: false, planIneligible: false, details: '' }));
+            if (polled.planIneligible) return { kind: 'plan-ineligible', polled };
+            if (polled.signedIn) return { kind: 'poll-signed-in' };
+          }
+          return { kind: 'poll-stopped' };
+        })();
+
+        const races = [loginPromise, pollPromise];
         if (confirmPromise) races.push(confirmPromise);
         let ttyTimer = null;
         if (typeof terminalFallback === 'function' && ttyFallbackDelayMs > 0) {
@@ -610,13 +718,22 @@ export async function onboardAgent({
         try {
           outcome = await Promise.race(races);
         } finally {
+          pollStop = true;
           if (ttyTimer) clearTimeout(ttyTimer);
           signal?.removeEventListener('abort', onParentAbort);
         }
 
         signal?.throwIfAborted();
 
-        if (outcome.kind === 'confirmed') {
+        if (outcome.kind === 'poll-signed-in') {
+          loginAbort.abort();
+          signedIn = true;
+        } else if (outcome.kind === 'plan-ineligible') {
+          loginAbort.abort();
+          const message = `${label} cannot be used with this account plan. ${entry.planNote || ''}`.trim();
+          emit('sign-in', 'failed', message, { details: outcome.polled.details });
+          return { ok: false, phase: 'sign-in', error: message, details: outcome.polled.details };
+        } else if (outcome.kind === 'confirmed') {
           loginAbort.abort();
           usedConfirmation = true;
           const after = await checkStatus();

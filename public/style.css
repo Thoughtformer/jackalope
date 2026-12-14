@@ -2045,15 +2045,65 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 }
 .guided-setup-progress { list-style: none; padding-left: 0; }
 .guided-setup-progress-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  display: grid;
+  gap: 6px;
   padding: 6px 8px;
   border: 1px solid var(--line);
 }
+.guided-setup-overall {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.guided-setup-overall-text {
+  font-size: 0.85rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.guided-setup-overall-bar {
+  flex: 1;
+  height: 6px;
+}
+.guided-setup-progress-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.guided-setup-progress-label { flex: 1; }
+.guided-setup-progress-phase,
+.guided-setup-progress-elapsed {
+  font-size: 0.8rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.guided-setup-progress-detail {
+  display: grid;
+  gap: 6px;
+  padding-left: 18px;
+}
+.guided-setup-progress-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.guided-setup-attention-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.guided-setup-attention-item {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--well);
+}
 .guided-setup-progress-row.is-done .guided-setup-progress-icon { color: var(--phosphor); }
-.guided-setup-progress-row.is-failed .guided-setup-progress-icon { color: var(--attention); }
+.guided-setup-progress-row.is-failed .guided-setup-progress-icon,
+.guided-setup-progress-row.is-pending .guided-setup-progress-icon { color: var(--attention); }
 .guided-setup-signin {
   display: flex;
   flex-wrap: wrap;

@@ -160,7 +160,13 @@ function externalLink(label, url) {
 async function getJson(url, options = {}) {
   const response = await fetch(url, options);
   const value = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(value.error || `Request failed (${response.status})`), { status: response.status, ...(value.code ? { code: value.code } : {}) });
+  if (!response.ok) {
+    throw Object.assign(new Error(value.error || `Request failed (${response.status})`), {
+      status: response.status,
+      ...(value.code ? { code: value.code } : {}),
+      ...(value.activeRun ? { activeRun: value.activeRun } : {}),
+    });
+  }
   return value;
 }
 
@@ -209,10 +215,11 @@ function renderSelections() {
 }
 
 async function muxChatAction(action, fields) {
-  const result = await send('/api/mux-chat', { action, ...fields });
+  const { autoCreatePane, ...payload } = fields ?? {};
+  const result = await send('/api/mux-chat', { action, ...payload });
   if (['add', 'rename', 'set', 'cap', 'remove'].includes(action)) await refreshMuxChat();
   if (action === 'add' && result?.id) {
-    const docked = workbenchPanes.attachChatAccountToExistingPane?.(result.id) ?? false;
+    const docked = workbenchPanes.attachChatAccountToExistingPane?.(result.id, { autoCreate: autoCreatePane === true }) ?? false;
     return { ...result, docked };
   }
   return result;
@@ -2651,49 +2658,94 @@ const guidedSetup = createGuidedSetup({
   getCurrentThemeId: () => themeEditor.getCurrentThemeId(),
   previewTheme: (themeId) => themeEditor.previewTheme(themeId),
   saveTheme: async (themeId) => { themeEditor.selectTheme(themeId); },
-  async onboardHelper(helper, onSignInPrompt, opts) {
+  async installHelper(helper, opts) {
     const signal = opts?.signal;
+    const onPhase = opts?.onPhase;
     const payload = helper.customBinary
-      ? {
-          consent: true,
-          custom: {
-            id: helper.id,
-            providerId: helper.id,
-            binary: helper.customBinary,
-            label: helper.label,
-          },
-        }
-      : { consent: true, catalogId: helper.catalogId || helper.id };
-    const started = await post('agents.add.start', payload);
-    const runId = started?.runId;
-    if (!runId) return { ok: false, message: `Could not start setup for ${helper.label}.` };
-    let signInShown = false;
-    let skipped = false;
-    while (!signal?.aborted && !skipped) {
-      const status = await post('agents.add.status', { runId });
-      if (signal?.aborted || skipped) break;
-      if (status?.status === 'completed' || status?.status === 'done') {
-        await refresh();
-        return { ok: true };
-      }
-      if (status?.status === 'failed' || status?.status === 'cancelled') {
-        const msg = status.error || `Could not set up ${helper.label}.`;
-        return { ok: false, message: String(msg).split(/\r?\n/)[0].slice(0, 140) };
-      }
-      if (status?.waitingForUser && !signInShown) {
-        signInShown = true;
-        onSignInPrompt({
-          label: helper.label,
-          onConfirm: async () => { await post('agents.add.confirmSignedIn', { runId }); },
-          onSkip: () => { skipped = true; },
-        });
-      }
-      await new Promise((r) => setTimeout(r, 400));
+      ? { consent: true, mode: 'install-only', custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
+      : { consent: true, mode: 'install-only', catalogId: helper.catalogId || helper.id };
+    let started;
+    try {
+      started = await post('agents.add.start', payload);
+    } catch (error) {
+      return { ok: false, message: error?.message || `Could not start installing ${helper.label}.`, details: error?.message || '', activeRun: error?.activeRun };
     }
-    return { ok: false, message: `Skipped ${helper.label}. You can add it later in Accounts.` };
+    const runId = started?.runId;
+    if (!runId) return { ok: false, message: `Could not start installing ${helper.label}.` };
+    try {
+      while (!signal?.aborted) {
+        const status = await post('agents.add.status', { runId });
+        if (signal?.aborted) break;
+        if (status?.phaseLabel) onPhase?.(status.phaseLabel);
+        if (status?.status === 'completed' || status?.status === 'done') {
+          return { ok: true };
+        }
+        if (status?.status === 'failed' || status?.status === 'canceled' || status?.status === 'cancelled') {
+          const msg = status.error || `Could not install ${helper.label}.`;
+          return { ok: false, message: String(msg).split(/\r?\n/)[0].slice(0, 140), details: status.details || msg };
+        }
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      await post('agents.add.cancel', { runId }).catch(() => {});
+      return { ok: false, message: `Installing ${helper.label} was stopped before it finished.` };
+    } catch (error) {
+      await post('agents.add.cancel', { runId }).catch(() => {});
+      return { ok: false, message: error?.message || `Could not install ${helper.label}.`, details: error?.message || '' };
+    }
   },
+  async connectHelper(helper, onSignInPrompt, opts) {
+    const signal = opts?.signal;
+    const onPhase = opts?.onPhase;
+    const payload = helper.customBinary
+      ? { consent: true, mode: 'connect-only', custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
+      : { consent: true, mode: 'connect-only', catalogId: helper.catalogId || helper.id };
+    let started;
+    try {
+      started = await post('agents.add.start', payload);
+    } catch (error) {
+      return { ok: false, message: error?.message || `Could not connect ${helper.label}.`, details: error?.message || '', activeRun: error?.activeRun };
+    }
+    const runId = started?.runId;
+    if (!runId) return { ok: false, message: `Could not connect ${helper.label}.` };
+    let signInShown = false;
+    let deferred = false;
+    try {
+      while (!signal?.aborted && !deferred) {
+        const status = await post('agents.add.status', { runId });
+        if (signal?.aborted || deferred) break;
+        if (status?.phaseLabel) onPhase?.(status.phaseLabel);
+        if (status?.status === 'completed' || status?.status === 'done') {
+          await refresh();
+          return { ok: true };
+        }
+        if (status?.status === 'failed' || status?.status === 'canceled' || status?.status === 'cancelled') {
+          const msg = status.error || `Could not connect ${helper.label}.`;
+          return { ok: false, message: String(msg).split(/\r?\n/)[0].slice(0, 140), details: status.details || msg };
+        }
+        const waitingSignIn = Boolean(status?.waitingForUser || status?.needsUser || status?.phases?.['sign-in']?.status === 'waiting');
+        if (waitingSignIn && !signInShown) {
+          signInShown = true;
+          onSignInPrompt({
+            label: helper.label,
+            onConfirm: async () => { await post('agents.add.confirmSignedIn', { runId }); },
+            onReopen: async () => { await post('agents.add.reopenSignIn', { runId }).catch(() => {}); },
+            onLater: () => { deferred = true; },
+          });
+        }
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      await post('agents.add.cancel', { runId }).catch(() => {});
+      return { ok: false, pending: true, message: `Sign in to ${helper.label} later in Accounts.` };
+    } catch (error) {
+      await post('agents.add.cancel', { runId }).catch(() => {});
+      return { ok: false, message: error?.message || `Could not connect ${helper.label}.`, details: error?.message || '' };
+    }
+  },
+  cancelOnboardingRun: (runId) => post('agents.add.cancel', { runId }),
+  openLogFolder: () => post('tool.openLogFolder', {}),
+  copyDetails: (text) => copyPlainText(text),
   async addChatProfile({ provider, label, tier = 'free', role = 'reviewer' }) {
-    const res = await muxChatAction('add', { provider, label, tier, role });
+    const res = await muxChatAction('add', { provider, label, tier, role, autoCreatePane: true });
     return { docked: Boolean(res?.docked) };
   },
   async saveRouting(routes) {
