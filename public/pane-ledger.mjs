@@ -1,5 +1,6 @@
 // @ts-check
 import { renderDiffLines } from './terminal-media.mjs';
+import { createGitMissingNotice, showInstallGitDialog } from './agent-dialogs.mjs';
 
 /**
  * @param {{
@@ -36,6 +37,7 @@ export function mountLedgerPane({ section, element, button, safe, post }) {
   }
   controls.append(searchInput, daysSelect);
 
+  const gitNoticeSlot = element('div', '', 'ledger-git-notice');
   const summaryBar = element('div', '', 'ledger-summary');
   const list = element('div', '', 'ledger-list');
 
@@ -44,6 +46,17 @@ export function mountLedgerPane({ section, element, button, safe, post }) {
     const entries = data?.entries ?? [];
     const summary = data?.summary ?? { totalRuns: 0, totalVerified: 0, agents: [] };
     countEl.textContent = `${summary.totalRuns} runs · ${summary.totalVerified} verified`;
+
+    gitNoticeSlot.replaceChildren();
+    if (data?.gitAvailable === false) {
+      gitNoticeSlot.append(createGitMissingNotice({
+        message: "Git isn't installed, so commit history is off. Install Git to turn it on.",
+        onInstallGit: async () => {
+          await showInstallGitDialog({ post });
+          await refresh();
+        },
+      }));
+    }
 
     summaryBar.replaceChildren();
     if (summary.agents?.length) {
@@ -107,8 +120,15 @@ export function mountLedgerPane({ section, element, button, safe, post }) {
   });
   daysSelect.addEventListener('change', () => safe(refresh)());
 
-  body.append(controls, summaryBar, list);
+  body.append(controls, gitNoticeSlot, summaryBar, list);
   section.append(body);
+  const onGitChanged = () => { void safe(refresh)(); };
+  window.addEventListener('jackalope:git-changed', onGitChanged);
   requestAnimationFrame(() => safe(refresh)());
-  return { dispose: () => clearTimeout(debounce) };
+  return {
+    dispose: () => {
+      clearTimeout(debounce);
+      window.removeEventListener('jackalope:git-changed', onGitChanged);
+    },
+  };
 }

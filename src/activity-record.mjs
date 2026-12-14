@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { git } from './git-workspace.mjs';
+import { getGitCapability, git } from './git-workspace.mjs';
 import { redactSecrets } from './guards.mjs';
 
 export const ACTIVITY_EVENT_TYPES = new Set([
@@ -16,6 +16,7 @@ export const ACTIVITY_EVENT_TYPES = new Set([
   'commit.recorded',
   'project.setup',
   'config.restored',
+  'tool.installed',
 ]);
 
 export const ACTIVITY_RECORD_NOTE =
@@ -114,6 +115,7 @@ export function readActivity(projectRoot, { agentId = '', limit = 200 } = {}) {
  */
 export function snapshotGitStatus(projectRoot) {
   const map = new Map();
+  if (!getGitCapability().available) return map;
   const result = git(projectRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
   if (result.status !== 0) return map;
   const rows = result.stdout.split('\0').filter(Boolean);
@@ -170,6 +172,7 @@ export function attributeOwnedFileChanges(beforeMap, afterMap, ownedPaths = []) 
  * Scan recent git commits carrying Agent, Committed-by, and/or Reviewed-by-agent trailers.
  */
 export function scanAgentCommits(projectRoot, { limit = 50 } = {}) {
+  if (!getGitCapability().available) return [];
   const max = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 200) : 50;
   const result = git(projectRoot, [
     'log',

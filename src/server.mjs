@@ -15,6 +15,7 @@ import * as providerAdapters from './providers.mjs';
 import { openStore } from './store.mjs';
 import { createUpdateChecker, defaultUpdateCachePath } from './update-check.mjs';
 import { APP_VERSION, detectInstallInfo, formatAboutDetails, formatGitUpdateCommands, userDataDir } from './version.mjs';
+import { getGitCapability } from './git-workspace.mjs';
 import { createWorkbench } from './workbench.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -454,6 +455,7 @@ export async function startWorkspace({
           version: APP_VERSION,
           install,
           nodeVersion: process.version,
+          gitVersion: getGitCapability().version || null,
           herdrVersion: herdr?.version || null,
           settingsDir: stateDirectory,
           userDataDir: appUserDataDir,
@@ -474,6 +476,7 @@ export async function startWorkspace({
         const { agents } = await control.handle('agents.list', {});
         return send(response, 200, {
           project: basename(workspaceRoot),
+          gitAvailable: getGitCapability().available,
           gitRepository: Boolean(changesRes?.repository),
           changes: changesRes?.changes ?? [],
           ledger,
@@ -657,7 +660,11 @@ export async function startWorkspace({
       return send(response, 404, { error: 'Route not found' });
     } catch (error) {
       if (!error.statusCode) console.error(error);
-      if (!response.headersSent) send(response, error.statusCode ?? 500, { error: error.statusCode ? error.message : 'Workspace request failed' });
+      if (!response.headersSent) {
+        const body = { error: error.statusCode ? error.message : 'Workspace request failed' };
+        if (error.statusCode && typeof error.code === 'string') body.code = error.code;
+        send(response, error.statusCode ?? 500, body);
+      }
     }
   });
 

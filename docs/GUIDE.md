@@ -456,6 +456,15 @@ The Windows release ZIP (`jackalope-v<version>-win-x64.zip`) is self-contained f
 - `runtime\node\` — a pinned, SHA-256-verified Windows x64 Node.js LTS distribution (`node.exe`, `npm`, `npx`, and `runtime\node\LICENSE`). Jackalope resolves `runtime\node\node.exe` first, falling back to `node.exe` >= 24 on `PATH` for git-clone installs. When bundled Node is active, `runtime\node` and `%LOCALAPPDATA%\Jackalope\tools` are prepended to `PATH` for Jackalope's own server and terminals only (never modifying your system/user `PATH` or registry).
 - Application code (`src/`, `public/`, `bin/`, `kit/`, `agents/`, `browser-skin/`, `docs/`), `package.json`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`.
 
+### Jackalope without Git
+
+Git is optional for starting Jackalope. If Git is not installed on your machine, Jackalope launches normally and lets you browse files, open terminals, run guided setup, and chat with your helpers. Features that rely on Git—**Changes**, **Compare**, commit history in **Ledger** and **Activity**, isolated worktrees, and branch/commit steps—display a plain inline notice with an **Install Git** button instead of failing.
+
+You can install Git from guided setup, any degraded pane, or **Settings → About & Updates**:
+- When **winget** is available, Jackalope shows the exact `winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements` command for your consent before running it.
+- When **winget** is unavailable, Jackalope links to `https://git-scm.com/download/win` with step-by-step instructions.
+- After installation, click **Check again** (or let the one-click install finish): Jackalope checks standard Windows Git locations (`%ProgramFiles%\Git\cmd`, `%ProgramFiles(x86)%\Git\cmd`, `%LOCALAPPDATA%\Programs\Git\cmd`) and updates its own process `PATH` without restarting or touching your system `PATH` or registry.
+
 ### If Jackalope will not start
 
 Jackalope writes a rotated startup log (with your profile path redacted as `%USERPROFILE%`, no tokens or secrets) to `%LOCALAPPDATA%\Jackalope\logs\startup.log`. If a prerequisite is missing or the local server fails to start, Jackalope displays a plain-language dialog with **Copy details** (and **Open the download page** when a runtime download is needed):

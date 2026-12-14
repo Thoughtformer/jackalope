@@ -2,7 +2,7 @@ import { createWorkbenchPanes, createWorkbenchUi, defaultLogoChroma, logoChromaV
 import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController } from './alerts.mjs';
-import { createInfoPopover, workflowRequirementsDialog } from './agent-dialogs.mjs';
+import { createInfoPopover, showInstallGitDialog, workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
 import { measureChromeRects } from './window-chrome.mjs';
 
@@ -160,7 +160,7 @@ function externalLink(label, url) {
 async function getJson(url, options = {}) {
   const response = await fetch(url, options);
   const value = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(value.error || `Request failed (${response.status})`), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(value.error || `Request failed (${response.status})`), { status: response.status, ...(value.code ? { code: value.code } : {}) });
   return value;
 }
 
@@ -1481,6 +1481,7 @@ function renderAboutDetails(info) {
     ['Jackalope', `v${info.version}`],
     ['Install', installLabel],
     ['Node', info.nodeVersion || 'unknown'],
+    ['Git', info.gitVersion || 'not installed'],
     ['herdr-core', info.herdrVersion || 'not installed'],
     ['Settings', info.settingsDir || ''],
     ['Backups', info.backupsDir || ''],
@@ -1495,6 +1496,11 @@ function renderAboutDetails(info) {
     dd.textContent = value;
     dl.append(dt, dd);
   }
+  const installGitBtn = $('settings-install-git-btn');
+  const recheckGitBtn = $('settings-recheck-git-btn');
+  const hasGit = Boolean(info.gitVersion);
+  if (installGitBtn) installGitBtn.hidden = hasGit;
+  if (recheckGitBtn) recheckGitBtn.hidden = hasGit;
 }
 
 async function loadAboutInfo() {
@@ -1688,6 +1694,30 @@ $('copy-about-details-btn')?.addEventListener('click', async () => {
     setTimeout(() => { if (statusEl.textContent === 'Copied') statusEl.textContent = ''; }, 2500);
   }
 });
+
+$('settings-install-git-btn')?.addEventListener('click', async () => {
+  await showInstallGitDialog({ post, tell });
+  await loadAboutInfo();
+});
+
+$('settings-recheck-git-btn')?.addEventListener('click', async () => {
+  const statusEl = $('copy-about-status');
+  if (statusEl) statusEl.textContent = 'Checking for Git...';
+  try {
+    const res = await post('git.recheck', {});
+    await loadAboutInfo();
+    if (res?.available) {
+      window.dispatchEvent(new CustomEvent('jackalope:git-changed', { detail: res }));
+      if (statusEl) statusEl.textContent = `Git ready (${res.version || 'installed'})`;
+    } else if (statusEl) {
+      statusEl.textContent = 'Git not found yet.';
+    }
+  } catch {
+    if (statusEl) statusEl.textContent = 'Could not check Git.';
+  }
+});
+
+window.addEventListener('jackalope:git-changed', () => { void loadAboutInfo(); });
 
 loadAboutInfo();
 checkJackalopeUpdate();
@@ -2614,6 +2644,9 @@ const guidedSetup = createGuidedSetup({
     const skills = Array.isArray(res?.skills) ? res.skills : [];
     return skills.map((s) => ({ name: s.name, source: s.source || 'Library', summary: s.summary || '' }));
   },
+  loadGitStatus: () => post('git.status', {}),
+  installGit: () => showInstallGitDialog({ post, tell }),
+  recheckGit: () => post('git.recheck', {}),
   getKeybindings: () => keybindingsController.getBindings(),
   getCurrentThemeId: () => themeEditor.getCurrentThemeId(),
   previewTheme: (themeId) => themeEditor.previewTheme(themeId),

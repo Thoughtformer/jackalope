@@ -59,6 +59,9 @@ function trapFocus(dialog, event) {
  * @param {{
  *   loadHelpers: () => Promise<any[]>,
  *   loadSkills: () => Promise<Array<{ name: string, source: string, summary?: string }>>,
+ *   loadGitStatus?: () => Promise<{ available: boolean, version?: string | null }>,
+ *   installGit?: () => Promise<{ available: boolean, version?: string | null }>,
+ *   recheckGit?: () => Promise<{ available: boolean, version?: string | null }>,
  *   getKeybindings: () => Record<string, string>,
  *   getCurrentThemeId: () => string,
  *   previewTheme: (themeId: string) => void,
@@ -280,11 +283,58 @@ export function createGuidedSetup(deps) {
     return card;
   }
 
+  /** @returns {Array<any>} */
+  function activeSteps() {
+    if (state?.showGitStep) {
+      return [WIZARD_COPY.gitStep, ...WIZARD_COPY.steps];
+    }
+    return [...WIZARD_COPY.steps];
+  }
+
   /** @param {HTMLElement} body */
   function renderStepBody(body) {
     if (!state) return;
-    const stepDef = WIZARD_COPY.steps[state.step];
+    const stepDef = activeSteps()[state.step];
     body.append(el('p', stepDef.text, 'guided-setup-text'));
+
+    if (stepDef.id === 'git') {
+      if (state.gitAvailable) {
+        body.append(el('p', stepDef.installedText, 'guided-setup-confirm'));
+      } else {
+        const actionsRow = el('div', '', 'guided-setup-manual-actions');
+        const installBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.installButton, 'btn btn-compact primary'));
+        installBtn.type = 'button';
+        installBtn.addEventListener('click', async () => {
+          installBtn.disabled = true;
+          try {
+            const next = await deps.installGit?.();
+            if (state && next?.available) {
+              state.gitAvailable = true;
+              render({ focusNext: true, pulseNext: true });
+            }
+          } finally {
+            installBtn.disabled = false;
+          }
+        });
+        const checkBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.checkAgainButton, 'btn btn-compact'));
+        checkBtn.type = 'button';
+        checkBtn.addEventListener('click', async () => {
+          checkBtn.disabled = true;
+          try {
+            const next = await deps.recheckGit?.();
+            if (state && next?.available) {
+              state.gitAvailable = true;
+              render({ focusNext: true, pulseNext: true });
+            }
+          } finally {
+            checkBtn.disabled = false;
+          }
+        });
+        actionsRow.append(installBtn, checkBtn);
+        body.append(actionsRow, el('p', stepDef.skipNote, 'guided-setup-note'));
+      }
+      return;
+    }
 
     if (stepDef.id === 'helpers') {
       const list = el('div', '', 'guided-setup-list');
@@ -873,12 +923,14 @@ export function createGuidedSetup(deps) {
     if (!state) return;
     const dlg = ensureDialog();
     try {
-      const stepDef = WIZARD_COPY.steps[state.step];
+      const steps = activeSteps();
+      const totalSteps = steps.length || TOTAL_STEPS;
+      const stepDef = steps[state.step];
       if (!stepDef) throw new Error('Invalid setup step.');
       const shell = el('div', '', 'guided-setup-shell');
 
       const header = el('header', '', 'guided-setup-head');
-      const progress = el('span', `Step ${state.step + 1} of ${TOTAL_STEPS}`, 'guided-setup-progress-text');
+      const progress = el('span', `Step ${state.step + 1} of ${totalSteps}`, 'guided-setup-progress-text');
       progress.setAttribute('aria-live', 'polite');
       const headActions = el('div', '', 'guided-setup-head-actions');
       const skipLink = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.skipLink, 'guided-setup-skip'));
@@ -904,15 +956,15 @@ export function createGuidedSetup(deps) {
           render();
           return;
         }
-        if (WIZARD_COPY.steps[state.step].id === 'theme') revertThemePreviewIfNeeded();
+        if (steps[state.step].id === 'theme') revertThemePreviewIfNeeded();
         state.step -= 1;
-        if (WIZARD_COPY.steps[state.step].id === 'roles' && state.useRoles === true) {
+        if (steps[state.step].id === 'roles' && state.useRoles === true) {
           state.rolesSubScreen = true;
         }
         render();
       });
 
-      const isLast = state.step === TOTAL_STEPS - 1;
+      const isLast = state.step === totalSteps - 1;
       const choiceCheck = stepChoiceState(stepDef.id);
       const nextDisabled = choiceCheck.requiresChoice && !choiceCheck.answered;
       const nextClasses = ['btn', 'primary'];
@@ -966,14 +1018,16 @@ export function createGuidedSetup(deps) {
       finished = false;
       themePreviewActive = false;
       previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const [helpers, skills] = await Promise.all([
+      const [helpers, skills, gitStatus] = await Promise.all([
         deps.loadHelpers().catch(() => []),
         deps.loadSkills().catch(() => []),
+        deps.loadGitStatus ? deps.loadGitStatus().catch(() => ({ available: true })) : Promise.resolve({ available: true }),
       ]);
       availableSkills = Array.isArray(skills) ? skills : [];
       state = createInitialWizardState({
         helpers,
         currentThemeId: deps.getCurrentThemeId(),
+        gitAvailable: gitStatus?.available !== false,
       });
       render();
     },

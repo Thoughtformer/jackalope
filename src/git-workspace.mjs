@@ -1,11 +1,144 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { delimiter, dirname, join, relative } from 'node:path';
 import { checkMergeGuards } from './guards.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 
 const nullHooks = process.platform === 'win32' ? 'NUL' : '/dev/null';
 const privateSegmentNames = new Set(['.git', '.jackalope', '.npmrc', '.ssh', '.codex', '.gemini', '.agents', '.aws', 'node_modules']);
+
+export const GIT_MISSING_CODE = 'git-missing';
+export const GIT_MISSING_MESSAGE = "Git isn't installed, so change tracking is off. Install Git to turn it on.";
+export const GIT_DOWNLOAD_URL = 'https://git-scm.com/download/win';
+export const GIT_WINGET_ARGS = Object.freeze([
+  'install', '--id', 'Git.Git', '-e', '--source', 'winget',
+  '--accept-package-agreements', '--accept-source-agreements',
+]);
+export const GIT_WINGET_COMMAND = `winget ${GIT_WINGET_ARGS.join(' ')}`;
+
+let cachedGitCapability = null;
+
+export function gitMissingError(message = GIT_MISSING_MESSAGE) {
+  return Object.assign(new Error(message), { statusCode: 409, code: GIT_MISSING_CODE });
+}
+
+export function knownGitDirs(env = process.env, platform = process.platform) {
+  if (platform !== 'win32') return [];
+  const raw = [
+    env.ProgramFiles ? join(env.ProgramFiles, 'Git', 'cmd') : null,
+    env['ProgramFiles(x86)'] ? join(env['ProgramFiles(x86)'], 'Git', 'cmd') : null,
+    env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Programs', 'Git', 'cmd') : null,
+  ].filter(Boolean);
+  const seen = new Set();
+  const dirs = [];
+  for (const dir of raw) {
+    const key = dir.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    dirs.push(dir);
+  }
+  return dirs;
+}
+
+export function prependProcessPath(dir, env = process.env, platform = process.platform) {
+  if (!dir || typeof dir !== 'string') return false;
+  const clean = dir.trim().replace(/^"|"$/g, '');
+  if (!clean) return false;
+  const sep = platform === 'win32' ? ';' : delimiter;
+  const pathKey = platform === 'win32'
+    ? (Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH')
+    : 'PATH';
+  const current = String(env[pathKey] || '');
+  const parts = current.split(sep).map((p) => p.trim().replace(/^"|"$/g, '')).filter(Boolean);
+  const already = parts.some((p) => (platform === 'win32' ? p.toLowerCase() === clean.toLowerCase() : p === clean));
+  if (already) return false;
+  env[pathKey] = [clean, ...parts].join(sep);
+  return true;
+}
+
+function probeGitExecutable(executable, { env = process.env } = {}) {
+  const result = spawnSync(executable, ['--version'], {
+    encoding: 'utf8', timeout: 5000, windowsHide: true, env,
+  });
+  if (result.error || result.status !== 0) return null;
+  const line = String(result.stdout || '').split(/\r?\n/).find((entry) => entry.trim())?.trim() || '';
+  const version = line.replace(/^git\s+version\s+/i, '').trim() || line || null;
+  return { available: true, version, executable };
+}
+
+export function resetGitCapabilityCache() {
+  cachedGitCapability = null;
+}
+
+export function getGitCapability({
+  refresh = false,
+  checkKnownLocations = false,
+  updateProcessPath = false,
+  env = process.env,
+  platform = process.platform,
+  knownDirs = null,
+} = {}) {
+  const useCache = env === process.env && platform === process.platform && knownDirs === null;
+  if (useCache && !refresh && cachedGitCapability) {
+    return { ...cachedGitCapability };
+  }
+  let capability = null;
+  const onPath = probeGitExecutable('git', { env });
+  if (onPath) {
+    capability = {
+      available: true,
+      version: onPath.version,
+      path: 'git',
+      foundInKnownLocation: false,
+      checkedAt: new Date().toISOString(),
+    };
+  } else if (checkKnownLocations) {
+    const dirs = Array.isArray(knownDirs) ? knownDirs : knownGitDirs(env, platform);
+    const exeName = platform === 'win32' ? 'git.exe' : 'git';
+    for (const dir of dirs) {
+      const candidate = join(dir, exeName);
+      if (!existsSync(candidate)) continue;
+      const probed = probeGitExecutable(candidate, { env });
+      if (probed) {
+        if (updateProcessPath) prependProcessPath(dir, env, platform);
+        capability = {
+          available: true,
+          version: probed.version,
+          path: candidate,
+          foundInKnownLocation: true,
+          checkedAt: new Date().toISOString(),
+        };
+        break;
+      }
+    }
+  }
+  if (!capability) {
+    capability = {
+      available: false,
+      version: null,
+      path: null,
+      foundInKnownLocation: false,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+  if (useCache) cachedGitCapability = capability;
+  return { ...capability };
+}
+
+export function recheckGitCapability(options = {}) {
+  return getGitCapability({
+    refresh: true,
+    checkKnownLocations: true,
+    updateProcessPath: true,
+    ...options,
+  });
+}
+
+export function requireGitAvailable(message = GIT_MISSING_MESSAGE) {
+  const cap = getGitCapability();
+  if (!cap.available) throw gitMissingError(message);
+  return cap;
+}
 
 export function isPrivateSegment(segment) {
   const lower = String(segment ?? '').toLowerCase();
@@ -23,6 +156,10 @@ function failure(message) {
 }
 
 export function hasOwnRepository(root, { requireGit = false } = {}) {
+  if (!getGitCapability().available) {
+    if (requireGit) throw gitMissingError();
+    return false;
+  }
   const found = git(root, ['rev-parse', '--show-toplevel']);
   if (requireGit && (found.error || (found.status !== 0 && existsSync(join(root, '.git'))))) {
     throw gitFailure('Could not check version history', found);
@@ -37,10 +174,10 @@ export function hasOwnRepository(root, { requireGit = false } = {}) {
 }
 
 function gitFailure(message, result) {
-  if (['ENOENT', 'EACCES', 'EPERM'].includes(result.error?.code)) {
-    return failure('Git is not installed or cannot be run. Check that Git is available on PATH.');
+  if (['ENOENT', 'EACCES', 'EPERM'].includes(result?.error?.code)) {
+    return gitMissingError();
   }
-  const detail = (result.stderr || result.error?.message || '').trim();
+  const detail = (result?.stderr || result?.error?.message || '').trim();
   return failure(detail ? `${message}: ${detail}` : message);
 }
 
@@ -106,6 +243,7 @@ export function commitWorkspaceFiles(root, paths, message) {
 }
 
 export function createJobWorktree(root, stateDirectory, id) {
+  requireGitAvailable();
   if (!hasOwnRepository(root)) throw failure('An initialized Git repository is required for an isolated worktree');
   const path = join(stateDirectory, 'worktrees', id);
   const branch = `jackalope/${id}`;
@@ -131,6 +269,7 @@ export function normalizeAllowedPaths(value) {
 }
 
 export function checkWorktreeOwnership(path, allowed, base) {
+  requireGitAvailable();
   const result = git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
   if (result.status !== 0) throw failure('Could not read changed files from the job worktree');
   const changes = result.stdout.split('\0').filter(Boolean);

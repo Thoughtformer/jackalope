@@ -16,6 +16,14 @@ internal sealed class NodeResolution
     public int MajorVersion;
 }
 
+internal sealed class ServerStartFailureInfo
+{
+    public string Heading;
+    public string Explanation;
+    public string ReasonLine;
+    public bool ExitedEarly;
+}
+
 internal static class NodeRuntime
 {
     public const int MinimumMajorVersion = 24;
@@ -229,6 +237,52 @@ internal static class NodeRuntime
         }
     }
 
+    public static string ParsePlainReasonLine(string output, string userProfile)
+    {
+        if (String.IsNullOrWhiteSpace(output)) return "";
+        var lines = output.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var raw in lines) {
+            var line = raw.Trim();
+            if (line.Length == 0) continue;
+            line = Regex.Replace(line, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\s+", "");
+            if (line.StartsWith("[server] ", StringComparison.OrdinalIgnoreCase)) {
+                line = line.Substring(9).Trim();
+            }
+            var match = Regex.Match(line, @"^(?:[A-Za-z]*Error):\s*(.+)$");
+            if (match.Success && !String.IsNullOrWhiteSpace(match.Groups[1].Value)) {
+                return RedactUserProfile(line, userProfile);
+            }
+        }
+        return "";
+    }
+
+    public static ServerStartFailureInfo DescribeServerStartFailure(
+        bool processExited,
+        int? exitCode,
+        string serverOutput,
+        string userProfile)
+    {
+        var reason = ParsePlainReasonLine(serverOutput, userProfile);
+        if (processExited) {
+            var codeNote = exitCode.HasValue ? " (exit code " + exitCode.Value + ")" : "";
+            var explanation = !String.IsNullOrWhiteSpace(reason)
+                ? "The local server exited before the window could open" + codeNote + "." + Environment.NewLine + Environment.NewLine + reason
+                : "The local server exited before the window could open" + codeNote + ". Open technical details or the log folder below to inspect what happened.";
+            return new ServerStartFailureInfo {
+                Heading = "Jackalope's server stopped while starting",
+                Explanation = explanation,
+                ReasonLine = reason,
+                ExitedEarly = true,
+            };
+        }
+        return new ServerStartFailureInfo {
+            Heading = "J.A.C.K.A.L.O.P.E. could not start its local server",
+            Explanation = "The local workbench server did not respond in time. Try closing any stuck Jackalope processes and opening the app again, or re-extract the release ZIP.",
+            ReasonLine = reason,
+            ExitedEarly = false,
+        };
+    }
+
     public static void ShowStartupErrorDialog(
         string heading,
         string explanation,
@@ -238,17 +292,22 @@ internal static class NodeRuntime
     {
         var safeLogPath = RedactUserProfile(logPath ?? "", null);
         var safeDetails = RedactUserProfile(detailsText ?? "", null);
+        var hasDetails = !String.IsNullOrWhiteSpace(safeDetails);
+        var logDir = !String.IsNullOrWhiteSpace(logPath) ? Path.GetDirectoryName(logPath) : null;
 
         var copyPayload = new StringBuilder();
         copyPayload.AppendLine("J.A.C.K.A.L.O.P.E. Startup Details");
         copyPayload.AppendLine("Issue: " + heading);
         copyPayload.AppendLine("OS: " + Environment.OSVersion.VersionString);
         if (!String.IsNullOrWhiteSpace(safeLogPath)) copyPayload.AppendLine("Startup log: " + safeLogPath);
-        if (!String.IsNullOrWhiteSpace(safeDetails)) {
+        if (hasDetails) {
             copyPayload.AppendLine();
             copyPayload.AppendLine(safeDetails);
         }
         var copyText = RedactUserProfile(copyPayload.ToString().Trim(), null);
+
+        var collapsedHeight = hasDetails ? 256 : 230;
+        var expandedHeight = 410;
 
         using (var form = new Form()) {
             form.Text = "J.A.C.K.A.L.O.P.E.";
@@ -257,55 +316,74 @@ internal static class NodeRuntime
             form.MaximizeBox = false;
             form.MinimizeBox = false;
             form.ShowInTaskbar = true;
-            form.ClientSize = new Size(540, String.IsNullOrWhiteSpace(safeDetails) ? 230 : 370);
+            form.ClientSize = new Size(560, collapsedHeight);
             form.BackColor = Color.FromArgb(18, 22, 20);
             form.ForeColor = Color.FromArgb(232, 238, 234);
 
             try { form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch {}
 
-            var titleLabel = new Label {
+            var titleBox = new TextBox {
                 Text = heading,
                 Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+                BackColor = form.BackColor,
                 ForeColor = Color.FromArgb(245, 249, 246),
+                BorderStyle = BorderStyle.None,
+                ReadOnly = true,
+                TabStop = false,
                 Location = new Point(20, 18),
-                Size = new Size(500, 28),
+                Size = new Size(520, 28),
             };
-            form.Controls.Add(titleLabel);
+            form.Controls.Add(titleBox);
 
-            var bodyLabel = new Label {
+            var bodyBox = new TextBox {
                 Text = explanation,
                 Font = new Font("Segoe UI", 9.5f),
+                BackColor = form.BackColor,
                 ForeColor = Color.FromArgb(208, 218, 212),
+                BorderStyle = BorderStyle.None,
+                Multiline = true,
+                ReadOnly = true,
+                WordWrap = true,
+                TabStop = false,
+                ScrollBars = ScrollBars.Vertical,
                 Location = new Point(20, 52),
-                Size = new Size(500, 96),
+                Size = new Size(520, 108),
             };
-            form.Controls.Add(bodyLabel);
+            form.Controls.Add(bodyBox);
 
-            if (!String.IsNullOrWhiteSpace(safeDetails)) {
-                var logBox = new TextBox {
+            TextBox logBox = null;
+            Button detailsToggle = null;
+            if (hasDetails) {
+                detailsToggle = new Button {
+                    Text = "Show technical details",
+                    Size = new Size(168, 26),
+                    Location = new Point(20, 168),
+                    FlatStyle = FlatStyle.System,
+                };
+                logBox = new TextBox {
                     Multiline = true,
                     ReadOnly = true,
-                    ScrollBars = ScrollBars.Vertical,
+                    ScrollBars = ScrollBars.Both,
                     WordWrap = false,
                     Font = new Font("Consolas", 8.5f),
                     BackColor = Color.FromArgb(10, 14, 12),
                     ForeColor = Color.FromArgb(196, 210, 200),
                     BorderStyle = BorderStyle.FixedSingle,
-                    Location = new Point(20, 156),
-                    Size = new Size(500, 142),
+                    Location = new Point(20, 202),
+                    Size = new Size(520, 148),
                     Text = safeDetails,
+                    Visible = false,
                 };
+                form.Controls.Add(detailsToggle);
                 form.Controls.Add(logBox);
             }
 
-            var buttonTop = form.ClientSize.Height - 48;
             var rightEdge = form.ClientSize.Width - 20;
 
             var closeButton = new Button {
                 Text = "Close",
                 DialogResult = DialogResult.OK,
-                Size = new Size(88, 30),
-                Location = new Point(rightEdge - 88, buttonTop),
+                Size = new Size(80, 30),
                 FlatStyle = FlatStyle.System,
             };
             form.Controls.Add(closeButton);
@@ -314,8 +392,7 @@ internal static class NodeRuntime
 
             var copyButton = new Button {
                 Text = "Copy details",
-                Size = new Size(106, 30),
-                Location = new Point(closeButton.Left - 116, buttonTop),
+                Size = new Size(102, 30),
                 FlatStyle = FlatStyle.System,
             };
             copyButton.Click += (s, e) => {
@@ -326,14 +403,36 @@ internal static class NodeRuntime
             };
             form.Controls.Add(copyButton);
 
-            if (!String.IsNullOrWhiteSpace(downloadUrl)) {
-                var openButton = new Button {
-                    Text = "Open the download page",
-                    Size = new Size(176, 30),
-                    Location = new Point(20, buttonTop),
+            Button openLogFolderButton = null;
+            if (!String.IsNullOrWhiteSpace(logDir)) {
+                openLogFolderButton = new Button {
+                    Text = "Open log folder",
+                    Size = new Size(118, 30),
                     FlatStyle = FlatStyle.System,
                 };
-                openButton.Click += (s, e) => {
+                openLogFolderButton.Click += (s, e) => {
+                    try {
+                        Directory.CreateDirectory(logDir);
+                        Process.Start(new ProcessStartInfo {
+                            FileName = "explorer.exe",
+                            Arguments = "\"" + logDir + "\"",
+                            UseShellExecute = false,
+                            CreateNoWindow = true,
+                            WindowStyle = ProcessWindowStyle.Hidden,
+                        });
+                    } catch {}
+                };
+                form.Controls.Add(openLogFolderButton);
+            }
+
+            Button downloadButton = null;
+            if (!String.IsNullOrWhiteSpace(downloadUrl)) {
+                downloadButton = new Button {
+                    Text = "Open the download page",
+                    Size = new Size(172, 30),
+                    FlatStyle = FlatStyle.System,
+                };
+                downloadButton.Click += (s, e) => {
                     try {
                         Process.Start(new ProcessStartInfo {
                             FileName = downloadUrl,
@@ -341,9 +440,34 @@ internal static class NodeRuntime
                         });
                     } catch {}
                 };
-                form.Controls.Add(openButton);
+                form.Controls.Add(downloadButton);
             }
 
+            Action layoutButtons = () => {
+                var buttonTop = form.ClientSize.Height - 46;
+                closeButton.Location = new Point(rightEdge - closeButton.Width, buttonTop);
+                copyButton.Location = new Point(closeButton.Left - copyButton.Width - 8, buttonTop);
+                var leftX = 20;
+                if (downloadButton != null) {
+                    downloadButton.Location = new Point(leftX, buttonTop);
+                    leftX += downloadButton.Width + 8;
+                }
+                if (openLogFolderButton != null) {
+                    openLogFolderButton.Location = new Point(leftX, buttonTop);
+                }
+            };
+
+            if (detailsToggle != null && logBox != null) {
+                detailsToggle.Click += (s, e) => {
+                    var show = !logBox.Visible;
+                    logBox.Visible = show;
+                    detailsToggle.Text = show ? "Hide technical details" : "Show technical details";
+                    form.ClientSize = new Size(form.ClientSize.Width, show ? expandedHeight : collapsedHeight);
+                    layoutButtons();
+                };
+            }
+
+            layoutButtons();
             form.ShowDialog();
         }
     }

@@ -6,7 +6,8 @@ import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
-import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, hasOwnRepository, normalizeAllowedPaths } from './git-workspace.mjs';
+import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, getGitCapability, hasOwnRepository, normalizeAllowedPaths, recheckGitCapability, requireGitAvailable } from './git-workspace.mjs';
+import { getGitInstallPlan, installGitWithWinget } from './git-install.mjs';
 import { isHeadlessActive, loadTrustedRegistry } from './agent-registry.mjs';
 import { launch, resolveProviderCommand } from './providers.mjs';
 import { createRaceManager } from './race.mjs';
@@ -531,6 +532,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     const cwd = input.cwd || '.';
     if (!statSync(localPath(root, cwd)).isDirectory()) throw makeError(400, 'Use a workspace directory');
     const isolate = access === 'workspace' && (input.isolate === true || Boolean(extra.workflowRunId && hasOwnRepository(root)));
+    if (input.isolate === true) requireGitAvailable();
     const allowedPaths = normalizeAllowedPaths(input.allowedPaths ?? []);
     if (allowedPaths.length && !isolate) throw makeError(400, 'File ownership paths require an isolated Git worktree');
     if (isolate && cwd !== '.') throw makeError(400, 'Start an isolated Git job from the project root');
@@ -961,6 +963,19 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     }
     if (['job.create', 'chat.ask', 'workflow.start', 'workflow.requirements', 'job.run'].includes(action) && providers.length === 0) await refresh();
     switch (action) {
+      case 'git.status':
+        return { ...getGitCapability(), install: getGitInstallPlan() };
+      case 'git.recheck': {
+        const git = recheckGitCapability();
+        return { ...git, install: getGitInstallPlan() };
+      }
+      case 'git.install':
+        return installGitWithWinget({
+          consent: input?.consent === true,
+          projectRoot: root,
+          ...(adapters?.installGitRunner ? { runner: adapters.installGitRunner } : {}),
+          ...(adapters?.wingetProbe ? { wingetProbe: adapters.wingetProbe } : {}),
+        });
       case 'git.commit': {
         let ranges;
         try { ranges = JSON.parse(readFileSync(join(stateDirectory, 'layout.json'), 'utf8')).ranges; }
@@ -1079,7 +1094,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           switch (requestedCheck) {
             case 'baseline': args = [baselineScript]; break;
             case 'syntax': args = ['--check', localPath(cwd, input.path)]; break;
-            case 'git-diff': command = 'git'; args = ['diff', '--check']; break;
+            case 'git-diff': requireGitAvailable(); command = 'git'; args = ['diff', '--check']; break;
             default: throw makeError(400, 'Unknown verification check');
           }
           checked = await execute(command, args, { cwd, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 160000 })
@@ -1846,7 +1861,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       case 'profile.load':
         return loadProjectProfile(root);
       case 'race.list':
-        return { races: raceManager.list() };
+        return { races: raceManager.list(), gitAvailable: getGitCapability().available };
       case 'race.start':
         return raceManager.start(input);
       case 'race.keep':
@@ -1865,7 +1880,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           agent: input.agent ?? '',
           sinceMs,
         });
-        return { entries, summary: summarizeTimeline(entries) };
+        return { entries, summary: summarizeTimeline(entries), gitAvailable: getGitCapability().available };
       }
       case 'claude.statusline.enable':
       case 'claude.statusline.repair': {
@@ -2176,6 +2191,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           };
         }),
         events: current.events.slice(-150),
+        git: getGitCapability(),
       };
     },
     async close() {

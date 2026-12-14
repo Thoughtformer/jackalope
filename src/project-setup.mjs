@@ -14,7 +14,7 @@ import {
   updateGitExclude,
   writeLock,
 } from './mux/kit.mjs';
-import { git, hasOwnRepository } from './git-workspace.mjs';
+import { getGitCapability, git, hasOwnRepository } from './git-workspace.mjs';
 import { loadProjectProfile, parseProjectProfile } from './project-profile.mjs';
 import { appendActivity } from './activity-record.mjs';
 
@@ -107,6 +107,10 @@ export function buildStarterProfileToml({ verifyCommand = null, agents = [], own
 }
 
 function inspectGitRepoState(projectDir) {
+  const gitAvailable = getGitCapability().available;
+  if (!gitAvailable) {
+    return { gitAvailable: false, isGitRepo: false, hasCommits: false, needsInitialCommit: false, gitIdentityConfigured: false };
+  }
   let isGitRepo = false;
   try {
     isGitRepo = hasOwnRepository(projectDir, { requireGit: true });
@@ -114,7 +118,7 @@ function inspectGitRepoState(projectDir) {
     isGitRepo = false;
   }
   if (!isGitRepo) {
-    return { isGitRepo: false, hasCommits: false, needsInitialCommit: false, gitIdentityConfigured: false };
+    return { gitAvailable: true, isGitRepo: false, hasCommits: false, needsInitialCommit: false, gitIdentityConfigured: false };
   }
   const head = git(projectDir, ['rev-parse', '--verify', 'HEAD']);
   const hasCommits = head.status === 0;
@@ -122,6 +126,7 @@ function inspectGitRepoState(projectDir) {
   const email = git(projectDir, ['config', 'user.email']);
   const gitIdentityConfigured = Boolean(name.status === 0 && name.stdout.trim() && email.status === 0 && email.stdout.trim());
   return {
+    gitAvailable: true,
     isGitRepo: true,
     hasCommits,
     needsInitialCommit: !hasCommits,
@@ -144,6 +149,7 @@ export async function inspectProjectSetup(projectDir, { kitDir = defaultRepoKitD
     setUp,
     state: agentsInfo.state,
     outdated: Boolean(agentsInfo.outdated),
+    gitAvailable: gitState.gitAvailable,
     isGitRepo: gitState.isGitRepo,
     hasCommits: gitState.hasCommits,
     needsInitialCommit: gitState.needsInitialCommit,
