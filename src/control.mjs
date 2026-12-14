@@ -15,10 +15,10 @@ import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
-import { canWrite, loadAllocation, saveAllocationRoutes, updateAgentAllocation } from './allocation-config.mjs';
+import { canWrite, listConfigBackups, loadAllocation, restoreConfigBackup, saveAllocationRoutes, updateAgentAllocation } from './allocation-config.mjs';
 import { disableAgent, isPrerequisiteAvailable, loadAgentCatalog, onboardAgent, redactAndCap } from './onboard.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
-import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
+import { buildRoutingExplanation, currentUsage, explainRouteChoice, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
 import { seedStarterTemplates } from './starter-templates.mjs';
 import { computeWorkflowRequirements, formatRequirementsPrompt } from './workflow-requirements.mjs';
 import { appendActivity } from './activity-record.mjs';
@@ -698,6 +698,15 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         job.sessionId = null;
       }
       Object.assign(job, route);
+      try {
+        const why = explainRouteChoice(job, route, allocation, current.preferences);
+        appendActivity(root, {
+          agentId: route.providerId,
+          eventType: 'task.sent',
+          detail: `${job.title || job.task || 'Task'} routed to ${route.providerId}`,
+          why,
+        });
+      } catch {}
       if (route.mode === 'manual') {
         checkpoint(current, job, 'User-assisted provider handoff', route.providerId);
         transition(current, job, 'awaiting-handoff', `Open ${route.providerId}, submit the ready brief, and import the result`);
@@ -2006,6 +2015,36 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         const info = statSync(input.path);
         if (!info.isFile() || info.size > 100000) throw makeError(400, 'Theme file must be under 100 KB');
         return readFileSync(input.path, 'utf8');
+      }
+      case 'allocation.backups': {
+        const targetFile = join(process.env.MUX_HOME || join(homedir(), '.mux'), 'allocation.toml');
+        return {
+          file: targetFile,
+          backups: listConfigBackups(targetFile),
+        };
+      }
+      case 'allocation.restore': {
+        const name = text(input.name, 'Backup name');
+        const targetFile = join(process.env.MUX_HOME || join(homedir(), '.mux'), 'allocation.toml');
+        const restored = restoreConfigBackup(targetFile, name, { validateAllocation: true });
+        allocation = restored.allocation;
+        try {
+          appendActivity(root, {
+            agentId: '',
+            eventType: 'config.restored',
+            detail: `Restored allocation.toml from backup ${name}`,
+          });
+        } catch {}
+        return {
+          ok: true,
+          restoredFrom: restored.restoredFrom,
+          backupOfPrevious: restored.backupPath,
+          backups: listConfigBackups(targetFile),
+        };
+      }
+      case 'routing.explain': {
+        const current = state();
+        return buildRoutingExplanation({ allocation, preferences: current.preferences, providers });
       }
       case 'workflow.read': {
         return readMarkdown(workflowsFolder(), input.name).content;

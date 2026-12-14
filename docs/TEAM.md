@@ -108,3 +108,9 @@ Jackalope does **not** record prompts, replies, secrets, file contents, or indiv
 - **Keep `AGENTS.md` / `CLAUDE.md` short** and always-on skills minimal.
 - **Run `/clear` between tasks** (or start a fresh session) so stale context does not burn quota.
 - **Communication rule**: Reply to the user tersely. When writing a task or prompt for another agent, write it in full clear sentences.
+
+## Routing backups, restore, and explanation
+
+- Every write to `~/.mux/allocation.toml` (or other config files backed up via `backupConfigFile`) writes a timestamped `.bak-YYYYMMDD-HHMMSS` copy atomically first and keeps the last 20 backups.
+- Use **Restore previous** in the Routing controls to pick a dated backup and restore it after confirmation (logged to the project's Activity record as `config.restored`; the current file is backed up first).
+- Click the **`i`** info button next to Routing for a live plain-language summary of how Jackalope chooses a helper (explicit assignments first, then roles/provisional ratings, then availability and remaining usage), and inspect each routed task's **`Why:`** line in the Activity dialog.

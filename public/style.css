@@ -1659,6 +1659,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .activity-pane { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-type { color: var(--phosphor); font-family: var(--mono, monospace); }
 .activity-detail { color: var(--ink); overflow-wrap: anywhere; }
+.activity-why { grid-column: 2 / -1; color: var(--muted); font-size: 0.85em; overflow-wrap: anywhere; }
 .guided-setup-dialog {
   max-width: 580px;
   width: min(92vw, 580px);

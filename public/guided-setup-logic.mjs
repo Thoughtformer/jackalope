@@ -319,6 +319,61 @@ export function getJobSuggestionReason(jobId, agentId, picked, suggested) {
   return '';
 }
 
+export const ROLE_SKIP_VALUE = '__skip__';
+
+/**
+ * Return a plain reason if a helper cannot be assigned to a role, or '' if assignable.
+ * @param {{ id?: string, label?: string, installed?: boolean, signedIn?: boolean } | undefined} helper
+ * @returns {string}
+ */
+export function getHelperUnassignableReason(helper) {
+  if (!helper) return 'Helper is unavailable';
+  if (helper.installed === false) return 'Not installed';
+  if (helper.signedIn === false) return 'Not signed in';
+  return '';
+}
+
+/**
+ * Validate role assignments against team rules:
+ * - Every role must have an assignable helper or be explicitly skipped.
+ * - Not-installed or not-signed-in helpers cannot be assigned.
+ * - Reviewer must differ from Builder when 2+ ready helpers exist; allowed with a warning when only 1 ready helper exists.
+ * @param {Record<string, string[]>} roleLists
+ * @param {Array<{ id: string, label?: string, installed?: boolean, signedIn?: boolean }>} helpers
+ */
+export function validateRoleAssignments(roleLists = {}, helpers = []) {
+  const byId = new Map((helpers ?? []).map((h) => [h.id, h]));
+  const ready = (helpers ?? []).filter((h) => !getHelperUnassignableReason(h));
+  const errors = [];
+  const warnings = [];
+  for (const job of STARTER_JOBS) {
+    const list = Array.isArray(roleLists[job.id]) ? roleLists[job.id] : [];
+    if (list.length === 0) {
+      errors.push(`${job.label} must have a helper assigned or be explicitly skipped.`);
+      continue;
+    }
+    if (list[0] === ROLE_SKIP_VALUE) continue;
+    for (const id of list) {
+      if (id === ROLE_SKIP_VALUE) continue;
+      const helper = byId.get(id);
+      const reason = getHelperUnassignableReason(helper);
+      if (reason) {
+        errors.push(`${helper?.label || id} cannot be assigned to ${job.label}: ${reason}.`);
+      }
+    }
+  }
+  const builder = Array.isArray(roleLists.builder) ? roleLists.builder[0] : '';
+  const reviewer = Array.isArray(roleLists.reviewer) ? roleLists.reviewer[0] : '';
+  if (builder && reviewer && builder !== ROLE_SKIP_VALUE && reviewer !== ROLE_SKIP_VALUE && builder === reviewer) {
+    if (ready.length >= 2) {
+      errors.push('Reviewer must be different from Builder when two or more helpers are ready.');
+    } else if (ready.length === 1) {
+      warnings.push('Only one helper is ready, so it will both build and review.');
+    }
+  }
+  return { ok: errors.length === 0, errors, warnings };
+}
+
 /**
  * Build compact "By helper" summary lines from ordered roleLists.
  * @param {Array<{ id: string, label: string }>} picked

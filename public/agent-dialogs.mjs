@@ -619,6 +619,9 @@ export async function showActivityDialog({ folderName, rangeId, post, tell, agen
             el('span', entry.eventType, 'activity-type'),
             el('span', entry.detail, 'activity-detail'),
           );
+          if (entry.why) {
+            li.append(el('span', `Why: ${entry.why}`, 'activity-why'));
+          }
           ul.append(li);
         }
         listEl.append(ul);

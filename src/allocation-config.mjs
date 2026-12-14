@@ -1,4 +1,4 @@
-import { constants, copyFileSync, existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,7 +46,63 @@ function atomicWriteFileSync(filePath, content) {
   }
 }
 
-export function backupAllocationFile(filePath, now = new Date()) {
+export const MAX_CONFIG_BACKUPS = 20;
+
+function parseBackupTimestamp(name, prefix) {
+  if (!name.startsWith(prefix)) return null;
+  const rest = name.slice(prefix.length);
+  const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-(\d+))?$/.exec(rest);
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s, seq] = m;
+  return {
+    iso: `${y}-${mo}-${d}T${h}:${mi}:${s}`,
+    label: `${y}-${mo}-${d} ${h}:${mi}:${s}${seq ? ` (#${seq})` : ''}`,
+    sortKey: `${y}${mo}${d}${h}${mi}${s}-${String(Number(seq || 0)).padStart(4, '0')}`,
+  };
+}
+
+export function listConfigBackups(filePath) {
+  const target = path.resolve(filePath);
+  const dir = path.dirname(target);
+  const prefix = `${path.basename(target)}.bak-`;
+  if (!existsSync(dir)) return [];
+  const items = [];
+  for (const name of readdirSync(dir)) {
+    const parsed = parseBackupTimestamp(name, prefix);
+    if (!parsed) continue;
+    const full = path.join(dir, name);
+    try {
+      const stat = statSync(full);
+      if (!stat.isFile()) continue;
+      items.push({
+        name,
+        path: full,
+        timestamp: parsed.iso,
+        label: parsed.label,
+        sortKey: parsed.sortKey,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+      });
+    } catch {}
+  }
+  items.sort((a, b) => b.sortKey.localeCompare(a.sortKey) || b.mtimeMs - a.mtimeMs);
+  return items.map(({ sortKey: _s, ...entry }) => entry);
+}
+
+export function pruneConfigBackups(filePath, keep = MAX_CONFIG_BACKUPS) {
+  const limit = Number.isInteger(keep) && keep > 0 ? keep : MAX_CONFIG_BACKUPS;
+  const backups = listConfigBackups(filePath);
+  const removed = [];
+  for (const old of backups.slice(limit)) {
+    try {
+      rmSync(old.path, { force: true });
+      removed.push(old.path);
+    } catch {}
+  }
+  return removed;
+}
+
+export function backupConfigFile(filePath, { now = new Date(), keep = MAX_CONFIG_BACKUPS } = {}) {
   if (!existsSync(filePath)) return null;
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
@@ -55,13 +111,38 @@ export function backupAllocationFile(filePath, now = new Date()) {
     const candidate = suffix === 0 ? base : `${base}-${suffix}`;
     try {
       copyFileSync(filePath, candidate, constants.COPYFILE_EXCL);
+      pruneConfigBackups(filePath, keep);
       return candidate;
     } catch (error) {
       if (error.code === 'EEXIST') continue;
       throw error;
     }
   }
-  throw new Error('Could not create a unique backup for allocation.toml');
+  throw new Error(`Could not create a unique backup for ${path.basename(filePath)}`);
+}
+
+export function backupAllocationFile(filePath, now = new Date()) {
+  return backupConfigFile(filePath, { now, keep: MAX_CONFIG_BACKUPS });
+}
+
+export function restoreConfigBackup(filePath, backupName, { validateAllocation = true, now = new Date() } = {}) {
+  const target = path.resolve(filePath);
+  const prefix = `${path.basename(target)}.bak-`;
+  if (typeof backupName !== 'string' || backupName.includes('/') || backupName.includes('\\') || !parseBackupTimestamp(backupName, prefix)) {
+    throw new Error('Invalid backup name');
+  }
+  const backupPath = path.join(path.dirname(target), backupName);
+  if (!existsSync(backupPath)) {
+    throw new Error(`Backup "${backupName}" was not found`);
+  }
+  const content = readFileSync(backupPath, 'utf8');
+  if (validateAllocation) {
+    const result = writeAllocationProfileAtomic(target, content, { now });
+    return { ...result, restoredFrom: backupName };
+  }
+  const backupOfCurrent = existsSync(target) ? backupConfigFile(target, { now }) : null;
+  atomicWriteFileSync(target, content);
+  return { file: target, backupPath: backupOfCurrent, restoredFrom: backupName };
 }
 
 export function serializeAllocationToml(config) {
@@ -288,15 +369,16 @@ export function appendSurface({ id, subscription, label }) {
   const initial = previous ?? readFileSync(DEFAULT_ALLOCATION_PATH, 'utf8');
   const sub = typeof subscription === 'string' ? { id: subscription } : subscription;
   mkdirSync(directory, { recursive: true });
+  if (existed) backupAllocationFile(file);
   try {
-    writeFileSync(file, initial, 'utf8');
+    atomicWriteFileSync(file, initial);
     const current = loadAllocation({ file });
     let addition = '';
     if (!current.subscriptions.some((entry) => entry.id === sub?.id)) {
       addition += `\n[[subscription]]\nid = ${JSON.stringify(sub?.id)}\nlabel = ${JSON.stringify(sub?.label || sub?.id)}\ntier = ${JSON.stringify(sub?.tier)}\nheadroom = ${JSON.stringify(sub?.headroom)}\n`;
     }
     addition += `\n[[surface]]\nid = ${JSON.stringify(id)}\nsubscription = ${JSON.stringify(sub?.id)}\nkind = "cli"\nlabel = ${JSON.stringify(label || id)}\n`;
-    writeFileSync(file, initial + addition, 'utf8');
+    atomicWriteFileSync(file, initial + addition);
     return loadAllocation({ file });
   } catch (error) {
     if (existed) writeFileSync(file, previous, 'utf8');
