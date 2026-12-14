@@ -15,7 +15,7 @@ import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
-import { canWrite, loadAllocation, updateAgentAllocation } from './allocation-config.mjs';
+import { canWrite, loadAllocation, saveAllocationRoutes, updateAgentAllocation } from './allocation-config.mjs';
 import { disableAgent, isPrerequisiteAvailable, loadAgentCatalog, onboardAgent, redactAndCap } from './onboard.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
 import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
@@ -1909,6 +1909,14 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       }
       case 'preference.resolveRoute':
         return resolveTaskRoute(input.task, state().preferences, input.providerId);
+      case 'allocation.routesSave': {
+        if (!input?.routes || typeof input.routes !== 'object' || Array.isArray(input.routes)) {
+          throw makeError(400, 'routes object is required');
+        }
+        const saved = saveAllocationRoutes(input.routes);
+        allocation = saved.allocation;
+        return { ok: true, routes: allocation.routes, backupPath: saved.backupPath };
+      }
       case 'preference.save':
         return mutate((current) => {
           const values = input.preferences ?? {};

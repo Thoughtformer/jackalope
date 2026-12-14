@@ -541,6 +541,28 @@ function validateConfig(parsed, filePath, templates) {
   return { subscriptions, surfaces, explicitRoutes, packetRoles: roles, tasks };
 }
 
+export function saveAllocationRoutes(routes, { file, validateAfterWrite } = {}) {
+  if (!routes || typeof routes !== 'object' || Array.isArray(routes)) {
+    throw new Error('routes must be an object mapping task keys to ordered agent lists');
+  }
+  return mutateAllocationAtomically((config) => {
+    const nextRoutes = { ...(config.explicitRoutes ?? config.routes ?? {}) };
+    const validTasks = new Set([...Object.keys(taskRoutes), ...Object.keys(config.tasks ?? {})]);
+    for (const [task, list] of Object.entries(routes)) {
+      if (!validTasks.has(task) || !Array.isArray(list)) continue;
+      const clean = [...new Set(
+        list
+          .map((entry) => String(entry ?? '').trim().toLowerCase())
+          .filter((id) => ID_PATTERN.test(id)),
+      )];
+      if (clean.length) nextRoutes[task] = clean;
+    }
+    config.routes = nextRoutes;
+    config.explicitRoutes = nextRoutes;
+    return config;
+  }, { file, validateAfterWrite });
+}
+
 export function canWrite(task, allocation) {
   return ['implementation', 'scaffold', 'frontend'].includes(task) ||
     (Object.hasOwn(allocation?.tasks ?? {}, task) && allocation.tasks[task].writes === true);

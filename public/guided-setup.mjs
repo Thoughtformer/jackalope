@@ -6,11 +6,14 @@ import {
   TOTAL_STEPS,
   WIZARD_COPY,
   applyWizardPlan,
+  buildByHelperSummary,
   buildChoiceConfirmation,
   buildReviewChecklist,
   createInitialWizardState,
+  getJobSuggestionReason,
   normalizeHelperOption,
   suggestRoleAssignments,
+  suggestRoleLists,
 } from './guided-setup-logic.mjs';
 import { keybindingDefs } from './keybindings.mjs';
 import { presets } from './theme-editor.mjs';
@@ -222,6 +225,7 @@ export function createGuidedSetup(deps) {
         : []),
     ];
     state.roleAssignments = suggestRoleAssignments(picked);
+    state.roleLists = suggestRoleLists(picked);
   }
 
   /**
@@ -466,51 +470,117 @@ export function createGuidedSetup(deps) {
       return;
     }
 
-    if (stepDef.id === 'roles') {
+    if (stepDef.id === 'roles' && !state.rolesSubScreen) {
       appendChoiceButtons({
         yesLabel: stepDef.yesLabel,
         noLabel: stepDef.noLabel,
         value: state.useRoles,
-        onPick: (val) => { if (state) state.useRoles = val; },
+        onPick: (val) => {
+          if (!state) return;
+          state.useRoles = val;
+          if (!val) state.rolesSubScreen = false;
+        },
         stepId: 'roles',
       });
+      return;
+    }
 
-      if (state.useRoles === true) {
-        const picked = [
-          ...state.selectedHelpers.map((id) => ({ id, label: state?.helpers.find((h) => h.id === id)?.label || id })),
-          ...(state.customHelperEnabled && state.customHelperCommand.trim()
-            ? [{ id: state.customHelperCommand.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-'), label: state.customHelperCommand.trim() }]
-            : []),
-        ];
-        body.append(el('h4', stepDef.suggestionHeading, 'guided-setup-subheading'));
-        if (!picked.length) {
-          body.append(el('p', 'Pick at least one AI helper on Step 1 to assign jobs.', 'guided-setup-note'));
-        } else {
-          const grid = el('div', '', 'guided-setup-list');
-          for (const job of STARTER_JOBS) {
-            const row = el('div', '', 'guided-setup-option');
-            const info = el('div', '', 'guided-setup-option-info');
-            info.append(el('strong', job.label), el('span', job.description, 'guided-setup-desc'));
-            const select = /** @type {HTMLSelectElement} */ (document.createElement('select'));
-            select.setAttribute('aria-label', `${job.label} helper`);
-            for (const optItem of picked) {
-              const opt = document.createElement('option');
-              opt.value = optItem.id;
-              opt.textContent = optItem.label;
-              select.append(opt);
-            }
-            const currentVal = state.roleAssignments[/** @type {keyof typeof state.roleAssignments} */ (job.id)];
-            if (currentVal && picked.some((p) => p.id === currentVal)) select.value = currentVal;
-            select.addEventListener('change', () => {
-              if (!state) return;
-              state.roleAssignments[/** @type {keyof typeof state.roleAssignments} */ (job.id)] = select.value;
-            });
-            row.append(info, select);
-            grid.append(row);
-          }
-          body.append(grid);
-        }
+    if (stepDef.id === 'roles' && state.rolesSubScreen) {
+      const picked = [
+        ...state.selectedHelpers.map((id) => ({ id, label: state?.helpers.find((h) => h.id === id)?.label || id })),
+        ...(state.customHelperEnabled && state.customHelperCommand.trim()
+          ? [{ id: state.customHelperCommand.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-'), label: state.customHelperCommand.trim() }]
+          : []),
+      ];
+      if (!picked.length) {
+        body.append(el('p', 'Pick at least one AI helper on Step 1 to assign jobs.', 'guided-setup-note'));
+        return;
       }
+      const pickedIds = picked.map((p) => p.id);
+      const suggested = suggestRoleAssignments(pickedIds);
+      const grid = el('div', '', 'guided-setup-list');
+
+      for (const job of STARTER_JOBS) {
+        const jobKey = /** @type {'planner' | 'explorer' | 'builder' | 'reviewer'} */ (job.id);
+        let list = (state.roleLists[jobKey] ?? []).filter((id) => pickedIds.includes(id));
+        if (!list.length && suggested[jobKey]) list = [suggested[jobKey]];
+        state.roleLists[jobKey] = list;
+        state.roleAssignments[jobKey] = list[0] || '';
+
+        const row = el('div', '', 'guided-setup-option guided-setup-role-row');
+        const info = el('div', '', 'guided-setup-option-info');
+        info.append(el('strong', job.label), el('span', job.description, 'guided-setup-desc'));
+        const reason = getJobSuggestionReason(jobKey, list[0] || '', picked, suggested);
+        if (reason) info.append(el('span', reason, 'guided-setup-reason'));
+
+        const controls = el('div', '', 'guided-setup-role-controls');
+        list.forEach((selectedId, idx) => {
+          const slotWrap = el('div', '', 'guided-setup-role-slot');
+          const select = /** @type {HTMLSelectElement} */ (document.createElement('select'));
+          select.setAttribute('aria-label', idx === 0 ? `${job.label} helper` : `${job.label} backup ${idx}`);
+          const usedEarlier = new Set(list.slice(0, idx));
+          for (const optItem of picked) {
+            if (usedEarlier.has(optItem.id)) continue;
+            const opt = document.createElement('option');
+            opt.value = optItem.id;
+            opt.textContent = optItem.label;
+            select.append(opt);
+          }
+          select.value = selectedId;
+          select.addEventListener('change', () => {
+            if (!state) return;
+            const nextList = [...state.roleLists[jobKey]];
+            nextList[idx] = select.value;
+            // Deduplicate any later backup slots that matched the new pick
+            state.roleLists[jobKey] = [...new Set(nextList)];
+            state.roleAssignments[jobKey] = state.roleLists[jobKey][0] || '';
+            render();
+          });
+          slotWrap.append(select);
+          if (idx > 0) {
+            const removeBtn = /** @type {HTMLButtonElement} */ (el('button', '×', 'btn btn-icon btn-compact'));
+            removeBtn.type = 'button';
+            removeBtn.setAttribute('aria-label', `Remove ${job.label} backup ${idx}`);
+            removeBtn.addEventListener('click', () => {
+              if (!state) return;
+              state.roleLists[jobKey] = state.roleLists[jobKey].filter((_, i) => i !== idx);
+              state.roleAssignments[jobKey] = state.roleLists[jobKey][0] || '';
+              render();
+            });
+            slotWrap.append(removeBtn);
+          }
+          controls.append(slotWrap);
+        });
+
+        const remaining = picked.filter((p) => !list.includes(p.id));
+        if (list.length < 3 && remaining.length > 0) {
+          const addBackupBtn = /** @type {HTMLButtonElement} */ (el('button', '+ Add a backup', 'guided-setup-add-backup'));
+          addBackupBtn.type = 'button';
+          addBackupBtn.addEventListener('click', () => {
+            if (!state) return;
+            const nextPick = picked.find((p) => !state?.roleLists[jobKey].includes(p.id));
+            if (!nextPick) return;
+            state.roleLists[jobKey] = [...state.roleLists[jobKey], nextPick.id].slice(0, 3);
+            render();
+          });
+          controls.append(addBackupBtn);
+        }
+
+        row.append(info, controls);
+        grid.append(row);
+      }
+      body.append(grid);
+
+      if (picked.length >= 2 && state.roleLists.reviewer[0] && state.roleLists.reviewer[0] === state.roleLists.builder[0]) {
+        body.append(el('p', 'A different helper checking the work catches more mistakes', 'guided-setup-tip'));
+      }
+
+      const byHelperBox = el('div', '', 'guided-setup-by-helper');
+      byHelperBox.append(el('strong', 'By helper', 'guided-setup-by-helper-title'));
+      for (const item of buildByHelperSummary(picked, state.roleLists)) {
+        byHelperBox.append(el('p', item.text, 'guided-setup-note'));
+      }
+      body.append(byHelperBox);
       return;
     }
 
@@ -792,7 +862,7 @@ export function createGuidedSetup(deps) {
     if (!state) return { requiresChoice: false, answered: true };
     if (stepId === 'chats') return { requiresChoice: true, answered: state.useChats !== null };
     if (stepId === 'workflows') return { requiresChoice: true, answered: state.useWorkflow !== null };
-    if (stepId === 'roles') return { requiresChoice: true, answered: state.useRoles !== null };
+    if (stepId === 'roles') return { requiresChoice: !state.rolesSubScreen, answered: state.useRoles !== null };
     if (stepId === 'routing') return { requiresChoice: true, answered: state.useRouting !== null };
     if (stepId === 'skills') return { requiresChoice: true, answered: state.useSkills !== null };
     return { requiresChoice: false, answered: true };
@@ -817,7 +887,7 @@ export function createGuidedSetup(deps) {
       headActions.append(skipLink, makeHeaderCloseButton());
       header.append(progress, headActions);
 
-      const title = el('h2', stepDef.title, 'guided-setup-title');
+      const title = el('h2', (stepDef.id === 'roles' && state.rolesSubScreen) ? (stepDef.suggestionHeading || "Here's my suggestion") : stepDef.title, 'guided-setup-title');
       title.id = 'guided-setup-title';
 
       const body = el('div', '', 'guided-setup-body');
@@ -829,8 +899,16 @@ export function createGuidedSetup(deps) {
       backBtn.disabled = state.step === 0;
       backBtn.addEventListener('click', () => {
         if (!state || state.step === 0) return;
+        if (stepDef.id === 'roles' && state.rolesSubScreen) {
+          state.rolesSubScreen = false;
+          render();
+          return;
+        }
         if (WIZARD_COPY.steps[state.step].id === 'theme') revertThemePreviewIfNeeded();
         state.step -= 1;
+        if (WIZARD_COPY.steps[state.step].id === 'roles' && state.useRoles === true) {
+          state.rolesSubScreen = true;
+        }
         render();
       });
 
@@ -845,7 +923,13 @@ export function createGuidedSetup(deps) {
       nextBtn.disabled = nextDisabled;
       nextBtn.addEventListener('click', () => {
         if (!state || nextBtn.disabled) return;
+        if (stepDef.id === 'roles' && state.useRoles === true && !state.rolesSubScreen) {
+          state.rolesSubScreen = true;
+          render();
+          return;
+        }
         if (!isLast) {
+          state.rolesSubScreen = false;
           state.step += 1;
           render();
         } else {
