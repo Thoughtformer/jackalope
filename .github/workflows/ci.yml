@@ -20,6 +20,7 @@ jobs:
       code: ${{ steps.classify.outputs.code }}
     steps:
       - uses: actions/checkout@v4
+        if: github.event_name != 'pull_request'
         with:
           fetch-depth: 2
 
@@ -31,14 +32,20 @@ jobs:
           set -euo pipefail
           FILES=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            FILES=$(gh pr view "${{ github.event.pull_request.number }}" --json files --jq '.files[].path' 2>/dev/null || true)
+            FILES=$(gh pr view "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --json files --jq '.files[].path' 2>/dev/null || true)
           elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
             FILES=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" 2>/dev/null || true)
           fi
           if [ -z "$FILES" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
-            printf '%s\n' "$FILES" | node scripts/ci-classify-changes.mjs >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$FILES" | node -e "
+              const fs = require('fs');
+              const files = fs.readFileSync(0, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+              const isDoc = (p) => p.startsWith('docs/') || /\.md$/i.test(p);
+              const code = files.length === 0 || files.some(f => !isDoc(f));
+              process.stdout.write('code=' + code + '\n');
+            " >> "$GITHUB_OUTPUT"
           fi
 
   linux-core:
@@ -103,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -112,21 +119,22 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Run unit and integration tests (shard ${{ matrix.shard }}/2)
+      - name: Run unit and integration tests (shard ${{ matrix.shard }}/3)
         shell: pwsh
         run: |
           $shard = ${{ matrix.shard }}
+          $total = 3
           $all = Get-ChildItem -Path test -Filter *.test.mjs | Sort-Object Name
           $ui = @($all | Where-Object { (Get-Content -Raw $_.FullName) -match 'test-browser' })
           $unit = @($all | Where-Object { (Get-Content -Raw $_.FullName) -notmatch 'test-browser' })
           $picked = [System.Collections.Generic.List[string]]::new()
           for ($i = 0; $i -lt $ui.Count; $i++) {
-            if (($i % 2) -eq ($shard - 1)) { $picked.Add($ui[$i].FullName) }
+            if (($i % $total) -eq ($shard - 1)) { $picked.Add($ui[$i].FullName) }
           }
           for ($i = 0; $i -lt $unit.Count; $i++) {
-            if (($i % 2) -eq ($shard - 1)) { $picked.Add($unit[$i].FullName) }
+            if (($i % $total) -eq ($shard - 1)) { $picked.Add($unit[$i].FullName) }
           }
-          Write-Host "Shard $shard/2 running $($picked.Count) test files"
+          Write-Host "Shard $shard/$total running $($picked.Count) test files"
           node --test @picked
 
   windows:
