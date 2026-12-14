@@ -22,6 +22,7 @@ import { currentUsage, initialPreferences, providerUsageBlocked, resolveTaskRout
 import { seedStarterTemplates } from './starter-templates.mjs';
 import { computeWorkflowRequirements, formatRequirementsPrompt } from './workflow-requirements.mjs';
 import { appendActivity } from './activity-record.mjs';
+import { writeThemedIcon } from './themed-icon.mjs';
 import {
   CLAUDE_FOREIGN_STATUSLINE_MSG,
   CLAUDE_LOCAL_USAGE_NOTE,
@@ -1947,6 +1948,14 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           if (values.themeSettings !== undefined) {
             if (!values.themeSettings || typeof values.themeSettings !== 'object' || Array.isArray(values.themeSettings) || JSON.stringify(values.themeSettings).length > 100000) throw makeError(400, 'Invalid theme settings');
             current.preferences.themeSettings = values.themeSettings;
+            try {
+              const ts = values.themeSettings;
+              writeThemedIcon({
+                theme: typeof ts.selected === 'string' ? ts.selected : 'green-crt',
+                chroma: typeof ts.logo === 'string' ? ts.logo : undefined,
+                well: ts.colors && typeof ts.colors.well === 'string' ? ts.colors.well : undefined,
+              });
+            } catch {}
           }
           if (values.keybindings !== undefined) {
             if (!values.keybindings || typeof values.keybindings !== 'object' || Array.isArray(values.keybindings) || JSON.stringify(values.keybindings).length > 10000) throw makeError(400, 'Invalid keybindings');

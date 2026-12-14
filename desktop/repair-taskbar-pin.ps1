@@ -39,6 +39,17 @@ public static class ShortcutAppIdHelper
     }
 
     [DllImport("ole32.dll")] static extern int PropVariantClear(ref PROPVARIANT pvar);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern void SHChangeNotify(int eventId, uint flags, string item1, string item2);
+
+    public static void NotifyIconUpdated(string filePath)
+    {
+        try {
+            if (!String.IsNullOrEmpty(filePath)) {
+                SHChangeNotify(0x00002000, 0x0005, filePath, null);
+            }
+            SHChangeNotify(0x08000000, 0x0000, null, null);
+        } catch {}
+    }
 
     static readonly PROPERTYKEY PKEY_AppUserModel_ID = new PROPERTYKEY {
         fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),
@@ -93,6 +104,38 @@ public static class ShortcutAppIdHelper
 
 if (-not ('ShortcutAppIdHelper' -as [type])) {
     Add-Type -TypeDefinition $shortcutPropHelper -Language CSharp
+}
+
+function Resolve-ThemedIconLocation {
+    param(
+        [string]$ProjectRoot = '',
+        [string]$UserDataDir = '',
+        [string]$FallbackIcon = ''
+    )
+    $dataDir = if ($UserDataDir) {
+        $UserDataDir
+    } elseif ($env:JACKALOPE_USER_DATA_DIR) {
+        $env:JACKALOPE_USER_DATA_DIR.Trim()
+    } else {
+        Join-Path $env:LOCALAPPDATA 'Jackalope'
+    }
+    $settingsFile = Join-Path $dataDir 'icon-settings.json'
+    if (Test-Path -LiteralPath $settingsFile) {
+        try {
+            $parsed = Get-Content -Raw -LiteralPath $settingsFile | ConvertFrom-Json
+            if ($parsed.iconPath -and (Test-Path -LiteralPath $parsed.iconPath)) {
+                return ($parsed.iconPath + ',0')
+            }
+        } catch {}
+    }
+    if ($ProjectRoot) {
+        $legacy = Join-Path $ProjectRoot '.jackalope\app-theme.ico'
+        if (Test-Path -LiteralPath $legacy) { return ($legacy + ',0') }
+    }
+    if ($FallbackIcon -and (Test-Path -LiteralPath $FallbackIcon)) {
+        return ($FallbackIcon + ',0')
+    }
+    return ''
 }
 
 function Set-ShortcutAppUserModelId {
@@ -157,7 +200,9 @@ function Repair-JackalopeTaskbarPins {
             try { $targetMatches = [string]::Equals([System.IO.Path]::GetFullPath($oldTarget), $fullStable, [StringComparison]::OrdinalIgnoreCase) } catch {}
             $argsEmpty = [string]::IsNullOrWhiteSpace($oldArgs)
             $appIdMatches = [string]::Equals($currentAppId, $AppUserModelId, [StringComparison]::Ordinal)
-            if ($targetMatches -and $argsEmpty -and $appIdMatches) { continue }
+            $oldIcon = [string]$sc.IconLocation
+            $iconMatches = (-not $IconLocation) -or [string]::Equals($oldIcon, $IconLocation, [StringComparison]::OrdinalIgnoreCase)
+            if ($targetMatches -and $argsEmpty -and $appIdMatches -and $iconMatches) { continue }
 
             New-Item -ItemType Directory -Path $BackupDirectory -Force | Out-Null
             $stamp = Get-Date -Format 'yyyyMMddHHmmss'
@@ -172,6 +217,7 @@ function Repair-JackalopeTaskbarPins {
             $sc.Description = 'Launch J.A.C.K.A.L.O.P.E. Desktop (no console flash)'
             $sc.Save()
             Set-ShortcutAppUserModelId -LnkPath $lnk.FullName -AppUserModelId $AppUserModelId
+            [ShortcutAppIdHelper]::NotifyIconUpdated($lnk.FullName)
 
             Write-Host "Repaired pinned taskbar shortcut: $($lnk.FullName)"
             Write-Host "  Backup: $backupPath"

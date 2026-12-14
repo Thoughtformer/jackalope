@@ -1,17 +1,21 @@
+param(
+    [string]$OutputDir = ''
+)
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $desktopExe = & (Join-Path $PSScriptRoot 'build.ps1')
-$releaseId = Split-Path -Leaf (Split-Path -Parent $desktopExe)
+$desktopBinDir = Split-Path -Parent $desktopExe
 
-$releaseRoot = Join-Path $project 'output\release'
+$releaseRoot = if ($OutputDir) { $OutputDir } else { Join-Path $project 'output\release' }
 $stage = Join-Path $releaseRoot 'jackalope-win-x64'
 $zipPath = Join-Path $releaseRoot 'jackalope-win-x64.zip'
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
-New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage 'desktop'), (Join-Path $stage "output\desktop\$releaseId") | Out-Null
+New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage 'desktop') | Out-Null
 
-# Core runtime files
+# Core runtime files (includes src/themed-icon.mjs, zero repo/git/build.ps1 dependency at runtime)
 Copy-Item -Path (Join-Path $project 'package.json'), (Join-Path $project 'README.md'), (Join-Path $project 'LICENSE'), (Join-Path $project 'THIRD_PARTY_NOTICES.md') -Destination $stage -Force
 Copy-Item -Path (Join-Path $project 'src') -Destination $stage -Recurse -Force
 Copy-Item -Path (Join-Path $project 'public') -Destination $stage -Recurse -Force
@@ -33,11 +37,14 @@ if (Test-Path -LiteralPath (Join-Path $project 'docs')) {
     Copy-Item -Path (Join-Path $project 'docs') -Destination $stage -Recurse -Force
 }
 
-# Desktop launcher + compiled host binary (self-launching at release root with zero console flash)
-Copy-Item -Path (Join-Path $PSScriptRoot 'Open JACKALOPE.ps1'), (Join-Path $PSScriptRoot 'build.ps1'), (Join-Path $PSScriptRoot 'WorkbenchHost.cs'), (Join-Path $PSScriptRoot 'jackalope.ico') -Destination (Join-Path $stage 'desktop') -Force
-Copy-Item -Path (Join-Path (Split-Path -Parent $desktopExe) '*') -Destination $stage -Force
-Copy-Item -Path (Join-Path (Split-Path -Parent $desktopExe) '*') -Destination (Join-Path $stage "output\desktop\$releaseId") -Force
-Set-Content -LiteralPath (Join-Path $stage 'output\desktop\current.txt') -Value $releaseId -NoNewline
+# Ship default icon + compiled host binary and WebView2 runtime DLLs at the release root
+Copy-Item -Path (Join-Path $PSScriptRoot 'jackalope.ico') -Destination (Join-Path $stage 'desktop') -Force
+foreach ($binName in @('Jackalope.Desktop.exe', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll')) {
+    $srcBin = Join-Path $desktopBinDir $binName
+    if (Test-Path -LiteralPath $srcBin) {
+        Copy-Item -LiteralPath $srcBin -Destination (Join-Path $stage $binName) -Force
+    }
+}
 
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -CompressionLevel Optimal
 $info = Get-Item -LiteralPath $zipPath
