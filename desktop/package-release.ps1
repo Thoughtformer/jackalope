@@ -4,7 +4,31 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$desktopExe = & (Join-Path $PSScriptRoot 'build.ps1')
+$prebuiltExe = Join-Path $project 'output\desktop\Jackalope.Desktop.exe'
+$desktopExe = $null
+if (Test-Path -LiteralPath $prebuiltExe) {
+    $isLocked = $false
+    try {
+        $lockStream = [System.IO.File]::Open($prebuiltExe, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $lockStream.Close()
+    } catch {
+        $isLocked = $true
+    }
+    if ($isLocked) {
+        $exeTime = (Get-Item -LiteralPath $prebuiltExe).LastWriteTimeUtc
+        $inputs = @('WorkbenchHost.cs', 'WindowChromeHitTest.cs', 'ThemedIcon.cs', 'jackalope.ico') |
+            ForEach-Object { Join-Path $PSScriptRoot $_ } |
+            Where-Object { Test-Path -LiteralPath $_ }
+        $newestInput = ($inputs | ForEach-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } | Sort-Object -Descending | Select-Object -First 1)
+        if (-not $newestInput -or $exeTime -ge $newestInput) {
+            Write-Warning "Jackalope is running; reusing up-to-date $prebuiltExe."
+            $desktopExe = $prebuiltExe
+        }
+    }
+}
+if (-not $desktopExe) {
+    $desktopExe = & (Join-Path $PSScriptRoot 'build.ps1')
+}
 $desktopBinDir = Split-Path -Parent $desktopExe
 
 $pkgPath = Join-Path $project 'package.json'

@@ -1,0 +1,22 @@
+<Configuration>
+  <VGpu>Disable</VGpu>
+  <Networking>Enable</Networking>
+  <ClipboardRedirection>Enable</ClipboardRedirection>
+  <ProtectedClient>Disable</ProtectedClient>
+  <MemoryInMB>6144</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>__JACKALOPE_RELEASE_DIR__</HostFolder>
+      <SandboxFolder>C:\Users\WDAGUtilityAccount\Downloads</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>__JACKALOPE_SCRIPTS_DIR__</HostFolder>
+      <SandboxFolder>C:\Users\WDAGUtilityAccount\JackalopeTestScripts</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\WDAGUtilityAccount\JackalopeTestScripts\sandbox-setup.ps1"</Command>
+  </LogonCommand>
+</Configuration>
