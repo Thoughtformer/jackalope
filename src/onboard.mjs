@@ -2,7 +2,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { mkdtemp, mkdir, readFile, writeFile, rename, rm, access, readdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, win32 as win32Path } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { git } from './git-workspace.mjs';
@@ -427,16 +427,18 @@ function isAbortError(error, signal) {
 
 export function buildInstallInvocation(installText, { platform = process.platform, env = process.env, execPath = process.execPath } = {}) {
   const childEnv = { ...env };
-  const nodeDir = execPath ? dirname(execPath) : '';
-  if (nodeDir && isAbsolute(nodeDir)) {
+  const pathApi = platform === 'win32' ? win32Path : { dirname, isAbsolute, join };
+  const pathSep = platform === 'win32' ? ';' : delimiter;
+  const nodeDir = execPath ? pathApi.dirname(execPath) : '';
+  if (nodeDir && pathApi.isAbsolute(nodeDir)) {
     const pathKey = platform === 'win32'
       ? (Object.keys(childEnv).find((k) => k.toLowerCase() === 'path') || 'PATH')
       : 'PATH';
     const current = String(childEnv[pathKey] || '');
-    const parts = current.split(delimiter).map((p) => p.trim().replace(/^"|"$/g, '')).filter(Boolean);
+    const parts = current.split(pathSep).map((p) => p.trim().replace(/^"|"$/g, '')).filter(Boolean);
     const hasNodeDir = parts.some((p) => (platform === 'win32' ? p.toLowerCase() === nodeDir.toLowerCase() : p === nodeDir));
     if (!hasNodeDir) {
-      childEnv[pathKey] = [nodeDir, ...parts].join(delimiter);
+      childEnv[pathKey] = [nodeDir, ...parts].join(pathSep);
     }
   }
   if (platform === 'win32') {
@@ -445,7 +447,7 @@ export function buildInstallInvocation(installText, { platform = process.platfor
     // resolves `npm.ps1` before `npm.cmd` and fails with PSSecurityException.
     // Use `npm.cmd` and ensure the per-user tools prefix folder exists first.
     if (/^npm\s+/i.test(commandText)) {
-      const npmCmd = nodeDir && isAbsolute(nodeDir) ? join(nodeDir, 'npm.cmd') : 'npm.cmd';
+      const npmCmd = nodeDir && pathApi.isAbsolute(nodeDir) ? pathApi.join(nodeDir, 'npm.cmd') : 'npm.cmd';
       const npmRef = existsSafe(npmCmd) ? `& '${npmCmd.replace(/'/g, "''")}'` : '& npm.cmd';
       const rest = commandText.replace(/^npm\s+/i, '');
       const ensureTools = '$toolsDir = Join-Path $env:LOCALAPPDATA "Jackalope\\tools"; if ($env:LOCALAPPDATA -and -not (Test-Path -LiteralPath $toolsDir)) { New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null }; ';
@@ -677,8 +679,8 @@ export async function onboardAgent({
       onRegisterReopenSignIn?.(reopenLogin);
 
       if (Array.isArray(entry.signIn?.login) && entry.signIn.login.length) {
-        emit('sign-in', 'waiting', 'Waiting for you to sign in (a page opened in your browser).', {
-          needsUser: 'Waiting for you to sign in (a page opened in your browser)',
+        emit('sign-in', 'waiting', 'Finish signing in in the browser window that just opened.', {
+          needsUser: 'Finish signing in in the browser window that just opened',
         });
         const loginAbort = new AbortController();
         const onParentAbort = () => loginAbort.abort(signal.reason);
