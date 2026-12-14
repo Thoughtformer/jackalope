@@ -122,7 +122,21 @@ small { color: var(--muted); }
   padding: 0 11px;
   border-bottom: 1px solid var(--line);
 }
-body[data-desktop-host="true"] .masthead { padding-right: 0; user-select: none; }
+body[data-desktop-host="true"]:not([data-native-frame="true"]) .masthead {
+  padding-right: 0;
+  user-select: none;
+  app-region: drag;
+  -webkit-app-region: drag;
+}
+body[data-desktop-host="true"]:not([data-native-frame="true"]) .masthead :is(button, a, input, select, textarea, [role="button"]) {
+  app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+body[data-desktop-host="true"]:not([data-native-frame="true"]) .masthead #win-maximize {
+  app-region: drag;
+  -webkit-app-region: drag;
+}
+body[data-native-frame="true"] .window-controls { display: none; }
 .window-controls {
   grid-column: 3;
   display: flex;
@@ -144,7 +158,8 @@ body[data-desktop-host="true"] .masthead { padding-right: 0; user-select: none; 
   color: var(--ink);
   box-shadow: none;
 }
-.window-controls .window-btn:hover { background: var(--surface-raised); color: var(--phosphor); }
+.window-controls .window-btn:hover,
+.window-controls .window-btn.is-hovered { background: var(--surface-raised); color: var(--phosphor); }
 .window-controls .window-btn:focus-visible { outline-offset: -2px; }
 .window-controls .window-close:hover { background: var(--problem); color: #ffffff; }
 

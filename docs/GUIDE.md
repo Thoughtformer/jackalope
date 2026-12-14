@@ -415,6 +415,18 @@ Then open `http://127.0.0.1:4177/status`. The server only accepts requests addre
 | Codex says the workspace is read-only on Windows | Jackalope ignores Codex user config when it launches the CLI and defaults to the unelevated Windows sandbox. Set `JACKALOPE_CODEX_WINDOWS_SANDBOX` to `elevated` if your machine already uses that setup, `unelevated` to select the default explicitly, or `none` to omit the explicit Windows mode. Restart Jackalope after changing it. The requested read-only or workspace-write scope stays in effect. |
 | Verify says it timed out | `verify_command` has a 60 s limit. Use a faster subset for the guard check. |
 | A guard blocked a merge | Read the message: it names the rule and the file. Adjust `protected_paths` or `owned_paths` in `jackalope.toml`, or change the result. |
+| Desktop window frame or snapping misbehaves | Set `JACKALOPE_NATIVE_FRAME=1` in your environment before launching the desktop app to fall back to the standard Windows title bar and borders (the custom web window buttons are hidden automatically). |
+
+### Desktop window snapping checklist (Windows)
+
+Because OS window snapping cannot be verified in headless CI, check these manually after building `desktop\build.ps1`:
+
+- `Win+Left` and `Win+Right` snap to left/right halves; `Win+Up` maximizes without covering the taskbar; `Win+Down` restores and then minimizes.
+- Dragging the title bar to the left, right, or top monitor edge snaps or maximizes; dragging away restores cleanly.
+- `Win+Z` and hovering the maximize button show the Windows 11 Snap Layouts flyout; clicking the maximize button toggles maximize/restore.
+- Double-clicking the title bar toggles maximize/restore; resizing works from every edge and corner.
+- `Alt+Space` opens the system menu; taskbar click minimizes and restores with remembered window size.
+- Moving and maximizing on a second monitor with different DPI scaling respects that monitor's work area and keeps hit-testing aligned.
 
 ## 8. For agents reading this file
 

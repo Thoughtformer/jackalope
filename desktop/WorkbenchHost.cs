@@ -29,6 +29,10 @@ sealed class WorkbenchHost : Form
     readonly Dictionary<string, DockedChat> chats = new Dictionary<string, DockedChat>();
     readonly Dictionary<string, Rectangle> slots = new Dictionary<string, Rectangle>();
     readonly Dictionary<string, object> pendingChats = new Dictionary<string, object>();
+    readonly bool nativeFrame = WindowChromeHitTest.IsNativeFrameEnabled(Environment.GetEnvironmentVariable("JACKALOPE_NATIVE_FRAME"));
+    ChromeRects chromeRects = new ChromeRects();
+    bool maxButtonPressed;
+    bool maxButtonHovered;
     bool closingForm;
     bool shutdownFinished;
     Rectangle updatePill;
@@ -67,7 +71,7 @@ sealed class WorkbenchHost : Form
 
     [STAThread] static void Main(string[] args)
     {
-        SetProcessDPIAware();
+        EnableDpiAwareness();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
@@ -191,7 +195,11 @@ sealed class WorkbenchHost : Form
             Icon = File.Exists(savedIco) ? new Icon(savedIco) : Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         } catch {}
         BackColor = Color.FromArgb(10, 14, 12);
-        FormBorderStyle = FormBorderStyle.None;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        ControlBox = true;
+        MinimizeBox = true;
+        MaximizeBox = true;
+        MinimumSize = new Size(480, 320);
         var currentScreen = Screen.FromPoint(Cursor.Position);
         var screen = currentScreen.WorkingArea;
         var width = Math.Min(1280, screen.Width);
@@ -199,14 +207,10 @@ sealed class WorkbenchHost : Form
         StartPosition = FormStartPosition.Manual;
         Bounds = new Rectangle(screen.Left + (screen.Width - width) / 2,
             screen.Top + (screen.Height - height) / 2, width, height);
-        UpdateMaximizedBounds(currentScreen);
         WindowState = FormWindowState.Maximized;
         Padding = Padding.Empty;
-        ResizeEnd += (sender, args) => FitToScreen();
-        SizeChanged += (sender, args) => {
-            Padding = WindowState == FormWindowState.Maximized ? Padding.Empty : new Padding(3);
-            PostWindowState();
-        };
+        HandleCreated += (sender, args) => ApplyDwmFrame();
+        SizeChanged += (sender, args) => PostWindowState();
         workbench.DefaultBackgroundColor = Color.FromArgb(10, 14, 12);
         Controls.Add(workbench);
         Shown += async (sender, args) => {
@@ -214,6 +218,9 @@ sealed class WorkbenchHost : Form
                 var environment = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(
                     userDataFolder: Path.Combine(workspace, ".jackalope", "desktop-workbench"));
                 await workbench.EnsureCoreWebView2Async(environment);
+                if (!nativeFrame) {
+                    try { workbench.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = true; } catch {}
+                }
                 workbench.CoreWebView2.NavigationStarting += (view, navigation) => {
                     if (!SameOrigin(navigation.Uri) || IsApiUri(navigation.Uri)) navigation.Cancel = true;
                 };
@@ -348,11 +355,76 @@ sealed class WorkbenchHost : Form
         } catch {}
     }
 
-    void UpdateMaximizedBounds(Screen target)
+    static void EnableDpiAwareness()
     {
-        var work = target.WorkingArea;
-        var bounds = target.Bounds;
-        MaximizedBounds = new Rectangle(work.Left - bounds.Left, work.Top - bounds.Top, work.Width, work.Height);
+        try {
+            if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; // Per-Monitor V2
+        } catch {}
+        try { SetProcessDPIAware(); } catch {}
+    }
+
+    uint GetWindowDpi()
+    {
+        try {
+            if (IsHandleCreated) {
+                var dpi = GetDpiForWindow(Handle);
+                if (dpi >= 96) return dpi;
+            }
+        } catch {}
+        return 96;
+    }
+
+    int GetMetricForDpi(int index, uint dpi)
+    {
+        try { return GetSystemMetricsForDpi(index, dpi); }
+        catch { return GetSystemMetrics(index); }
+    }
+
+    void ApplyDwmFrame()
+    {
+        if (!IsHandleCreated) return;
+        try {
+            int dark = 1;
+            DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
+        } catch {}
+        if (!nativeFrame) {
+            try {
+                var margins = new MARGINS { Left = 0, Right = 0, Top = 1, Bottom = 0 };
+                DwmExtendFrameIntoClientArea(Handle, ref margins);
+            } catch {}
+        }
+    }
+
+    void ToggleMaximize()
+    {
+        const uint WM_SYSCOMMAND = 0x0112;
+        const int SC_MAXIMIZE = 0xF030;
+        const int SC_RESTORE = 0xF120;
+        PostMessage(Handle, WM_SYSCOMMAND, (IntPtr)(IsZoomed(Handle) ? SC_RESTORE : SC_MAXIMIZE), IntPtr.Zero);
+    }
+
+    void SetMaxButtonHover(bool hovered)
+    {
+        if (maxButtonHovered == hovered) return;
+        maxButtonHovered = hovered;
+        if (workbench.CoreWebView2 == null || IsDisposed) return;
+        try {
+            workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {
+                type = "window.maxHover",
+                hovered,
+            }));
+        } catch {}
+    }
+
+    void TrackNonClientMouseLeave()
+    {
+        var tme = new TRACKMOUSEEVENT {
+            cbSize = (uint)Marshal.SizeOf(typeof(TRACKMOUSEEVENT)),
+            dwFlags = 0x00000010 | 0x00000002, // TME_NONCLIENT | TME_LEAVE
+            hwndTrack = Handle,
+            dwHoverTime = 0,
+        };
+        TrackMouseEvent(ref tme);
     }
 
     void PostWindowState()
@@ -362,6 +434,7 @@ sealed class WorkbenchHost : Form
             workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {
                 type = "window.state",
                 maximized = WindowState == FormWindowState.Maximized,
+                nativeFrame,
             }));
         } catch {}
     }
@@ -370,43 +443,113 @@ sealed class WorkbenchHost : Form
     {
         get {
             var cp = base.CreateParams;
-            cp.Style |= 0x00080000 | 0x00020000; // WS_SYSMENU | WS_MINIMIZEBOX (required by Win11 taskbar for dynamic WM_SETICON)
+            // Keep WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+            // so Windows treats the window as a standard resizable/snappable top-level window.
+            cp.Style |= 0x00CF0000;
             return cp;
         }
     }
 
     protected override void WndProc(ref Message m)
     {
-        const int WM_NCHITTEST = 0x0084;
-        if (m.Msg == WM_NCHITTEST && WindowState == FormWindowState.Normal) {
-            var cursor = PointToClient(new Point(m.LParam.ToInt32() & 0xFFFF, (m.LParam.ToInt32() >> 16) & 0xFFFF));
-            const int grip = 6;
-            bool left = cursor.X < grip;
-            bool right = cursor.X >= ClientSize.Width - grip;
-            bool top = cursor.Y < grip;
-            bool bottom = cursor.Y >= ClientSize.Height - grip;
-            if (top && left) { m.Result = (IntPtr)13; return; }
-            if (top && right) { m.Result = (IntPtr)14; return; }
-            if (bottom && left) { m.Result = (IntPtr)16; return; }
-            if (bottom && right) { m.Result = (IntPtr)17; return; }
-            if (left) { m.Result = (IntPtr)10; return; }
-            if (right) { m.Result = (IntPtr)11; return; }
-            if (top) { m.Result = (IntPtr)12; return; }
-            if (bottom) { m.Result = (IntPtr)15; return; }
+        if (nativeFrame) {
+            base.WndProc(ref m);
+            return;
         }
-        base.WndProc(ref m);
-    }
 
-    void FitToScreen()
-    {
-        if (WindowState != FormWindowState.Normal) return;
-        var screen = Screen.FromControl(this).WorkingArea;
-        var width = Math.Min(Width, screen.Width);
-        var height = Math.Min(Height, screen.Height);
-        var left = Math.Max(screen.Left, Math.Min(Left, screen.Right - width));
-        var top = Math.Max(screen.Top, Math.Min(Top, screen.Bottom - height));
-        var fitted = new Rectangle(left, top, width, height);
-        if (fitted != Bounds) Bounds = fitted;
+        const int WM_ACTIVATE = 0x0006;
+        const int WM_NCCALCSIZE = 0x0083;
+        const int WM_NCHITTEST = 0x0084;
+        const int WM_NCMOUSEMOVE = 0x00A0;
+        const int WM_NCLBUTTONDOWN = 0x00A1;
+        const int WM_NCLBUTTONUP = 0x00A2;
+        const int WM_NCMOUSELEAVE = 0x02A2;
+        const int WM_DPICHANGED = 0x02E0;
+        const int SM_CXSIZEFRAME = 32;
+        const int SM_CYSIZEFRAME = 33;
+        const int SM_CXPADDEDBORDER = 92;
+
+        if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero) {
+            var ncc = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
+            var dpi = GetWindowDpi();
+            int frameX = GetMetricForDpi(SM_CXSIZEFRAME, dpi) + GetMetricForDpi(SM_CXPADDEDBORDER, dpi);
+            int frameY = GetMetricForDpi(SM_CYSIZEFRAME, dpi) + GetMetricForDpi(SM_CXPADDEDBORDER, dpi);
+            ncc.rgrc0.Left += frameX;
+            ncc.rgrc0.Right -= frameX;
+            ncc.rgrc0.Bottom -= frameY;
+            if (IsZoomed(Handle)) {
+                ncc.rgrc0.Top += frameY;
+            }
+            Marshal.StructureToPtr(ncc, m.LParam, false);
+            m.Result = IntPtr.Zero;
+            return;
+        }
+
+        if (m.Msg == WM_NCHITTEST) {
+            base.WndProc(ref m);
+            int defHit = m.Result.ToInt32();
+            if (defHit >= WindowChromeHitTest.HTLEFT && defHit <= WindowChromeHitTest.HTBOTTOMRIGHT) return;
+            var screenPoint = WindowChromeHitTest.UnpackScreenPoint(m.LParam);
+            var clientPoint = PointToClient(screenPoint);
+            int grip = Math.Max(6, (int)Math.Round(6.0 * GetWindowDpi() / 96.0));
+            int hit = WindowChromeHitTest.HitTest(clientPoint, ClientSize, IsZoomed(Handle), grip, chromeRects);
+            m.Result = (IntPtr)hit;
+            return;
+        }
+
+        if (m.Msg == WM_NCMOUSEMOVE) {
+            if (m.WParam.ToInt64() == WindowChromeHitTest.HTMAXBUTTON) {
+                TrackNonClientMouseLeave();
+                SetMaxButtonHover(true);
+            } else {
+                SetMaxButtonHover(false);
+            }
+            base.WndProc(ref m);
+            return;
+        }
+
+        if (m.Msg == WM_NCMOUSELEAVE) {
+            maxButtonPressed = false;
+            SetMaxButtonHover(false);
+            base.WndProc(ref m);
+            return;
+        }
+
+        if (m.Msg == WM_NCLBUTTONDOWN && m.WParam.ToInt64() == WindowChromeHitTest.HTMAXBUTTON) {
+            maxButtonPressed = true;
+            m.Result = IntPtr.Zero;
+            return;
+        }
+
+        if (m.Msg == WM_NCLBUTTONUP) {
+            bool wasMax = maxButtonPressed;
+            maxButtonPressed = false;
+            if (m.WParam.ToInt64() == WindowChromeHitTest.HTMAXBUTTON) {
+                if (wasMax) ToggleMaximize();
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+            return;
+        }
+
+        if (m.Msg == WM_ACTIVATE) {
+            ApplyDwmFrame();
+            base.WndProc(ref m);
+            return;
+        }
+
+        if (m.Msg == WM_DPICHANGED) {
+            var suggested = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
+            SetWindowPos(Handle, IntPtr.Zero, suggested.Left, suggested.Top,
+                suggested.Right - suggested.Left, suggested.Bottom - suggested.Top,
+                0x0004 | 0x0010); // SWP_NOZORDER | SWP_NOACTIVATE
+            PostWindowState();
+            m.Result = IntPtr.Zero;
+            return;
+        }
+
+        base.WndProc(ref m);
     }
 
     bool SameOrigin(string value)
@@ -452,27 +595,19 @@ sealed class WorkbenchHost : Form
                 workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { id = TextValue(message, "id"), paths }));
             }
         } else if (action == "window.minimize") {
-            WindowState = FormWindowState.Minimized;
+            PostMessage(Handle, 0x0112, (IntPtr)0xF020, IntPtr.Zero); // WM_SYSCOMMAND SC_MINIMIZE
         } else if (action == "window.maximize") {
-            UpdateMaximizedBounds(Screen.FromControl(this));
-            WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
-            PostWindowState();
+            ToggleMaximize();
         } else if (action == "window.close") {
             Close();
         } else if (action == "window.icon") {
             var png = TextValue(message, "png");
             if (!String.IsNullOrEmpty(png) && png.Length <= 262144) ApplyDynamicIcon(png);
+        } else if (action == "window.chromeRects") {
+            UpdateChromeRects(message);
         } else if (action == "window.drag") {
-            if (WindowState == FormWindowState.Maximized) {
-                var screen = Screen.FromControl(this).WorkingArea;
-                var mouse = Cursor.Position;
-                var ratio = screen.Width > 0 ? (double)(mouse.X - screen.Left) / screen.Width : 0.5;
-                WindowState = FormWindowState.Normal;
-                Location = new Point(mouse.X - (int)(Width * ratio), Math.Max(screen.Top, mouse.Y - 18));
-            }
             ReleaseCapture();
             SendMessage(Handle, 0x00A1, (IntPtr)2, IntPtr.Zero);
-            UpdateMaximizedBounds(Screen.FromControl(this));
         } else if (action == "chat.layout") {
             slots.Clear();
             object overlay;
@@ -602,6 +737,42 @@ sealed class WorkbenchHost : Form
             File.WriteAllLines(path, updated);
         } catch (IOException) { }
           catch (UnauthorizedAccessException) { }
+    }
+
+    void UpdateChromeRects(Dictionary<string, object> message)
+    {
+        var next = new ChromeRects();
+        object rawTitle;
+        Rectangle rect;
+        if (message.TryGetValue("titleBar", out rawTitle) && TryRawRect(rawTitle as Dictionary<string, object>, out rect))
+            next.TitleBar = rect;
+        object rawMax;
+        if (message.TryGetValue("maxButton", out rawMax) && TryRawRect(rawMax as Dictionary<string, object>, out rect))
+            next.MaxButton = rect;
+        object rawNoDrag;
+        var list = new List<Rectangle>();
+        if (message.TryGetValue("noDrag", out rawNoDrag) && rawNoDrag is object[]) {
+            foreach (var item in (object[])rawNoDrag) {
+                if (TryRawRect(item as Dictionary<string, object>, out rect)) list.Add(rect);
+            }
+        }
+        next.NoDrag = list.ToArray();
+        chromeRects = next;
+    }
+
+    static bool TryRawRect(Dictionary<string, object> data, out Rectangle bounds)
+    {
+        bounds = Rectangle.Empty;
+        if (data == null) return false;
+        try {
+            var left = Convert.ToInt32(data["left"]);
+            var top = Convert.ToInt32(data["top"]);
+            var right = Convert.ToInt32(data["right"]);
+            var bottom = Convert.ToInt32(data["bottom"]);
+            if (right <= left || bottom <= top) return false;
+            bounds = Rectangle.FromLTRB(left, top, right, bottom);
+            return true;
+        } catch { return false; }
     }
 
     bool TryBounds(Dictionary<string, object> slot, out Rectangle bounds)
@@ -852,6 +1023,18 @@ sealed class WorkbenchHost : Form
         return sb.Append('"').ToString();
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NCCALCSIZE_PARAMS { public RECT rgrc0, rgrc1, rgrc2; public IntPtr lppos; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MARGINS { public int Left, Right, Top, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct TRACKMOUSEEVENT { public uint cbSize, dwFlags; public IntPtr hwndTrack; public uint dwHoverTime; }
+
     delegate bool EnumCallback(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumCallback callback, IntPtr parameter);
@@ -867,6 +1050,13 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr window, IntPtr updateRect, IntPtr updateRegion, uint flags);
     [DllImport("user32.dll")] static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool redraw);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32.dll")] static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT lpEventTrack);
+    [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref MARGINS margins);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attr, ref int attrValue, int attrSize);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
