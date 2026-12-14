@@ -1,35 +1,69 @@
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
+$appUserModelId = 'Thoughtformer.Jackalope.Desktop'
 $sdkVersion = '1.0.4370.26'
 $sdk = Join-Path $env:TEMP "jackalope-webview2-$sdkVersion"
 $managed = Join-Path $sdk 'lib/net462'
 $desktop = Join-Path $project 'output/desktop'
-$current = Join-Path $desktop 'current.txt'
-$existing = if (Test-Path -LiteralPath $current) { Get-Content -Raw -LiteralPath $current }
-$previous = if ($existing -match '^\d{17}$') { Join-Path $desktop $existing }
+New-Item -ItemType Directory -Path $desktop -Force | Out-Null
+$program = Join-Path $desktop 'Jackalope.Desktop.exe'
 $loader = Join-Path $sdk 'runtimes/win-x64/native/WebView2Loader.dll'
-if (-not (Test-Path -LiteralPath (Join-Path $managed 'Microsoft.Web.WebView2.WinForms.dll')) -and
-    $previous -and (Test-Path -LiteralPath (Join-Path $previous 'Microsoft.Web.WebView2.WinForms.dll')) -and
-    (Test-Path -LiteralPath (Join-Path $previous 'Microsoft.Web.WebView2.Core.dll')) -and
-    (Test-Path -LiteralPath (Join-Path $previous 'WebView2Loader.dll'))) {
-    $managed = $previous
-    $loader = Join-Path $previous 'WebView2Loader.dll'
-} elseif (-not (Test-Path -LiteralPath (Join-Path $managed 'Microsoft.Web.WebView2.WinForms.dll'))) {
-    New-Item -ItemType Directory -Path $sdk -Force | Out-Null
-    $archive = Join-Path $sdk 'webview2.zip'
-    $package = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$sdkVersion/microsoft.web.webview2.$sdkVersion.nupkg"
-    Invoke-WebRequest -Uri $package -OutFile $archive -TimeoutSec 30
-    Expand-Archive -LiteralPath $archive -DestinationPath $sdk -Force
+
+if (-not (Test-Path -LiteralPath (Join-Path $managed 'Microsoft.Web.WebView2.WinForms.dll'))) {
+    if ((Test-Path -LiteralPath (Join-Path $desktop 'Microsoft.Web.WebView2.WinForms.dll')) -and
+        (Test-Path -LiteralPath (Join-Path $desktop 'Microsoft.Web.WebView2.Core.dll')) -and
+        (Test-Path -LiteralPath (Join-Path $desktop 'WebView2Loader.dll'))) {
+        $managed = $desktop
+        $loader = Join-Path $desktop 'WebView2Loader.dll'
+    } else {
+        $datedFallback = Get-ChildItem -LiteralPath $desktop -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^\d{17}$' } |
+            Sort-Object Name -Descending |
+            Where-Object {
+                (Test-Path -LiteralPath (Join-Path $_.FullName 'Microsoft.Web.WebView2.WinForms.dll')) -and
+                (Test-Path -LiteralPath (Join-Path $_.FullName 'Microsoft.Web.WebView2.Core.dll')) -and
+                (Test-Path -LiteralPath (Join-Path $_.FullName 'WebView2Loader.dll'))
+            } |
+            Select-Object -First 1
+        if ($datedFallback) {
+            $managed = $datedFallback.FullName
+            $loader = Join-Path $datedFallback.FullName 'WebView2Loader.dll'
+        } else {
+            New-Item -ItemType Directory -Path $sdk -Force | Out-Null
+            $archive = Join-Path $sdk 'webview2.zip'
+            $package = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$sdkVersion/microsoft.web.webview2.$sdkVersion.nupkg"
+            Invoke-WebRequest -Uri $package -OutFile $archive -TimeoutSec 30
+            Expand-Archive -LiteralPath $archive -DestinationPath $sdk -Force
+        }
+    }
 }
 
-$release = Get-Date -Format 'yyyyMMddHHmmssfff'
-$output = Join-Path $desktop $release
-New-Item -ItemType Directory -Path $output -Force | Out-Null
-$core = Join-Path $output 'Microsoft.Web.WebView2.Core.dll'
-$forms = Join-Path $output 'Microsoft.Web.WebView2.WinForms.dll'
-Copy-Item -LiteralPath (Join-Path $managed 'Microsoft.Web.WebView2.Core.dll'), (Join-Path $managed 'Microsoft.Web.WebView2.WinForms.dll'), $loader -Destination $output
+if (Test-Path -LiteralPath $program) {
+    try {
+        $lockCheck = [System.IO.File]::Open($program, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $lockCheck.Close()
+    } catch {
+        Write-Error "Cannot update $program because Jackalope is currently running. Close Jackalope and re-run desktop\build.ps1."
+        exit 1
+    }
+}
+
+$core = Join-Path $desktop 'Microsoft.Web.WebView2.Core.dll'
+$forms = Join-Path $desktop 'Microsoft.Web.WebView2.WinForms.dll'
+$loaderDest = Join-Path $desktop 'WebView2Loader.dll'
+foreach ($pair in @(
+    @((Join-Path $managed 'Microsoft.Web.WebView2.Core.dll'), $core),
+    @((Join-Path $managed 'Microsoft.Web.WebView2.WinForms.dll'), $forms),
+    @($loader, $loaderDest)
+)) {
+    $srcFull = [System.IO.Path]::GetFullPath($pair[0])
+    $dstFull = [System.IO.Path]::GetFullPath($pair[1])
+    if (-not [string]::Equals($srcFull, $dstFull, [StringComparison]::OrdinalIgnoreCase)) {
+        Copy-Item -LiteralPath $srcFull -Destination $dstFull -Force
+    }
+}
+
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$program = Join-Path $output 'Jackalope.Desktop.exe'
 $source = Join-Path $PSScriptRoot 'WorkbenchHost.cs'
 $hitTestSource = Join-Path $PSScriptRoot 'WindowChromeHitTest.cs'
 $icon = Join-Path $PSScriptRoot 'jackalope.ico'
@@ -40,10 +74,14 @@ $cscArgs += $source
 $cscArgs += $hitTestSource
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile the JACKALOPE desktop host.' }
-Set-Content -LiteralPath (Join-Path $desktop 'current.txt') -Value $release -NoNewline
+
+. (Join-Path $PSScriptRoot 'repair-taskbar-pin.ps1')
+
+$themeIco = Join-Path $project '.jackalope\app-theme.ico'
+$iconLocation = if (Test-Path -LiteralPath $themeIco) { "$themeIco,0" } elseif (Test-Path -LiteralPath $icon) { "$icon,0" } else { '' }
+
 try {
     $shell = New-Object -ComObject WScript.Shell
-    $themeIco = Join-Path $project '.jackalope\app-theme.ico'
     $shortcutPaths = [System.Collections.Generic.List[string]]::new()
     $shortcutPaths.Add((Join-Path $project 'Open JACKALOPE Desktop.lnk'))
     foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
@@ -58,15 +96,15 @@ try {
         $shortcut.Arguments = ''
         $shortcut.WorkingDirectory = $project
         $shortcut.WindowStyle = 1
-        if (Test-Path -LiteralPath $themeIco) { $shortcut.IconLocation = "$themeIco,0" }
-        elseif (Test-Path -LiteralPath $icon) { $shortcut.IconLocation = "$icon,0" }
+        if ($iconLocation) { $shortcut.IconLocation = $iconLocation }
         $shortcut.Description = 'Launch J.A.C.K.A.L.O.P.E. Desktop (no console flash)'
         $shortcut.Save()
+        Set-ShortcutAppUserModelId -LnkPath $lnkPath -AppUserModelId $appUserModelId
     }
 } catch {}
-Get-ChildItem -LiteralPath $desktop -Directory |
-    Where-Object { $_.Name -match '^\d{17}$' } |
-    Sort-Object Name -Descending |
-    Select-Object -Skip 3 |
-    ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop } catch {} }
+
+try {
+    [void](Repair-JackalopeTaskbarPins -ProjectRoot $project -StableExe $program -IconLocation $iconLocation -AppUserModelId $appUserModelId)
+} catch {}
+
 Write-Output $program

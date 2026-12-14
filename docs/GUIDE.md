@@ -416,6 +416,7 @@ Then open `http://127.0.0.1:4177/status`. The server only accepts requests addre
 | Verify says it timed out | `verify_command` has a 60 s limit. Use a faster subset for the guard check. |
 | A guard blocked a merge | Read the message: it names the rule and the file. Adjust `protected_paths` or `owned_paths` in `jackalope.toml`, or change the result. |
 | Desktop window frame or snapping misbehaves | Set `JACKALOPE_NATIVE_FRAME=1` in your environment before launching the desktop app to fall back to the standard Windows title bar and borders (the custom web window buttons are hidden automatically). |
+| Brief console/terminal flash when launching desktop app | Run `pwsh -NoProfile -File desktop\verify-no-console-flash.ps1` to measure both `Open JACKALOPE Desktop.lnk` and `output\desktop\Jackalope.Desktop.exe` over 20 s and report any visible console window, its parent process, and duration. Rebuild with `pwsh -NoProfile -File desktop\build.ps1` (after closing Jackalope) to refresh the stable exe and repair any pinned Jackalope taskbar shortcut. |
 
 ### Desktop window snapping checklist (Windows)
 

@@ -169,8 +169,12 @@ export function filterProviderEnvironment(env) {
     }));
 }
 
-function providerEnvironment() {
-  return filterProviderEnvironment(process.env);
+export function providerEnvironment() {
+  const env = filterProviderEnvironment(process.env);
+  if (!env.AGY_CLI_DISABLE_AUTO_UPDATE) env.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
+  if (!env.DISABLE_AUTOUPDATER) env.DISABLE_AUTOUPDATER = '1';
+  if (!env.NO_UPDATE_NOTIFIER) env.NO_UPDATE_NOTIFIER = '1';
+  return env;
 }
 
 function listenLines(stream, accept) {

@@ -69,8 +69,11 @@ sealed class WorkbenchHost : Form
         }
     }
 
+    const string AppUserModelId = "Thoughtformer.Jackalope.Desktop";
+
     [STAThread] static void Main(string[] args)
     {
+        try { SetCurrentProcessExplicitAppUserModelID(AppUserModelId); } catch {}
         EnableDpiAwareness();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -1066,6 +1069,7 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CommandLineToArgvW(string command, out int count);
     [DllImport("shell32.dll")] static extern void SHChangeNotify(int eventId, int flags, IntPtr item1, IntPtr item2);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);

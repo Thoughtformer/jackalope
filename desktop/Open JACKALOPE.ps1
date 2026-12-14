@@ -1,14 +1,27 @@
 param([int]$Port = 0)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
+$appUserModelId = 'Thoughtformer.Jackalope.Desktop'
 $desktop = Join-Path $project 'output/desktop'
-$current = Join-Path $desktop 'current.txt'
-$release = if (Test-Path -LiteralPath $current) { Get-Content -Raw -LiteralPath $current }
-$app = if ($release -match '^\d{17}$') { Join-Path $desktop "$release/Jackalope.Desktop.exe" }
-if (-not $app -or -not (Test-Path -LiteralPath $app) -or
-    (Get-Item -LiteralPath $app).LastWriteTimeUtc -lt (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'WorkbenchHost.cs')).LastWriteTimeUtc) {
+$app = Join-Path $desktop 'Jackalope.Desktop.exe'
+$hostSource = Join-Path $PSScriptRoot 'WorkbenchHost.cs'
+$hitTestSource = Join-Path $PSScriptRoot 'WindowChromeHitTest.cs'
+$latestSourceUtc = (Get-Item -LiteralPath $hostSource).LastWriteTimeUtc
+if (Test-Path -LiteralPath $hitTestSource) {
+    $htUtc = (Get-Item -LiteralPath $hitTestSource).LastWriteTimeUtc
+    if ($htUtc -gt $latestSourceUtc) { $latestSourceUtc = $htUtc }
+}
+if (-not (Test-Path -LiteralPath $app) -or (Get-Item -LiteralPath $app).LastWriteTimeUtc -lt $latestSourceUtc) {
     $app = & (Join-Path $PSScriptRoot 'build.ps1')
 }
+
+. (Join-Path $PSScriptRoot 'repair-taskbar-pin.ps1')
+$themeIco = Join-Path $project '.jackalope\app-theme.ico'
+$icon = Join-Path $PSScriptRoot 'jackalope.ico'
+$iconLocation = if (Test-Path -LiteralPath $themeIco) { "$themeIco,0" } elseif (Test-Path -LiteralPath $icon) { "$icon,0" } else { '' }
+try {
+    [void](Repair-JackalopeTaskbarPins -ProjectRoot $project -StableExe $app -IconLocation $iconLocation -AppUserModelId $appUserModelId)
+} catch {}
 
 if ($Port -eq 0) {
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
