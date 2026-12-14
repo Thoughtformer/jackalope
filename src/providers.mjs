@@ -8,6 +8,7 @@ import { loadTrustedRegistry, isHeadlessActive } from './agent-registry.mjs';
 import { loadAllocation } from './allocation-config.mjs';
 import { isClaudeProviderId, readClaudeRateLimits } from './claude-usage.mjs';
 import { redactSecrets } from './guards.mjs';
+import { APP_VERSION } from './version.mjs';
 
 const SHIPPED_CATALOG_PATH = fileURLToPath(new URL('../kit/AGENT_CATALOG.json', import.meta.url));
 let shippedCatalogCache = null;
@@ -300,7 +301,7 @@ function codexRead(binary, requests) {
       if (received === requests.length) stop();
     });
     write({ id: 0, method: 'initialize', params: {
-      clientInfo: { name: 'jackalope', title: 'J.A.C.K.A.L.O.P.E.', version: '0.2.0' },
+      clientInfo: { name: 'jackalope', title: 'J.A.C.K.A.L.O.P.E.', version: APP_VERSION },
     } });
   });
 }

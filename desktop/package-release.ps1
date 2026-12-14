@@ -7,9 +7,14 @@ $project = Split-Path -Parent $PSScriptRoot
 $desktopExe = & (Join-Path $PSScriptRoot 'build.ps1')
 $desktopBinDir = Split-Path -Parent $desktopExe
 
+$pkgPath = Join-Path $project 'package.json'
+$pkg = Get-Content -Raw -LiteralPath $pkgPath | ConvertFrom-Json
+$version = [string]$pkg.version
+if (-not $version) { throw "Missing version in $pkgPath" }
+
 $releaseRoot = if ($OutputDir) { $OutputDir } else { Join-Path $project 'output\release' }
 $stage = Join-Path $releaseRoot 'jackalope-win-x64'
-$zipPath = Join-Path $releaseRoot 'jackalope-win-x64.zip'
+$zipPath = Join-Path $releaseRoot "jackalope-v$version-win-x64.zip"
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }

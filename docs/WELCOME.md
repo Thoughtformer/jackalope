@@ -40,7 +40,7 @@ The project lives on GitHub: https://github.com/Thoughtformer/jackalope
 
 ## This is the first release
 
-Version 0.1 is just the start. New features and plans will appear in the repository as they happen, and the changelog lists everything that changes.
+This release is just the start. New features and plans will appear in the repository as they happen, and the changelog lists everything that changes.
 
 ## Questions, problems, ideas
 

@@ -1230,6 +1230,8 @@ function renderPreferences() {
   form.elements.namedItem('showDogieRunTime').checked = prefs.showDogieRunTime ?? (localStorage.getItem('jackalope-show-dogie-runtime') === 'true');
   form.elements.namedItem('showAgentHoursCounter').checked = prefs.showAgentHoursCounter ?? (localStorage.getItem('jackalope-show-agent-hours') === 'true');
   }
+  const updateToggle = $('check-for-updates-toggle');
+  if (updateToggle) updateToggle.checked = prefs.checkForUpdates !== false;
   setContent(testToolsProviders, getProviders().filter((provider) => provider.mode === 'cli').map((provider) => {
     const row = item('div', null, 'test-tools-provider');
     const simulate = button('Simulate threshold crossing', () => {
@@ -1437,6 +1439,258 @@ async function checkCoreUpdate() {
 }
 checkCoreUpdate();
 setInterval(checkCoreUpdate, 60 * 60 * 1000);
+
+let aboutInfo = null;
+let jackalopeUpdateStatus = null;
+
+async function copyPlainText(text) {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
+function renderAboutDetails(info) {
+  const dl = $('about-details');
+  if (!dl || !info) return;
+  dl.replaceChildren();
+  const install = info.install || { type: 'zip' };
+  let installLabel = 'release ZIP';
+  if (install.type === 'git') {
+    const ref = [install.branch, install.commit].filter(Boolean).join(' @ ');
+    installLabel = ref ? `git clone (${ref})` : 'git clone';
+  }
+  const rows = [
+    ['Jackalope', `v${info.version}`],
+    ['Install', installLabel],
+    ['Node', info.nodeVersion || 'unknown'],
+    ['herdr-core', info.herdrVersion || 'not installed'],
+    ['Settings', info.settingsDir || ''],
+    ['Backups', info.backupsDir || ''],
+  ];
+  if (info.userDataDir && info.userDataDir !== info.settingsDir) {
+    rows.push(['App data', info.userDataDir]);
+  }
+  for (const [label, value] of rows) {
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    dl.append(dt, dd);
+  }
+}
+
+async function loadAboutInfo() {
+  try {
+    const res = await fetch('/api/about');
+    if (!res.ok) return null;
+    const data = await res.json();
+    aboutInfo = data;
+    if (data.version && !docVersion) docVersion = data.version;
+    renderAboutDetails(data);
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function renderJackalopeUpdatePill(status) {
+  jackalopeUpdateStatus = status || null;
+  const pill = $('jackalope-update-pill');
+  const label = $('jackalope-update-label');
+  if (!pill || !label) return;
+  if (status?.showNotice && status?.latestVersion) {
+    label.textContent = `Update available: v${status.latestVersion}`;
+    pill.hidden = false;
+  } else {
+    label.textContent = '';
+    pill.hidden = true;
+  }
+  window.dispatchEvent(new Event('resize'));
+}
+
+async function openJackalopeUpdateDialog() {
+  const dialog = $('jackalope-update-dialog');
+  const title = $('jackalope-update-dialog-title');
+  const body = $('jackalope-update-body');
+  if (!dialog || !body || !jackalopeUpdateStatus?.latestVersion) return;
+  const info = aboutInfo || await loadAboutInfo();
+  const latest = jackalopeUpdateStatus.latestVersion;
+  const releaseUrl = jackalopeUpdateStatus.releaseUrl || 'https://github.com/Thoughtformer/jackalope/releases/latest';
+  if (title) title.textContent = `Jackalope update available (v${latest})`;
+  body.replaceChildren();
+
+  if (info?.install?.type === 'git' && Array.isArray(info.gitUpdateCommands) && info.gitUpdateCommands.length) {
+    const lead = document.createElement('p');
+    lead.className = 'update-dialog-lead';
+    lead.textContent = 'Close Jackalope first, then run these three commands:';
+    const pre = document.createElement('pre');
+    pre.className = 'update-commands';
+    const cmdText = info.gitUpdateCommands.join('\n');
+    pre.textContent = cmdText;
+    const actions = document.createElement('div');
+    actions.className = 'row about-actions';
+    const copyStatus = document.createElement('span');
+    copyStatus.className = 'about-status';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn btn-compact';
+    copyBtn.textContent = 'Copy';
+    copyBtn.addEventListener('click', async () => {
+      const ok = await copyPlainText(cmdText);
+      copyStatus.textContent = ok ? 'Copied' : 'Copy failed';
+      setTimeout(() => { if (copyStatus.textContent === 'Copied') copyStatus.textContent = ''; }, 2500);
+    });
+    actions.append(copyBtn, copyStatus);
+    body.append(lead, pre, actions);
+  } else {
+    const lead = document.createElement('p');
+    lead.className = 'update-dialog-lead';
+    lead.textContent = `Download the new ZIP from ${releaseUrl}, close Jackalope, extract it to a new folder, and launch it; your settings, layouts-by-range and backups live in your user data folder and are kept.`;
+    const actions = document.createElement('div');
+    actions.className = 'row about-actions';
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn btn-compact';
+    openBtn.textContent = 'Open release page';
+    openBtn.addEventListener('click', () => {
+      post('tool.openExternal', { url: releaseUrl }).catch(() => {});
+    });
+    const copyStatus = document.createElement('span');
+    copyStatus.className = 'about-status';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn btn-compact';
+    copyBtn.textContent = 'Copy URL';
+    copyBtn.addEventListener('click', async () => {
+      const ok = await copyPlainText(releaseUrl);
+      copyStatus.textContent = ok ? 'Copied' : 'Copy failed';
+      setTimeout(() => { if (copyStatus.textContent === 'Copied') copyStatus.textContent = ''; }, 2500);
+    });
+    actions.append(openBtn, copyBtn, copyStatus);
+    body.append(lead, actions);
+  }
+
+  if (jackalopeUpdateStatus.releaseNotes) {
+    const notesHeading = document.createElement('h3');
+    notesHeading.className = 'update-notes-heading';
+    notesHeading.textContent = 'Release notes';
+    const notesPre = document.createElement('pre');
+    notesPre.className = 'update-release-notes';
+    notesPre.textContent = jackalopeUpdateStatus.releaseNotes;
+    body.append(notesHeading, notesPre);
+  }
+
+  if (!dialog.open) dialog.showModal();
+  $('jackalope-update-close')?.focus();
+}
+
+async function dismissJackalopeUpdate() {
+  const version = jackalopeUpdateStatus?.latestVersion;
+  const dialog = $('jackalope-update-dialog');
+  if (dialog?.open) dialog.close();
+  if (!version) return;
+  try {
+    const next = await post('app.dismissUpdate', { version });
+    renderJackalopeUpdatePill(next);
+  } catch {}
+}
+
+async function checkJackalopeUpdate({ force = false } = {}) {
+  try {
+    const status = await post('app.updateCheck', { force });
+    renderJackalopeUpdatePill(status);
+    return status;
+  } catch {
+    return null;
+  }
+}
+
+$('jackalope-update-open')?.addEventListener('click', () => { openJackalopeUpdateDialog(); });
+$('jackalope-update-dismiss')?.addEventListener('click', () => { dismissJackalopeUpdate(); });
+$('jackalope-update-dismiss-dialog')?.addEventListener('click', () => { dismissJackalopeUpdate(); });
+$('jackalope-update-close')?.addEventListener('click', () => { $('jackalope-update-dialog')?.close(); });
+$('jackalope-update-close-foot')?.addEventListener('click', () => { $('jackalope-update-dialog')?.close(); });
+
+const updateCheckInfoSlot = $('update-check-info-slot');
+if (updateCheckInfoSlot) {
+  const updateInfoPopover = createInfoPopover({
+    id: 'jackalope-update-check-info-popover',
+    label: 'What the update check sends',
+    paragraphs: [
+      'Sends a plain GET request to GitHub Releases at most once a day with no token, no user data, and no identifiers; GitHub sees only your IP address.',
+      'Jackalope never downloads, installs, pulls, or runs updates by itself.',
+    ],
+    container: document.body,
+  });
+  updateCheckInfoSlot.append(updateInfoPopover.button);
+}
+
+$('check-for-updates-toggle')?.addEventListener('change', async (event) => {
+  const enabled = Boolean(event.currentTarget.checked);
+  const statusEl = $('update-check-status');
+  try {
+    await post('preference.save', { preferences: { checkForUpdates: enabled } });
+    state.preferences = { ...state.preferences, checkForUpdates: enabled };
+    if (!enabled) {
+      if (statusEl) statusEl.textContent = 'Update checks are turned off.';
+    } else if (statusEl && statusEl.textContent === 'Update checks are turned off.') {
+      statusEl.textContent = '';
+    }
+  } catch {}
+});
+
+$('check-updates-now-btn')?.addEventListener('click', async () => {
+  const statusEl = $('update-check-status');
+  const toggle = $('check-for-updates-toggle');
+  if (toggle && !toggle.checked) {
+    if (statusEl) statusEl.textContent = 'Update checks are turned off.';
+    return;
+  }
+  if (statusEl) statusEl.textContent = 'Checking...';
+  const result = await checkJackalopeUpdate({ force: true });
+  if (!statusEl) return;
+  if (!result || result.failed) {
+    statusEl.textContent = 'Could not check right now. Try again later.';
+  } else if (result.disabled) {
+    statusEl.textContent = 'Update checks are turned off.';
+  } else if (result.updateAvailable && result.latestVersion) {
+    statusEl.textContent = `Update available: v${result.latestVersion}`;
+  } else {
+    statusEl.textContent = `Up to date (v${result.currentVersion})`;
+  }
+});
+
+$('copy-about-details-btn')?.addEventListener('click', async () => {
+  const statusEl = $('copy-about-status');
+  const info = aboutInfo || await loadAboutInfo();
+  if (!info?.copyText) return;
+  const ok = await copyPlainText(info.copyText);
+  if (statusEl) {
+    statusEl.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => { if (statusEl.textContent === 'Copied') statusEl.textContent = ''; }, 2500);
+  }
+});
+
+loadAboutInfo();
+checkJackalopeUpdate();
 $('open-changes').addEventListener('click', () => workbenchPanes.add('changes'));
 
 document.querySelectorAll('[data-view]').forEach((control) => control.addEventListener('click', () => showView(selectedView === control.dataset.view ? 'workbench' : control.dataset.view)));
@@ -2310,7 +2564,7 @@ function renderMarkdown(container, markdown) {
   }
 }
 
-let docVersion = '0.2.0';
+let docVersion = '';
 let welcomeChecked = false;
 async function openDocDialog(kind) {
   const dialog = $(kind === 'welcome' ? 'welcome-dialog' : 'guide-dialog');
@@ -3557,7 +3811,7 @@ async function checkFirstRunWelcome(prefs) {
     const res = await fetch('/api/docs/welcome');
     if (!res.ok) return;
     const data = await res.json();
-    docVersion = data.version || '0.2.0';
+    if (data.version) docVersion = data.version;
     let storedSeen = null;
     let storedChoice = null;
     try {
