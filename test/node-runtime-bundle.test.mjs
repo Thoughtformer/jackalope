@@ -146,6 +146,7 @@ static class Runner {
         stdio: 'pipe',
         windowsHide: true,
       });
+      webviewCore = path.join(tmpDir, 'Microsoft.Web.WebView2.Core.dll');
     }
 
     execFileSync(
