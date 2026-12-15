@@ -2510,6 +2510,10 @@ if (window.chrome?.webview) {
   watchDpi();
   scheduleChromeSync();
   window.chrome.webview.addEventListener('message', ({ data }) => {
+    if (data?.type === 'window.accelerator') {
+      keybindingsController.triggerKey(data);
+      return;
+    }
     if (data?.type === 'window.maxHover' && winMax) {
       winMax.classList.toggle('is-hovered', Boolean(data.hovered));
       return;

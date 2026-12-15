@@ -169,8 +169,8 @@ export function mountChatPane({
 
   function activate() {
     const account = pane.account;
-    if (native && account && !failures.has(account) && !externalChats.has(account) && !dockedAccounts.has(account)) requestAnimationFrame(() => {
-      if (pane.account === account && !failures.has(account) && !externalChats.has(account) && surface.getBoundingClientRect().height > 0) safe(openProvider)(account);
+    if (native && account && !failures.has(account) && !externalChats.has(account) && !dockedAccounts.has(account) && !document.querySelector('dialog[open]')) requestAnimationFrame(() => {
+      if (pane.account === account && !failures.has(account) && !externalChats.has(account) && !document.querySelector('dialog[open]') && surface.getBoundingClientRect().height > 0) safe(openProvider)(account);
     });
   }
 

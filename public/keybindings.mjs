@@ -174,17 +174,26 @@ export function createKeybindingsController({ $, item, button, post, tell, onAct
     return Boolean(target.closest('input, textarea, select, [contenteditable="true"], .xterm'));
   }
 
-  document.addEventListener('keydown', (event) => {
+  let lastHandledCombo = '';
+  let lastHandledAt = 0;
+
+  /**
+   * @param {KeyEventLike & { target?: EventTarget | null, preventDefault?: () => void, stopImmediatePropagation?: () => void }} event
+   * @param {{ fromHost?: boolean }} [options]
+   * @returns {boolean}
+   */
+  function dispatchKey(event, { fromHost = false } = {}) {
     if (recordingAction) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
+      if (fromHost) return false;
+      event.preventDefault?.();
+      event.stopImmediatePropagation?.();
       if (event.key === 'Escape') {
         recordingAction = null;
         render();
-        return;
+        return true;
       }
       const combo = formatKeyEvent(event);
-      if (!combo) return;
+      if (!combo) return false;
       const actionId = recordingAction;
       recordingAction = null;
       const conflictingId = findConflict(keybindings, actionId, combo);
@@ -202,24 +211,34 @@ export function createKeybindingsController({ $, item, button, post, tell, onAct
         render();
         saveKeybindings();
       }
-      return;
+      return true;
     }
-    if (document.querySelector('dialog[open]')) return;
+    if (document.querySelector('dialog[open]')) return false;
     const combo = formatKeyEvent(event);
     const actionId = matchBinding(keybindings, combo);
-    if (!actionId) return;
-    const typing = isTypingTarget(event.target);
-    const inFormField = event.target instanceof Element && Boolean(event.target.closest('input, textarea, select, [contenteditable="true"]')) && !event.target.closest('.xterm');
-    const hasPrimaryMod = event.ctrlKey || event.altKey || event.metaKey;
+    if (!actionId || !combo) return false;
+    const now = Date.now();
+    if (combo === lastHandledCombo && now - lastHandledAt < 80) return true;
+    const target = event.target ?? document.activeElement;
+    const typing = isTypingTarget(target);
+    const inFormField = target instanceof Element && Boolean(target.closest('input, textarea, select, [contenteditable="true"]')) && !target.closest('.xterm');
+    const hasPrimaryMod = Boolean(event.ctrlKey || event.altKey || event.metaKey);
     if (actionId === 'cycleTerminal') {
-      if (inFormField && !hasPrimaryMod) return;
+      if (inFormField && !hasPrimaryMod) return false;
     } else if (typing && !hasPrimaryMod) {
-      return;
+      return false;
     }
-    if ((actionId === 'undo' || actionId === 'redo') && event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    onAction(actionId, event.target);
+    if ((actionId === 'undo' || actionId === 'redo') && target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')) return false;
+    lastHandledCombo = combo;
+    lastHandledAt = now;
+    event.preventDefault?.();
+    event.stopImmediatePropagation?.();
+    onAction(actionId, target);
+    return true;
+  }
+
+  document.addEventListener('keydown', (event) => {
+    dispatchKey(event);
   }, true);
 
   render();
@@ -232,6 +251,10 @@ export function createKeybindingsController({ $, item, button, post, tell, onAct
     render,
     getBindings() {
       return { ...keybindings };
+    },
+    /** @param {KeyEventLike} eventLike */
+    triggerKey(eventLike) {
+      return dispatchKey(eventLike, { fromHost: true });
     },
   };
 }

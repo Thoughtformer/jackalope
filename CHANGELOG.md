@@ -4,6 +4,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Fixed docked chat tabs not opening after modal setup dialogs close (activating visible chat panes once dialogs/splash dismiss) and prevented the Windows desktop host (`WS_SYSMENU`) from swallowing `Alt+Space` by intercepting `WM_SYSCOMMAND` (`SC_KEYMENU` + Space) / `ProcessCmdKey` and forwarding it to the keybindings controller (`public/pane-chat.mjs`, `public/ui-tools.mjs`, `public/keybindings.mjs`, `public/app.mjs`, `desktop/WorkbenchHost.cs`).
+
 ## [0.3.1] - 2026-12-15
 
 ### Fixed

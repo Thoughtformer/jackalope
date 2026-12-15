@@ -534,13 +534,23 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     cancelAnimationFrame(layoutFrame);
     layoutFrame = requestAnimationFrame(syncNativeLayout);
   }
+  function scheduleNativeLayoutAndActivate() {
+    scheduleNativeLayout();
+    if (!document.querySelector('dialog[open]') && document.getElementById('splash')?.hidden && root.closest('.view') && !root.closest('.view').hidden) {
+      activateChats();
+    }
+  }
   if (native) {
     new ResizeObserver(scheduleNativeLayout).observe(root);
     new ResizeObserver(scheduleNativeLayout).observe(document.body);
     new ResizeObserver(scheduleNativeLayout).observe(document.getElementById('core-update'));
     new MutationObserver(scheduleNativeLayout).observe(root.closest('.view'), { attributes: true, attributeFilter: ['hidden'] });
-    new MutationObserver(scheduleNativeLayout).observe(document.getElementById('splash'), { attributes: true, attributeFilter: ['hidden'] });
-    new MutationObserver(scheduleNativeLayout).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
+    new MutationObserver(scheduleNativeLayoutAndActivate).observe(document.getElementById('splash'), { attributes: true, attributeFilter: ['hidden'] });
+    new MutationObserver((records) => {
+      const dialogChanged = records.some((r) => (r.type === 'attributes' && r.target instanceof Element && r.target.tagName === 'DIALOG')
+        || [...r.removedNodes, ...r.addedNodes].some((n) => n instanceof Element && (n.tagName === 'DIALOG' || Boolean(n.querySelector?.('dialog')))));
+      if (dialogChanged) scheduleNativeLayoutAndActivate();
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
     addEventListener('resize', scheduleNativeLayout);
     addEventListener('scroll', scheduleNativeLayout, true);
   }
@@ -2725,6 +2735,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const leaf = leaves.get(target.id);
     if (leaf?.attachAccountTab) {
       leaf.attachAccountTab(id);
+      if (!document.querySelector('dialog[open]')) leaf.activate?.();
     } else {
       target.accounts = [...new Set([...(target.accounts ?? []), id])];
       target.account ??= id;
