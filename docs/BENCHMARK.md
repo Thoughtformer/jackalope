@@ -96,18 +96,26 @@ To build non-provisional ratings (`n >= 3` per cell), run at least 2 variants ×
 
 For `code-review`, `explain-code`, `docs`, and `refactor`:
 
-1. Prepare an anonymized packet (random `Candidate-*` labels, agent names and tells stripped):
+1. **Judge rotation (default / `--judge auto`):**
    ```sh
    node scripts/benchmark/score.mjs output/benchmark/<run-id>
    ```
-   This writes `scoring-packet.json`, `blind-key.json`, and `manual-scoring-sheet.md`.
-2. Score either:
-   - **Manually:** fill in `manual-scoring-sheet.md` and save `scores.json`, or
-   - **With a non-author judge agent:**
-     ```sh
-     node scripts/benchmark/score.mjs output/benchmark/<run-id> --judge claude-code
-     ```
-     The scorer **refuses** if the judge authored any candidate in the packet (an agent never scores its own output).
+   (If `<run-id>` is omitted, `score.mjs` auto-detects the latest folder under `output/benchmark/` that contains `results.jsonl`.)
+   - Builds `scoring-packet.json` (random `Candidate-*` labels, agent names/tells stripped, acceptance-neutral task description + rubric) and `blind-key.json` (author + contributing judges, never shown to any judge).
+   - Runs a lightweight read-only preflight for each available agent (`claude-code`, `codex`, `antigravity`); if an agent fails preflight or is unavailable, rotation continues with the rest.
+   - Scores every candidate blind with **every available agent that did NOT author it** (up to 2 judges per candidate) through the same read-only command builder and delivery path in `agents.mjs` (in a fresh `git init` temp folder so Codex read-only sandbox trusts it).
+   - Parses a single JSON object containing integer `0–5` rubric item scores and a one-line `reason`, averages across judges, and retries once on failed/unparsable output before excluding that judge for that candidate (excluded judges and single-judge cells are noted in `ratings-proposal.md`).
+   - Prints progress (`Scoring candidate N of M`) while scoring.
+2. **Single-judge mode (`--judge <agent>`):**
+   ```sh
+   node scripts/benchmark/score.mjs output/benchmark/<run-id> --judge codex
+   ```
+   Scores only the candidates that `<agent>` did **not** author (skips own candidates and reports how many were skipped; never self-scores).
+3. **Manual scoring (`--manual`):**
+   ```sh
+   node scripts/benchmark/score.mjs output/benchmark/<run-id> --manual
+   ```
+   Prepares `scoring-packet.json`, `blind-key.json`, and `manual-scoring-sheet.md` without calling any judge CLI.
 
 ## Proposing and Applying Ratings
 
@@ -117,16 +125,19 @@ Generate the summary table and proposed `allocation.toml` diff:
 node scripts/benchmark/report.mjs output/benchmark/<run-id>
 ```
 
+(If `<run-id>` is omitted, `report.mjs` auto-detects the latest folder under `output/benchmark/` that contains `results.jsonl`.)
+
 This writes:
-- `output/benchmark/<run-id>/ratings-proposal.md` — per-task-type and per-agent pass rate, median wall time, median diff size, median rubric score, `n`, and proposed tier.
-- `output/benchmark/<run-id>/allocation-ratings.diff` — line diff against your current `allocation.toml` (formatted with inline tables and bare keys compatible with Jackalope's TOML parser).
+- `output/benchmark/<run-id>/ratings-proposal.md` — plain **Summary** at the top (e.g. `claude-code review: TOP -> STRONG (n=4, rubric 4.5)` or `No changes: all cells provisional`), per-task-type and per-agent **Pass rate** and **Acceptance score** columns, median wall time, median diff size, median rubric score (marking `(1 judge)` cells), `n`, proposed tier, **Task Type to Rating Key Mapping**, **Excluded Judges**, **Invalid Runs (Excluded from Ratings)**, and **Timed-Out Runs**.
+- `output/benchmark/<run-id>/allocation-ratings.diff` — real unified diff with 2 lines of context showing **only** changed rating lines (empty when nothing qualifies).
 
 ### Rating rule
 
+- **Graded vs. binary pass rate:** graded tasks (`code-review`, `explain-code`, and any task with a fractional `acceptanceScore`) use the mean `acceptanceScore` as `passRate`; other tasks use binary `acceptancePassed`. Both **Pass rate** and **Acceptance score** columns are shown.
 - `composite = 0.7 * passRate + 0.3 * (rubricScore / 5)` (or `passRate` when no rubric applies).
 - `>= 0.85` → `TOP`, `>= 0.70` → `STRONG`, `>= 0.50` → `FAIR`, else `WEAK`.
 - Ties break by median wall time.
-- **Provisional rule:** any cell with `n < 3` is marked **provisional** and is **never** promoted to `TOP` (capped at `STRONG`).
+- **Provisional rule:** any cell with `n < 3` is marked **provisional**, is **never** promoted to `TOP` (capped at `STRONG`), and is **never** included in `allocation-ratings.diff` or written by `--apply`.
 
 ### Applying to `allocation.toml`
 
@@ -136,4 +147,4 @@ This writes:
 node scripts/benchmark/report.mjs output/benchmark/<run-id> --apply
 ```
 
-It prompts for explicit `"yes"` confirmation on the terminal, writes a timestamped backup via Jackalope's atomic allocation writer, and prints the backup path. You can undo at any time with **Restore previous** in **Accounts → CLI providers → Advanced: task routing (optional)**.
+It edits **only** the qualifying non-provisional rating values in place inside your existing `allocation.toml` (preserving all comments, blank lines, ordering, and inline-table formatting byte-for-byte), prompts for explicit `"yes"` confirmation on the terminal, writes a timestamped backup via Jackalope's atomic allocation writer, and prints the backup path. You can undo at any time with **Restore previous** in **Accounts → CLI providers → Advanced: task routing (optional)**.
