@@ -159,6 +159,17 @@ const AGENT_SKILL_DIRS = {
 
 const CATALOG = [{ id: 'anthropic', label: 'Anthropic', repo: 'anthropics/skills', path: 'skills' }, { id: 'openai', label: 'OpenAI', repo: 'openai/skills', path: 'skills/.curated' }, { id: 'gemini', label: 'Google Gemini', repo: 'google-gemini/gemini-skills', path: 'auto' }];
 
+const SKILL_AGENT_ALIASES = {
+  'claude-code': 'claude',
+  antigravity: 'agy',
+};
+
+function normalizeSkillAgent(agent) {
+  if (typeof agent !== 'string') return '';
+  const clean = agent.trim().toLowerCase();
+  return SKILL_AGENT_ALIASES[clean] || clean;
+}
+
 export function detectedSkillAgents(root, running) {
   const directories = (agent) => AGENT_SKILL_DIRS[agent].map((path) =>
     path.replace('%USERPROFILE%', () => process.env.USERPROFILE ?? '').replace('<range root>', () => root));
@@ -1141,7 +1152,9 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     const range = ranges.find((entry) => entry.id === input.rangeId);
     if (!range || !isAbsolute(range.root) || !statSync(range.root, { throwIfNoEntry: false })?.isDirectory()) throw makeError(400, 'Unknown Range');
     const dirs = (agent) => AGENT_SKILL_DIRS[agent].map((path) => path.replace('%USERPROFILE%', () => process.env.USERPROFILE ?? '').replace('<range root>', () => range.root));
-    const running = Array.isArray(input.running) ? input.running.filter((agent) => Object.hasOwn(AGENT_SKILL_DIRS, agent)) : [];
+    const running = Array.isArray(input.running)
+      ? [...new Set(input.running.map(normalizeSkillAgent).filter((agent) => Object.hasOwn(AGENT_SKILL_DIRS, agent)))]
+      : [];
     const detected = detectedSkillAgents(range.root, running).filter((agent) => Object.hasOwn(AGENT_SKILL_DIRS, agent));
     const skills = new Map();
     function scan(folder, agent) {
@@ -1687,8 +1700,11 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       case 'skills.libraryInstall': {
         const { detected, skills, dirs } = skillLibrary(input);
         const skill = skills.find((entry) => entry.name === input.name);
-        if (!skill || !Array.isArray(input.agents) || !input.agents.length || input.agents.some((agent) => !detected.includes(agent) || skill.installed.includes(agent))) throw makeError(400, 'Choose eligible agents and an available skill');
-        const targets = [...new Set(input.agents)].map((agent) => join(dirs(agent)[0], skill.name));
+        const normalizedAgents = Array.isArray(input.agents)
+          ? [...new Set(input.agents.map(normalizeSkillAgent).filter(Boolean))]
+          : [];
+        if (!skill || !normalizedAgents.length || normalizedAgents.some((agent) => !detected.includes(agent) || skill.installed.includes(agent))) throw makeError(400, 'Choose eligible agents and an available skill');
+        const targets = normalizedAgents.map((agent) => join(dirs(agent)[0], skill.name));
         if (targets.some((target) => lstatSync(target, { throwIfNoEntry: false }))) throw makeError(409, 'Skill destination already exists');
         for (const target of new Set(targets)) {
           mkdirSync(resolve(target, '..'), { recursive: true });

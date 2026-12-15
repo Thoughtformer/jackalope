@@ -4,6 +4,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Fixed first-run wizard skill installs failing with `"Choose eligible agents and an available skill"`: normalized catalog agent IDs (`claude-code` -> `claude`, `antigravity` -> `agy`) in `skills.libraryInstall` and the wizard, defaulted each skill to all detected eligible agents, labeled unavailable/already-installed skills before the install step without counting them as failures, offered **Skip** / **Choose agents** for unrecoverable skill errors instead of **Try again**, and kept heading counts aligned with shown rows (`public/app.mjs`, `public/guided-setup-logic.mjs`, `public/guided-setup.mjs`, `src/control.mjs`).
+
 ## [0.3.0] - 2026-12-15
 
 ### First-run setup

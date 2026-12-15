@@ -21,6 +21,7 @@ import {
   formatFinishTitle,
   getJobSuggestionReason,
   normalizeHelperOption,
+  partitionWizardSkills,
   pollUntilDetected,
   suggestRoleAssignments,
   suggestRoleLists,
@@ -68,7 +69,7 @@ function trapFocus(dialog, event) {
  *
  * @param {{
  *   loadHelpers: () => Promise<any[]>,
- *   loadSkills: () => Promise<Array<{ name: string, source: string, summary?: string }>>,
+ *   loadSkills: () => Promise<Array<{ name: string, source: string, summary?: string, installed?: string[], eligible?: string[], detected?: string[] }>>,
  *   loadGitStatus?: () => Promise<{ available: boolean, version?: string | null }>,
  *   installGit?: () => Promise<{ available: boolean, version?: string | null }>,
  *   installGitAuto?: (opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string }>,
@@ -105,7 +106,7 @@ function trapFocus(dialog, event) {
  *   copyDetails?: (text: string) => Promise<boolean> | boolean,
  *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
- *   installSkill: (skillName: string, helpers: string[]) => Promise<void>,
+ *   installSkill: (skillName: string, helpers: string[]) => Promise<{ ok?: boolean, skipped?: boolean, unrecoverable?: boolean, chooseAgents?: boolean, message?: string, details?: string } | void>,
  *   onOpenProject: () => void,
  *   onComplete?: (status: 'completed' | 'skipped') => void,
  *   stepTimeoutMs?: number,
@@ -117,7 +118,7 @@ export function createGuidedSetup(deps) {
   let dialog = null;
   /** @type {ReturnType<typeof createInitialWizardState> | null} */
   let state = null;
-  /** @type {Array<{ name: string, source: string, summary?: string }>} */
+  /** @type {Array<{ name: string, source: string, summary?: string, installed?: string[], eligible?: string[], detected?: string[] }>} */
   let availableSkills = [];
   let applying = false;
   let finished = false;
@@ -186,6 +187,8 @@ export function createGuidedSetup(deps) {
         }
         if (Array.isArray(refreshedSkills)) {
           availableSkills = refreshedSkills;
+          state.skillsCatalog = availableSkills;
+          state.detectedSkillAgents = [...new Set(availableSkills.flatMap((s) => (Array.isArray(s.detected) ? s.detected : [])))];
         }
         if (!applying && !finished) render();
       });
@@ -850,6 +853,31 @@ export function createGuidedSetup(deps) {
     }
 
     if (stepDef.id === 'skills') {
+      const { installable, unavailable } = partitionWizardSkills(
+        availableSkills,
+        state.helpers,
+        state.detectedSkillAgents,
+      );
+      const installableNames = new Set(installable.map((s) => s.name));
+      state.selectedSkills = state.selectedSkills.filter((n) => installableNames.has(n));
+
+      if (!installable.length) {
+        body.append(el('p', 'None of the available skills need installing for your detected agents.', 'guided-setup-note'));
+        if (unavailable.length) {
+          const list = el('div', '', 'guided-setup-list');
+          for (const skill of unavailable.slice(0, 8)) {
+            const row = el('div', '', 'guided-setup-option is-unavailable');
+            const info = el('span', '', 'guided-setup-option-info');
+            info.append(el('strong', skill.name));
+            if (skill.summary) info.append(el('span', skill.summary, 'guided-setup-desc'));
+            row.append(info, el('span', skill.unavailableReason || 'Not available for your agents', 'guided-setup-tag'));
+            list.append(row);
+          }
+          body.append(list);
+        }
+        return;
+      }
+
       appendChoiceButtons({
         yesLabel: stepDef.yesLabel,
         noLabel: stepDef.noLabel,
@@ -860,31 +888,38 @@ export function createGuidedSetup(deps) {
 
       if (state.useSkills === true) {
         const list = el('div', '', 'guided-setup-list');
-        const slice = availableSkills.slice(0, 8);
-        if (!slice.length) {
-          list.append(el('p', 'No extra skills found yet. You can browse skills in Library any time.', 'guided-setup-note'));
-        } else {
-          for (const skill of slice) {
-            const row = el('div', '', 'guided-setup-option');
-            const label = el('label', '', 'check guided-setup-check');
-            const box = /** @type {HTMLInputElement} */ (document.createElement('input'));
-            box.type = 'checkbox';
-            box.checked = state.selectedSkills.includes(skill.name);
-            box.addEventListener('change', () => {
-              if (!state) return;
-              if (box.checked) {
-                if (!state.selectedSkills.includes(skill.name)) state.selectedSkills.push(skill.name);
-              } else {
-                state.selectedSkills = state.selectedSkills.filter((n) => n !== skill.name);
-              }
-            });
-            const info = el('span', '', 'guided-setup-option-info');
-            info.append(el('strong', skill.name));
-            if (skill.summary) info.append(el('span', skill.summary, 'guided-setup-desc'));
-            label.append(box, info);
-            row.append(label, el('span', skill.source || 'Library', 'guided-setup-tag'));
-            list.append(row);
-          }
+        const slice = installable.slice(0, 8);
+        for (const skill of slice) {
+          const row = el('div', '', 'guided-setup-option');
+          const label = el('label', '', 'check guided-setup-check');
+          const box = /** @type {HTMLInputElement} */ (document.createElement('input'));
+          box.type = 'checkbox';
+          box.checked = state.selectedSkills.includes(skill.name);
+          box.addEventListener('change', () => {
+            if (!state) return;
+            if (box.checked) {
+              if (!state.selectedSkills.includes(skill.name)) state.selectedSkills.push(skill.name);
+            } else {
+              state.selectedSkills = state.selectedSkills.filter((n) => n !== skill.name);
+            }
+          });
+          const info = el('span', '', 'guided-setup-option-info');
+          info.append(el('strong', skill.name));
+          if (skill.summary) info.append(el('span', skill.summary, 'guided-setup-desc'));
+          label.append(box, info);
+          const agentTag = skill.eligibleAgents?.length
+            ? `For ${skill.eligibleAgents.join(', ')}`
+            : (skill.source || 'Library');
+          row.append(label, el('span', agentTag, 'guided-setup-tag'));
+          list.append(row);
+        }
+        for (const skill of unavailable.slice(0, 8)) {
+          const row = el('div', '', 'guided-setup-option is-unavailable');
+          const info = el('span', '', 'guided-setup-option-info');
+          info.append(el('strong', skill.name));
+          if (skill.summary) info.append(el('span', skill.summary, 'guided-setup-desc'));
+          row.append(info, el('span', skill.unavailableReason || 'Not available for your agents', 'guided-setup-tag'));
+          list.append(row);
         }
         body.append(list);
       }
@@ -1018,7 +1053,7 @@ export function createGuidedSetup(deps) {
       let currentChatDockSkipped = false;
 
       const updateOverall = (indeterminate = false) => {
-        const total = Math.max(plannedTotal, rows.size);
+        const total = finished && rows.size > 0 ? rows.size : Math.max(plannedTotal, rows.size);
         let completedCount = 0;
         for (const r of rows.values()) {
           if (r.status === 'done' || r.status === 'skipped') completedCount += 1;
@@ -1098,7 +1133,7 @@ export function createGuidedSetup(deps) {
       }, 1000);
 
       /**
-       * @param {{ key: string, label: string, status: 'running' | 'done' | 'skipped' | 'pending' | 'failed', phase?: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, retry?: () => Promise<any> }} step
+       * @param {{ key: string, label: string, status: 'running' | 'done' | 'skipped' | 'pending' | 'failed', phase?: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, unrecoverable?: boolean, chooseAgents?: boolean, retry?: () => Promise<any> }} step
        */
       const updateRow = (step) => {
         if (signal.aborted || !dlg.isConnected) return;
@@ -1150,7 +1185,7 @@ export function createGuidedSetup(deps) {
             });
             btnRow.append(cancelOther);
           }
-          if (step.retry) {
+          if (step.retry && !step.unrecoverable) {
             const retryBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.tryAgainButton, 'btn btn-compact'));
             retryBtn.type = 'button';
             retryBtn.addEventListener('click', () => {
@@ -1159,6 +1194,37 @@ export function createGuidedSetup(deps) {
               void triggerRetry(step.key, step.label, step.retry, match);
             });
             btnRow.append(retryBtn);
+          }
+          if (step.unrecoverable || step.key.startsWith('skill-')) {
+            const skipBtn = /** @type {HTMLButtonElement} */ (el('button', 'Skip', 'btn btn-compact'));
+            skipBtn.type = 'button';
+            skipBtn.addEventListener('click', () => {
+              const match = currentSummary?.find((s) => s.key === step.key) || null;
+              if (match) {
+                match.ok = true;
+                match.status = 'skipped';
+                match.message = 'Skipped.';
+              }
+              updateRow({ key: step.key, label: step.label, status: 'skipped', phase: 'Skipped', message: 'Skipped.' });
+              if (finished && currentSummary && dlg.isConnected && dlg.open) {
+                renderDone(container, { chatDockSkipped: currentChatDockSkipped, summary: currentSummary, onRetryItem: triggerRetry });
+              }
+            });
+            btnRow.append(skipBtn);
+          }
+          if (step.chooseAgents) {
+            const chooseBtn = /** @type {HTMLButtonElement} */ (el('button', 'Choose agents', 'btn btn-compact'));
+            chooseBtn.type = 'button';
+            chooseBtn.addEventListener('click', () => {
+              const skillsIdx = WIZARD_COPY.steps.findIndex((s) => s.id === 'skills');
+              if (skillsIdx >= 0 && state) {
+                finished = false;
+                applying = false;
+                state.step = skillsIdx;
+                render();
+              }
+            });
+            btnRow.append(chooseBtn);
           }
           const copyPayload = step.logTail || step.details || step.message || '';
           if (copyPayload) {
@@ -1340,7 +1406,7 @@ export function createGuidedSetup(deps) {
    * @param {HTMLElement} container
    * @param {{
    *   chatDockSkipped?: boolean,
-   *   summary?: Array<{ key: string, label: string, ok: boolean, status: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, retry?: () => Promise<any> }>,
+   *   summary?: Array<{ key: string, label: string, ok: boolean, status: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, unrecoverable?: boolean, chooseAgents?: boolean, retry?: () => Promise<any> }>,
    *   onRetryItem?: (key: string, label: string, retryFn: (() => Promise<any>) | undefined, item: any) => Promise<any>,
    *   showSignInPanel?: boolean,
    * }} [opts]
@@ -1363,7 +1429,7 @@ export function createGuidedSetup(deps) {
           el('span', item.message || 'Needs attention.', 'guided-setup-warning'),
         );
         const rowBtns = el('div', '', 'guided-setup-progress-actions');
-        if (typeof item.retry === 'function') {
+        if (typeof item.retry === 'function' && !item.unrecoverable) {
           const retryBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.tryAgainButton, 'btn btn-compact'));
           retryBtn.type = 'button';
           retryBtn.addEventListener('click', async () => {
@@ -1386,6 +1452,31 @@ export function createGuidedSetup(deps) {
             }
           });
           rowBtns.append(retryBtn);
+        }
+        if (item.unrecoverable || item.key.startsWith('skill-')) {
+          const skipBtn = /** @type {HTMLButtonElement} */ (el('button', 'Skip', 'btn btn-compact'));
+          skipBtn.type = 'button';
+          skipBtn.addEventListener('click', () => {
+            item.ok = true;
+            item.status = 'skipped';
+            item.message = 'Skipped.';
+            renderDone(container, opts);
+          });
+          rowBtns.append(skipBtn);
+        }
+        if (item.chooseAgents) {
+          const chooseBtn = /** @type {HTMLButtonElement} */ (el('button', 'Choose agents', 'btn btn-compact'));
+          chooseBtn.type = 'button';
+          chooseBtn.addEventListener('click', () => {
+            const skillsIdx = WIZARD_COPY.steps.findIndex((s) => s.id === 'skills');
+            if (skillsIdx >= 0 && state) {
+              finished = false;
+              applying = false;
+              state.step = skillsIdx;
+              render();
+            }
+          });
+          rowBtns.append(chooseBtn);
         }
         const copyPayload = item.logTail || item.details || item.message || '';
         if (copyPayload) {
@@ -1621,6 +1712,10 @@ export function createGuidedSetup(deps) {
       if (!canShowSkillsChoice(state.helpers, availableSkills)) {
         return { requiresChoice: false, answered: true };
       }
+      const { installable } = partitionWizardSkills(availableSkills, state.helpers, state.detectedSkillAgents);
+      if (!installable.length) {
+        return { requiresChoice: false, answered: true };
+      }
       return { requiresChoice: true, answered: state.useSkills !== null };
     }
     return { requiresChoice: false, answered: true };
@@ -1737,6 +1832,8 @@ export function createGuidedSetup(deps) {
         currentThemeId: deps.getCurrentThemeId(),
         gitAvailable: gitStatus?.available !== false,
       });
+      state.skillsCatalog = availableSkills;
+      state.detectedSkillAgents = [...new Set(availableSkills.flatMap((s) => (Array.isArray(s.detected) ? s.detected : [])))];
       attachAgentsChangedListener();
       render();
     },
