@@ -20,6 +20,29 @@ import {
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TASKS_FILE = path.join(REPO_ROOT, 'kit', 'benchmark', 'tasks.json');
 
+const HARNESS_USAGE_ERROR_RX = /(?:was read as a value of|stopped before granting tools|--print took|unknown option|unknown flag|unexpected argument|invalid option|error:\s*unknown|usage:)/i;
+const HARNESS_POLICY_ERROR_RX = /(?:policy blocked|blocked by policy|filesystem is read-only|read-only file system)/i;
+
+/**
+ * Classify whether a real benchmark run failed due to a harness/CLI error rather than agent quality.
+ * Returns null if valid, or a string starting with "invalid: harness error" if invalid.
+ */
+export function classifyHarnessInvalidity({ exitCode, timedOut = false, wallMs = 0, stderr = '', outputText = '' } = {}) {
+  if (timedOut) return null;
+  const errStr = String(stderr || '');
+  const outStr = String(outputText || '');
+  if (HARNESS_USAGE_ERROR_RX.test(errStr) || HARNESS_USAGE_ERROR_RX.test(outStr)) {
+    return 'invalid: harness error (CLI usage/argument error)';
+  }
+  if (HARNESS_POLICY_ERROR_RX.test(errStr) || HARNESS_POLICY_ERROR_RX.test(outStr)) {
+    return 'invalid: harness error (sandbox policy blocked / read-only filesystem)';
+  }
+  if (exitCode !== 0 && Number(wallMs) < 2000) {
+    return `invalid: harness error (instant non-zero exit ${exitCode} in ${wallMs}ms)`;
+  }
+  return null;
+}
+
 export function parseBenchmarkArgs(argv) {
   const opts = {
     agents: ['claude-code', 'codex', 'antigravity'],
@@ -29,6 +52,7 @@ export function parseBenchmarkArgs(argv) {
     maxMinutesPerTask: 10,
     budgetMinutes: null,
     dryRun: false,
+    skipPreflight: false,
     resume: null,
     minUsageLeft: 15,
     customTasks: null,
@@ -44,6 +68,7 @@ export function parseBenchmarkArgs(argv) {
     else if (arg === '--max-minutes-per-task' && next) { opts.maxMinutesPerTask = Math.max(0.01, Number(next) || 10); i += 1; }
     else if (arg === '--budget-minutes' && next) { opts.budgetMinutes = Math.max(0.01, Number(next) || 0); i += 1; }
     else if (arg === '--dry-run') { opts.dryRun = true; }
+    else if (arg === '--skip-preflight') { opts.skipPreflight = true; }
     else if (arg === '--resume' && next) { opts.resume = next.trim(); i += 1; }
     else if (arg === '--min-usage-left' && next) { opts.minUsageLeft = Math.max(0, Number(next) || 0); i += 1; }
     else if (arg === '--custom-tasks' && next) { opts.customTasks = path.resolve(next); i += 1; }
@@ -67,7 +92,7 @@ export function killProcessTree(pid) {
   } catch {}
 }
 
-export function spawnWithTimeout(binary, args, { cwd, prompt, timeoutMs, env = safeChildEnv() }) {
+export function spawnWithTimeout(binary, args, { cwd, prompt = null, timeoutMs = 600_000, env = safeChildEnv() } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     let stdout = '';
@@ -121,7 +146,7 @@ export function writeBenchmarkTaskFile(workDir, task) {
     '',
   ].join('\n');
   fs.writeFileSync(taskPath, content, 'utf8');
-  return taskPath;
+  return { taskPath, content };
 }
 
 export function measureGitDiff(workDir) {
@@ -163,6 +188,110 @@ function loadTasks(opts) {
   return tasks;
 }
 
+/**
+ * Execute a single agent invocation using the unified command builder and prompt delivery path.
+ */
+async function executeAgentStep({ agent, task, workDir, timeoutMs, runAgent }) {
+  const { content } = writeBenchmarkTaskFile(workDir, task);
+  const cmd = buildAgentCommand(agent, { access: task.access, taskPrompt: content });
+  const execRes = runAgent
+    ? await runAgent({ agent, task, cmd, workDir, timeoutMs })
+    : await spawnWithTimeout(cmd.binary, cmd.args, { cwd: workDir, prompt: cmd.stdinPrompt, timeoutMs });
+  return { cmd, execRes };
+}
+
+/**
+ * Preflight check for every active agent before running real benchmark tasks.
+ * Uses the exact same command builder and delivery path as real runs.
+ */
+export async function runPreflight(plan, {
+  timeoutMs = 60_000,
+  runAgent,
+  print = (line) => console.log(line),
+} = {}) {
+  const modesByAgent = new Map();
+  for (const item of plan) {
+    if (item.cmd.interactiveOnly) continue;
+    if (!modesByAgent.has(item.agent)) modesByAgent.set(item.agent, new Set());
+    modesByAgent.get(item.agent).add(item.task.access);
+  }
+
+  const passedAgents = new Set();
+  const failures = {};
+
+  for (const [agent, modes] of modesByAgent.entries()) {
+    const checks = [];
+    if (modes.has('workspace-write')) {
+      checks.push({
+        id: 'preflight-write',
+        access: 'workspace-write',
+        prompt: 'Create a file named preflight.txt in the workspace root containing the exact text PREFLIGHT_OK, then reply with PREFLIGHT_OK.',
+        expectedToken: 'PREFLIGHT_OK',
+        checkFile: 'preflight.txt',
+      });
+    }
+    if (modes.has('read-only')) {
+      checks.push({
+        id: 'preflight-read',
+        access: 'read-only',
+        prompt: 'Read the file preflight-read.txt in the workspace root and reply with its exact first line only.',
+        expectedToken: 'PREFLIGHT_READ_OK',
+        seedFile: { name: 'preflight-read.txt', content: 'PREFLIGHT_READ_OK\nsecond line\n' },
+      });
+    }
+
+    let agentFailed = null;
+    for (const check of checks) {
+      const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `jk-preflight-${agent}-`));
+      try {
+        generateFixtureProject(workDir, { taskId: 'base' });
+        if (check.seedFile) {
+          fs.writeFileSync(path.join(workDir, check.seedFile.name), check.seedFile.content, 'utf8');
+        }
+        const { execRes } = await executeAgentStep({ agent, task: check, workDir, timeoutMs, runAgent });
+        const metrics = parseCliMetrics(agent, execRes.stdout);
+        const invalidReason = classifyHarnessInvalidity({
+          exitCode: execRes.exitCode,
+          timedOut: execRes.timedOut,
+          wallMs: execRes.wallMs,
+          stderr: execRes.stderr,
+          outputText: metrics.outputText,
+        });
+
+        if (execRes.timedOut) {
+          agentFailed = `preflight ${check.access} timed out after ${timeoutMs}ms`;
+        } else if (execRes.exitCode !== 0) {
+          agentFailed = `preflight ${check.access} exited ${execRes.exitCode}: ${redactBenchmarkText(execRes.stderr || metrics.outputText).slice(0, 300)}`;
+        } else if (invalidReason) {
+          agentFailed = `preflight ${check.access} ${invalidReason}: ${redactBenchmarkText(execRes.stderr || metrics.outputText).slice(0, 300)}`;
+        } else if (check.checkFile) {
+          const created = path.join(workDir, check.checkFile);
+          if (!fs.existsSync(created) || !fs.readFileSync(created, 'utf8').includes(check.expectedToken)) {
+            agentFailed = `preflight write failed: ${check.checkFile} was not created with ${check.expectedToken}`;
+          } else if (!String(metrics.outputText || '').includes(check.expectedToken)) {
+            agentFailed = `preflight write output missing ${check.expectedToken}`;
+          }
+        } else if (!String(metrics.outputText || '').includes(check.expectedToken)) {
+          agentFailed = `preflight read output missing ${check.expectedToken}`;
+        }
+      } finally {
+        fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+      if (agentFailed) break;
+    }
+
+    if (agentFailed) {
+      failures[agent] = agentFailed;
+      print(`Preflight FAILED for ${agent} (skipping agent for this run): ${agentFailed}`);
+    } else {
+      passedAgents.add(agent);
+      print(`Preflight passed for ${agent}.`);
+    }
+  }
+
+  return { passedAgents, failures };
+}
+
 export async function runBenchmark(opts, {
   runAgent,
   getUsageLeft = (agent) => readAgentRemainingUsage(agent),
@@ -201,7 +330,7 @@ export async function runBenchmark(opts, {
   if (opts.dryRun) {
     print(`Dry run (${plan.length} planned runs, runId=${runId}):`);
     for (const item of plan) {
-      print(`  [round ${item.round}] ${item.task.id} (${item.task.access}) -> ${item.agent}: ${item.cmd.display}`);
+      print(`  [round ${item.round}] ${item.task.id} (${item.task.access}, delivery=${item.cmd.promptDelivery}) -> ${item.agent}: ${item.cmd.display}`);
     }
     return { runId, runDir, dryRun: true, planned: plan, results: [] };
   }
@@ -214,20 +343,49 @@ export async function runBenchmark(opts, {
   const versions = new Map();
   let stoppedReason = null;
 
+  // Filter out interactive-only and low-usage agents before preflight
+  const eligiblePlan = [];
+  const skippedUsageAgents = new Set();
   for (const item of plan) {
-    if (budgetMs !== null && (now() - startedAt) >= budgetMs) {
-      stoppedReason = 'budget-minutes';
-      print(`Stopping: reached --budget-minutes (${opts.budgetMinutes}m).`);
-      break;
-    }
     if (item.cmd.interactiveOnly) {
       print(`Skipping ${item.agent}: interactive only (no documented non-interactive mode).`);
       continue;
     }
+    if (skippedUsageAgents.has(item.agent)) continue;
     const remaining = await Promise.resolve(getUsageLeft(item.agent));
     if (typeof remaining === 'number' && remaining < opts.minUsageLeft) {
+      skippedUsageAgents.add(item.agent);
       print(`Skipping ${item.agent}: remaining usage ${remaining}% < --min-usage-left ${opts.minUsageLeft}%.`);
       continue;
+    }
+    eligiblePlan.push(item);
+  }
+
+  if (budgetMs !== null && (now() - startedAt) >= budgetMs) {
+    stoppedReason = 'budget-minutes';
+    print(`Stopping: reached --budget-minutes (${opts.budgetMinutes}m).`);
+    return { runId, runDir, resultsPath, dryRun: false, stoppedReason, results, preflight: null };
+  }
+
+  let preflight = null;
+  let runnablePlan = eligiblePlan;
+  if (!opts.skipPreflight && eligiblePlan.length > 0) {
+    preflight = await runPreflight(eligiblePlan, {
+      timeoutMs: Math.min(perTaskMs, 60_000),
+      runAgent,
+      print,
+    });
+    if (preflight.passedAgents.size === 0) {
+      throw new Error('Preflight failed for all agents; aborting without running benchmark tasks.');
+    }
+    runnablePlan = eligiblePlan.filter((item) => preflight.passedAgents.has(item.agent));
+  }
+
+  for (const item of runnablePlan) {
+    if (budgetMs !== null && (now() - startedAt) >= budgetMs) {
+      stoppedReason = 'budget-minutes';
+      print(`Stopping: reached --budget-minutes (${opts.budgetMinutes}m).`);
+      break;
     }
 
     if (!versions.has(item.agent)) {
@@ -243,26 +401,36 @@ export async function runBenchmark(opts, {
         generateFixtureProject(workDir, { taskId: item.task.id });
       }
 
-      writeBenchmarkTaskFile(workDir, item.task);
-
-      const execRes = runAgent
-        ? await runAgent({ agent: item.agent, task: item.task, cmd: item.cmd, workDir, timeoutMs: perTaskMs })
-        : await spawnWithTimeout(item.cmd.binary, item.cmd.args, { cwd: workDir, prompt: item.cmd.stdinPrompt, timeoutMs: perTaskMs });
+      const { cmd, execRes } = await executeAgentStep({
+        agent: item.agent,
+        task: item.task,
+        workDir,
+        timeoutMs: perTaskMs,
+        runAgent,
+      });
 
       const metrics = parseCliMetrics(item.agent, execRes.stdout);
       const diff = measureGitDiff(workDir);
       const acceptance = await verifyTaskResult(item.task, workDir, metrics.outputText);
+      const invalidReason = classifyHarnessInvalidity({
+        exitCode: execRes.exitCode,
+        timedOut: execRes.timedOut,
+        wallMs: execRes.wallMs,
+        stderr: execRes.stderr,
+        outputText: metrics.outputText,
+      });
 
       const logName = `${item.task.id}-r${item.round}-${item.agent}.log`;
       const logContent = [
         `task=${item.task.id} round=${item.round} agent=${item.agent}`,
-        `command=${item.cmd.display}`,
+        `command=${cmd.display}`,
         `exitCode=${execRes.exitCode} timedOut=${execRes.timedOut} wallMs=${execRes.wallMs}`,
+        invalidReason ? `invalidReason=${invalidReason}` : '',
         '--- STDOUT ---',
         redactBenchmarkText(execRes.stdout),
         '--- STDERR ---',
         redactBenchmarkText(execRes.stderr),
-      ].join('\n');
+      ].filter(Boolean).join('\n');
       fs.writeFileSync(path.join(runDir, 'logs', logName), logContent, 'utf8');
 
       const record = {
@@ -275,8 +443,11 @@ export async function runBenchmark(opts, {
         round: item.round,
         agent: item.agent,
         agentVersion: versions.get(item.agent),
-        command: item.cmd.display,
-        capabilityGap: item.cmd.capabilityGap || null,
+        command: cmd.display,
+        promptDelivery: cmd.promptDelivery,
+        capabilityGap: cmd.capabilityGap || null,
+        invalid: Boolean(invalidReason),
+        invalidReason,
         wallMs: execRes.wallMs,
         exitCode: execRes.exitCode,
         timedOut: Boolean(execRes.timedOut),
@@ -299,7 +470,7 @@ export async function runBenchmark(opts, {
     }
   }
 
-  return { runId, runDir, resultsPath, dryRun: false, stoppedReason, results };
+  return { runId, runDir, resultsPath, dryRun: false, stoppedReason, results, preflight };
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {

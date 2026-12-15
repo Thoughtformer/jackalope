@@ -20,9 +20,11 @@ import {
   redactBenchmarkText,
 } from '../scripts/benchmark/agents.mjs';
 import {
+  classifyHarnessInvalidity,
   measureGitDiff,
   parseBenchmarkArgs,
   runBenchmark,
+  runPreflight,
   spawnWithTimeout,
   writeBenchmarkTaskFile,
 } from '../scripts/benchmark/run.mjs';
@@ -143,8 +145,9 @@ test('--dry-run runs nothing and prints exact documented commands', async () => 
     assert.equal(spawnCalled, false);
     assert.equal(res.planned.length, 6);
     const joined = printed.join('\n');
-    assert.match(joined, /claude --print --output-format json --safe-mode --no-session-persistence --permission-mode acceptEdits --permission-prompts none --tools Read,Edit,Write,Glob,Grep,Bash --allowedTools Read Edit Write Glob Grep "Bash\(node --test \*\)"/);
-    assert.match(joined, /codex exec --sandbox workspace-write --ephemeral --ignore-user-config --ignore-rules --json -/);
+    assert.match(joined, /claude --print --output-format json --safe-mode --no-session-persistence --permission-mode acceptEdits --permission-prompts none --tools Read,Edit,Write,Glob,Grep,Bash --allowedTools "Read,Edit,Write,Glob,Grep,Bash\(node --test \*\)"/);
+    assert.match(joined, /codex exec --sandbox workspace-write --ephemeral --ignore-rules -c "developer_instructions=/);
+    assert.doesNotMatch(joined, /--ignore-user-config/);
     assert.match(joined, /agy --output-format json --mode accept-edits --sandbox --disable-slash-commands --print="Follow the instructions in \.benchmark\/TASK\.md and then stop\."/);
     assert.match(joined, /--permission-mode plan/);
     assert.match(joined, /--sandbox read-only/);
@@ -158,7 +161,11 @@ test('--resume skips already-completed (taskId, round, agent) runs', async () =>
   const outDir = makeTempDir('jackalope-bench-resume-');
   try {
     const executed = [];
-    const stubAgent = async ({ workDir }) => {
+    const stubAgent = async ({ task, workDir }) => {
+      if (task.id === 'preflight-write') {
+        fs.writeFileSync(path.join(workDir, 'preflight.txt'), 'PREFLIGHT_OK\n', 'utf8');
+        return { exitCode: 0, stdout: JSON.stringify({ result: 'PREFLIGHT_OK' }), stderr: '', timedOut: false, wallMs: 40 };
+      }
       executed.push(workDir);
       const ledgerPath = path.join(workDir, 'src', 'ledger.mjs');
       if (fs.existsSync(ledgerPath)) {
@@ -520,17 +527,166 @@ test('pure per-agent argument builders produce valid shapes, capability gaps, an
 
   const claudeWrite = buildClaudeCodeArgs('workspace-write');
   assert.ok(claudeWrite.includes('--safe-mode'));
-  assert.ok(claudeWrite.includes('Bash(node --test *)'));
-  assert.equal(claudeWrite.at(-1), BENCHMARK_SHORT_PROMPT);
-  assert.equal(buildAgentCommand('claude-code', { access: 'workspace-write' }).capabilityGap, null);
+  const allowedIdx = claudeWrite.indexOf('--allowedTools');
+  assert.equal(claudeWrite[allowedIdx + 1], 'Read,Edit,Write,Glob,Grep,Bash(node --test *)');
+  assert.equal(allowedIdx + 2, claudeWrite.length, 'no positional prompt may follow variadic --allowedTools');
+  const claudeCmd = buildAgentCommand('claude-code', { access: 'workspace-write', taskPrompt: 'FULL_TASK_PROMPT' });
+  assert.equal(claudeCmd.promptDelivery, 'stdin');
+  assert.equal(claudeCmd.stdinPrompt, 'FULL_TASK_PROMPT');
+  assert.equal(claudeCmd.capabilityGap, null);
   assert.equal(buildAgentCommand('claude-code', { access: 'read-only' }).capabilityGap, null);
 
   const codexWrite = buildCodexArgs('workspace-write');
   assert.ok(codexWrite.includes('--ephemeral'));
-  assert.ok(codexWrite.includes('--ignore-user-config'));
   assert.ok(codexWrite.includes('--ignore-rules'));
-  assert.equal(buildAgentCommand('codex', { access: 'workspace-write' }).stdinPrompt, BENCHMARK_SHORT_PROMPT);
-  assert.ok(buildAgentCommand('codex', { access: 'workspace-write' }).capabilityGap);
+  assert.ok(!codexWrite.includes('--ignore-user-config'), 'must not pass --ignore-user-config so Windows sandbox stays intact');
+  assert.ok(codexWrite.some((a) => a.startsWith('developer_instructions=')));
+  const codexCmd = buildAgentCommand('codex', { access: 'workspace-write', taskPrompt: 'FULL_CODEX_PROMPT' });
+  assert.equal(codexCmd.promptDelivery, 'stdin');
+  assert.equal(codexCmd.stdinPrompt, 'FULL_CODEX_PROMPT');
+  assert.ok(codexCmd.capabilityGap);
+});
+
+test('stubbed claude rejects variadic prompt bleed and accepts comma-separated --allowedTools + stdin', async () => {
+  const stubClaude = (args, stdinPrompt) => {
+    const idx = args.indexOf('--allowedTools');
+    if (idx >= 0 && args.length > idx + 2) {
+      return { exitCode: 1, stdout: '', stderr: `"${args[idx + 2]}" was read as a value of --allowedTools, not as a prompt`, wallMs: 120 };
+    }
+    if (!stdinPrompt) return { exitCode: 1, stdout: '', stderr: 'missing stdin prompt', wallMs: 120 };
+    return { exitCode: 0, stdout: JSON.stringify({ result: 'PREFLIGHT_OK' }), stderr: '', wallMs: 300 };
+  };
+
+  // Old broken shape fails stub
+  const bad = stubClaude(['--print', '--allowedTools', 'Read', 'Edit', 'Follow instructions'], null);
+  assert.equal(bad.exitCode, 1);
+  assert.match(bad.stderr, /was read as a value of --allowedTools/);
+
+  // New builder shape passes stub
+  const goodCmd = buildAgentCommand('claude-code', { access: 'workspace-write', taskPrompt: 'Do task' });
+  const good = stubClaude(goodCmd.args, goodCmd.stdinPrompt);
+  assert.equal(good.exitCode, 0);
+});
+
+test('stubbed codex goes read-only with --ignore-user-config and writes cleanly with new shape', () => {
+  const stubCodex = (args, stdinPrompt) => {
+    if (args.includes('--ignore-user-config')) {
+      return { exitCode: 0, stdout: 'Workspace policy blocked both attempts. The filesystem is read-only.', stderr: 'rejected: blocked by policy', wallMs: 2500 };
+    }
+    if (!stdinPrompt) return { exitCode: 1, stdout: '', stderr: 'missing stdin', wallMs: 100 };
+    return { exitCode: 0, stdout: JSON.stringify({ text: 'PREFLIGHT_OK' }), stderr: '', wallMs: 400 };
+  };
+
+  const broken = stubCodex(['exec', '--sandbox', 'workspace-write', '--ignore-user-config', '--json', '-'], 'Do task');
+  assert.match(classifyHarnessInvalidity(broken), /invalid: harness error/);
+
+  const goodCmd = buildAgentCommand('codex', { access: 'workspace-write', taskPrompt: 'Do task' });
+  const good = stubCodex(goodCmd.args, goodCmd.stdinPrompt);
+  assert.equal(good.exitCode, 0);
+  assert.equal(classifyHarnessInvalidity(good), null);
+});
+
+test('preflight gates runs: skips failing agent, continues with passing agent, and aborts if none pass', async () => {
+  const outDir = makeTempDir('jackalope-bench-preflight-');
+  try {
+    const seenCmds = [];
+    const logs = [];
+    const res = await runBenchmark(
+      {
+        agents: ['claude-code', 'codex'],
+        types: ['bug-fix'],
+        variants: ['v1'],
+        rounds: 1,
+        maxMinutesPerTask: 10,
+        minUsageLeft: 15,
+        outDir,
+      },
+      {
+        print: (line) => logs.push(line),
+        getUsageLeft: () => null,
+        getVersion: () => 'stub 1.0',
+        runAgent: async ({ agent, task, cmd, workDir }) => {
+          seenCmds.push({ agent, taskId: task.id, args: cmd.args, hasStdin: Boolean(cmd.stdinPrompt) });
+          if (agent === 'claude-code') {
+            return { exitCode: 1, stdout: '', stderr: 'usage: bad flag', timedOut: false, wallMs: 150 };
+          }
+          if (task.id === 'preflight-write') {
+            fs.writeFileSync(path.join(workDir, 'preflight.txt'), 'PREFLIGHT_OK\n', 'utf8');
+            return { exitCode: 0, stdout: JSON.stringify({ result: 'PREFLIGHT_OK' }), stderr: '', timedOut: false, wallMs: 300 };
+          }
+          const ledgerPath = path.join(workDir, 'src', 'ledger.mjs');
+          fs.writeFileSync(ledgerPath, fs.readFileSync(ledgerPath, 'utf8').replace('const start = page * pageSize;', 'const start = (page - 1) * pageSize;'), 'utf8');
+          return { exitCode: 0, stdout: JSON.stringify({ result: 'fixed' }), stderr: '', timedOut: false, wallMs: 500 };
+        },
+      },
+    );
+
+    assert.equal(res.preflight.passedAgents.has('codex'), true);
+    assert.equal(res.preflight.passedAgents.has('claude-code'), false);
+    assert.equal(res.results.length, 1);
+    assert.equal(res.results[0].agent, 'codex');
+    assert.match(logs.join('\n'), /Preflight FAILED for claude-code/);
+    // Verify preflight and real run used the exact same command args for codex
+    const codexPre = seenCmds.find((c) => c.agent === 'codex' && c.taskId === 'preflight-write');
+    const codexReal = seenCmds.find((c) => c.agent === 'codex' && c.taskId === 'bug-fix-v1');
+    assert.deepEqual(codexPre.args, codexReal.args);
+    assert.equal(codexPre.hasStdin, true);
+    assert.equal(codexReal.hasStdin, true);
+
+    // If all agents fail preflight, abort without running any benchmark tasks
+    let realTasksRun = 0;
+    await assert.rejects(
+      () => runBenchmark(
+        {
+          agents: ['claude-code'],
+          types: ['bug-fix'],
+          variants: ['v1'],
+          rounds: 1,
+          maxMinutesPerTask: 10,
+          minUsageLeft: 15,
+          outDir,
+        },
+        {
+          print: () => {},
+          getUsageLeft: () => null,
+          getVersion: () => 'stub 1.0',
+          runAgent: async ({ task }) => {
+            if (!task.id.startsWith('preflight-')) realTasksRun += 1;
+            return { exitCode: 1, stdout: '', stderr: 'usage: broken', timedOut: false, wallMs: 100 };
+          },
+        },
+      ),
+      /Preflight failed for all agents/,
+    );
+    assert.equal(realTasksRun, 0);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('instant non-zero exits and policy-blocked runs are marked invalid and excluded from ratings', async () => {
+  assert.match(classifyHarnessInvalidity({ exitCode: 1, wallMs: 244, stderr: '' }), /^invalid: harness error/);
+  assert.match(classifyHarnessInvalidity({ exitCode: 0, wallMs: 9500, outputText: 'Workspace policy blocked both attempts. The filesystem is read-only.' }), /^invalid: harness error/);
+  assert.equal(classifyHarnessInvalidity({ exitCode: 0, wallMs: 8000, outputText: 'Fixed slicePage.' }), null);
+
+  const runDir = makeTempDir('jackalope-bench-invalid-');
+  try {
+    const records = [
+      { taskId: 'bug-fix-v1', type: 'bug-fix', round: 1, agent: 'claude-code', acceptancePassed: true, wallMs: 4000, diffLines: 2, invalid: false, invalidReason: null },
+      { taskId: 'bug-fix-v1', type: 'bug-fix', round: 1, agent: 'codex', acceptancePassed: false, wallMs: 244, diffLines: 0, invalid: true, invalidReason: 'invalid: harness error (instant non-zero exit 1 in 244ms)' },
+    ];
+    fs.writeFileSync(path.join(runDir, 'results.jsonl'), records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    const rows = aggregateBenchmarkResults(records);
+    assert.equal(rows.length, 1, 'invalid run must be excluded from aggregated rating rows');
+    assert.equal(rows[0].agent, 'claude-code');
+
+    const res = await generateBenchmarkReport(runDir, { allocationFile: path.join(runDir, 'missing.toml'), apply: false, print: () => {} });
+    const md = fs.readFileSync(res.proposalPath, 'utf8');
+    assert.match(md, /## Invalid Runs \(Excluded from Ratings\)/);
+    assert.match(md, /invalid: harness error/);
+  } finally {
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
 });
 
 test('fixture seeds single-turn AGENTS.md and .benchmark/TASK.md is excluded from git diff metrics', () => {
@@ -540,7 +696,7 @@ test('fixture seeds single-turn AGENTS.md and .benchmark/TASK.md is excluded fro
     const agentsMd = fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8');
     assert.match(agentsMd, /Do not stop after writing a plan file/i);
 
-    const taskPath = writeBenchmarkTaskFile(dir, TASKS[0]);
+    const { taskPath } = writeBenchmarkTaskFile(dir, TASKS[0]);
     assert.ok(fs.existsSync(taskPath));
     assert.ok(taskPath.endsWith(path.normalize(BENCHMARK_TASK_RELPATH)));
 

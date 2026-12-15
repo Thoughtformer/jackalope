@@ -122,7 +122,7 @@ export async function scoreBlindPacket(runDir, { judgeAgent, runJudge } = {}) {
     if (typeof runJudge === 'function') {
       raw = await runJudge({ judge, item, prompt });
     } else {
-      const cmd = buildAgentCommand(judge, { access: 'read-only' });
+      const cmd = buildAgentCommand(judge, { access: 'read-only', taskPrompt: prompt });
       if (cmd.interactiveOnly) throw new Error(`Judge "${judge}" is interactive only.`);
       const judgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jk-bench-judge-'));
       try {

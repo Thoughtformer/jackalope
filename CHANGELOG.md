@@ -5,6 +5,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Fixed benchmark Claude Code (`--allowedTools` single comma-separated value + stdin prompt), Codex (dropped `--ignore-user-config` to preserve Windows sandbox while keeping `--ephemeral --ignore-rules -c developer_instructions=...` + stdin prompt), added a unified preflight gate (write/read checks that skip failing agents or abort if none pass), and excluded `invalid: harness error` runs from ratings proposals (`scripts/benchmark/agents.mjs`, `run.mjs`, `report.mjs`, `score.mjs`, `docs/BENCHMARK.md`).
 - Fixed benchmark harness command shape, fairness, and isolation (`scripts/benchmark/agents.mjs`, `run.mjs`, `score.mjs`, `report.mjs`, `kit/benchmark/fixture.mjs`): write task instructions to `.benchmark/TASK.md` (excluded from diffs) with short prompts (`agy --output-format json ... --print=<prompt>`), align capability flags (`claude --safe-mode --allowedTools ... "Bash(node --test *)"`, `codex --ephemeral --ignore-user-config --ignore-rules`) with `capabilityGap` / **Not like-for-like** reporting, and seed single-turn `AGENTS.md` + `.gitignore` in fixtures so personal plan-first rules do not invalidate Codex runs.
 
 ### Added
