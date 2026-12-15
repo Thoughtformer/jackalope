@@ -2690,9 +2690,24 @@ const guidedSetup = createGuidedSetup({
     return [...byId.values()];
   },
   async loadSkills() {
-    const res = await post('skills.library', { rangeId: workbenchPanes.activeRangeId?.() }).catch(() => ({ skills: [] }));
+    const res = await post('skills.library', {
+      rangeId: workbenchPanes.activeRangeId?.(),
+      running: skillLibrary.detected,
+    }).catch(() => ({ detected: [], skills: [] }));
+    const detected = Array.isArray(res?.detected) ? res.detected : [];
     const skills = Array.isArray(res?.skills) ? res.skills : [];
-    return skills.map((s) => ({ name: s.name, source: s.source || 'Library', summary: s.summary || '' }));
+    return skills.map((s) => {
+      const installed = Array.isArray(s.installed) ? s.installed : [];
+      const eligible = detected.filter((id) => !installed.includes(id));
+      return {
+        name: s.name,
+        source: s.source || 'Library',
+        summary: s.summary || '',
+        installed,
+        eligible,
+        detected,
+      };
+    });
   },
   loadGitStatus: () => post('git.status', {}),
   installGit: () => showInstallGitDialog({ post, tell }),
@@ -2796,12 +2811,66 @@ const guidedSetup = createGuidedSetup({
     }
   },
   async installSkill(skillName, helpers) {
-    await post('skills.libraryInstall', {
-      rangeId: workbenchPanes.activeRangeId?.(),
-      running: helpers,
-      name: skillName,
-      agents: helpers,
-    });
+    const rangeId = workbenchPanes.activeRangeId?.();
+    const alias = (id) => {
+      const clean = String(id || '').trim().toLowerCase();
+      if (clean === 'claude-code' || clean === 'claude') return 'claude';
+      if (clean === 'antigravity' || clean === 'agy') return 'agy';
+      return clean;
+    };
+    const requested = [...new Set((Array.isArray(helpers) ? helpers : []).map(alias).filter(Boolean))];
+    const running = [...new Set([...(skillLibrary.detected || []), ...requested])];
+    const current = await post('skills.library', { rangeId, running }).catch(() => null);
+    const detected = Array.isArray(current?.detected) ? current.detected : running;
+    const existing = Array.isArray(current?.skills) ? current.skills.find((entry) => entry.name === skillName) : null;
+    if (!existing) {
+      return {
+        ok: false,
+        unrecoverable: true,
+        chooseAgents: false,
+        message: `${skillName} is not available in your skill library.`,
+      };
+    }
+    const alreadyInstalled = Array.isArray(existing.installed) ? existing.installed : [];
+    const candidates = requested.length ? requested : detected;
+    const eligible = candidates.filter((id) => detected.includes(id) && !alreadyInstalled.includes(id));
+    if (!eligible.length) {
+      if (alreadyInstalled.length > 0 && detected.every((id) => alreadyInstalled.includes(id))) {
+        return { ok: true, skipped: true, message: 'Already installed for all your agents.' };
+      }
+      return {
+        ok: false,
+        unrecoverable: true,
+        chooseAgents: true,
+        message: 'No eligible agents are available for this skill.',
+      };
+    }
+    const errors = [];
+    let installedCount = 0;
+    for (const id of eligible) {
+      try {
+        await post('skills.libraryInstall', {
+          rangeId,
+          running: detected,
+          name: skillName,
+          agents: [id],
+        });
+        installedCount += 1;
+      } catch (err) {
+        errors.push(`${id}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    await refreshSkillLibrary().catch(() => {});
+    if (installedCount === 0 && errors.length) {
+      return {
+        ok: false,
+        unrecoverable: true,
+        chooseAgents: true,
+        message: errors[0],
+        details: errors.join('\n'),
+      };
+    }
+    return { ok: true };
   },
   onOpenProject() {
     showView('workbench');

@@ -255,6 +255,8 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'defau
     useRouting: /** @type {boolean | null} */ (null),
     useSkills: /** @type {boolean | null} */ (null),
     selectedSkills: /** @type {string[]} */ ([]),
+    skillsCatalog: /** @type {Array<{ name: string, source?: string, summary?: string, installed?: string[], eligible?: string[], detected?: string[] }>} */ ([]),
+    detectedSkillAgents: /** @type {string[]} */ ([]),
     initialThemeId: currentThemeId,
     selectedThemeId: currentThemeId,
   };
@@ -655,6 +657,89 @@ export function hasDetectedAgent(agents) {
 }
 
 /**
+ * Map wizard/catalog helper IDs to canonical skill-library agent IDs.
+ * @param {string} id
+ * @returns {string}
+ */
+export function normalizeSkillAgentId(id) {
+  const clean = String(id || '').trim().toLowerCase();
+  if (clean === 'claude-code' || clean === 'claude') return 'claude';
+  if (clean === 'antigravity' || clean === 'agy') return 'agy';
+  return clean;
+}
+
+/**
+ * Resolve which detected agents are eligible to receive a skill.
+ * Defaults to all detected agents that do not already have the skill installed.
+ *
+ * @param {{ name: string, installed?: string[], eligible?: string[], detected?: string[] } | null | undefined} skill
+ * @param {Array<{ id: string, found?: boolean, ready?: boolean, unsupported?: boolean }>} [helpers]
+ * @param {string[]} [detectedSkillAgents]
+ * @returns {{ eligibleAgents: string[], alreadyInstalledAgents: string[], available: boolean, reason: string }}
+ */
+export function resolveSkillTargets(skill, helpers = [], detectedSkillAgents = []) {
+  const fromLibrary = Array.isArray(skill?.detected) && skill.detected.length
+    ? skill.detected
+    : (Array.isArray(detectedSkillAgents) ? detectedSkillAgents : []);
+  const fromHelpers = (Array.isArray(helpers) ? helpers : [])
+    .filter((h) => h && !h.unsupported && (h.found || h.ready))
+    .map((h) => normalizeSkillAgentId(h.id));
+  const detected = [...new Set([...fromLibrary, ...fromHelpers].map(normalizeSkillAgentId).filter(Boolean))];
+  const installed = [...new Set((Array.isArray(skill?.installed) ? skill.installed : []).map(normalizeSkillAgentId).filter(Boolean))];
+  const explicitEligible = Array.isArray(skill?.eligible)
+    ? [...new Set(skill.eligible.map(normalizeSkillAgentId).filter(Boolean))]
+    : null;
+  const baseEligible = explicitEligible !== null
+    ? explicitEligible.filter((id) => !installed.includes(id))
+    : detected.filter((id) => !installed.includes(id));
+  const eligibleAgents = baseEligible.filter((id) => detected.length === 0 || detected.includes(id));
+
+  if (eligibleAgents.length > 0) {
+    return { eligibleAgents, alreadyInstalledAgents: installed, available: true, reason: '' };
+  }
+  if (installed.length > 0 && detected.length > 0 && detected.every((id) => installed.includes(id))) {
+    return {
+      eligibleAgents: [],
+      alreadyInstalledAgents: installed,
+      available: false,
+      reason: 'Already installed for all your agents',
+    };
+  }
+  return {
+    eligibleAgents: [],
+    alreadyInstalledAgents: installed,
+    available: false,
+    reason: 'Not available for your agents',
+  };
+}
+
+/**
+ * Partition available skills into installable skills (at least one eligible detected agent)
+ * and unavailable skills (shown as "Not available for your agents" before install, never queued as failures).
+ *
+ * @param {Array<{ name: string, source?: string, summary?: string, installed?: string[], eligible?: string[], detected?: string[] }>} skills
+ * @param {Array<{ id: string, found?: boolean, ready?: boolean, unsupported?: boolean }>} [helpers]
+ * @param {string[]} [detectedSkillAgents]
+ */
+export function partitionWizardSkills(skills, helpers = [], detectedSkillAgents = []) {
+  const installable = [];
+  const unavailable = [];
+  for (const skill of (Array.isArray(skills) ? skills : [])) {
+    if (!skill || !skill.name) continue;
+    const resolution = resolveSkillTargets(skill, helpers, detectedSkillAgents);
+    const enriched = {
+      ...skill,
+      eligibleAgents: resolution.eligibleAgents,
+      alreadyInstalledAgents: resolution.alreadyInstalledAgents,
+      unavailableReason: resolution.reason,
+    };
+    if (resolution.available) installable.push(enriched);
+    else unavailable.push(enriched);
+  }
+  return { installable, unavailable };
+}
+
+/**
  * Pure check: Skills step only shows the Yes/No choice and list when at least one
  * agent is detected AND skills can be listed.
  * @param {Array<any> | null | undefined} helpers
@@ -738,7 +823,21 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false, includ
   if (state.customHelperEnabled && state.customHelperCommand.trim()) count += 1;
   if (state.useChats && state.selectedChats.length) count += state.selectedChats.length;
   if ((state.useRouting || state.useRoles) && state.selectedHelpers.length) count += 1;
-  if (state.useSkills && state.selectedSkills.length) count += state.selectedSkills.length;
+  if (state.useSkills && state.selectedSkills.length) {
+    if (Array.isArray(state.skillsCatalog) && state.skillsCatalog.length) {
+      for (const skillName of state.selectedSkills) {
+        const entry = state.skillsCatalog.find((s) => s.name === skillName);
+        if (!entry) {
+          count += 1;
+          continue;
+        }
+        const resolved = resolveSkillTargets(entry, state.helpers, state.detectedSkillAgents);
+        if (resolved.available) count += 1;
+      }
+    } else {
+      count += state.selectedSkills.length;
+    }
+  }
   if (state.selectedThemeId && state.selectedThemeId !== state.initialThemeId) count += 1;
   return count;
 }
@@ -757,7 +856,7 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false, includ
  *   connectHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, logFile?: string | null, logTail?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
  *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
- *   installSkill: (skillName: string, helpers: string[]) => Promise<void>,
+ *   installSkill: (skillName: string, helpers: string[]) => Promise<{ ok?: boolean, skipped?: boolean, unrecoverable?: boolean, chooseAgents?: boolean, message?: string, details?: string } | void>,
  *   saveTheme: (themeId: string) => Promise<void>,
  *   onStepUpdate?: (step: {
  *     key: string,
@@ -769,6 +868,8 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false, includ
  *     logFile?: string | null,
  *     logTail?: string,
  *     activeRun?: any,
+ *     unrecoverable?: boolean,
+ *     chooseAgents?: boolean,
  *     retry?: () => Promise<any>,
  *   }) => void,
  *   stepTimeoutMs?: number,
@@ -777,7 +878,7 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false, includ
  * }} handlers
  */
 export async function applyWizardPlan(state, handlers) {
-  /** @type {Array<{ key: string, label: string, ok: boolean, status: 'done' | 'skipped' | 'pending' | 'failed', message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, docked?: boolean, retry?: () => Promise<any> }>} */
+  /** @type {Array<{ key: string, label: string, ok: boolean, status: 'done' | 'skipped' | 'pending' | 'failed', message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, docked?: boolean, unrecoverable?: boolean, chooseAgents?: boolean, retry?: () => Promise<any> }>} */
   const summary = [];
   const timeoutMs = typeof handlers.stepTimeoutMs === 'number' && handlers.stepTimeoutMs > 0
     ? handlers.stepTimeoutMs
@@ -861,6 +962,9 @@ export async function applyWizardPlan(state, handlers) {
         const details = typeof res.details === 'string' ? res.details : '';
         const logFile = typeof res.logFile === 'string' ? res.logFile : null;
         const logTail = typeof res.logTail === 'string' ? res.logTail : '';
+        const unrecoverable = Boolean(res.unrecoverable);
+        const chooseAgents = Boolean(res.chooseAgents);
+        const retryFn = (status === 'skipped' || unrecoverable) ? undefined : retry;
         handlers.onStepUpdate?.({
           key,
           label,
@@ -871,9 +975,31 @@ export async function applyWizardPlan(state, handlers) {
           logFile,
           logTail,
           activeRun: res.activeRun,
-          retry,
+          unrecoverable,
+          chooseAgents,
+          retry: retryFn,
         });
-        const entry = { key, label, ok: false, status, message: msg, details, logFile, logTail, activeRun: res.activeRun, retry };
+        const entry = {
+          key,
+          label,
+          ok: status === 'skipped',
+          status,
+          message: msg,
+          details,
+          logFile,
+          logTail,
+          activeRun: res.activeRun,
+          unrecoverable,
+          chooseAgents,
+          retry: retryFn,
+        };
+        upsertSummary(entry);
+        return entry;
+      }
+      if (res && res.skipped) {
+        const msg = res.message || 'Skipped.';
+        handlers.onStepUpdate?.({ key, label, status: 'skipped', phase: 'Skipped', message: msg });
+        const entry = { key, label, ok: true, status: /** @type {const} */ ('skipped'), message: msg };
         upsertSummary(entry);
         return entry;
       }
@@ -1036,11 +1162,34 @@ export async function applyWizardPlan(state, handlers) {
 
   // 4. Skills
   if (!signal?.aborted && state.useSkills && state.selectedSkills.length) {
+    const hasCatalog = Array.isArray(state.skillsCatalog) && state.skillsCatalog.length > 0;
+    const defaultAgents = [
+      ...new Set([
+        ...(Array.isArray(state.detectedSkillAgents) ? state.detectedSkillAgents : []),
+        ...state.helpers.filter((h) => h && !h.unsupported && (h.found || h.ready)).map((h) => h.id),
+        ...state.selectedHelpers,
+      ].map(normalizeSkillAgentId).filter(Boolean)),
+    ];
     for (const skillName of state.selectedSkills) {
       if (signal?.aborted) break;
-      await runTask(`skill-${skillName}`, `Install skill: ${skillName}`, () =>
-        handlers.installSkill(skillName, state.selectedHelpers),
-      { initialPhase: 'Installing' });
+      const catalogEntry = hasCatalog ? state.skillsCatalog.find((s) => s.name === skillName) : null;
+      if (catalogEntry) {
+        const resolved = resolveSkillTargets(catalogEntry, state.helpers, state.detectedSkillAgents);
+        if (!resolved.available) {
+          // Unavailable-by-design skills are skipped cleanly and never count as failures
+          continue;
+        }
+        await runTask(`skill-${skillName}`, `Install skill: ${skillName}`, () =>
+          handlers.installSkill(skillName, resolved.eligibleAgents),
+        { initialPhase: 'Installing' });
+      } else {
+        const targets = defaultAgents.length
+          ? defaultAgents
+          : state.selectedHelpers.map(normalizeSkillAgentId).filter(Boolean);
+        await runTask(`skill-${skillName}`, `Install skill: ${skillName}`, () =>
+          handlers.installSkill(skillName, targets),
+        { initialPhase: 'Installing' });
+      }
     }
   }
 
