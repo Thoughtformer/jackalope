@@ -47,6 +47,7 @@ sealed class WorkbenchHost : Form
         public Panel Panel;
         public IntPtr Window;
         public string SkinPath;
+        public string Browser;
         public int OriginalStyle;
         public int RepaintGeneration;
     }
@@ -926,10 +927,12 @@ sealed class WorkbenchHost : Form
                 }
                 chats[key] = chat;
                 UpdateDockedWindows();
-                LogChatDock(key, stage, true);
-                Report(true, "Live chat ready.", TextValue(message, "pane"), TextValue(message, "account"), chat.SkinPath);
-            } catch (Exception) {
-                LogChatDock(key, stage, false);
+                LogChatDock(key, stage, true, chat.Browser);
+                Report(true, "Live chat ready.", TextValue(message, "pane"), TextValue(message, "account"), chat.SkinPath, browser: chat.Browser);
+            } catch (Exception error) {
+                var detail = DescribeChatOpenError(error, stage);
+                LogChatDock(key, stage, false, detail);
+                var logPath = WriteChatOpenLog(key, stage, error, detail);
                 object current;
                 if (pendingChats.TryGetValue(key, out current) && current == attempt) {
                     DockedChat chat;
@@ -937,7 +940,7 @@ sealed class WorkbenchHost : Form
                         chats.Remove(key);
                         CloseChat(chat);
                     }
-                    Report(false, "Could not open this chat", TextValue(message, "pane"), key, stage: stage);
+                    Report(false, "Could not open this chat", TextValue(message, "pane"), key, stage: stage, detail: detail, logPath: logPath);
                 }
             } finally {
                 object current;
@@ -946,7 +949,7 @@ sealed class WorkbenchHost : Form
         }
     }
 
-    void LogChatDock(string account, string stage, bool ok)
+    void LogChatDock(string account, string stage, bool ok, string detail = null)
     {
         var directory = Path.Combine(workspace, ".jackalope");
         var path = Path.Combine(directory, "chat-dock.log");
@@ -956,10 +959,46 @@ sealed class WorkbenchHost : Form
             var keep = Math.Min(lines.Length, 199);
             var updated = new string[keep + 1];
             Array.Copy(lines, lines.Length - keep, updated, 0, keep);
-            updated[keep] = DateTime.UtcNow.ToString("o") + " " + account + " " + stage + " " + (ok ? "ok" : "fail");
+            var suffix = String.IsNullOrWhiteSpace(detail) ? "" : " " + Regex.Replace(detail, @"[\r\n]+", " ").Trim();
+            updated[keep] = DateTime.UtcNow.ToString("o") + " " + account + " " + stage + " " + (ok ? "ok" : "fail") + suffix;
             File.WriteAllLines(path, updated);
         } catch (IOException) { }
           catch (UnauthorizedAccessException) { }
+    }
+
+    static string DescribeChatOpenError(Exception error, string stage)
+    {
+        var message = error != null ? error.Message : null;
+        if (!String.IsNullOrWhiteSpace(message)) return Regex.Replace(message, @"[\r\n]+", " ").Trim();
+        if (stage == "discovery") return "The browser started, but its chat window did not appear in time.";
+        if (stage == "dock") return "Windows could not dock the browser window into the chat pane.";
+        return "The chat browser could not be started.";
+    }
+
+    string WriteChatOpenLog(string account, string stage, Exception error, string detail)
+    {
+        try {
+            var logsDir = Path.Combine(userDataDir, "logs");
+            Directory.CreateDirectory(logsDir);
+            var timestamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff");
+            var logPath = Path.Combine(logsDir, "chat-open-" + timestamp + ".log");
+            var lines = new List<string> {
+                "timestamp=" + DateTime.UtcNow.ToString("o"),
+                "account=" + (account ?? ""),
+                "stage=" + (stage ?? ""),
+                "detail=" + (detail ?? ""),
+                "exception=" + (error != null ? error.GetType().FullName : ""),
+                "message=" + (error != null ? error.Message : ""),
+            };
+            if (error != null && error.InnerException != null) {
+                lines.Add("inner_exception=" + error.InnerException.GetType().FullName);
+                lines.Add("inner_message=" + error.InnerException.Message);
+            }
+            File.WriteAllLines(logPath, lines);
+            return logPath;
+        } catch {
+            return null;
+        }
     }
 
     void UpdateChromeRects(Dictionary<string, object> message)
@@ -1084,13 +1123,21 @@ sealed class WorkbenchHost : Form
                 if (error.Response == null) throw;
                 using (var response = error.Response)
                 using (var reader = new StreamReader(response.GetResponseStream())) {
-                    var reply = json.Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
-                    throw new InvalidOperationException(TextValue(reply, "error"), error);
+                    var body = reader.ReadToEnd();
+                    string serverError = null;
+                    try {
+                        var reply = json.Deserialize<Dictionary<string, object>>(body);
+                        serverError = TextValue(reply, "error");
+                    } catch {}
+                    throw new InvalidOperationException(
+                        !String.IsNullOrWhiteSpace(serverError) ? serverError : (!String.IsNullOrWhiteSpace(body) ? body : error.Message),
+                        error);
                 }
             }
         }
         var launchedPid = Convert.ToUInt32(launch["pid"]);
         var profile = TextValue(launch, "profileStore");
+        var browser = TextValue(launch, "browser");
         startStage("discovery");
         var elapsed = Stopwatch.StartNew();
         while (isCurrent() && elapsed.ElapsedMilliseconds < 15000) {
@@ -1104,6 +1151,7 @@ sealed class WorkbenchHost : Form
                     startStage("dock");
                     var chat = DockWindow(candidate);
                     chat.SkinPath = TextValue(launch, "skinPath");
+                    chat.Browser = browser;
                     return chat;
                 }
             }
@@ -1176,10 +1224,10 @@ sealed class WorkbenchHost : Form
         return windows;
     }
 
-    void Report(bool ok, string message, string pane = null, string account = null, string skinPath = null, string stage = null)
+    void Report(bool ok, string message, string pane = null, string account = null, string skinPath = null, string stage = null, string detail = null, string logPath = null, string browser = null)
     {
         if (!IsDisposed && workbench.CoreWebView2 != null)
-            workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { type = "chat.status", ok, message, pane, account, skinPath, stage }));
+            workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { type = "chat.status", ok, message, pane, account, skinPath, stage, detail, logPath, browser }));
     }
 
     void ShowToast(string title, string body, ToolTipIcon icon)

@@ -230,6 +230,7 @@ async function openBrowserProfile(browser, profile, url, profileStore, compact =
   if (!executable) throw chatError('Browser version is incompatible or the browser is unavailable. Please update your browser or select another supported browser.', 404);
   const args = profileStore ? [`--user-data-dir=${profileStore}`] : [`--profile-directory=${profile}`];
   if (profileStore) {
+    mkdirSync(profileStore, { recursive: true });
     await closeProfileProcesses(profileStore);
     args.push('--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-background-mode');
     if (!extensionPages[browser]) args.push(`--load-extension=${resolve(chatSkin)}`);
@@ -556,38 +557,73 @@ export async function startWorkspace({
               if (!hours) throw chatError('Select a cap duration.');
               await capAccount(muxAccountsFile, account.id, new Date(Date.now() + hours * 3_600_000).toISOString());
             } else {
+              const dock = input.dock === true;
               const profile = account.browser_profile;
-              if (typeof profile !== 'string' || !/^[a-z\d][a-z\d _-]*$/i.test(profile)) {
-                throw chatError('Select a supported browser and configure an account profile directory.');
+              const validAccountId = /^[\w-]+$/.test(account.id);
+              const managed = validAccountId && (dock || profile === `mux-managed-${account.id}`);
+              if (dock && !validAccountId) {
+                throw chatError('This chat account has an invalid ID and cannot be docked.');
               }
-              if (accounts.some((entry) => entry !== account && entry.provider === account.provider
-                && typeof entry.browser_profile === 'string' && entry.browser_profile.toLowerCase() === profile.toLowerCase())) {
-                throw chatError('Accounts for the same provider need distinct browser profile directories.');
-              }
-              const managed = profile === `mux-managed-${account.id}` && /^[\w-]+$/.test(account.id);
-              if (input.dock === true && !managed) throw chatError('This account needs a JACKALOPE-managed browser profile to dock safely.');
-              const preference = control.snapshot().preferences.chatBrowser;
-              const browser = browserPaths.has(preference) ? preference : await defaultBrowser();
-              const profileStore = managed ? resolve(stateDirectory, 'chat-profiles', browser, account.id) : undefined;
-              const extensions = extensionPages[browser];
-              const install = input.skin === true;
-              if (install && !extensions) throw chatError('This browser loads the skin when the chat opens.');
-              if (openingProfiles.has(profileStore ?? profile)) throw chatError('Wait for this chat browser to open.', 409);
-              const key = profileStore ?? profile;
-              openingProfiles.add(key);
-              try {
-                const pid = await openChatProfile(browser, profile, install ? extensions : chatUrls.get(account.provider),
-                  profileStore, !install && input.compact === true, input.dock === true);
-                return send(response, 200, { ok: true, pid, profileStore, skinPath: extensions ? resolve(chatSkin) : undefined });
-              } catch (error) {
-                const message = error.message.replace(/[\r\n]+/g, ' ').trim();
-                if (!input.dock && !install && input.compact !== true) {
-                  logBrowserLaunchFailure(account.id.replace(/[\r\n]+/g, ' '), message);
+              if (!dock && !managed) {
+                if (typeof profile !== 'string' || !/^[a-z\d][a-z\d _-]*$/i.test(profile)) {
+                  throw chatError('Select a supported browser and configure an account profile directory.');
                 }
-                throw chatError(message, error.statusCode ?? 500);
-              } finally {
-                openingProfiles.delete(key);
+                if (accounts.some((entry) => entry !== account && entry.provider === account.provider
+                  && typeof entry.browser_profile === 'string' && entry.browser_profile.toLowerCase() === profile.toLowerCase())) {
+                  throw chatError('Accounts for the same provider need distinct browser profile directories.');
+                }
               }
+              const preference = control.snapshot().preferences.chatBrowser;
+              const install = input.skin === true;
+              const rawOrder = install
+                ? [browserPaths.has(preference) ? preference : 'default']
+                : (browserPaths.has(preference)
+                  ? [preference, 'edge', 'chrome', 'default']
+                  : ['default', 'edge', 'chrome']);
+              const candidates = [];
+              let lastError = null;
+              for (const choice of rawOrder) {
+                let resolvedBrowser = choice;
+                if (choice === 'default') {
+                  try { resolvedBrowser = await defaultBrowser(); } catch (error) {
+                    lastError = error;
+                    continue;
+                  }
+                }
+                if (browserPaths.has(resolvedBrowser) && !candidates.includes(resolvedBrowser)) {
+                  candidates.push(resolvedBrowser);
+                }
+              }
+              if (!candidates.length) {
+                throw lastError ?? chatError('No supported Chromium-based browser (Edge, Chrome, Brave, or Chromium) was found. Install Edge or Chrome and try again.', 404);
+              }
+              const attempts = [];
+              for (const browser of candidates) {
+                const profileStore = managed ? resolve(stateDirectory, 'chat-profiles', browser, account.id) : undefined;
+                const extensions = extensionPages[browser];
+                if (install && !extensions) throw chatError('This browser loads the skin when the chat opens.');
+                const key = profileStore ?? profile;
+                if (openingProfiles.has(key)) throw chatError('Wait for this chat browser to open.', 409);
+                openingProfiles.add(key);
+                try {
+                  const pid = await openChatProfile(browser, profile, install ? extensions : chatUrls.get(account.provider),
+                    profileStore, !install && input.compact === true, dock);
+                  return send(response, 200, { ok: true, pid, browser, profileStore, skinPath: extensions ? resolve(chatSkin) : undefined });
+                } catch (error) {
+                  const message = error.message.replace(/[\r\n]+/g, ' ').trim();
+                  attempts.push(`${browserLabels[browser] ?? browser}: ${message}`);
+                  lastError = error;
+                } finally {
+                  openingProfiles.delete(key);
+                }
+              }
+              const summary = attempts.length > 1
+                ? `Could not launch any supported chat browser (${attempts.join('; ')}).`
+                : (lastError?.message ?? 'Could not launch a supported chat browser.').replace(/[\r\n]+/g, ' ').trim();
+              if (!dock && !install && input.compact !== true) {
+                logBrowserLaunchFailure(account.id.replace(/[\r\n]+/g, ' '), summary);
+              }
+              throw chatError(summary, lastError?.statusCode ?? 500);
             }
             return send(response, 200, { ok: true });
           }

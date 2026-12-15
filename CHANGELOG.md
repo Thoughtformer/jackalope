@@ -5,6 +5,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Fixed docked chat tabs failing with `"Could not open this chat"` for pre-existing `accounts.toml` chat accounts lacking a `mux-managed-*` `browser_profile` by always using an isolated per-account `chat-profiles/<browser>/<id>` store when docking, added automatic browser fallback (preferred -> Edge -> Chrome -> system default) reporting the browser used, and surfaced plain-language failure details with `%LOCALAPPDATA%\Jackalope\logs\chat-open-<timestamp>.log` and an **Open in full browser** action (`src/server.mjs`, `desktop/WorkbenchHost.cs`, `public/pane-chat.mjs`, `public/ui-tools.mjs`, `public/style.css`).
 - Fixed docked chat tabs not opening after modal setup dialogs close (activating visible chat panes once dialogs/splash dismiss) and prevented the Windows desktop host (`WS_SYSMENU`) from swallowing `Alt+Space` by intercepting `WM_SYSCOMMAND` (`SC_KEYMENU` + Space) / `ProcessCmdKey` and forwarding it to the keybindings controller (`public/pane-chat.mjs`, `public/ui-tools.mjs`, `public/keybindings.mjs`, `public/app.mjs`, `desktop/WorkbenchHost.cs`).
 
 ## [0.3.1] - 2026-12-15
