@@ -204,15 +204,15 @@ test('UI supports Rename tab on placeholder terminal tabs and + Slot / remove co
       await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
       await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'flow-state chat pane mounted');
 
-      // Chat pane starts with 1 empty slot; + Slot adds a second, remove (x) brings it back to 1
+      // Chat pane starts with 4 empty slots; + Slot adds a fifth, remove (x) brings it back to 4
       const initialSlots = await evaluate(`document.querySelectorAll('.workbench-pane[data-kind=chat] .pane-chat-slot').length`);
-      assert.equal(initialSlots, 1);
+      assert.equal(initialSlots, 4);
       await evaluate(`document.querySelector('.workbench-pane[data-kind=chat] .pane-chat-add-slot').click()`);
       const afterAdd = await evaluate(`document.querySelectorAll('.workbench-pane[data-kind=chat] .pane-chat-slot').length`);
-      assert.equal(afterAdd, 2);
+      assert.equal(afterAdd, 5);
       await evaluate(`document.querySelector('.workbench-pane[data-kind=chat] .pane-chat-slot-remove').click()`);
       const afterRemove = await evaluate(`document.querySelectorAll('.workbench-pane[data-kind=chat] .pane-chat-slot').length`);
-      assert.equal(afterRemove, 1);
+      assert.equal(afterRemove, 4);
 
       // Right-click a terminal tab -> Rename tab updates its label without running a shell
       await evaluate(`(() => {

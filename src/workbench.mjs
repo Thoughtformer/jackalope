@@ -74,6 +74,8 @@ export function validatePaneLayout(pane, { matchesResume = () => false, depth = 
   if (pane.kind === 'terminal') {
     if (typeof pane.label === 'string' && pane.label.trim() && pane.label.length <= 64) shape.label = pane.label.trim();
     if (typeof pane.resume === 'string' && pane.resume.length <= 4096 && matchesResume(pane.resume)) shape.resume = pane.resume;
+    if (typeof pane.startedAgent === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(pane.startedAgent)) shape.startedAgent = pane.startedAgent;
+    if (pane.autoStart === true) shape.autoStart = true;
   }
   return shape;
 }

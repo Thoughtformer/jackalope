@@ -95,7 +95,7 @@ sealed class WorkbenchHost : Form
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        if (args.Length == 2) {
+        if (args.Length == 2 && !args[0].StartsWith("--", StringComparison.Ordinal)) {
             Uri directOrigin;
             if (!Uri.TryCreate(args[0], UriKind.Absolute, out directOrigin) ||
                 directOrigin.Scheme != "http" || directOrigin.Host != "127.0.0.1" || directOrigin.AbsolutePath != "/") return;
@@ -103,7 +103,33 @@ sealed class WorkbenchHost : Form
             return;
         }
 
-        if (args.Length > 1) return;
+        bool showcaseMode = false;
+        bool resetShowcase = false;
+        string showcaseDataDirArg = null;
+        string showcaseProjectArg = null;
+        string positionalWorkspaceArg = null;
+        for (int i = 0; i < args.Length; i++) {
+            var a = args[i];
+            if (a == "--showcase") { showcaseMode = true; }
+            else if (a == "--reset-showcase") { resetShowcase = true; }
+            else if (a == "--data-dir" && i + 1 < args.Length) { showcaseDataDirArg = args[++i]; }
+            else if (a == "--showcase-project" && i + 1 < args.Length) { showcaseProjectArg = args[++i]; }
+            else if (!a.StartsWith("--", StringComparison.Ordinal) && positionalWorkspaceArg == null) { positionalWorkspaceArg = a; }
+            else { return; }
+        }
+
+        var baseUserDataDir = ThemedIcon.GetUserDataDir(Environment.GetEnvironmentVariable("JACKALOPE_USER_DATA_DIR"), null);
+        if (showcaseMode) {
+            var resolvedShowcaseDir = !String.IsNullOrWhiteSpace(showcaseDataDirArg)
+                ? Path.GetFullPath(showcaseDataDirArg)
+                : Path.Combine(baseUserDataDir, "showcase");
+            Environment.SetEnvironmentVariable("JACKALOPE_SHOWCASE", "1");
+            Environment.SetEnvironmentVariable("JACKALOPE_SHOWCASE_DATA_DIR", resolvedShowcaseDir);
+            if (!String.IsNullOrWhiteSpace(showcaseProjectArg))
+                Environment.SetEnvironmentVariable("JACKALOPE_SHOWCASE_PROJECT", Path.GetFullPath(showcaseProjectArg));
+            if (resetShowcase) Environment.SetEnvironmentVariable("JACKALOPE_RESET_SHOWCASE", "1");
+            Environment.SetEnvironmentVariable("JACKALOPE_USER_DATA_DIR", resolvedShowcaseDir);
+        }
 
         var startupUserDataDir = ThemedIcon.GetUserDataDir(Environment.GetEnvironmentVariable("JACKALOPE_USER_DATA_DIR"), null);
         var startupLogPath = NodeRuntime.GetStartupLogPath(startupUserDataDir);
@@ -154,7 +180,9 @@ sealed class WorkbenchHost : Form
         }
 
         NodeRuntime.AppendStartupLog(startupLogPath, "Resolved Node (" + nodeResolution.Status + ", v" + nodeResolution.MajorVersion + "): " + nodeResolution.NodePath);
-        var workspaceRoot = args.Length == 1 && Directory.Exists(args[0]) ? Path.GetFullPath(args[0]) : projectRoot;
+        var workspaceRoot = showcaseMode
+            ? (!String.IsNullOrWhiteSpace(showcaseProjectArg) ? Path.GetFullPath(showcaseProjectArg) : @"C:\Projects\jackalope-demo")
+            : (positionalWorkspaceArg != null && Directory.Exists(positionalWorkspaceArg) ? Path.GetFullPath(positionalWorkspaceArg) : projectRoot);
         var port = FindFreeLoopbackPort();
         var origin = new Uri("http://127.0.0.1:" + port + "/");
 
@@ -305,7 +333,9 @@ sealed class WorkbenchHost : Form
     {
         this.origin = origin;
         this.workspace = workspace;
-        Text = "J.A.C.K.A.L.O.P.E.";
+        Text = Environment.GetEnvironmentVariable("JACKALOPE_SHOWCASE") == "1"
+            ? "J.A.C.K.A.L.O.P.E. (showcase)"
+            : "J.A.C.K.A.L.O.P.E.";
         ShowInTaskbar = true;
         try {
             var savedIco = ThemedIcon.ReadSavedIconPath(userDataDir);

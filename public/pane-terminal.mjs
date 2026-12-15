@@ -221,6 +221,11 @@ export function mountTerminalPane({
   }
   leaf.start = start;
   const empty = shellPlaceholder(() => start());
+  if (pane.autoStart === true && !pane.session) {
+    queueMicrotask(() => {
+      if (!disposed && !pane.session) void safe(start)();
+    });
+  }
   output.hidden = true;
   const mediaStrip = element('div', '', 'terminal-media-strip');
   const mediaItems = element('div', '', 'terminal-media-items');
