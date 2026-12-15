@@ -37,17 +37,23 @@ Every built-in task runs in a fresh, deterministic temp copy of a zero-dependenc
 
 Pass `--custom-tasks <path>` pointing to a JSON file shaped like `kit/benchmark/custom-tasks.example.json`. Each custom task specifies a `sourceDir`, `prompt`, and `verifyCommand`. The harness copies `sourceDir` into a fresh throwaway temp directory (skipping `.git` and `node_modules`) and never modifies your original folder.
 
-## Documented Non-Interactive Agent Commands
+## Documented Non-Interactive Agent Commands and Capability Mapping
 
-Each agent runs one task at a time inside its own throwaway copy using its documented non-interactive mode and the least permissive documented setting needed for the task. Bypass flags (`--bare`, `--dangerously-skip-permissions`) are never used, and credential files are never read.
+Before each run, the harness writes the full task prompt to `.benchmark/TASK.md` inside the throwaway worktree (excluded from git diff metrics via `.gitignore` and path filters) and passes a short prompt: `Follow the instructions in .benchmark/TASK.md and then stop.`. The fixture also seeds a minimal single-turn `AGENTS.md` so personal plan-first instructions never cause an agent to stop after writing a plan file.
 
-| Agent | Read-only command | Workspace-write command | Prompt delivery |
+Target capability sets:
+- **Write tasks (`workspace-write`):** read files, edit files inside the throwaway worktree, and run only `node --test ...` (no network, no other shell commands).
+- **Read-only tasks (`read-only`):** read files only (no edits, no shell commands).
+
+Bypass flags (`--bare`, `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`) are never used, and credential files are never read.
+
+| Agent | Read-only command | Workspace-write command | Capability gap (`capabilityGap`) |
 |---|---|---|---|
-| **Claude Code** (`claude-code`) | `claude --print --output-format json --permission-mode plan` | `claude --print --output-format json --permission-mode acceptEdits` | `stdin` |
-| **Codex** (`codex`) | `codex exec --sandbox read-only --json -` | `codex exec --sandbox workspace-write --json -` | `stdin` |
-| **Antigravity** (`antigravity`) | `agy --print --output-format json --mode plan --sandbox` | `agy --print --output-format json --mode accept-edits --sandbox` | `stdin` |
+| **Claude Code** (`claude-code`) | `claude --print --output-format json --safe-mode --no-session-persistence --permission-mode plan --permission-prompts none --tools Read,Glob,Grep --allowedTools Read Glob Grep "<short-prompt>"` | `claude --print --output-format json --safe-mode --no-session-persistence --permission-mode acceptEdits --permission-prompts none --tools Read,Edit,Write,Glob,Grep,Bash --allowedTools Read Edit Write Glob Grep "Bash(node --test *)" "<short-prompt>"` | None (`Matched`) |
+| **Codex** (`codex`) | `codex exec --sandbox read-only --ephemeral --ignore-user-config --ignore-rules --json -` (short prompt on `stdin`) | `codex exec --sandbox workspace-write --ephemeral --ignore-user-config --ignore-rules --json -` (short prompt on `stdin`) | Write: permits general local shell commands inside workspace; Read-only: permits read-only shell commands (`Not like-for-like`) |
+| **Antigravity** (`antigravity`) | `agy --output-format json --mode plan --sandbox --disable-slash-commands --print="<short-prompt>"` | `agy --output-format json --mode accept-edits --sandbox --disable-slash-commands --print="<short-prompt>"` | Write: no documented per-command tool allowlist flag (`Not like-for-like`); Read-only: none (`Matched`) |
 
-Inspect the exact commands before spending any quota with `--dry-run`.
+Whenever an agent has a non-null `capabilityGap`, `results.jsonl` records it and `ratings-proposal.md` flags those rows as **Not like-for-like** with a Capability Gaps legend instead of silently comparing unequal setups. Inspect exact final arguments before spending any quota with `--dry-run`.
 
 ## Safety Limits
 

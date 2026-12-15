@@ -9,12 +9,23 @@ import { generateFixtureProject } from '../kit/benchmark/fixture.mjs';
 import { verifyTaskResult } from '../kit/benchmark/acceptance.mjs';
 import {
   AGENT_SPECS,
+  BENCHMARK_SHORT_PROMPT,
+  BENCHMARK_TASK_RELPATH,
   buildAgentCommand,
+  buildAntigravityArgs,
+  buildClaudeCodeArgs,
+  buildCodexArgs,
   parseCliMetrics,
   readAgentRemainingUsage,
   redactBenchmarkText,
 } from '../scripts/benchmark/agents.mjs';
-import { parseBenchmarkArgs, runBenchmark, spawnWithTimeout } from '../scripts/benchmark/run.mjs';
+import {
+  measureGitDiff,
+  parseBenchmarkArgs,
+  runBenchmark,
+  spawnWithTimeout,
+  writeBenchmarkTaskFile,
+} from '../scripts/benchmark/run.mjs';
 import {
   anonymizeOutputText,
   prepareBlindScoringPacket,
@@ -132,12 +143,12 @@ test('--dry-run runs nothing and prints exact documented commands', async () => 
     assert.equal(spawnCalled, false);
     assert.equal(res.planned.length, 6);
     const joined = printed.join('\n');
-    assert.match(joined, /claude --print --output-format json --permission-mode acceptEdits/);
-    assert.match(joined, /codex exec --sandbox workspace-write --json -/);
-    assert.match(joined, /agy --print --output-format json --mode accept-edits --sandbox/);
+    assert.match(joined, /claude --print --output-format json --safe-mode --no-session-persistence --permission-mode acceptEdits --permission-prompts none --tools Read,Edit,Write,Glob,Grep,Bash --allowedTools Read Edit Write Glob Grep "Bash\(node --test \*\)"/);
+    assert.match(joined, /codex exec --sandbox workspace-write --ephemeral --ignore-user-config --ignore-rules --json -/);
+    assert.match(joined, /agy --output-format json --mode accept-edits --sandbox --disable-slash-commands --print="Follow the instructions in \.benchmark\/TASK\.md and then stop\."/);
     assert.match(joined, /--permission-mode plan/);
     assert.match(joined, /--sandbox read-only/);
-    assert.match(joined, /--mode plan --sandbox/);
+    assert.match(joined, /--mode plan --sandbox --disable-slash-commands --print=/);
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
@@ -492,6 +503,78 @@ test('static safety: no credential paths, no bypass flags, and every child spawn
       const cmd = buildAgentCommand(id, { access });
       assert.ok(!cmd.args.includes('--bare'));
       assert.ok(!cmd.args.includes('--dangerously-skip-permissions'));
+      assert.ok(!cmd.args.includes('--dangerously-bypass-approvals-and-sandbox'));
     }
+  }
+});
+
+test('pure per-agent argument builders produce valid shapes, capability gaps, and agy --print= placement', () => {
+  const agyWrite = buildAntigravityArgs('workspace-write');
+  const printIdx = agyWrite.findIndex((a) => a.startsWith('--print='));
+  const fmtIdx = agyWrite.indexOf('--output-format');
+  assert.ok(fmtIdx >= 0 && printIdx > fmtIdx, 'agy --output-format must precede --print=<prompt>');
+  assert.equal(agyWrite[printIdx], `--print=${BENCHMARK_SHORT_PROMPT}`);
+  assert.equal(buildAgentCommand('antigravity', { access: 'workspace-write' }).stdinPrompt, null);
+  assert.ok(buildAgentCommand('antigravity', { access: 'workspace-write' }).capabilityGap);
+  assert.equal(buildAgentCommand('antigravity', { access: 'read-only' }).capabilityGap, null);
+
+  const claudeWrite = buildClaudeCodeArgs('workspace-write');
+  assert.ok(claudeWrite.includes('--safe-mode'));
+  assert.ok(claudeWrite.includes('Bash(node --test *)'));
+  assert.equal(claudeWrite.at(-1), BENCHMARK_SHORT_PROMPT);
+  assert.equal(buildAgentCommand('claude-code', { access: 'workspace-write' }).capabilityGap, null);
+  assert.equal(buildAgentCommand('claude-code', { access: 'read-only' }).capabilityGap, null);
+
+  const codexWrite = buildCodexArgs('workspace-write');
+  assert.ok(codexWrite.includes('--ephemeral'));
+  assert.ok(codexWrite.includes('--ignore-user-config'));
+  assert.ok(codexWrite.includes('--ignore-rules'));
+  assert.equal(buildAgentCommand('codex', { access: 'workspace-write' }).stdinPrompt, BENCHMARK_SHORT_PROMPT);
+  assert.ok(buildAgentCommand('codex', { access: 'workspace-write' }).capabilityGap);
+});
+
+test('fixture seeds single-turn AGENTS.md and .benchmark/TASK.md is excluded from git diff metrics', () => {
+  const dir = makeTempDir('jackalope-bench-taskfile-');
+  try {
+    generateFixtureProject(dir, { taskId: 'bug-fix-v1' });
+    const agentsMd = fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8');
+    assert.match(agentsMd, /Do not stop after writing a plan file/i);
+
+    const taskPath = writeBenchmarkTaskFile(dir, TASKS[0]);
+    assert.ok(fs.existsSync(taskPath));
+    assert.ok(taskPath.endsWith(path.normalize(BENCHMARK_TASK_RELPATH)));
+
+    const cleanDiff = measureGitDiff(dir);
+    assert.equal(cleanDiff.filesChanged, 0);
+    assert.equal(cleanDiff.diffLines, 0);
+    assert.deepEqual(cleanDiff.untrackedFiles, []);
+
+    // Simulate an untracked .agent/plan.md (no source edits) -> tracked separately in untrackedFiles
+    fs.mkdirSync(path.join(dir, '.agent'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.agent', 'plan.md'), '# plan\n', 'utf8');
+    const untrackedDiff = measureGitDiff(dir);
+    assert.equal(untrackedDiff.filesChanged, 1);
+    assert.equal(untrackedDiff.diffLines, 0);
+    assert.deepEqual(untrackedDiff.untrackedFiles, ['.agent/plan.md']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ratings proposal flags capabilityGap as Not like-for-like', async () => {
+  const runDir = makeTempDir('jackalope-bench-capgap-');
+  try {
+    const records = [
+      { taskId: 'bug-fix-v1', type: 'bug-fix', agent: 'claude-code', acceptancePassed: true, wallMs: 1000, diffLines: 2, capabilityGap: null },
+      { taskId: 'bug-fix-v1', type: 'bug-fix', agent: 'codex', acceptancePassed: true, wallMs: 1200, diffLines: 2, capabilityGap: 'Codex allows general local shell commands' },
+    ];
+    fs.writeFileSync(path.join(runDir, 'results.jsonl'), records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    const res = await generateBenchmarkReport(runDir, { allocationFile: path.join(runDir, 'missing.toml'), apply: false, print: () => {} });
+    const md = fs.readFileSync(res.proposalPath, 'utf8');
+    assert.match(md, /\| Matched \|/);
+    assert.match(md, /\| Not like-for-like \|/);
+    assert.match(md, /## Capability Gaps \(Not Like-for-Like\)/);
+  } finally {
+    fs.rmSync(runDir, { recursive: true, force: true });
   }
 });

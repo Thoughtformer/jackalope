@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildAgentCommand, normalizeAgentName } from './agents.mjs';
+import { BENCHMARK_TASK_RELPATH, buildAgentCommand, normalizeAgentName } from './agents.mjs';
 import { spawnWithTimeout } from './run.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -123,8 +124,16 @@ export async function scoreBlindPacket(runDir, { judgeAgent, runJudge } = {}) {
     } else {
       const cmd = buildAgentCommand(judge, { access: 'read-only' });
       if (cmd.interactiveOnly) throw new Error(`Judge "${judge}" is interactive only.`);
-      const res = await spawnWithTimeout(cmd.binary, cmd.args, { cwd: runDir, prompt, timeoutMs: 120_000 });
-      raw = res.stdout;
+      const judgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jk-bench-judge-'));
+      try {
+        const taskFile = path.join(judgeDir, BENCHMARK_TASK_RELPATH);
+        fs.mkdirSync(path.dirname(taskFile), { recursive: true });
+        fs.writeFileSync(taskFile, prompt, 'utf8');
+        const res = await spawnWithTimeout(cmd.binary, cmd.args, { cwd: judgeDir, prompt: cmd.stdinPrompt, timeoutMs: 120_000 });
+        raw = res.stdout;
+      } finally {
+        fs.rmSync(judgeDir, { recursive: true, force: true });
+      }
     }
 
     let parsed = { score: 3, reason: '' };
