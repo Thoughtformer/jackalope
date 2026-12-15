@@ -162,7 +162,7 @@ Copy and paste the block below (plus `Desktop\environment.txt`) when reporting y
 
 ```markdown
 ### Clean-Machine Test Results
-- **Release ZIP:** `jackalope-v0.3.0-win-x64.zip`
+- **Release ZIP:** `jackalope-v0.3.1-win-x64.zip`
 - **Windows / WebView2 / Node (from environment.txt):** `<paste summary>`
 
 | # | Check | Result | Notes |
