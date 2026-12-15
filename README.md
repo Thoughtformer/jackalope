@@ -2,7 +2,7 @@
 
 A local, Windows-first control room for running and coordinating AI coding agents side by side — built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2 desktop host**.
 
-![J.A.C.K.A.L.O.P.E. Green CRT Workbench](docs/assets/workbench-preview.png)
+![J.A.C.K.A.L.O.P.E. Workbench](docs/assets/workbench-preview.png)
 
 ## What It Does
 - **Unified Tiling Workbench**: Arrange Terminals, docked Web Chat accounts, Files, Editor, Changes, Log Editor (with expandable inline editor toggle), Parallel Compare, and Live Preview in one draggable, linkable, savable pane tree.
@@ -21,10 +21,12 @@ A local, Windows-first control room for running and coordinating AI coding agent
   - Customizable Keybindings in Settings with conflict detection.
 
 ## Prerequisites
-- **Windows 10/11 (x64)** for the native desktop shell. Linux and macOS use the browser workbench and command-line tools; Windows and Ubuntu are covered by CI, while macOS is expected to work in the same modes but is not covered by CI.
-- **Node.js >= 24** (`node -v`)
-- **PowerShell 7 (`pwsh`)** (`pwsh -v`) — Windows only; used for terminal process identity, desktop launcher, and build/release scripts
-- **Microsoft Edge WebView2 Runtime** for the Windows desktop app (pre-installed on Windows 11)
+- **Windows release ZIP:** Self-contained — bundles its own **Node.js 24 LTS** runtime under `runtime/node/` (no separate Node.js install needed; **Git** is optional and can be installed from inside the app). Requires Windows 10/11 (x64) with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
+- **From source (developers):**
+  - **Node.js >= 24** (`node -v`)
+  - **PowerShell 7 (`pwsh`)** (`pwsh -v`) — Windows only; used for desktop launcher and build/release scripts
+  - **Microsoft Edge WebView2 Runtime** for the Windows desktop app
+- **Linux and macOS:** Use the browser workbench (`npm start` or `jackalope serve`) and CLI (`jackalope ...`). Windows and Ubuntu are covered by CI; macOS is expected to work in browser/CLI modes but is not covered by CI.
 - *(Optional)* Install **herdr-core** for interactive terminals; otherwise the pipe shell accepts submitted commands only.
 
 ## Quick Start
@@ -78,7 +80,9 @@ All shortcuts can be rebound in **Settings → Keybindings**:
 ## Verification & Packaging
 ```powershell
 npm test                                         # Unit & integration suite (node:test)
+npm run check:baseline                           # Runtime integrity check
 npm run test:ui                                  # Headless Edge live UI feature proof
+npm run export:layout -- <name>                  # Export a cleaned starter layout
 pwsh -NoProfile -File desktop\build.ps1          # Compile Jackalope.Desktop.exe
 pwsh -NoProfile -File desktop\package-release.ps1 # Build clean release ZIP in output/release/
 ```
