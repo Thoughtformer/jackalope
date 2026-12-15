@@ -1310,7 +1310,8 @@ async function refresh() {
     if (key !== snapshotKey) {
       snapshotKey = key;
       for (const name of Object.keys(state)) {
-        state[name] = ['preferences', 'tasks'].includes(name) ? data[name] || {} : list(data[name]);
+        state[name] = name === 'showcase' ? Boolean(data[name])
+          : ['preferences', 'tasks'].includes(name) ? data[name] || {} : list(data[name]);
       }
       if (!appearanceLoaded) loadAppearance(state.preferences);
       render();
