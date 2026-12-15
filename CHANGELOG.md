@@ -4,6 +4,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Fixed benchmark harness command shape, fairness, and isolation (`scripts/benchmark/agents.mjs`, `run.mjs`, `score.mjs`, `report.mjs`, `kit/benchmark/fixture.mjs`): write task instructions to `.benchmark/TASK.md` (excluded from diffs) with short prompts (`agy --output-format json ... --print=<prompt>`), align capability flags (`claude --safe-mode --allowedTools ... "Bash(node --test *)"`, `codex --ephemeral --ignore-user-config --ignore-rules`) with `capabilityGap` / **Not like-for-like** reporting, and seed single-turn `AGENTS.md` + `.gitignore` in fixtures so personal plan-first rules do not invalidate Codex runs.
+
 ### Added
 - Repeatable zero-dependency agent benchmark harness (`scripts/benchmark/run.mjs`, `agents.mjs`, `score.mjs`, `report.mjs`, `kit/benchmark/`, `docs/BENCHMARK.md`) measuring Claude Code, Codex, and Antigravity across 8 task types × 2 variants (plus custom tasks in throwaway copies) with documented non-interactive flags, timeouts/budget/usage caps, blind scoring, `n < 3` provisional rating proposals, and confirmation-gated `--apply` with backups.
 - Shipped `docs/AGENT-HANDBOOK.md` (and `JACKALOPE-AGENT-HANDBOOK.md` at the release ZIP root via `desktop/package-release.ps1`) with runtime path resolution (`resolveAgentHandbookPath`), `tool.openHandbookFolder`, an optional closing setup panel (**Copy path**, **Open folder**, **Open guide**, **Next**), Settings → Help entries with an info popover, and `test/agent-handbook.test.mjs` validating every config example, path, command, action, and ZIP copy.

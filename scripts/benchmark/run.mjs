@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { generateFixtureProject } from '../../kit/benchmark/fixture.mjs';
 import { verifyTaskResult } from '../../kit/benchmark/acceptance.mjs';
 import {
+  BENCHMARK_TASK_RELPATH,
   buildAgentCommand,
   normalizeAgentName,
   parseCliMetrics,
@@ -102,20 +103,52 @@ export function spawnWithTimeout(binary, args, { cwd, prompt, timeoutMs, env = s
   });
 }
 
-function measureGitDiff(workDir) {
+export function writeBenchmarkTaskFile(workDir, task) {
+  const taskPath = path.join(workDir, BENCHMARK_TASK_RELPATH);
+  fs.mkdirSync(path.dirname(taskPath), { recursive: true });
+  const modeRule = task.access === 'workspace-write'
+    ? 'Apply the code/file edits directly in this session and verify with `node --test`. Do not stop after writing a plan file or defer implementation to another session.'
+    : 'Read-only task: do not modify any files. Print your complete answer directly in your final response.';
+  const content = [
+    `# Benchmark Task: ${task.id}`,
+    '',
+    `- Mode: ${task.access}`,
+    `- Rule: ${modeRule}`,
+    '',
+    '## Instructions',
+    '',
+    task.prompt,
+    '',
+  ].join('\n');
+  fs.writeFileSync(taskPath, content, 'utf8');
+  return taskPath;
+}
+
+export function measureGitDiff(workDir) {
   try {
-    const names = execFileSync('git', ['status', '--porcelain'], { cwd: workDir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    const filesChanged = names.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).length;
-    const diff = execFileSync('git', ['diff', '--numstat'], { cwd: workDir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const names = execFileSync('git', ['status', '--porcelain', '-uall'], { cwd: workDir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const statusLines = names
+      .split(/\r?\n/)
+      .filter((l) => l.trim().length > 0)
+      .map((line) => ({
+        code: line.slice(0, 2),
+        filePath: line.slice(3).trim().replace(/^"(.*)"$/, '$1'),
+      }))
+      .filter((entry) => !entry.filePath.startsWith('.benchmark/') && entry.filePath !== '.benchmark');
+
+    const filesChanged = statusLines.length;
+    const untrackedFiles = statusLines.filter((e) => e.code === '??').map((e) => e.filePath);
+
+    const diff = execFileSync('git', ['diff', '--numstat', '--', '.', ':!.benchmark'], { cwd: workDir, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let diffLines = 0;
     for (const line of diff.split(/\r?\n/)) {
       const [add, del] = line.split('\t');
       if (Number.isFinite(Number(add))) diffLines += Number(add);
       if (Number.isFinite(Number(del))) diffLines += Number(del);
     }
-    return { filesChanged, diffLines };
+    return { filesChanged, diffLines, untrackedFiles };
   } catch {
-    return { filesChanged: 0, diffLines: 0 };
+    return { filesChanged: 0, diffLines: 0, untrackedFiles: [] };
   }
 }
 
@@ -210,9 +243,11 @@ export async function runBenchmark(opts, {
         generateFixtureProject(workDir, { taskId: item.task.id });
       }
 
+      writeBenchmarkTaskFile(workDir, item.task);
+
       const execRes = runAgent
         ? await runAgent({ agent: item.agent, task: item.task, cmd: item.cmd, workDir, timeoutMs: perTaskMs })
-        : await spawnWithTimeout(item.cmd.binary, item.cmd.args, { cwd: workDir, prompt: item.task.prompt, timeoutMs: perTaskMs });
+        : await spawnWithTimeout(item.cmd.binary, item.cmd.args, { cwd: workDir, prompt: item.cmd.stdinPrompt, timeoutMs: perTaskMs });
 
       const metrics = parseCliMetrics(item.agent, execRes.stdout);
       const diff = measureGitDiff(workDir);
@@ -241,11 +276,13 @@ export async function runBenchmark(opts, {
         agent: item.agent,
         agentVersion: versions.get(item.agent),
         command: item.cmd.display,
+        capabilityGap: item.cmd.capabilityGap || null,
         wallMs: execRes.wallMs,
         exitCode: execRes.exitCode,
         timedOut: Boolean(execRes.timedOut),
         filesChanged: diff.filesChanged,
         diffLines: diff.diffLines,
+        untrackedFiles: diff.untrackedFiles,
         acceptancePassed: Boolean(acceptance.passed),
         acceptanceScore: acceptance.score,
         acceptanceDetails: acceptance.details,

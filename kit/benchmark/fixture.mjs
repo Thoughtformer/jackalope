@@ -212,6 +212,23 @@ test('clampNumber clamps bounds', () => {
     '# Fixture Project\n\nMinimal zero-dependency Node library used for benchmarking.\n',
     'utf8',
   );
+  fs.writeFileSync(
+    path.join(destDir, '.gitignore'),
+    '.benchmark/\n',
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(destDir, 'AGENTS.md'),
+    [
+      '# Benchmark Workspace Instructions',
+      '',
+      'This is a single-turn, non-interactive benchmark workspace.',
+      '- For write tasks: edit the files directly in this session and run `node --test` to verify. Do not stop after writing a plan file or defer implementation to another session.',
+      '- For read-only tasks: do not modify files; print your answer directly.',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
 
   const gitOpts = { cwd: destDir, stdio: 'pipe', windowsHide: true };
   execFileSync('git', ['init'], gitOpts);

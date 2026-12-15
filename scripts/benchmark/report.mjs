@@ -73,6 +73,7 @@ export function aggregateBenchmarkResults(records, scores = {}) {
     const rubricList = scoresByKey.get(k) || [];
     const medianRubric = rubricList.length ? median(rubricList) : null;
     const rating = computeRating({ passRate, rubricScore: medianRubric, n });
+    const capabilityGaps = [...new Set(list.map((r) => r.capabilityGap).filter(Boolean))];
     rows.push({
       type,
       allocTask: BENCH_TYPE_TO_ALLOC_TASK[type] || 'implementation',
@@ -86,6 +87,7 @@ export function aggregateBenchmarkResults(records, scores = {}) {
       rating: rating.tier,
       provisional: rating.provisional,
       composite: rating.composite,
+      capabilityGaps,
     });
   }
   rows.sort((a, b) => a.type.localeCompare(b.type) || b.composite - a.composite || (a.medianWallMs ?? 0) - (b.medianWallMs ?? 0));
@@ -149,12 +151,20 @@ export async function generateBenchmarkReport(runDir, {
     '',
     'Rule: `composite = 0.7 * passRate + 0.3 * (rubric / 5)` (or `passRate` when no rubric applies). `>= 0.85` = `TOP`, `>= 0.70` = `STRONG`, `>= 0.50` = `FAIR`, else `WEAK`. Cells with `n < 3` stay **provisional** and are never promoted to `TOP`.',
     '',
-    '| Task type | Agent | n | Pass rate | Median time | Median diff | Rubric | Proposed |',
-    '|---|---|---:|---:|---:|---:|---:|---|',
+    '| Task type | Agent | n | Pass rate | Median time | Median diff | Rubric | Proposed | Capability |',
+    '|---|---|---:|---:|---:|---:|---:|---|---|',
   ];
+  const gapNotes = [];
   for (const r of rows) {
     const label = r.provisional ? `${r.rating} (provisional)` : r.rating;
-    md.push(`| ${r.type} | ${r.agent} | ${r.n} | ${Math.round(r.passRate * 100)}% | ${r.medianWallMs ?? '-'} ms | ${r.medianDiffLines ?? '-'} lines | ${r.medianRubric ?? '-'} | ${label} |`);
+    const capLabel = r.capabilityGaps?.length ? 'Not like-for-like' : 'Matched';
+    if (r.capabilityGaps?.length) {
+      gapNotes.push(`- **${r.type} / ${r.agent}:** ${r.capabilityGaps.join('; ')}`);
+    }
+    md.push(`| ${r.type} | ${r.agent} | ${r.n} | ${Math.round(r.passRate * 100)}% | ${r.medianWallMs ?? '-'} ms | ${r.medianDiffLines ?? '-'} lines | ${r.medianRubric ?? '-'} | ${label} | ${capLabel} |`);
+  }
+  if (gapNotes.length) {
+    md.push('', '## Capability Gaps (Not Like-for-Like)', '', ...gapNotes);
   }
   const proposalPath = path.join(runDir, 'ratings-proposal.md');
   fs.writeFileSync(proposalPath, md.join('\n') + '\n', 'utf8');
