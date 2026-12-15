@@ -688,8 +688,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     visitPanes(layout, (pane) => {
       const leaf = leaves.get(pane.id);
       const state = terminalAgents.get(paneSession(pane));
+      const plannedAgent = !state && pane.kind === 'terminal' ? pane.startedAgent : null;
       if (leaf && state && (state.agent || includeShells)) entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
         model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
+      else if (leaf && plannedAgent) entries.push({ pane, agent: plannedAgent, name: agentLabels[plannedAgent] ?? pane.label ?? plannedAgent,
+        model: '', attention: false, working: false, risky: false, approvalMode: 'ask', startedAt: 0, activity: 0 });
       for (const account of leaf?.accounts?.() ?? []) {
         entries.push({ pane, account: account.id, accountProvider: account.provider, agent: account.provider === 'chatgpt' ? 'codex' : account.provider, name: account.label, model: account.model, activity: chatActivity.get(account.id) });
       }
@@ -814,11 +817,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   function renderAgent(leaf) {
     const icon = leaf.section.querySelector('.pane-mark, .agent-mark');
     const state = terminalAgents.get(leaf.pane.session);
+    const agent = state?.agent ?? leaf.pane.startedAgent;
     const running = Boolean(agentBusy(state) && workbenchVisible() && leaf.section.isConnected);
-    if (icon.dataset.agent !== (state?.agent ?? '')) {
-      icon.replaceWith(paneMark(state?.agent, running));
+    if (icon.dataset.agent !== (agent ?? '')) {
+      icon.replaceWith(paneMark(agent, running));
     }
-    leaf.section.querySelector('.pane-name').textContent = agentLabels[state?.agent] ?? 'Terminal';
+    leaf.section.querySelector('.pane-name').textContent = agentLabels[agent] ?? (leaf.pane.label || 'Terminal');
     leaf.section.querySelector('.pane-attention').hidden = !state?.agent || !state.attention;
     leaf.section.querySelector('.terminal-jackalope')?.setAttribute('data-running', String(running));
     const group = groupFor(leaf.pane);
@@ -1681,7 +1685,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   });
 
   function tabTitle(pane) {
-    return agentLabels[terminalAgents.get(paneSession(pane))?.agent]
+    const agent = terminalAgents.get(paneSession(pane))?.agent ?? pane.startedAgent;
+    return agentLabels[agent]
       ?? (typeof pane.label === 'string' && pane.label.trim() ? pane.label.trim() : (pane.kind[0].toUpperCase() + pane.kind.slice(1)));
   }
 
@@ -1955,7 +1960,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     for (const { pane, select, title, attention, close } of groupViews.get(group) ?? []) {
       const session = paneSession(pane);
       const state = terminalAgents.get(session);
-      const agent = state?.agent;
+      const agent = state?.agent ?? pane.startedAgent;
       const name = tabTitle(pane);
       if (title.textContent !== name) {
         title.textContent = name;

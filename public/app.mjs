@@ -9,7 +9,7 @@ import { measureChromeRects } from './window-chrome.mjs';
 
 const $ = (id) => document.getElementById(id);
 const list = (value) => Array.isArray(value) ? value : [];
-const state = { providers: [], workflows: [], jobs: [], skills: [], usage: [], preferences: {}, tasks: {}, chatBrowsers: [] };
+const state = { providers: [], workflows: [], jobs: [], skills: [], usage: [], preferences: {}, tasks: {}, chatBrowsers: [], showcase: false };
 let selectedView = 'workbench';
 let refreshSequence = 0;
 let audio;
@@ -2320,6 +2320,10 @@ function loadAppearance(prefs) {
       cursor.animate(cursorFrames, { duration: 1500, delay: 1100, fill: 'forwards' });
       overlay.classList.add('playing');
     });
+  }
+  if (state.showcase) {
+    document.title = 'J.A.C.K.A.L.O.P.E. (showcase)';
+    return;
   }
   checkFirstRunWelcome(prefs);
 }

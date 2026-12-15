@@ -11,6 +11,7 @@ import { startWorkspace } from '../src/server.mjs';
 import { runProjectVerify } from '../src/verify.mjs';
 import { addAgent, doctorAgents } from '../src/onboard.mjs';
 import { writeClaudeRateLimitsSnapshot } from '../src/claude-usage.mjs';
+import { APP_VERSION } from '../src/version.mjs';
 
 function parseFlags(argv) {
   const flags = {};
@@ -47,7 +48,8 @@ function usage() {
     '  jackalope handoff <file> [--out <path>]      Produce a secret-redacted handoff packet',
     '  jackalope guide [--json]                     Print the path to docs/GUIDE.md',
     '  jackalope claude-statusline                  Read Claude Code statusLine JSON from stdin and cache rate_limits',
-    '  jackalope serve [--port <n>] [--cwd <dir>]   Start loopback server in headless mode',
+    '  jackalope serve [--port <n>] [--cwd <dir>] [--showcase] [--data-dir <dir>] [--showcase-project <path>] [--reset-showcase]',
+    '  jackalope --version                           Print the installed Jackalope version',
   ].join('\n'));
 }
 
@@ -56,6 +58,11 @@ async function main() {
   const { flags, positional } = parseFlags(rest);
   const cwd = resolve(typeof flags.cwd === 'string' ? flags.cwd : process.cwd());
   const stateDir = join(cwd, '.jackalope');
+
+  if (command === '--version' || command === '-v' || command === 'version') {
+    console.log(APP_VERSION);
+    return;
+  }
 
   if (command === 'help' || command === '--help' || command === '-h') {
     usage();
@@ -221,7 +228,15 @@ async function main() {
 
   if (command === 'serve') {
     const port = flags.port ? Number(flags.port) : 4177;
-    const workspace = await startWorkspace({ port, workspaceRoot: cwd, stateDirectory: stateDir });
+    const workspace = await startWorkspace({
+      port,
+      workspaceRoot: cwd,
+      stateDirectory: stateDir,
+      showcase: flags.showcase === true,
+      dataDir: typeof flags['data-dir'] === 'string' ? flags['data-dir'] : undefined,
+      showcaseProject: typeof flags['showcase-project'] === 'string' ? flags['showcase-project'] : undefined,
+      resetShowcase: flags['reset-showcase'] === true,
+    });
     console.log(`J.A.C.K.A.L.O.P.E. headless server running at ${workspace.bootstrapUrl}`);
     const close = () => workspace.close().catch(() => { process.exitCode = 1; });
     process.once('SIGINT', close);

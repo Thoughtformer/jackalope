@@ -17,6 +17,7 @@ import { createUpdateChecker, defaultUpdateCachePath } from './update-check.mjs'
 import { APP_VERSION, detectInstallInfo, formatAboutDetails, formatGitUpdateCommands, resolveAgentHandbookPath, userDataDir } from './version.mjs';
 import { getGitCapability } from './git-workspace.mjs';
 import { createWorkbench } from './workbench.mjs';
+import { prepareShowcaseEnvironment } from './showcase.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const chatSkin = fileURLToPath(new URL('../browser-skin/', import.meta.url));
@@ -334,7 +335,19 @@ export async function startWorkspace({
   port = 4177, stateDirectory = join(root, '.jackalope'), workspaceRoot = root, adapters = providerAdapters,
   muxAccountsFile = defaultAccountsFile(), openChatProfile = openBrowserProfile,
   appRoot = root, updateFetch, updateCacheFile,
+  showcase = process.env.JACKALOPE_SHOWCASE === '1',
+  dataDir = process.env.JACKALOPE_SHOWCASE_DATA_DIR,
+  showcaseProject = process.env.JACKALOPE_SHOWCASE_PROJECT,
+  resetShowcase = process.env.JACKALOPE_RESET_SHOWCASE === '1',
 } = {}) {
+  const showcaseMode = Boolean(showcase);
+  if (showcaseMode) {
+    const isolated = prepareShowcaseEnvironment({ dataDir, showcaseProject, reset: resetShowcase });
+    stateDirectory = isolated.stateDirectory;
+    workspaceRoot = isolated.projectDir;
+    muxAccountsFile = isolated.muxAccountsFile;
+    updateCacheFile = isolated.updateCacheFile;
+  }
   mkdirSync(stateDirectory, { recursive: true });
   const store = openStore(join(stateDirectory, 'workspace.db'));
   const updateChecker = createUpdateChecker({
@@ -492,7 +505,7 @@ export async function startWorkspace({
       if (request.method === 'GET' && pathname === '/api/control') {
         const chatBrowsers = [...browserPaths.keys()].filter(browserExecutable)
           .map((id) => ({ id, label: browserLabels[id] }));
-        return send(response, 200, { ...control.snapshot(), chatBrowsers });
+        return send(response, 200, { ...control.snapshot(), chatBrowsers, showcase: showcaseMode });
       }
       if (request.method === 'GET' && pathname === '/api/mux-chat') {
         const accounts = (await listAccounts(muxAccountsFile))

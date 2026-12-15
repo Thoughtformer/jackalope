@@ -400,6 +400,10 @@ Jackalope runs without Git, with **Changes**, **Compare**, and **Ledger** paused
 
 To verify a release ZIP on a completely fresh disposable Windows 11 desktop (no Node.js, no Git, no agents, no saved settings), follow [docs/CLEAN-MACHINE-TEST.md](CLEAN-MACHINE-TEST.md) and run `pwsh -NoProfile -File desktop\make-clean-machine-test.ps1`.
 
+### Showcase mode (screenshots and demos)
+
+Run `pwsh -NoProfile -File desktop\launch-showcase.ps1` (or `Jackalope.Desktop.exe --showcase [--data-dir <dir>] [--showcase-project <path>] [--reset-showcase]`) to open Jackalope against an isolated persistent data directory (default `%LOCALAPPDATA%\Jackalope\showcase`) without touching your real profile, `~/.mux`, or chat browser profiles. Showcase mode skips the first-run wizard, applies the default dark theme and `flow-state` layout with one demo project (`C:\Projects\jackalope-demo` by default), pre-creates the Claude Code, Codex, Antigravity, and running `POWERSHELL` terminal tabs plus Claude, ChatGPT, Gemini, and Grok chat tabs, and marks the window title with `(showcase)`. Sign-ins done inside showcase persist across showcase launches until you pass `--reset-showcase`.
+
 ---
 
 ## 21. Glossary
