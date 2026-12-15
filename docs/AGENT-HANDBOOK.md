@@ -1,6 +1,6 @@
 # J.A.C.K.A.L.O.P.E. Agent Handbook
 
-*Target version: `0.3.1` (`package.json`). Audience: coding agents (Claude Code, Codex, Antigravity, or any file-capable model) helping a person configure, customize, or troubleshoot Jackalope.*
+*Target version: `0.3.2` (`package.json`). Audience: coding agents (Claude Code, Codex, Antigravity, or any file-capable model) helping a person configure, customize, or troubleshoot Jackalope.*
 
 ## Read this first
 

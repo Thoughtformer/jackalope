@@ -1,6 +1,6 @@
 {
   "name": "jackalope",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Local, Windows-first zero-dependency control room for coordinating AI coding agents and docked web chats.",
   "author": "Thoughtformer Studio Commons",
   "license": "MIT",

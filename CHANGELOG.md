@@ -4,11 +4,15 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-15
+
 ### Fixed
-- Updated the built-in default `flow-state` layout with a running `POWERSHELL` shell tab and 4 chat slots, showed created-not-started agent tabs in the Dogies list, and added isolated persistent `--showcase` mode with `desktop\launch-showcase.ps1` (`kit/layouts/flow-state.json`, `src/showcase.mjs`, `src/server.mjs`, `src/workbench.mjs`, `bin/jackalope.mjs`, `desktop/WorkbenchHost.cs`, `desktop/launch-showcase.ps1`, `public/app.mjs`, `public/ui-tools.mjs`, `public/pane-terminal.mjs`).
-- Fixed docked chat browser window discovery failing at `stage=discovery` by launching the GUI chat browser with `windowsHide: false` and `--new-window` (preventing `SW_HIDE` from hiding Chromium/Edge windows), polling up to 30 s for new visible/minimized top-level windows owned by the chosen browser executable with title preference and empty-title helper filtering, and recording full browser path, args, PID, candidates, elapsed time, and decision in `%LOCALAPPDATA%\Jackalope\logs\chat-open-<timestamp>.log` (`src/server.mjs`, `desktop/WorkbenchHost.cs`).
-- Fixed docked chat tabs failing with `"Could not open this chat"` for pre-existing `accounts.toml` chat accounts lacking a `mux-managed-*` `browser_profile` by always using an isolated per-account `chat-profiles/<browser>/<id>` store when docking, added automatic browser fallback (preferred -> Edge -> Chrome -> system default) reporting the browser used, and surfaced plain-language failure details with `%LOCALAPPDATA%\Jackalope\logs\chat-open-<timestamp>.log` and an **Open in full browser** action (`src/server.mjs`, `desktop/WorkbenchHost.cs`, `public/pane-chat.mjs`, `public/ui-tools.mjs`, `public/style.css`).
-- Fixed docked chat tabs not opening after modal setup dialogs close (activating visible chat panes once dialogs/splash dismiss) and prevented the Windows desktop host (`WS_SYSMENU`) from swallowing `Alt+Space` by intercepting `WM_SYSCOMMAND` (`SC_KEYMENU` + Space) / `ProcessCmdKey` and forwarding it to the keybindings controller (`public/pane-chat.mjs`, `public/ui-tools.mjs`, `public/keybindings.mjs`, `public/app.mjs`, `desktop/WorkbenchHost.cs`).
+- Docked chat tabs now open reliably on machines with existing accounts and a browser already running: each docked chat uses an isolated per-account browser profile, launches visibly with robust 30 s window detection and automatic browser fallback (preferred -> Edge -> Chrome -> system default), and shows plain-language errors with a detailed log under `%LOCALAPPDATA%\Jackalope\logs\chat-open-<timestamp>.log` and an **Open in full browser** action.
+- Pressing `Alt+Space` now returns to the project page instead of opening the Windows system menu, and docked chat tabs activate cleanly after setup or welcome dialogs close.
+
+### Added
+- New built-in default `flow-state` layout with a running `POWERSHELL` shell tab alongside agent tabs, 4 chat slots, and created-not-started agent tabs shown in the Dogies list.
+- Isolated persistent showcase mode (`Jackalope.Desktop.exe --showcase`, `desktop\launch-showcase.ps1`) for clean screenshots and demos without touching your real profile, `~/.mux`, or browser profiles.
 
 ## [0.3.1] - 2026-12-15
 
