@@ -30,14 +30,19 @@ import {
 } from '../scripts/benchmark/run.mjs';
 import {
   anonymizeOutputText,
+  buildJudgePrompt,
+  parseJudgeResponse,
+  parseScoreArgs,
   prepareBlindScoringPacket,
   scoreBlindPacket,
 } from '../scripts/benchmark/score.mjs';
 import {
   aggregateBenchmarkResults,
+  applyRatingsInPlace,
   buildProposedAllocationToml,
   computeRating,
   generateBenchmarkReport,
+  unifiedDiff,
 } from '../scripts/benchmark/report.mjs';
 import { loadAllocation } from '../src/allocation-config.mjs';
 
@@ -291,7 +296,7 @@ test('--budget-minutes and --min-usage-left caps stop or skip runs cleanly', asy
   }
 });
 
-test('anonymization strips agent names and scorer refuses self-scoring', async () => {
+test('anonymization strips agent names and --judge skips own candidates without self-scoring', async () => {
   const raw = 'As Claude Code from Anthropic, I compared this with Codex (OpenAI) and Antigravity agy by Google Gemini.';
   const clean = anonymizeOutputText(raw);
   assert.doesNotMatch(clean, /claude|anthropic|codex|openai|antigravity|\bagy\b|google|gemini/i);
@@ -314,21 +319,29 @@ test('anonymization strips agent names and scorer refuses self-scoring', async (
     assert.doesNotMatch(packet[0].anonymizedOutput, /claude/i);
     assert.ok(fs.existsSync(manualSheetPath));
 
-    await assert.rejects(
-      () => scoreBlindPacket(runDir, {
-        judgeAgent: 'claude-code',
-        runJudge: async () => '{"score": 5, "reason": "self"}',
-      }),
-      /Refusing self-scoring/,
-    );
+    let selfJudgeCalled = false;
+    const logs = [];
+    const skipped = await scoreBlindPacket(runDir, {
+      judgeAgent: 'claude-code',
+      print: (line) => logs.push(line),
+      runJudge: async () => {
+        selfJudgeCalled = true;
+        return '{"score": 5, "reason": "self"}';
+      },
+    });
+    assert.equal(selfJudgeCalled, false, 'judge must never be called on its own candidate');
+    assert.equal(skipped.skippedOwn, 1);
+    assert.equal(Object.keys(skipped.scores).length, 0);
+    assert.match(logs.join('\n'), /Skipped 1 candidate\(s\) authored by claude-code/);
 
     const { scores } = await scoreBlindPacket(runDir, {
       judgeAgent: 'codex',
-      runJudge: async () => '{"score": 4, "reason": "Found key issues clearly."}',
+      print: () => {},
+      runJudge: async () => '{"accuracy": 4, "coverage": 4, "signal_to_noise": 4, "reason": "Found key issues clearly."}',
     });
     const entry = Object.values(scores)[0];
     assert.equal(entry.score, 4);
-    assert.equal(entry.judge, 'codex');
+    assert.deepEqual(entry.judges, ['codex']);
     assert.equal(entry.agent, 'claude-code');
   } finally {
     fs.rmSync(runDir, { recursive: true, force: true });
@@ -393,9 +406,10 @@ test('ratings aggregation enforces n < 3 provisional rule, generates valid TOML 
     assert.equal(codexRow.provisional, true);
 
     const loadedBefore = loadAllocation({ file: allocFile });
-    const proposedToml = buildProposedAllocationToml(rows, loadedBefore);
+    const currentToml = fs.readFileSync(allocFile, 'utf8');
+    const proposedToml = buildProposedAllocationToml(rows, loadedBefore, currentToml);
     assert.match(proposedToml, /implementation = "TOP"/);
-    assert.match(proposedToml, /implementation = "STRONG"/);
+    assert.doesNotMatch(proposedToml, /implementation = "STRONG"/, 'provisional n=2 cell must not appear in proposed TOML');
 
     // Without --apply, allocation.toml is untouched and proposal/diff files are written
     const dryReport = await generateBenchmarkReport(runDir, { allocationFile: allocFile, apply: false, print: () => {} });
@@ -430,7 +444,7 @@ test('ratings aggregation enforces n < 3 provisional rule, generates valid TOML 
 
     const reloaded = loadAllocation({ file: allocFile });
     assert.equal(reloaded.surfaces.find((s) => s.id === 'claude-code').ratings.implementation, 'TOP');
-    assert.equal(reloaded.surfaces.find((s) => s.id === 'codex').ratings.implementation, 'STRONG');
+    assert.equal(reloaded.surfaces.find((s) => s.id === 'codex').ratings.implementation, 'FAIR', 'provisional n=2 cell must stay unchanged');
   } finally {
     fs.rmSync(runDir, { recursive: true, force: true });
     fs.rmSync(allocDir, { recursive: true, force: true });
@@ -732,5 +746,224 @@ test('ratings proposal flags capabilityGap as Not like-for-like', async () => {
     assert.match(md, /## Capability Gaps \(Not Like-for-Like\)/);
   } finally {
     fs.rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+test('judge rotation never self-scores, averages two judges, retries and excludes failing judge, and --manual still works', async () => {
+  // parseScoreArgs supports default auto rotation, --judge <agent>, and --manual
+  assert.equal(parseScoreArgs(['output/benchmark/run-1']).judge, 'auto');
+  assert.equal(parseScoreArgs(['output/benchmark/run-1']).manual, false);
+  assert.equal(parseScoreArgs(['output/benchmark/run-1', '--manual']).manual, true);
+  assert.equal(parseScoreArgs(['output/benchmark/run-1', '--judge', 'codex']).judge, 'codex');
+
+  // parseJudgeResponse handles code-fenced JSON with 0-5 rubric items and rejects invalid output
+  const parsedOk = parseJudgeResponse('```json\n{"accuracy": 5, "coverage": 4, "signal_to_noise": 3, "reason": "Good\\nreview"}\n```', ['accuracy', 'coverage', 'signal_to_noise']);
+  assert.deepEqual(parsedOk, { score: 4, items: { accuracy: 5, coverage: 4, signal_to_noise: 3 }, reason: 'Good review' });
+  assert.equal(parseJudgeResponse('not json at all', ['accuracy']), null);
+  assert.equal(parseJudgeResponse('{"accuracy": 9, "reason": "out of range"}', ['accuracy']), null);
+
+  const runDir = makeTempDir('jackalope-bench-rotation-');
+  try {
+    const records = [
+      { taskId: 'code-review-v1', type: 'code-review', round: 1, agent: 'claude-code', subjective: true, rubric: 'code-review', outputText: 'Found 5 bugs.', acceptancePassed: true, acceptanceScore: 1 },
+      { taskId: 'code-review-v1', type: 'code-review', round: 1, agent: 'codex', subjective: true, rubric: 'code-review', outputText: 'Found 4 bugs.', acceptancePassed: true, acceptanceScore: 0.8 },
+      { taskId: 'code-review-v1', type: 'code-review', round: 1, agent: 'antigravity', subjective: true, rubric: 'code-review', outputText: 'Found 3 bugs.', acceptancePassed: false, acceptanceScore: 0.6 },
+    ];
+    fs.writeFileSync(path.join(runDir, 'results.jsonl'), records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+
+    const { packet, manualSheetPath } = prepareBlindScoringPacket(runDir);
+    assert.equal(packet.length, 3);
+    assert.ok(fs.existsSync(manualSheetPath), '--manual scoring sheet must still be generated');
+    assert.ok(packet[0].taskDescription && packet[0].taskDescription.includes('review.diff'), 'packet includes acceptance-neutral task description');
+
+    const judgeCalls = [];
+    const attemptsByPair = new Map();
+    const logs = [];
+    const { scores, excludedJudgesCount } = await scoreBlindPacket(runDir, {
+      judgeAgent: 'auto',
+      print: (line) => logs.push(line),
+      runJudge: async ({ judge, item, prompt, attempt }) => {
+        // Prompt must never reveal author or other judges
+        assert.doesNotMatch(prompt, /author|claude-code|codex|antigravity/i);
+        judgeCalls.push({ judge, label: item.label, attempt });
+        const pairKey = `${judge}|${item.label}`;
+        attemptsByPair.set(pairKey, (attemptsByPair.get(pairKey) || 0) + 1);
+
+        // Simulate antigravity failing both attempts on codex's candidate (retried once then excluded)
+        if (judge === 'antigravity' && item.anonymizedOutput.includes('Found 4 bugs.')) {
+          return 'sorry, I cannot output JSON';
+        }
+        if (judge === 'claude-code') {
+          return '{"accuracy": 4, "coverage": 4, "signal_to_noise": 4, "reason": "Solid review."}';
+        }
+        if (judge === 'codex') {
+          return '{"accuracy": 5, "coverage": 5, "signal_to_noise": 5, "reason": "Thorough review."}';
+        }
+        return '{"accuracy": 3, "coverage": 3, "signal_to_noise": 3, "reason": "Adequate review."}';
+      },
+    });
+
+    const key = JSON.parse(fs.readFileSync(path.join(runDir, 'blind-key.json'), 'utf8'));
+    for (const [label, entry] of Object.entries(scores)) {
+      const author = key[label].agent;
+      assert.ok(!entry.judges.includes(author), `author ${author} must never judge its own candidate ${label}`);
+      assert.deepEqual(key[label].judges, entry.judges, 'blind-key records contributing judges');
+    }
+
+    // claude-code candidate judged by codex (5) and antigravity (3) -> average 4
+    const claudeEntry = Object.values(scores).find((s) => s.agent === 'claude-code');
+    assert.equal(claudeEntry.score, 4);
+    assert.deepEqual(claudeEntry.judges.sort(), ['antigravity', 'codex']);
+    assert.equal(claudeEntry.singleJudge, false);
+
+    // codex candidate: antigravity retried twice and excluded -> single judge claude-code (4)
+    const codexEntry = Object.values(scores).find((s) => s.agent === 'codex');
+    assert.equal(codexEntry.score, 4);
+    assert.deepEqual(codexEntry.judges, ['claude-code']);
+    assert.equal(codexEntry.singleJudge, true);
+    assert.equal(codexEntry.excludedJudges.length, 1);
+    assert.equal(codexEntry.excludedJudges[0].judge, 'antigravity');
+    assert.equal(excludedJudgesCount, 1);
+    assert.match(logs.join('\n'), /Scoring candidate 1 of 3/);
+
+    // Verify report marks single-judge cell and lists excluded judge
+    const rep = await generateBenchmarkReport(runDir, { allocationFile: path.join(runDir, 'missing.toml'), apply: false, print: () => {} });
+    const md = fs.readFileSync(rep.proposalPath, 'utf8');
+    assert.match(md, /4 \(1 judge\)/);
+    assert.match(md, /## Excluded Judges/);
+    assert.match(md, /excluded judge `antigravity`/);
+  } finally {
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+test('graded pass rate uses mean acceptanceScore (0.8 not 100%) and shows both Pass rate and Acceptance score columns', async () => {
+  const runDir = makeTempDir('jackalope-bench-graded-');
+  try {
+    const records = [
+      { taskId: 'code-review-v1', type: 'code-review', round: 1, agent: 'codex', acceptancePassed: true, acceptanceScore: 0.8, wallMs: 5000, diffLines: 0 },
+      { taskId: 'code-review-v2', type: 'code-review', round: 1, agent: 'codex', acceptancePassed: true, acceptanceScore: 0.8, wallMs: 6000, diffLines: 0 },
+      { taskId: 'code-review-v1', type: 'code-review', round: 2, agent: 'codex', acceptancePassed: true, acceptanceScore: 0.8, wallMs: 5500, diffLines: 0 },
+      { taskId: 'bug-fix-v1', type: 'bug-fix', round: 1, agent: 'codex', acceptancePassed: true, acceptanceScore: 1, wallMs: 4000, diffLines: 3 },
+      { taskId: 'bug-fix-v2', type: 'bug-fix', round: 1, agent: 'codex', acceptancePassed: true, acceptanceScore: 1, wallMs: 4200, diffLines: 4 },
+      { taskId: 'bug-fix-v1', type: 'bug-fix', round: 2, agent: 'codex', acceptancePassed: true, acceptanceScore: 1, wallMs: 4100, diffLines: 3 },
+    ];
+    fs.writeFileSync(path.join(runDir, 'results.jsonl'), records.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+
+    const rows = aggregateBenchmarkResults(records);
+    const reviewRow = rows.find((r) => r.type === 'code-review');
+    assert.equal(reviewRow.passRate, 0.8, 'graded code-review passRate must be 0.8, not 1.0');
+    assert.equal(reviewRow.acceptanceScore, 0.8);
+    assert.equal(reviewRow.rating, 'STRONG', '0.80 composite is STRONG, not TOP');
+
+    const rep = await generateBenchmarkReport(runDir, { allocationFile: path.join(runDir, 'missing.toml'), apply: false, print: () => {} });
+    const md = fs.readFileSync(rep.proposalPath, 'utf8');
+    assert.match(md, /\| Pass rate \| Acceptance score \|/);
+    assert.match(md, /\| code-review \| codex \| 3 \| 80% \| 0\.80 \|/);
+    assert.match(md, /\| bug-fix \| codex \| 3 \| 100% \| 1\.00 \|/);
+  } finally {
+    fs.rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+test('unified diff is empty when unchanged, provisional cells never touch diff/apply, and apply preserves comments/ordering byte-for-byte', async () => {
+  const sampleToml = [
+    '# Top-level comment about allocation',
+    '# Second comment line',
+    '',
+    '[[subscription]]',
+    'id = "claude"',
+    'label = "Claude"',
+    'tier = "paid"',
+    'headroom = "STRONG"',
+    '',
+    '[[subscription]]',
+    'id = "codex"',
+    'label = "Codex"',
+    'tier = "paid"',
+    'headroom = "STRONG"',
+    '',
+    '# Surface section comment',
+    '[[surface]]',
+    'id = "claude-code"',
+    'subscription = "claude"',
+    'kind = "cli"',
+    'label = "Claude Code"',
+    'ratings = { implementation = "FAIR", review = "TOP", testing = "STRONG" } # inline comment',
+    '',
+    '[[surface]]',
+    'id = "codex"',
+    'subscription = "codex"',
+    'kind = "cli"',
+    'label = "Codex"',
+    'ratings = { implementation = "FAIR", review = "STRONG" }',
+    '',
+    '[routes]',
+    'review = ["claude-code", "codex"]',
+    '',
+  ].join('\n');
+
+  assert.equal(unifiedDiff(sampleToml, sampleToml), '', 'unchanged file must produce empty diff');
+
+  const runDir = makeTempDir('jackalope-bench-safe-proposal-');
+  const allocDir = makeTempDir('jackalope-bench-safe-alloc-');
+  try {
+    const allocFile = path.join(allocDir, 'allocation.toml');
+    fs.writeFileSync(allocFile, sampleToml, 'utf8');
+
+    // Case 1: Only provisional cells (n=1) -> empty diff, "No changes: all cells provisional", --apply does nothing
+    const provRecords = [
+      { taskId: 'code-review-v1', type: 'code-review', round: 1, agent: 'claude-code', acceptancePassed: true, acceptanceScore: 0.6, wallMs: 3000, diffLines: 0 },
+      { taskId: 'bug-fix-v1', type: 'bug-fix', round: 1, agent: 'codex', acceptancePassed: false, acceptanceScore: 0, wallMs: 600000, diffLines: 0, timedOut: true },
+    ];
+    fs.writeFileSync(path.join(runDir, 'results.jsonl'), provRecords.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+
+    const provRep = await generateBenchmarkReport(runDir, { allocationFile: allocFile, apply: true, confirmApply: async () => true, print: () => {} });
+    assert.equal(provRep.diffText, '', 'provisional cells must produce empty diff');
+    assert.equal(provRep.applied, false);
+    assert.equal(fs.readFileSync(allocFile, 'utf8'), sampleToml, 'allocation.toml must remain byte-for-byte unchanged');
+    const provMd = fs.readFileSync(provRep.proposalPath, 'utf8');
+    assert.match(provMd, /No changes: all cells provisional/);
+    assert.match(provMd, /## Task Type to Rating Key Mapping/);
+    assert.match(provMd, /`code-review` -> `review`/);
+    assert.match(provMd, /## Timed-Out Runs/);
+
+    // Case 2: Non-provisional n=4 for claude-code code-review (TOP -> STRONG) + provisional n=1 for codex bug-fix
+    const mixedRecords = [
+      { taskId: 'code-review-v1', type: 'code-review', round: 1, agent: 'claude-code', acceptancePassed: true, acceptanceScore: 0.8, wallMs: 3000, diffLines: 0 },
+      { taskId: 'code-review-v2', type: 'code-review', round: 1, agent: 'claude-code', acceptancePassed: true, acceptanceScore: 0.8, wallMs: 3100, diffLines: 0 },
+      { taskId: 'code-review-v1', type: 'code-review', round: 2, agent: 'claude-code', acceptancePassed: true, acceptanceScore: 0.8, wallMs: 3200, diffLines: 0 },
+      { taskId: 'code-review-v2', type: 'code-review', round: 2, agent: 'claude-code', acceptancePassed: true, acceptanceScore: 0.8, wallMs: 3300, diffLines: 0 },
+      { taskId: 'bug-fix-v1', type: 'bug-fix', round: 1, agent: 'codex', acceptancePassed: true, acceptanceScore: 1, wallMs: 2000, diffLines: 2 },
+    ];
+    const scores = {
+      c1: { score: 4.5, judges: ['codex', 'antigravity'], agent: 'claude-code', type: 'code-review', taskId: 'code-review-v1', round: 1 },
+      c2: { score: 4.5, judges: ['codex', 'antigravity'], agent: 'claude-code', type: 'code-review', taskId: 'code-review-v2', round: 1 },
+    };
+    fs.writeFileSync(path.join(runDir, 'results.jsonl'), mixedRecords.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+    fs.writeFileSync(path.join(runDir, 'scores.json'), JSON.stringify(scores, null, 2), 'utf8');
+
+    const rep = await generateBenchmarkReport(runDir, { allocationFile: allocFile, apply: false, print: () => {} });
+    const md = fs.readFileSync(rep.proposalPath, 'utf8');
+    assert.match(md, /claude-code review: TOP -> STRONG \(n=4, rubric 4\.5\)/);
+
+    // Unified diff shows ONLY the single changed line with 2 lines of context
+    assert.match(rep.diffText, /^--- allocation\.toml \(current\)\n\+\+\+ allocation\.toml \(proposed\)\n@@ -20,5 \+20,5 @@/m);
+    assert.match(rep.diffText, /^-ratings = \{ implementation = "FAIR", review = "TOP", testing = "STRONG" \} # inline comment$/m);
+    assert.match(rep.diffText, /^\+ratings = \{ implementation = "FAIR", review = "STRONG", testing = "STRONG" \} # inline comment$/m);
+    assert.doesNotMatch(rep.diffText, /Top-level comment/, 'unchanged lines outside 2-line context must not appear in diff');
+
+    // --apply preserves comments, blank lines, ordering, and inline comment byte-for-byte except the changed value
+    const applied = await generateBenchmarkReport(runDir, { allocationFile: allocFile, apply: true, confirmApply: async () => true, print: () => {} });
+    assert.equal(applied.applied, true);
+    assert.ok(applied.backupPath && fs.existsSync(applied.backupPath));
+    const expectedAfter = sampleToml.replace(
+      'ratings = { implementation = "FAIR", review = "TOP", testing = "STRONG" } # inline comment',
+      'ratings = { implementation = "FAIR", review = "STRONG", testing = "STRONG" } # inline comment',
+    );
+    assert.equal(fs.readFileSync(allocFile, 'utf8'), expectedAfter, 'apply must preserve everything byte-for-byte except changed rating');
+  } finally {
+    fs.rmSync(runDir, { recursive: true, force: true });
+    fs.rmSync(allocDir, { recursive: true, force: true });
   }
 });
