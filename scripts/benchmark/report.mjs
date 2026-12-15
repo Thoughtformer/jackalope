@@ -57,6 +57,7 @@ export function aggregateBenchmarkResults(records, scores = {}) {
 
   const cells = new Map();
   for (const rec of records) {
+    if (rec.invalid || rec.invalidReason) continue;
     const k = `${rec.type}|${rec.agent}`;
     if (!cells.has(k)) cells.set(k, []);
     cells.get(k).push(rec);
@@ -165,6 +166,13 @@ export async function generateBenchmarkReport(runDir, {
   }
   if (gapNotes.length) {
     md.push('', '## Capability Gaps (Not Like-for-Like)', '', ...gapNotes);
+  }
+  const invalidRecords = records.filter((r) => r.invalid || r.invalidReason);
+  if (invalidRecords.length) {
+    md.push('', '## Invalid Runs (Excluded from Ratings)', '');
+    for (const r of invalidRecords) {
+      md.push(`- **${r.taskId} / ${r.agent}** (round ${r.round ?? 1}, ${r.wallMs ?? 0} ms): ${r.invalidReason || 'invalid: harness error'}`);
+    }
   }
   const proposalPath = path.join(runDir, 'ratings-proposal.md');
   fs.writeFileSync(proposalPath, md.join('\n') + '\n', 'utf8');

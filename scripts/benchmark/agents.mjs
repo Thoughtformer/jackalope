@@ -8,6 +8,9 @@ import { redactUserProfile } from '../../src/version.mjs';
 export const BENCHMARK_TASK_RELPATH = '.benchmark/TASK.md';
 export const BENCHMARK_SHORT_PROMPT = 'Follow the instructions in .benchmark/TASK.md and then stop.';
 
+const CODEX_WRITE_DEV_INSTRUCTIONS = 'developer_instructions="Single-turn automated benchmark. Ignore any global plan-first or fresh-session rules; apply requested file edits directly in this turn."';
+const CODEX_RO_DEV_INSTRUCTIONS = 'developer_instructions="Single-turn automated benchmark. Ignore any global plan-first or fresh-session rules; answer directly in this turn."';
+
 export const CAPABILITY_SETS = Object.freeze({
   'workspace-write': 'read files, edit files inside worktree, run only node --test',
   'read-only': 'read files only (no edits, no shell commands)',
@@ -29,11 +32,11 @@ export function formatCommandDisplay(binary, args) {
 
 /**
  * Pure argument builder for Claude Code (`claude --help`).
- * Uses `--safe-mode` (disables user CLAUDE.md/hooks/plugins while keeping normal auth),
- * `--no-session-persistence`, `--permission-prompts none`, and narrow `--tools` / `--allowedTools`.
+ * Passes each tool list as ONE comma-separated value and delivers the prompt on stdin
+ * (never places a positional prompt after variadic `--allowedTools`/`--tools`).
  * Never uses `--bare` or permission-bypass flags.
  */
-export function buildClaudeCodeArgs(access = 'read-only', shortPrompt = BENCHMARK_SHORT_PROMPT) {
+export function buildClaudeCodeArgs(access = 'read-only') {
   if (access === 'workspace-write') {
     return [
       '--print',
@@ -43,8 +46,7 @@ export function buildClaudeCodeArgs(access = 'read-only', shortPrompt = BENCHMAR
       '--permission-mode', 'acceptEdits',
       '--permission-prompts', 'none',
       '--tools', 'Read,Edit,Write,Glob,Grep,Bash',
-      '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(node --test *)',
-      shortPrompt,
+      '--allowedTools', 'Read,Edit,Write,Glob,Grep,Bash(node --test *)',
     ];
   }
   return [
@@ -55,24 +57,24 @@ export function buildClaudeCodeArgs(access = 'read-only', shortPrompt = BENCHMAR
     '--permission-mode', 'plan',
     '--permission-prompts', 'none',
     '--tools', 'Read,Glob,Grep',
-    '--allowedTools', 'Read', 'Glob', 'Grep',
-    shortPrompt,
+    '--allowedTools', 'Read,Glob,Grep',
   ];
 }
 
 /**
  * Pure argument builder for Codex (`codex exec --help`).
- * Uses `--ephemeral --ignore-user-config --ignore-rules` so user config/rules do not bias runs
- * (auth still uses CODEX_HOME). Reads the short prompt from stdin via `-`.
+ * Keeps user Windows sandbox config intact (does NOT pass `--ignore-user-config`),
+ * uses `--ephemeral --ignore-rules` plus `-c developer_instructions=...` to prevent
+ * global plan-first instructions from blocking single-turn edits, and reads the prompt on stdin (`-`).
  */
 export function buildCodexArgs(access = 'read-only') {
-  const sandbox = access === 'workspace-write' ? 'workspace-write' : 'read-only';
+  const isWrite = access === 'workspace-write';
   return [
     'exec',
-    '--sandbox', sandbox,
+    '--sandbox', isWrite ? 'workspace-write' : 'read-only',
     '--ephemeral',
-    '--ignore-user-config',
     '--ignore-rules',
+    '-c', isWrite ? CODEX_WRITE_DEV_INSTRUCTIONS : CODEX_RO_DEV_INSTRUCTIONS,
     '--json',
     '-',
   ];
@@ -104,7 +106,7 @@ export const AGENT_SPECS = Object.freeze({
     surfaceId: 'claude-code',
     binary: 'claude',
     interactiveOnly: false,
-    promptViaStdin: false,
+    promptDelivery: 'stdin',
     buildArgs: buildClaudeCodeArgs,
     capabilityGap() {
       return null;
@@ -115,7 +117,7 @@ export const AGENT_SPECS = Object.freeze({
     surfaceId: 'codex',
     binary: 'codex',
     interactiveOnly: false,
-    promptViaStdin: true,
+    promptDelivery: 'stdin',
     buildArgs: buildCodexArgs,
     capabilityGap(access) {
       if (access === 'workspace-write') {
@@ -129,7 +131,7 @@ export const AGENT_SPECS = Object.freeze({
     surfaceId: 'gemini',
     binary: 'agy',
     interactiveOnly: false,
-    promptViaStdin: false,
+    promptDelivery: 'arg-file',
     buildArgs: buildAntigravityArgs,
     capabilityGap(access) {
       if (access === 'workspace-write') {
@@ -154,13 +156,13 @@ export function getAgentSpec(name) {
     surfaceId: id,
     binary: id,
     interactiveOnly: true,
-    promptViaStdin: false,
+    promptDelivery: 'none',
     buildArgs: () => [],
     capabilityGap: () => 'Agent is interactive only (no documented non-interactive mode)',
   };
 }
 
-export function buildAgentCommand(agentName, { access = 'read-only', shortPrompt = BENCHMARK_SHORT_PROMPT } = {}) {
+export function buildAgentCommand(agentName, { access = 'read-only', taskPrompt = null, shortPrompt = BENCHMARK_SHORT_PROMPT } = {}) {
   const spec = getAgentSpec(agentName);
   const capabilitySet = CAPABILITY_SETS[access] || CAPABILITY_SETS['read-only'];
   if (spec.interactiveOnly) {
@@ -169,6 +171,7 @@ export function buildAgentCommand(agentName, { access = 'read-only', shortPrompt
       id: spec.id,
       binary: spec.binary,
       args: [],
+      promptDelivery: 'none',
       stdinPrompt: null,
       capabilitySet,
       capabilityGap: spec.capabilityGap(access),
@@ -176,12 +179,14 @@ export function buildAgentCommand(agentName, { access = 'read-only', shortPrompt
     };
   }
   const args = spec.buildArgs(access, shortPrompt);
+  const stdinPrompt = spec.promptDelivery === 'stdin' ? (taskPrompt ?? shortPrompt) : null;
   return {
     interactiveOnly: false,
     id: spec.id,
     binary: spec.binary,
     args,
-    stdinPrompt: spec.promptViaStdin ? shortPrompt : null,
+    promptDelivery: spec.promptDelivery,
+    stdinPrompt,
     capabilitySet,
     capabilityGap: spec.capabilityGap(access),
     display: formatCommandDisplay(spec.binary, args),
