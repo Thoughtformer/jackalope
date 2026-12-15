@@ -113,19 +113,21 @@ export function providerUsageBlocked(id, observation, preferences, now) {
 }
 
 export function routeJob(job, providers, quotas, preferences, now = Date.now(), routes = taskRoutes) {
+  const resolved = resolveTaskRoute(job.task, preferences, job.providerId, routes);
   const candidates = job.providerPinned && job.providerId
     ? [job.providerId]
-    : resolveTaskRoute(job.task, preferences, job.providerId, routes)?.order ?? routes[job.task] ?? [];
+    : [...new Set([...(resolved?.order ?? []), ...(routes[job.task] ?? [])])];
   const order = [...new Set([job.providerId, ...candidates])].filter(Boolean);
-  const eligible = order.flatMap((id) => {
+  const available = order.flatMap((id) => {
     const provider = providers.find((entry) => entry.id === id);
     if (!provider?.available || job.excludedProviders?.includes(id)) return [];
     if (job.access === 'workspace' && (provider.mode !== 'cli' || provider.supportsWorkspaceWrite !== true)) return [];
-    const quota = quotas[id];
-    if (providerUsageBlocked(id, quota, preferences, now)) return [];
     if (job.modelPinned && !provider.models.includes(job.model)) return [];
     return [provider];
   });
+  const eligible = preferences?.autoSwitch === false
+    ? (available[0] && !providerUsageBlocked(available[0].id, quotas[available[0].id], preferences, now) ? [available[0]] : [])
+    : available.filter((provider) => !providerUsageBlocked(provider.id, quotas[provider.id], preferences, now));
   const provider = eligible[0];
   if (!provider) return null;
   let model = job.modelPinned ? job.model : null;
@@ -193,9 +195,9 @@ export function explainRouteChoice(job, route, allocation = null, preferences = 
     return `${agent}: continued existing session for ${taskName}.`;
   }
   const savedOrder = preferences?.routes?.[job.task];
-  if (Array.isArray(savedOrder) && savedOrder.length) {
+  if (Array.isArray(savedOrder) && savedOrder.length && savedOrder.includes(agent)) {
     const pos = savedOrder.indexOf(agent);
-    const rank = pos === 0 ? 'first choice' : pos > 0 ? `fallback #${pos}` : 'in order';
+    const rank = pos === 0 ? 'first choice' : `fallback #${pos}`;
     return `${agent}: ${rank} in your saved route for ${taskName} (available and within usage limit).`;
   }
   const routeSource = allocation?.routeSources?.[job.task];
