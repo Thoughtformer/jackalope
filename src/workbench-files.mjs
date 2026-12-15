@@ -150,7 +150,8 @@ export function createFileActions(context) {
         bin = 'xdg-open';
         args = [href];
       }
-      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
+      // Explorer must be visible, and takes its own quoting for paths with spaces.
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: !windows, windowsVerbatimArguments: windows });
       await once(child, 'spawn');
       child.unref();
       return { url: href, opened: true };
@@ -187,7 +188,7 @@ export function createFileActions(context) {
       let bin, args;
       if (windows) {
         bin = 'explorer.exe';
-        args = useSelect ? ['/select,', targetPath] : [targetPath];
+        args = [useSelect ? `/select,"${targetPath}"` : `"${targetPath}"`];
       } else if (process.platform === 'darwin') {
         bin = 'open';
         args = useSelect ? ['-R', targetPath] : [targetPath];
@@ -195,7 +196,8 @@ export function createFileActions(context) {
         bin = 'xdg-open';
         args = [isDir ? targetPath : dirname(targetPath)];
       }
-      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
+      // Explorer must be visible, and takes its own quoting for paths with spaces.
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: !windows, windowsVerbatimArguments: windows });
       await once(child, 'spawn');
       child.unref();
       return { path: display, opened: true };
@@ -207,7 +209,7 @@ export function createFileActions(context) {
       let bin, args;
       if (windows) {
         bin = 'explorer.exe';
-        args = hasFile ? ['/select,', handbookPath] : [folderDir];
+        args = [hasFile ? `/select,"${handbookPath}"` : `"${folderDir}"`];
       } else if (process.platform === 'darwin') {
         bin = 'open';
         args = hasFile ? ['-R', handbookPath] : [folderDir];
@@ -233,7 +235,7 @@ export function createFileActions(context) {
       let bin, args;
       if (windows) {
         bin = 'explorer.exe';
-        args = selectFile ? ['/select,', selectFile] : [logDir];
+        args = [selectFile ? `/select,"${selectFile}"` : `"${logDir}"`];
       } else if (process.platform === 'darwin') {
         bin = 'open';
         args = selectFile ? ['-R', selectFile] : [logDir];
@@ -241,7 +243,8 @@ export function createFileActions(context) {
         bin = 'xdg-open';
         args = [logDir];
       }
-      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
+      // Explorer must be visible, and takes its own quoting for paths with spaces.
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: !windows, windowsVerbatimArguments: windows });
       await once(child, 'spawn');
       child.unref();
       return { path: selectFile || logDir, opened: true };
