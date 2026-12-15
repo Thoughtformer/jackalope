@@ -2,6 +2,8 @@
 
 import {
   CHAT_CHOICES,
+  PROGRESS_MASCOT_SIZE_PX,
+  SKILLS_NO_AGENT_NOTE,
   STARTER_JOBS,
   TOTAL_STEPS,
   WIZARD_COPY,
@@ -9,6 +11,7 @@ import {
   buildByHelperSummary,
   buildChoiceConfirmation,
   buildReviewChecklist,
+  canShowSkillsChoice,
   computeMascotProgress,
   countPlannedWizardSteps,
   createInitialWizardState,
@@ -71,7 +74,7 @@ function trapFocus(dialog, event) {
  *   saveTheme: (themeId: string) => Promise<void>,
  *   onboardHelper?: (
  *     helper: { id: string, label: string, catalogId: string | null, customBinary?: string },
- *     onSignInPrompt: (info: { label: string, onConfirm: () => Promise<void>, onSkip?: () => void, onReopen?: () => Promise<void> | void, onLater?: () => void }) => void,
+ *     onSignInPrompt: (info: { label: string, signInMode?: 'browser' | 'terminal', onConfirm: () => Promise<void>, onSkip?: () => void, onReopen?: () => Promise<void> | void, onLater?: () => void }) => void,
  *     opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void },
  *   ) => Promise<{ ok: boolean, message?: string, details?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
  *   installHelper?: (
@@ -80,7 +83,7 @@ function trapFocus(dialog, event) {
  *   ) => Promise<{ ok: boolean, message?: string, details?: string, activeRun?: any }>,
  *   connectHelper?: (
  *     helper: { id: string, label: string, catalogId: string | null, customBinary?: string },
- *     onSignInPrompt: (info: { label: string, onConfirm: () => Promise<void>, onSkip?: () => void, onReopen?: () => Promise<void> | void, onLater?: () => void }) => void,
+ *     onSignInPrompt: (info: { label: string, signInMode?: 'browser' | 'terminal', onConfirm: () => Promise<void>, onSkip?: () => void, onReopen?: () => Promise<void> | void, onLater?: () => void }) => void,
  *     opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void },
  *   ) => Promise<{ ok: boolean, message?: string, details?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
  *   cancelOnboardingRun?: (runId: string) => Promise<any>,
@@ -111,6 +114,43 @@ export function createGuidedSetup(deps) {
   let applyAbort = null;
   /** @type {ReturnType<typeof setInterval> | null} */
   let elapsedTimer = null;
+  /** @type {((event: Event) => void) | null} */
+  let agentsChangedListener = null;
+
+  function detachAgentsChangedListener() {
+    if (agentsChangedListener && typeof window !== 'undefined') {
+      window.removeEventListener('jackalope:agents-changed', agentsChangedListener);
+      agentsChangedListener = null;
+    }
+  }
+
+  function attachAgentsChangedListener() {
+    detachAgentsChangedListener();
+    if (typeof window === 'undefined') return;
+    agentsChangedListener = () => {
+      if (!state || !dialog?.isConnected || !dialog.open) return;
+      void Promise.all([
+        deps.loadHelpers().catch(() => null),
+        deps.loadSkills().catch(() => null),
+      ]).then(([refreshedHelpers, refreshedSkills]) => {
+        if (!state || !dialog?.isConnected || !dialog.open) return;
+        if (Array.isArray(refreshedHelpers)) {
+          state.helpers = refreshedHelpers.map(normalizeHelperOption);
+          for (const h of state.helpers) {
+            if (h.found && !h.unsupported && !state.selectedHelpers.includes(h.id)) {
+              state.selectedHelpers.push(h.id);
+            }
+          }
+          syncRoleSuggestions();
+        }
+        if (Array.isArray(refreshedSkills)) {
+          availableSkills = refreshedSkills;
+        }
+        if (!applying && !finished) render();
+      });
+    };
+    window.addEventListener('jackalope:agents-changed', agentsChangedListener);
+  }
 
   function stopElapsedTimer() {
     if (elapsedTimer) {
@@ -200,6 +240,7 @@ export function createGuidedSetup(deps) {
   /** @param {'completed' | 'skipped'} status */
   function closeWizard(status) {
     stopElapsedTimer();
+    detachAgentsChangedListener();
     if (applyAbort) {
       applyAbort.abort();
       applyAbort = null;
@@ -343,6 +384,10 @@ export function createGuidedSetup(deps) {
   function renderStepBody(body) {
     if (!state) return;
     const stepDef = activeSteps()[state.step];
+    if (stepDef.id === 'skills' && !canShowSkillsChoice(state.helpers, availableSkills)) {
+      body.append(el('p', SKILLS_NO_AGENT_NOTE, 'guided-setup-text guided-setup-skills-note'));
+      return;
+    }
     body.append(el('p', stepDef.text, 'guided-setup-text'));
 
     if (stepDef.id === 'git') {
@@ -847,6 +892,9 @@ export function createGuidedSetup(deps) {
 
       /** @type {Map<string, { li: HTMLLIElement, status: string, startedAt: number, endedAt: number | null, elapsedEl: HTMLElement | null }>} */
       const rows = new Map();
+      /** @type {Array<{ key: string, label: string, ok: boolean, status: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, retry?: () => Promise<any> }> | null} */
+      let currentSummary = null;
+      let currentChatDockSkipped = false;
 
       const updateOverall = (indeterminate = false) => {
         const total = Math.max(plannedTotal, rows.size);
@@ -861,19 +909,59 @@ export function createGuidedSetup(deps) {
           total,
           indeterminate: waitingSignIn,
           barWidthPx: barWidth,
-          spriteWidthPx: 20,
+          spriteWidthPx: PROGRESS_MASCOT_SIZE_PX,
         });
         progressTrack.dataset.mode = pos.mode;
         progressTrack.setAttribute('aria-valuemax', String(Math.max(1, total)));
         progressTrack.setAttribute('aria-valuenow', String(completedCount));
         progressFill.style.width = `${pos.fillPercent}%`;
         progressMascot.style.left = `${pos.leftPx}px`;
-        progressMascot.dataset.running = (applying && (waitingSignIn || completedCount < total)) ? 'true' : 'false';
+        const isRunning = applying && (pos.mode === 'indeterminate' || completedCount < total);
+        progressMascot.dataset.running = isRunning ? 'true' : 'false';
+        progressMascot.classList.toggle('is-running', isRunning);
         if (total > 0) {
           overallText.textContent = `${completedCount} of ${total} done`;
         }
       };
       updateOverall(false);
+
+      /**
+       * Unified retry handler for both progress-row and finish-summary Try again buttons.
+       * Always changes visible state immediately and keeps progress + finish summary in sync.
+       * @param {string} stepKey
+       * @param {string} stepLabel
+       * @param {(() => Promise<any>) | undefined} retryFn
+       * @param {any} [summaryItem]
+       */
+      const triggerRetry = async (stepKey, stepLabel, retryFn, summaryItem = null) => {
+        if (typeof retryFn !== 'function') return null;
+        applying = true;
+        updateRow({ key: stepKey, label: stepLabel, status: 'running', phase: 'Retrying…' });
+        updateOverall(false);
+        let res = null;
+        try {
+          res = await retryFn();
+          if (res && summaryItem) {
+            summaryItem.ok = Boolean(res.ok);
+            summaryItem.status = res.status || (res.ok ? 'done' : 'failed');
+            summaryItem.message = res.message;
+            summaryItem.details = res.details;
+            summaryItem.logFile = res.logFile ?? summaryItem.logFile;
+            summaryItem.logTail = res.logTail ?? summaryItem.logTail;
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          updateRow({ key: stepKey, label: stepLabel, status: 'failed', phase: 'Needs attention', message: msg, retry: retryFn });
+        } finally {
+          applying = false;
+          signInBox.hidden = true;
+          updateOverall(false);
+          if (finished && currentSummary && dlg.isConnected && dlg.open) {
+            renderDone(container, { chatDockSkipped: currentChatDockSkipped, summary: currentSummary, onRetryItem: triggerRetry });
+          }
+        }
+        return res;
+      };
 
       elapsedTimer = setInterval(() => {
         if (signal.aborted || !dlg.isConnected) {
@@ -946,8 +1034,8 @@ export function createGuidedSetup(deps) {
             retryBtn.type = 'button';
             retryBtn.addEventListener('click', () => {
               retryBtn.disabled = true;
-              updateRow({ key: step.key, label: step.label, status: 'running', phase: 'Retrying…' });
-              void step.retry?.();
+              const match = currentSummary?.find((s) => s.key === step.key) || null;
+              void triggerRetry(step.key, step.label, step.retry, match);
             });
             btnRow.append(retryBtn);
           }
@@ -990,44 +1078,78 @@ export function createGuidedSetup(deps) {
           signInBox.hidden = true;
           resolve(res);
         };
-        Promise.resolve(runnerFn(helper, ({ label, onConfirm, onSkip, onReopen, onLater }) => {
+        Promise.resolve(runnerFn(helper, ({ label, signInMode, onConfirm, onSkip, onReopen, onLater }) => {
           if (settled || signal.aborted) return;
-          stepOpts?.onPhase?.('Waiting for you to sign in in your browser');
+          const isTerminalSignIn = signInMode === 'terminal' || helper.id === 'agy';
+          stepOpts?.onPhase?.(isTerminalSignIn ? 'Sign in in a terminal pane' : 'Waiting for you to sign in in your browser');
           signInBox.replaceChildren();
           signInBox.hidden = false;
           updateOverall(true);
-          signInBox.append(el('p', `Waiting for you to sign in to ${label} (a page opened in your browser).`));
-          const actionsRow = el('div', '', 'guided-setup-signin-actions');
-          const confirmBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.signedInButton, 'btn btn-compact primary'));
-          confirmBtn.type = 'button';
-          confirmBtn.addEventListener('click', async () => {
-            confirmBtn.disabled = true;
-            try { await onConfirm(); } catch {}
-            signInBox.hidden = true;
-          });
-          actionsRow.append(confirmBtn);
-          if (typeof onReopen === 'function') {
-            const reopenBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.openAgainButton, 'btn btn-compact'));
-            reopenBtn.type = 'button';
-            reopenBtn.addEventListener('click', () => { void onReopen(); });
-            actionsRow.append(reopenBtn);
-          }
-          const laterLabel = typeof onLater === 'function' ? WIZARD_COPY.signInLaterButton : WIZARD_COPY.skipStepButton;
-          const skipBtn = /** @type {HTMLButtonElement} */ (el('button', laterLabel, 'btn btn-compact'));
-          skipBtn.type = 'button';
-          skipBtn.addEventListener('click', () => {
-            try { (onLater || onSkip)?.(); } catch {}
-            finishStep({
-              ok: false,
-              pending: typeof onLater === 'function',
-              skipped: typeof onLater !== 'function',
-              message: typeof onLater === 'function'
-                ? `Sign in to ${label} later in Accounts.`
-                : `Skipped ${label}. You can add it later in Accounts.`,
+          if (isTerminalSignIn) {
+            signInBox.append(el('p', `${label} signs in the first time you open it in a terminal pane.`));
+            const actionsRow = el('div', '', 'guided-setup-signin-actions');
+            if (typeof onReopen === 'function') {
+              const openBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.openItNowButton, 'btn btn-compact primary'));
+              openBtn.type = 'button';
+              openBtn.addEventListener('click', () => { void onReopen(); });
+              actionsRow.append(openBtn);
+            }
+            const confirmBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.signedInButton, 'btn btn-compact'));
+            confirmBtn.type = 'button';
+            confirmBtn.addEventListener('click', async () => {
+              confirmBtn.disabled = true;
+              try { await onConfirm(); } catch {}
+              signInBox.hidden = true;
             });
-          });
-          actionsRow.append(skipBtn);
-          signInBox.append(actionsRow);
+            actionsRow.append(confirmBtn);
+            const laterBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.doItLaterButton, 'btn btn-compact'));
+            laterBtn.type = 'button';
+            laterBtn.addEventListener('click', () => {
+              try { (onLater || onSkip)?.(); } catch {}
+              finishStep({
+                ok: false,
+                pending: true,
+                message: `${label} signs in the first time you open it in a terminal pane.`,
+              });
+            });
+            actionsRow.append(laterBtn);
+            signInBox.append(actionsRow);
+          } else {
+            signInBox.append(el('p', `Waiting for you to sign in to ${label} (a page opened in your browser).`));
+            const actionsRow = el('div', '', 'guided-setup-signin-actions');
+            const confirmBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.signedInButton, 'btn btn-compact primary'));
+            confirmBtn.type = 'button';
+            confirmBtn.addEventListener('click', async () => {
+              confirmBtn.disabled = true;
+              try { await onConfirm(); } catch {}
+              signInBox.hidden = true;
+            });
+            actionsRow.append(confirmBtn);
+            if (typeof onReopen === 'function') {
+              const reopenBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.openAgainButton, 'btn btn-compact'));
+              reopenBtn.type = 'button';
+              reopenBtn.addEventListener('click', () => { void onReopen(); });
+              actionsRow.append(reopenBtn);
+            }
+            const laterLabel = typeof onLater === 'function' ? WIZARD_COPY.signInLaterButton : WIZARD_COPY.skipStepButton;
+            const skipBtn = /** @type {HTMLButtonElement} */ (el('button', laterLabel, 'btn btn-compact'));
+            skipBtn.type = 'button';
+            skipBtn.addEventListener('click', () => {
+              try { (onLater || onSkip)?.(); } catch {}
+              finishStep({
+                ok: false,
+                pending: typeof onLater === 'function',
+                skipped: typeof onLater !== 'function',
+                message: typeof onLater === 'function'
+                  ? `Sign in to ${label} later in Accounts.`
+                  : `Skipped ${label}. You can add it later in Accounts.`,
+              });
+            });
+            actionsRow.append(skipBtn);
+            signInBox.append(actionsRow);
+          }
+          const firstAction = /** @type {HTMLButtonElement | null} */ (signInBox.querySelector('button'));
+          firstAction?.focus();
         }, stepOpts)).then(
           (res) => finishStep(res),
           (err) => {
@@ -1067,8 +1189,10 @@ export function createGuidedSetup(deps) {
       applying = false;
       finished = true;
       signInBox.hidden = true;
-      const chatDockSkipped = summary.some((s) => s.key.startsWith('chat-') && s.ok && s.docked === false);
-      renderDone(container, { chatDockSkipped, summary });
+      updateOverall(false);
+      currentSummary = summary;
+      currentChatDockSkipped = summary.some((s) => s.key.startsWith('chat-') && s.ok && s.docked === false);
+      renderDone(container, { chatDockSkipped: currentChatDockSkipped, summary, onRetryItem: triggerRetry });
       ensureBodyVisible(dlg, container);
     } catch {
       stopElapsedTimer();
@@ -1084,7 +1208,7 @@ export function createGuidedSetup(deps) {
 
   /**
    * @param {HTMLElement} container
-   * @param {{ chatDockSkipped?: boolean, summary?: Array<{ key: string, label: string, ok: boolean, status: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, retry?: () => Promise<any> }> }} [opts]
+   * @param {{ chatDockSkipped?: boolean, summary?: Array<{ key: string, label: string, ok: boolean, status: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, retry?: () => Promise<any> }>, onRetryItem?: (key: string, label: string, retryFn: (() => Promise<any>) | undefined, item: any) => Promise<any> }} [opts]
    */
   function renderDone(container, opts = {}) {
     const existingDone = container.querySelector('.guided-setup-done');
@@ -1109,6 +1233,10 @@ export function createGuidedSetup(deps) {
           retryBtn.addEventListener('click', async () => {
             retryBtn.disabled = true;
             retryBtn.textContent = 'Retrying…';
+            if (typeof opts.onRetryItem === 'function') {
+              await opts.onRetryItem(item.key, item.label, item.retry, item);
+              return;
+            }
             try {
               const res = await item.retry?.();
               if (res) {
@@ -1118,7 +1246,7 @@ export function createGuidedSetup(deps) {
                 item.details = res.details;
               }
             } finally {
-              renderDone(container, { chatDockSkipped: opts.chatDockSkipped, summary });
+              renderDone(container, { chatDockSkipped: opts.chatDockSkipped, summary, onRetryItem: opts.onRetryItem });
             }
           });
           rowBtns.append(retryBtn);
@@ -1175,7 +1303,12 @@ export function createGuidedSetup(deps) {
     if (stepId === 'workflows') return { requiresChoice: true, answered: state.useWorkflow !== null };
     if (stepId === 'roles') return { requiresChoice: !state.rolesSubScreen, answered: state.useRoles !== null };
     if (stepId === 'routing') return { requiresChoice: true, answered: state.useRouting !== null };
-    if (stepId === 'skills') return { requiresChoice: true, answered: state.useSkills !== null };
+    if (stepId === 'skills') {
+      if (!canShowSkillsChoice(state.helpers, availableSkills)) {
+        return { requiresChoice: false, answered: true };
+      }
+      return { requiresChoice: true, answered: state.useSkills !== null };
+    }
     return { requiresChoice: false, answered: true };
   }
 
@@ -1290,6 +1423,7 @@ export function createGuidedSetup(deps) {
         currentThemeId: deps.getCurrentThemeId(),
         gitAvailable: gitStatus?.available !== false,
       });
+      attachAgentsChangedListener();
       render();
     },
     close() {

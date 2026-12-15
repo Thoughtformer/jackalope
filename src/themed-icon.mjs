@@ -3,9 +3,9 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
-const DEFAULT_THEME = 'green-crt';
-const DEFAULT_CHROMA = '#46ff7c';
-const DEFAULT_WELL = '#0a100c';
+export const DEFAULT_THEME = 'default-dark';
+export const DEFAULT_CHROMA = '#68b8ff';
+export const DEFAULT_WELL = '#0c0e12';
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);

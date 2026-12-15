@@ -38,16 +38,16 @@ export function buildTerminalTheme() {
    * @param {string} fallback
    */
   const tok = (name, fallback) => css.getPropertyValue('--' + name).trim() || fallback;
-  const well = tok('well', '#040705');
-  const ink = tok('ink', '#d4f7dc');
-  const muted = tok('muted', '#7eb58c');
-  const olive = tok('olive', '#5de084');
-  const phosphor = tok('phosphor', '#46ff7c');
-  const bright = tok('phosphor-bright', '#7aff9e');
-  const dim = tok('phosphor-dim', '#102e1a');
-  const lineStrong = tok('line-strong', '#2d593a');
-  const attention = tok('attention', '#b6ff2e');
-  const problem = tok('problem', '#ff8e80');
+  const well = tok('well', '#0c0e12');
+  const ink = tok('ink', '#e7edf5');
+  const muted = tok('muted', '#a6b3c5');
+  const olive = tok('olive', '#7fafd9');
+  const phosphor = tok('phosphor', '#68b8ff');
+  const bright = tok('phosphor-bright', '#a5d6ff');
+  const dim = tok('phosphor-dim', '#173047');
+  const lineStrong = tok('line-strong', '#536176');
+  const attention = tok('attention', '#ffd166');
+  const problem = tok('problem', '#ff928a');
   if (document.documentElement.dataset.theme === 'green-crt') {
     return {
       background: well, foreground: ink, cursor: bright, selectionBackground: dim,

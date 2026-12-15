@@ -30,7 +30,9 @@ export const WIZARD_COPY = Object.freeze({
   doneTitle: "You're all set!",
   continueWithoutButton: 'Continue without these',
   openAgainButton: 'Open again',
+  openItNowButton: 'Open it now',
   signInLaterButton: "Continue, I'll sign in later",
+  doItLaterButton: "Continue, I'll do it later",
   copyDetailsButton: 'Copy details',
   openLogFolderButton: 'Open log folder',
   openProjectButton: 'Open a project',
@@ -226,7 +228,7 @@ function defaultHelperDescription(id) {
  *   gitAvailable?: boolean,
  * }} [opts]
  */
-export function createInitialWizardState({ helpers = [], currentThemeId = 'green-crt', gitAvailable = true } = {}) {
+export function createInitialWizardState({ helpers = [], currentThemeId = 'default-dark', gitAvailable = true } = {}) {
   const normalizedHelpers = helpers.map(normalizeHelperOption);
   const preTicked = normalizedHelpers.filter((h) => h.found && !h.unsupported).map((h) => h.id);
   return {
@@ -593,20 +595,35 @@ export function findBannedJargon(text) {
 export const DEFAULT_STEP_TIMEOUT_MS = 45_000;
 export const DEFAULT_INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
 export const NO_AGENT_DETECTED_NOTE = 'Install at least one agent to use this. You can do that in Settings > Agents.';
+export const SKILLS_NO_AGENT_NOTE = 'Skills teach a helper to do something well. Once at least one agent is installed and connected, open Library > Skills to see and add them.';
+export const PROGRESS_MASCOT_SIZE_PX = 20;
+export const PROGRESS_BAR_HEIGHT_PX = 28;
 
 /**
  * Pure check: returns true when at least one agent is installed or available.
- * @param {Array<{ installed?: boolean, available?: boolean, state?: string, uiState?: string }> | null | undefined} agents
+ * @param {Array<{ installed?: boolean, available?: boolean, found?: boolean, ready?: boolean, unsupported?: boolean, state?: string, uiState?: string }> | null | undefined} agents
  * @returns {boolean}
  */
 export function hasDetectedAgent(agents) {
   if (!Array.isArray(agents) || !agents.length) return false;
   return agents.some((a) => {
-    if (!a || typeof a !== 'object') return false;
-    if (a.installed === true || a.available === true) return true;
+    if (!a || typeof a !== 'object' || a.unsupported === true) return false;
+    if (a.installed === true || a.available === true || a.found === true || a.ready === true) return true;
     const st = String(a.uiState ?? a.state ?? '').toLowerCase();
-    return ['ready', 'signed_in', 'installed', 'needs_signin', 'installed_unverified'].includes(st);
+    return ['ready', 'signed_in', 'installed', 'needs_signin', 'needs-signin', 'installed_unverified'].includes(st);
   });
+}
+
+/**
+ * Pure check: Skills step only shows the Yes/No choice and list when at least one
+ * agent is detected AND skills can be listed.
+ * @param {Array<any> | null | undefined} helpers
+ * @param {Array<any> | null | undefined} skills
+ * @returns {boolean}
+ */
+export function canShowSkillsChoice(helpers, skills) {
+  if (!hasDetectedAgent(helpers)) return false;
+  return Array.isArray(skills) && skills.length > 0;
 }
 
 /**
@@ -620,7 +637,7 @@ export function computeMascotProgress({
   total = 0,
   indeterminate = false,
   barWidthPx = 200,
-  spriteWidthPx = 20,
+  spriteWidthPx = PROGRESS_MASCOT_SIZE_PX,
 } = {}) {
   const safeSprite = Math.max(1, Number(spriteWidthPx) || 20);
   const safeBar = Math.max(safeSprite, Number(barWidthPx) || 200);

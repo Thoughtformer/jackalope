@@ -272,14 +272,17 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     return active;
   }
 
-  function phaseLabelFor(phase, status, message = '') {
+  function phaseLabelFor(phase, status, message = '', signInMode = 'browser') {
     if (status === 'completed' || status === 'done') return 'Done';
     if (status === 'failed') return 'Needs attention';
     if (status === 'canceled') return 'Canceled';
     if (phase === 'detect') return 'Checking';
     if (phase === 'install') return /download/i.test(message) ? 'Downloading' : 'Installing';
     if (phase === 'sign-in') {
-      return status === 'waiting' ? 'Waiting for you to sign in in your browser' : 'Checking sign-in';
+      if (status === 'waiting') {
+        return signInMode === 'terminal' ? 'Sign in in a terminal pane' : 'Waiting for you to sign in in your browser';
+      }
+      return 'Checking sign-in';
     }
     if (phase === 'verify') return 'Checking';
     if (phase === 'save') return 'Saving';
@@ -303,7 +306,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     return { installed: true, version };
   }
 
-  async function startOnboardingRun({ entry, preset, placement, force = false, mode = 'full', attachIfRunning = false }) {
+  async function startOnboardingRun({ entry, preset, placement, force = false, mode = 'full', attachIfRunning = false, restartIfRunning = false }) {
     const agentKey = String(entry.id || entry.providerId || '').toLowerCase();
     const isConnectOnly = mode === 'connect-only';
     const isInstallOnly = mode === 'install-only';
@@ -361,24 +364,32 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     }
 
     if (existingLock) {
-      if (attachIfRunning) {
+      if (isConnectOnly && restartIfRunning) {
+        const oldRun = onboardingRuns.get(existingLock.runId);
+        try {
+          oldRun?.controller.abort();
+          oldRun?.confirmSignedIn?.();
+        } catch {}
+        lockMap.delete(agentKey);
+      } else if (attachIfRunning) {
         return { runId: existingLock.runId, attached: true };
-      }
-      throw Object.assign(
-        new Error(`Another setup is already running for ${existingLock.label}.`),
-        {
-          statusCode: 409,
-          code: 'onboarding-busy',
-          activeRun: {
-            runId: existingLock.runId,
-            agentId: existingLock.agentId,
-            label: existingLock.label,
-            phase: existingLock.phase,
-            phaseLabel: existingLock.phaseLabel,
-            startedAt: existingLock.startedAt,
+      } else {
+        throw Object.assign(
+          new Error(`Another setup is already running for ${existingLock.label}.`),
+          {
+            statusCode: 409,
+            code: 'onboarding-busy',
+            activeRun: {
+              runId: existingLock.runId,
+              agentId: existingLock.agentId,
+              label: existingLock.label,
+              phase: existingLock.phase,
+              phaseLabel: existingLock.phaseLabel,
+              startedAt: existingLock.startedAt,
+            },
           },
-        },
-      );
+        );
+      }
     }
 
     const runId = randomUUID();
@@ -406,6 +417,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       message: `Starting setup for ${entry.label || entry.id}...`,
       needsUser: null,
       waitingForUser: false,
+      signInMode: Array.isArray(entry.signIn?.login) && entry.signIn.login.length ? 'browser' : 'terminal',
       details: '',
       logFile: null,
       logTail: '',
@@ -455,8 +467,9 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         if (currentLock?.runId === runId) {
           currentLock.lastHeartbeatAt = clock();
         }
+        if (event.signInMode) runState.signInMode = event.signInMode;
         runState.phase = event.phase;
-        runState.phaseLabel = phaseLabelFor(event.phase, event.status, event.message);
+        runState.phaseLabel = phaseLabelFor(event.phase, event.status, event.message, runState.signInMode);
         if (Object.hasOwn(runState.phases, event.phase)) {
           runState.phases[event.phase] = { status: event.status, message: redactAndCap(event.message, 500) };
         }
@@ -2009,6 +2022,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         }
         const mode = ['full', 'install-only', 'connect-only'].includes(input?.mode) ? input.mode : 'full';
         const attachIfRunning = input?.attachIfRunning === true;
+        const restartIfRunning = input?.restartIfRunning === true;
         let entry;
         if (typeof input.catalogId === 'string' && input.catalogId.trim()) {
           const { entries } = await loadAgentCatalog();
@@ -2045,6 +2059,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           force: input.force === true,
           mode,
           attachIfRunning,
+          restartIfRunning,
         });
       }
       case 'agents.add.active': {
@@ -2261,7 +2276,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             try {
               const ts = values.themeSettings;
               writeThemedIcon({
-                theme: typeof ts.selected === 'string' ? ts.selected : 'green-crt',
+                theme: typeof ts.selected === 'string' ? ts.selected : 'default-dark',
                 chroma: typeof ts.logo === 'string' ? ts.logo : undefined,
                 well: ts.colors && typeof ts.colors.well === 'string' ? ts.colors.well : undefined,
               });

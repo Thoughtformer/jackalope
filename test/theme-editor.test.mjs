@@ -17,7 +17,7 @@ test('normalizeTheme merges defaults, lowercases hex, and rejects malformed inpu
   const normalized = normalizeTheme({ colors: { well: '#ABCDEF', phosphor: '#123456' }, logo: '#FF00AA' });
   assert.equal(normalized.colors.well, '#abcdef');
   assert.equal(normalized.colors.phosphor, '#123456');
-  assert.equal(normalized.colors.background, presets['green-crt'].colors.background);
+  assert.equal(normalized.colors.background, presets['default-dark'].colors.background);
   assert.equal(normalized.logo, '#ff00aa');
 
   const withDefaultLogo = normalizeTheme({ colors: {} });

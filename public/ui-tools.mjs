@@ -67,7 +67,7 @@ import { mountRacePane } from './pane-race.mjs';
 import { mountLedgerPane } from './pane-ledger.mjs';
 export { createWorkbenchUi };
 
-export const defaultLogoChroma = '#46ff7c';
+export const defaultLogoChroma = '#68b8ff';
 const logoSources = {
   idle: '/assets/jackalope-mono-idle.png',
   leap: '/assets/jackalope-mono-leap.png',
@@ -143,7 +143,7 @@ function updateAppIcon(idleDataUrl, accentColor) {
     ctx.lineTo(pad, pad + r);
     ctx.quadraticCurveTo(pad, pad, pad + r, pad);
     ctx.closePath();
-    const bg = getComputedStyle(document.documentElement).getPropertyValue('--well').trim() || '#0a100c';
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--well').trim() || '#0c0e12';
     ctx.fillStyle = bg;
     ctx.fill();
     ctx.lineWidth = 2.5;
@@ -161,7 +161,7 @@ function updateAppIcon(idleDataUrl, accentColor) {
       window.chrome.webview.postMessage({
         action: 'window.icon',
         png: dataUrl.split(',')[1],
-        theme: document.documentElement.dataset.theme || 'green-crt',
+        theme: document.documentElement.dataset.theme || 'default-dark',
         chroma: accentColor,
         well: bg,
       });
