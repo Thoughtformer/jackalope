@@ -1,8 +1,43 @@
+<div align="center">
+
 # J.A.C.K.A.L.O.P.E.
+
+**One local control room for your AI coding agents, paid CLIs and free web chats side by side.**
+
+[![Release](https://img.shields.io/github/v/release/Thoughtformer/jackalope)](https://github.com/Thoughtformer/jackalope/releases/latest)
+[![CI](https://github.com/Thoughtformer/jackalope/actions/workflows/ci.yml/badge.svg)](https://github.com/Thoughtformer/jackalope/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/Thoughtformer/jackalope)](LICENSE)
+
+![J.A.C.K.A.L.O.P.E. demo: control room, accounts, settings, welcome and guide](docs/assets/showcase/demo.gif)
+
+![J.A.C.K.A.L.O.P.E. control room](docs/assets/showcase/hero-control-room.png)
+
+</div>
 
 J.A.C.K.A.L.O.P.E. is a local, Windows-first control room for running and coordinating AI coding agents side by side — terminals, docked web chats, files, diffs, parallel worktree comparisons, and quota-aware routing in one tiling desktop workbench built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2** host.
 
-![J.A.C.K.A.L.O.P.E. Workbench](docs/assets/workbench-preview.png)
+## Why Jackalope
+
+- **One control room.** Paid CLI agents (Claude Code, Codex, Antigravity) and docked free web chats (ChatGPT, Claude, Gemini, Grok) live in one tiling window next to your files, changes and editor.
+- **Roles with backups and usage-aware routing.** Each role has backups; an agent under 5% remaining quota is skipped, and a Why line explains every routing choice.
+- **A ledger of who did what.** A searchable per-project timeline records which agent did what.
+- **Guided first-run setup.** The Welcome screen walks you through installing helpers, picking a starter layout and signing in.
+- **Zero-dependency local app.** No npm runtime dependencies, Node.js >= 24, loopback only, with a per-launch token.
+- **Built for agents too.** A technical agent handbook ([docs/AGENT-HANDBOOK.md](docs/AGENT-HANDBOOK.md)) and a blind-scored benchmark harness ([docs/BENCHMARK.md](docs/BENCHMARK.md)) let you measure your own agents.
+
+## Layout and colors
+
+The default theme is dark: background `#0c0e12` and accent `#68b8ff` (defined in `public/style.css`). The default `flow-state` layout puts a terminal with agent tabs, docked chat slots, Files, Editor, Changes and Log Editor in one window; every pane can be dragged, linked and saved as a named layout. Ten theme presets are available in Settings.
+
+## Install on Windows (ZIP)
+
+1. Open the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest) and download the `jackalope-v*-win-x64.zip` and its `.sha256` file.
+2. Verify the checksum (`Get-FileHash .\jackalope-v*-win-x64.zip -Algorithm SHA256`) against the `.sha256` file.
+3. Extract the ZIP and double-click `Jackalope.Desktop.exe` (Node.js is bundled). The build is unsigned, so SmartScreen may ask for **More info, Run anyway**.
+4. On the Welcome screen choose **I'm new - help me set up**.
+
+How it was designed, built and verified: [docs/HOW-IT-WAS-BUILT.md](docs/HOW-IT-WAS-BUILT.md).
+
 
 - **Who it is for:** Developers, builders, and hobbyists who already use one or more AI coding assistants and want a single local workspace to route tasks, compare outputs, and enforce project guardrails without a cloud wrapper or extra API billing.
 - **Install on Windows (self-contained ZIP):** Download `jackalope-v0.3.2-win-x64.zip` and its `.sha256` file from [GitHub Releases](https://github.com/Thoughtformer/jackalope/releases), verify the checksum, extract the folder, and double-click `Jackalope.Desktop.exe` to start guided first-run setup (Node.js 24 LTS is bundled; Git is optional).
