@@ -208,8 +208,12 @@ When a task is routed, Jackalope follows three steps in order (also shown in the
 3. **Availability and remaining usage:** Skips any helper that is unavailable, cannot edit files for a write task, or has hit its usage block threshold (default **5%** left).
 
 **Not yet implemented:**
-- Measured ratings learned from your own past task outcomes (ratings remain provisional for now).
+- Automatic ratings learned live from your past task outcomes (ratings remain provisional until you measure them yourself).
 - Dynamic re-ranking by remaining usage above the block threshold.
+
+### Measuring your agents
+
+To replace provisional ratings with measurements on real task types (bug fixes, features, refactors, tests, explanations, code reviews, docs, and debugging), run the built-in benchmark harness (`scripts/benchmark/run.mjs`) with timeouts, budget caps, blind scoring, and a confirmation-gated ratings proposal. See [docs/BENCHMARK.md](BENCHMARK.md).
 
 > **Details (developers):** Routing explanation and per-task reasons are generated from live router state by `buildRoutingExplanation` and `explainRouteChoice` in `src/workflows.mjs`. Inspect effective routes from the CLI with `jackalope routes [--json]`.
 

@@ -114,3 +114,7 @@ Jackalope does **not** record prompts, replies, secrets, file contents, or indiv
 - Every write to `~/.mux/allocation.toml` (or other config files backed up via `backupConfigFile`) writes a timestamped `.bak-YYYYMMDD-HHMMSS` copy atomically first and keeps the last 20 backups.
 - Use **Restore previous** in the Routing controls to pick a dated backup and restore it after confirmation (logged to the project's Activity record as `config.restored`; the current file is backed up first).
 - Click the **`i`** info button next to Routing for a live plain-language summary of how Jackalope chooses a helper (explicit assignments first, then roles/provisional ratings, then availability and remaining usage), and inspect each routed task's **`Why:`** line in the Activity dialog.
+
+## Measuring your agents
+
+To test Claude Code, Codex, and Antigravity on your task types and replace provisional ratings with measured ones, use the benchmark harness (`scripts/benchmark/run.mjs`, `scripts/benchmark/score.mjs`, `scripts/benchmark/report.mjs`) with timeouts, budget caps, blind scoring, and backup-protected `--apply`. See [docs/BENCHMARK.md](BENCHMARK.md).
