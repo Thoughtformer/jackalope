@@ -235,18 +235,21 @@ async function openBrowserProfile(browser, profile, url, profileStore, compact =
     args.push('--no-first-run', '--no-default-browser-check', '--disable-session-crashed-bubble', '--disable-background-mode');
     if (!extensionPages[browser]) args.push(`--load-extension=${resolve(chatSkin)}`);
   }
-  if (dock) args.push('--window-position=-25000,-25000');
+  if (dock) args.push('--new-window', '--window-position=-25000,-25000');
   else if (!compact && url.startsWith('https://')) args.push('--new-window');
+  const fullArgs = [...args, dock || compact ? `--app=${url}` : url];
   const env = { ...process.env };
   delete env.JACKALOPE_API_TOKEN;
   return new Promise((done, fail) => {
-    const child = spawn(executable, [...args, dock || compact ? `--app=${url}` : url], {
-      detached: true, stdio: 'ignore', env, windowsHide: true,
+    // GUI browser executable: windowsHide: false is required so Windows does not pass SW_HIDE
+    // in STARTUPINFO, which hides the Chromium/Edge top-level window from window discovery.
+    const child = spawn(executable, fullArgs, {
+      detached: true, stdio: 'ignore', env, windowsHide: false,
     });
     child.once('error', fail);
     child.once('spawn', () => {
       child.unref();
-      done(child.pid);
+      done({ pid: child.pid, executable, args: fullArgs });
     });
   });
 }
@@ -606,9 +609,26 @@ export async function startWorkspace({
                 if (openingProfiles.has(key)) throw chatError('Wait for this chat browser to open.', 409);
                 openingProfiles.add(key);
                 try {
-                  const pid = await openChatProfile(browser, profile, install ? extensions : chatUrls.get(account.provider),
+                  const targetUrl = install ? extensions : chatUrls.get(account.provider);
+                  const launched = await openChatProfile(browser, profile, targetUrl,
                     profileStore, !install && input.compact === true, dock);
-                  return send(response, 200, { ok: true, pid, browser, profileStore, skinPath: extensions ? resolve(chatSkin) : undefined });
+                  const pid = typeof launched === 'object' && launched !== null ? launched.pid : launched;
+                  const executable = typeof launched === 'object' && launched !== null && typeof launched.executable === 'string'
+                    ? launched.executable
+                    : browserExecutable(browser);
+                  const launchArgs = typeof launched === 'object' && launched !== null && Array.isArray(launched.args)
+                    ? launched.args
+                    : [];
+                  return send(response, 200, {
+                    ok: true,
+                    pid,
+                    browser,
+                    executable,
+                    args: launchArgs,
+                    url: targetUrl,
+                    profileStore,
+                    skinPath: extensions ? resolve(chatSkin) : undefined,
+                  });
                 } catch (error) {
                   const message = error.message.replace(/[\r\n]+/g, ' ').trim();
                   attempts.push(`${browserLabels[browser] ?? browser}: ${message}`);

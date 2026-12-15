@@ -52,6 +52,20 @@ sealed class WorkbenchHost : Form
         public int RepaintGeneration;
     }
 
+    sealed class ChatOpenTrace
+    {
+        public string Browser;
+        public string Executable;
+        public string Args;
+        public string Url;
+        public string ProfileStore;
+        public uint LaunchedPid;
+        public long ElapsedMs;
+        public string Decision;
+        public readonly List<string> Progress = new List<string>();
+        public readonly List<string> Candidates = new List<string>();
+    }
+
     sealed class BrowserPanel : Panel
     {
         public IntPtr BrowserWindow;
@@ -912,12 +926,13 @@ sealed class WorkbenchHost : Form
             var attempt = new object();
             pendingChats[key] = attempt;
             var stage = "launch";
+            var trace = new ChatOpenTrace();
             Func<bool> isCurrent = () => !closingForm && pendingChats.ContainsKey(key) && pendingChats[key] == attempt;
             try {
                 var chat = await OpenChat(key, next => {
                     LogChatDock(key, stage, true);
                     stage = next;
-                }, isCurrent);
+                }, isCurrent, trace);
                 if (chat == null) return;
                 object current;
                 if (closingForm || !pendingChats.TryGetValue(key, out current) || current != attempt) {
@@ -931,8 +946,9 @@ sealed class WorkbenchHost : Form
                 Report(true, "Live chat ready.", TextValue(message, "pane"), TextValue(message, "account"), chat.SkinPath, browser: chat.Browser);
             } catch (Exception error) {
                 var detail = DescribeChatOpenError(error, stage);
+                if (String.IsNullOrEmpty(trace.Decision)) trace.Decision = "failed at " + stage + ": " + detail;
                 LogChatDock(key, stage, false, detail);
-                var logPath = WriteChatOpenLog(key, stage, error, detail);
+                var logPath = WriteChatOpenLog(key, stage, error, detail, trace);
                 object current;
                 if (pendingChats.TryGetValue(key, out current) && current == attempt) {
                     DockedChat chat;
@@ -975,7 +991,7 @@ sealed class WorkbenchHost : Form
         return "The chat browser could not be started.";
     }
 
-    string WriteChatOpenLog(string account, string stage, Exception error, string detail)
+    string WriteChatOpenLog(string account, string stage, Exception error, string detail, ChatOpenTrace trace)
     {
         try {
             var logsDir = Path.Combine(userDataDir, "logs");
@@ -987,12 +1003,29 @@ sealed class WorkbenchHost : Form
                 "account=" + (account ?? ""),
                 "stage=" + (stage ?? ""),
                 "detail=" + (detail ?? ""),
+                "browser=" + (trace != null ? trace.Browser ?? "" : ""),
+                "executable=" + (trace != null ? trace.Executable ?? "" : ""),
+                "args=" + (trace != null ? trace.Args ?? "" : ""),
+                "url=" + (trace != null ? trace.Url ?? "" : ""),
+                "launched_pid=" + (trace != null ? trace.LaunchedPid.ToString() : "0"),
+                "elapsed_ms=" + (trace != null ? trace.ElapsedMs.ToString() : "0"),
+                "decision=" + (trace != null ? trace.Decision ?? "" : ""),
                 "exception=" + (error != null ? error.GetType().FullName : ""),
                 "message=" + (error != null ? error.Message : ""),
             };
             if (error != null && error.InnerException != null) {
                 lines.Add("inner_exception=" + error.InnerException.GetType().FullName);
                 lines.Add("inner_message=" + error.InnerException.Message);
+            }
+            if (trace != null && trace.Progress.Count > 0) {
+                lines.Add("progress_count=" + trace.Progress.Count);
+                foreach (var entry in trace.Progress) lines.Add("progress=" + entry);
+            }
+            if (trace != null && trace.Candidates.Count > 0) {
+                lines.Add("candidates_seen=" + trace.Candidates.Count);
+                foreach (var candidate in trace.Candidates) lines.Add("candidate=" + candidate);
+            } else {
+                lines.Add("candidates_seen=0");
             }
             File.WriteAllLines(logPath, lines);
             return logPath;
@@ -1110,9 +1143,10 @@ sealed class WorkbenchHost : Form
         return client;
     }
 
-    async Task<DockedChat> OpenChat(string id, Action<string> startStage, Func<bool> isCurrent)
+    async Task<DockedChat> OpenChat(string id, Action<string> startStage, Func<bool> isCurrent, ChatOpenTrace trace)
     {
-        var existing = new HashSet<IntPtr>(BrowserWindows(false));
+        const int DiscoveryTimeoutMs = 30000;
+        var existing = new HashSet<IntPtr>(TopLevelWindows(false));
         Dictionary<string, object> launch;
         using (var client = CreateApiClient(origin)) {
             try {
@@ -1138,28 +1172,191 @@ sealed class WorkbenchHost : Form
         var launchedPid = Convert.ToUInt32(launch["pid"]);
         var profile = TextValue(launch, "profileStore");
         var browser = TextValue(launch, "browser");
+        var executable = TextValue(launch, "executable");
+        var targetUrl = TextValue(launch, "url");
+        var expectedExeName = !String.IsNullOrEmpty(executable) ? Path.GetFileName(executable) : null;
+        var titleHints = BuildTitleHints(targetUrl);
+        if (trace != null) {
+            trace.Browser = browser;
+            trace.Executable = executable;
+            trace.Args = FormatLaunchArgs(launch);
+            trace.Url = targetUrl;
+            trace.ProfileStore = profile;
+            trace.LaunchedPid = launchedPid;
+        }
         startStage("discovery");
         var elapsed = Stopwatch.StartNew();
-        while (isCurrent() && elapsed.ElapsedMilliseconds < 15000) {
-            foreach (var candidate in BrowserWindows(true)) {
+        var nextProgressMs = 0L;
+        var imageCache = new Dictionary<uint, string>();
+        var profileCache = new Dictionary<uint, bool>();
+        var loggedWindows = new HashSet<IntPtr>();
+        IntPtr fallbackWindow = IntPtr.Zero;
+        long fallbackFirstSeenMs = -1;
+        while (isCurrent() && elapsed.ElapsedMilliseconds < DiscoveryTimeoutMs) {
+            if (trace != null && elapsed.ElapsedMilliseconds >= nextProgressMs) {
+                trace.Progress.Add(elapsed.ElapsedMilliseconds + "ms candidates=" + trace.Candidates.Count);
+                nextProgressMs += 5000;
+            }
+            IntPtr bestWindow = IntPtr.Zero;
+            int bestScore = -1;
+            foreach (var candidate in TopLevelWindows(false)) {
                 if (existing.Contains(candidate)) continue;
+                var visible = IsWindowVisible(candidate);
+                var iconic = IsIconic(candidate);
+                if (!visible && !iconic) continue;
                 uint pid;
                 GetWindowThreadProcessId(candidate, out pid);
-                if (pid == launchedPid || (pid != 0 && await Task.Run(() => MatchesProfile(pid, profile)))) {
-                    if (!isCurrent()) return null;
-                    if (elapsed.ElapsedMilliseconds >= 15000) break;
-                    startStage("dock");
-                    var chat = DockWindow(candidate);
-                    chat.SkinPath = TextValue(launch, "skinPath");
-                    chat.Browser = browser;
-                    return chat;
+                if (pid == 0) continue;
+                string procPath;
+                if (!imageCache.TryGetValue(pid, out procPath)) {
+                    procPath = GetProcessImagePath(pid);
+                    imageCache[pid] = procPath;
+                }
+                var procName = !String.IsNullOrEmpty(procPath) ? Path.GetFileName(procPath) : "";
+                var className = WindowClassName(candidate);
+                var exeMatches = !String.IsNullOrEmpty(expectedExeName) && String.Equals(procName, expectedExeName, StringComparison.OrdinalIgnoreCase);
+                var pidMatches = pid == launchedPid;
+                if (!pidMatches && !exeMatches && className != "Chrome_WidgetWin_1") continue;
+                bool profileMatches = false;
+                if (!pidMatches && !String.IsNullOrEmpty(profile)) {
+                    if (!profileCache.TryGetValue(pid, out profileMatches)) {
+                        profileMatches = await Task.Run(() => MatchesProfile(pid, profile));
+                        profileCache[pid] = profileMatches;
+                    }
+                }
+                if (!pidMatches && !exeMatches && !profileMatches) continue;
+                var title = WindowTitle(candidate);
+                if (trace != null && loggedWindows.Add(candidate) && trace.Candidates.Count < 40) {
+                    trace.Candidates.Add(
+                        "hwnd=0x" + candidate.ToInt64().ToString("X") +
+                        " pid=" + pid +
+                        " proc=" + (String.IsNullOrEmpty(procName) ? "unknown" : procName) +
+                        " cls=" + className +
+                        " vis=" + visible +
+                        " min=" + iconic +
+                        " match=" + (pidMatches ? "pid" : (profileMatches ? "profile" : "exe")) +
+                        " title=\"" + Regex.Replace(title, @"[\r\n""]+", " ").Trim() + "\"");
+                }
+                var titleMatched = MatchesTitleHint(title, titleHints);
+                var hasTitle = !String.IsNullOrWhiteSpace(title);
+                if (titleMatched) {
+                    var score = 30 + (pidMatches || profileMatches ? 2 : 0) + (visible ? 1 : 0);
+                    if (score > bestScore) { bestScore = score; bestWindow = candidate; }
+                } else if (hasTitle) {
+                    var score = 20 + (pidMatches || profileMatches ? 2 : 0) + (visible ? 1 : 0);
+                    if (score > bestScore) { bestScore = score; bestWindow = candidate; }
+                } else if ((pidMatches || profileMatches) && fallbackWindow == IntPtr.Zero) {
+                    fallbackWindow = candidate;
+                    fallbackFirstSeenMs = elapsed.ElapsedMilliseconds;
                 }
             }
-            var remaining = 15000 - (int)elapsed.ElapsedMilliseconds;
-            if (remaining > 0) await Task.Delay(Math.Min(50, remaining));
+            if (bestWindow == IntPtr.Zero && fallbackWindow != IntPtr.Zero && IsWindow(fallbackWindow) &&
+                elapsed.ElapsedMilliseconds - fallbackFirstSeenMs >= 2500) {
+                bestWindow = fallbackWindow;
+            }
+            if (bestWindow != IntPtr.Zero) {
+                if (!isCurrent()) return null;
+                if (elapsed.ElapsedMilliseconds >= DiscoveryTimeoutMs) break;
+                if (trace != null) {
+                    trace.ElapsedMs = elapsed.ElapsedMilliseconds;
+                    trace.Decision = "docking hwnd=0x" + bestWindow.ToInt64().ToString("X") + " title=\"" + WindowTitle(bestWindow) + "\"";
+                }
+                startStage("dock");
+                if (IsIconic(bestWindow)) ShowWindow(bestWindow, 9); // SW_RESTORE
+                var chat = DockWindow(bestWindow);
+                chat.SkinPath = TextValue(launch, "skinPath");
+                chat.Browser = browser;
+                return chat;
+            }
+            var remaining = DiscoveryTimeoutMs - (int)elapsed.ElapsedMilliseconds;
+            if (remaining > 0) await Task.Delay(Math.Min(100, remaining));
+        }
+        if (trace != null) {
+            trace.ElapsedMs = elapsed.ElapsedMilliseconds;
+            trace.Decision = "timeout after " + elapsed.ElapsedMilliseconds + "ms (candidates_seen=" + trace.Candidates.Count + ")";
         }
         if (!isCurrent()) return null;
         throw new InvalidOperationException("The browser did not provide a new window for this account.");
+    }
+
+    static string FormatLaunchArgs(Dictionary<string, object> launch)
+    {
+        object raw;
+        if (launch == null || !launch.TryGetValue("args", out raw) || !(raw is object[])) return "";
+        var parts = new List<string>();
+        foreach (var item in (object[])raw) {
+            var s = item as string;
+            if (String.IsNullOrEmpty(s)) continue;
+            if (s.IndexOf("token", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            parts.Add(s);
+        }
+        return String.Join(" ", parts.ToArray());
+    }
+
+    static string[] BuildTitleHints(string url)
+    {
+        var hints = new List<string>();
+        if (String.IsNullOrEmpty(url)) return hints.ToArray();
+        if (url.IndexOf("about:blank", StringComparison.OrdinalIgnoreCase) >= 0) {
+            hints.Add("about:blank");
+            return hints.ToArray();
+        }
+        Uri uri;
+        if (Uri.TryCreate(url, UriKind.Absolute, out uri) && !String.IsNullOrEmpty(uri.Host)) {
+            hints.Add(uri.Host);
+            var first = uri.Host.Split('.')[0];
+            if (!String.IsNullOrEmpty(first) && first.Length >= 3 && !String.Equals(first, "www", StringComparison.OrdinalIgnoreCase)) {
+                hints.Add(first);
+            }
+        }
+        return hints.ToArray();
+    }
+
+    static bool MatchesTitleHint(string title, string[] hints)
+    {
+        if (String.IsNullOrWhiteSpace(title) || hints == null || hints.Length == 0) return false;
+        foreach (var hint in hints) {
+            if (title.IndexOf(hint, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        }
+        return false;
+    }
+
+    static string WindowClassName(IntPtr window)
+    {
+        var name = new StringBuilder(64);
+        GetClassName(window, name, name.Capacity);
+        return name.ToString();
+    }
+
+    static string WindowTitle(IntPtr window)
+    {
+        var title = new StringBuilder(256);
+        GetWindowText(window, title, title.Capacity);
+        return title.ToString();
+    }
+
+    static string GetProcessImagePath(uint pid)
+    {
+        var handle = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (handle == IntPtr.Zero) return null;
+        try {
+            var buffer = new StringBuilder(1024);
+            int size = buffer.Capacity;
+            return QueryFullProcessImageName(handle, 0, buffer, ref size) ? buffer.ToString(0, size) : null;
+        } finally {
+            CloseHandle(handle);
+        }
+    }
+
+    static List<IntPtr> TopLevelWindows(bool visibleOnly)
+    {
+        var windows = new List<IntPtr>();
+        EnumWindows((window, unused) => {
+            if (visibleOnly && !IsWindowVisible(window)) return true;
+            windows.Add(window);
+            return true;
+        }, IntPtr.Zero);
+        return windows;
     }
 
     static bool MatchesProfile(uint pid, string profile)
@@ -1310,6 +1507,12 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumCallback callback, IntPtr parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int limit);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder title, int limit);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);

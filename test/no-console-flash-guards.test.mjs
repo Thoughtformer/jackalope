@@ -7,8 +7,15 @@ import test from 'node:test';
 import { providerEnvironment } from '../src/providers.mjs';
 
 // Explicit, commented exception list for child_process calls that intentionally omit windowsHide: true.
-// Format: 'src/file.mjs:<snippet>' -> 'reason'
-const WINDOWS_HIDE_EXCEPTIONS = new Map();
+// Format: 'src/file.mjs:<fn>:<snippet>' -> 'reason'
+const WINDOWS_HIDE_EXCEPTIONS = [
+  {
+    file: 'src/server.mjs',
+    fn: 'spawn',
+    match: /spawn\(executable,\s*fullArgs,/,
+    reason: 'Launches the GUI chat browser (Edge/Chrome/Brave/Chromium) whose top-level window must be visible for docking.',
+  },
+];
 
 async function collectMjsFiles(dir) {
   const out = [];
@@ -89,8 +96,8 @@ test('every child_process call in src/ and bin/ sets windowsHide: true', async (
 
         if (!hasInline && !hasOptionsVar) {
           const line = content.slice(0, m.index).split('\n').length;
-          const key = `${rel}:${fn}:${line}`;
-          if (!WINDOWS_HIDE_EXCEPTIONS.has(key)) {
+          const allowed = WINDOWS_HIDE_EXCEPTIONS.some((entry) => entry.file === rel && entry.fn === fn && entry.match.test(callText));
+          if (!allowed) {
             missing.push(`${rel}:${line} -> ${callText.slice(0, 100).replace(/\s+/g, ' ')}`);
           }
         }
