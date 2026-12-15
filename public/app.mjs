@@ -2772,6 +2772,12 @@ const guidedSetup = createGuidedSetup({
   },
   cancelOnboardingRun: (runId) => post('agents.add.cancel', { runId }),
   openLogFolder: (filePath) => post('tool.openLogFolder', filePath ? { filePath } : {}),
+  getHandbookPath: async () => {
+    const info = aboutInfo || await loadAboutInfo();
+    return info?.agentHandbookPath || '';
+  },
+  openHandbookFolder: () => post('tool.openHandbookFolder', {}),
+  openGuide: () => openDocDialog('guide'),
   copyDetails: (text) => copyPlainText(text),
   async addChatProfile({ provider, label, tier = 'free', role = 'reviewer' }) {
     const res = await muxChatAction('add', { provider, label, tier, role, autoCreatePane: true });
@@ -2823,6 +2829,31 @@ $('guide-close')?.addEventListener('click', () => $('guide-dialog')?.close());
 $('open-welcome-btn')?.addEventListener('click', () => openDocDialog('welcome'));
 $('run-setup-again-btn')?.addEventListener('click', () => { void guidedSetup.open(); });
 $('open-guide-btn')?.addEventListener('click', () => openDocDialog('guide'));
+$('handbook-copy-path-btn')?.addEventListener('click', async () => {
+  const btn = $('handbook-copy-path-btn');
+  const info = aboutInfo || await loadAboutInfo();
+  const filePath = info?.agentHandbookPath || '';
+  if (!filePath) return;
+  const ok = await copyPlainText(filePath);
+  if (btn) {
+    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    setTimeout(() => { if (btn.isConnected) btn.textContent = 'Copy path'; }, 2000);
+  }
+});
+$('handbook-open-folder-btn')?.addEventListener('click', () => {
+  void post('tool.openHandbookFolder', {}).catch((error) => tell(error instanceof Error ? error.message : String(error), true));
+});
+const handbookInfoSlot = $('handbook-info-slot');
+if (handbookInfoSlot && !handbookInfoSlot.childElementCount) {
+  const handbookPopover = createInfoPopover({
+    title: 'Agent handbook',
+    ariaLabel: 'About the Agent handbook',
+    paragraphs: [
+      'Hand JACKALOPE-AGENT-HANDBOOK.md to any coding agent (Claude Code, Codex, Antigravity, or a file-capable chat) to ask questions or configure Jackalope safely.',
+    ],
+  });
+  handbookInfoSlot.append(handbookPopover.button);
+}
 document.addEventListener('keydown', (event) => {
   if (event.key === 'F1') {
     event.preventDefault();

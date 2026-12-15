@@ -19,7 +19,7 @@ import { predictableTerminalName } from './workflow-requirements.mjs';
 import { detectedSkillAgents } from './control.mjs';
 import { redactSecrets, scanSecrets } from './guards.mjs';
 import { createAlertSoundStore } from './alert-sounds.mjs';
-import { userDataDir } from './version.mjs';
+import { resolveAgentHandbookPath, userDataDir } from './version.mjs';
 
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
@@ -1113,6 +1113,25 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       await once(child, 'spawn');
       child.unref();
       return { path: display, opened: true };
+    },
+    'tool.openHandbookFolder': async () => {
+      const handbookPath = resolveAgentHandbookPath();
+      const folderDir = dirname(handbookPath);
+      const hasFile = existsSync(handbookPath);
+      let bin, args;
+      if (windows) {
+        bin = 'explorer.exe';
+        args = hasFile ? ['/select,', handbookPath] : [folderDir];
+      } else if (process.platform === 'darwin') {
+        bin = 'open';
+        args = hasFile ? ['-R', handbookPath] : [folderDir];
+      } else {
+        bin = 'xdg-open';
+        args = [folderDir];
+      }
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.unref();
+      return { ok: true, path: handbookPath, folder: folderDir };
     },
     'tool.openLogFolder': async ({ filePath = '' } = {}) => {
       const logDir = join(userDataDir(), 'logs');

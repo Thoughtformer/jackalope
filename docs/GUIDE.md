@@ -13,6 +13,12 @@ If this is your first time opening Jackalope, follow these four steps:
 
 Nothing leaves your computer except requests to the AI tools you choose and an optional once-a-day check for new Jackalope releases. You can turn off the update check in **Settings**.
 
+- **Start here** → [Getting quick answers from an agent](#getting-quick-answers-from-an-agent)
+
+## Getting quick answers from an agent
+
+Jackalope ships a compact technical handbook for AI coding agents (`JACKALOPE-AGENT-HANDBOOK.md` at the root of the release ZIP, or `docs/AGENT-HANDBOOK.md` in a Git clone). Hand its path to any agent (Claude Code, Codex, Antigravity, or a file-capable chat) and ask: *"Read `<path>` and help me set up Jackalope."* You can copy its path or open its folder any time from **Settings → Help & Documentation**.
+
 ---
 
 ## Table of contents

@@ -65,6 +65,10 @@ if (Test-Path -LiteralPath (Join-Path $project 'browser-skin')) {
 if (Test-Path -LiteralPath (Join-Path $project 'docs')) {
     Copy-Item -Path (Join-Path $project 'docs') -Destination $stage -Recurse -Force
 }
+$handbookSrc = Join-Path $project 'docs\AGENT-HANDBOOK.md'
+if (Test-Path -LiteralPath $handbookSrc) {
+    Copy-Item -LiteralPath $handbookSrc -Destination (Join-Path $stage 'JACKALOPE-AGENT-HANDBOOK.md') -Force
+}
 
 # Ship default icon + compiled host binary and WebView2 runtime DLLs at the release root
 Copy-Item -Path (Join-Path $PSScriptRoot 'jackalope.ico') -Destination (Join-Path $stage 'desktop') -Force
