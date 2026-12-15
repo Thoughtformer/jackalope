@@ -2,6 +2,9 @@
 
 import {
   CHAT_CHOICES,
+  GIT_NOT_FOUND_FALLBACK_PREFIX,
+  INSTALL_RECHECK_INTERVAL_MS,
+  INSTALL_RECHECK_WINDOW_MS,
   PROGRESS_MASCOT_SIZE_PX,
   SKILLS_NO_AGENT_NOTE,
   STARTER_JOBS,
@@ -18,6 +21,7 @@ import {
   formatFinishTitle,
   getJobSuggestionReason,
   normalizeHelperOption,
+  pollUntilDetected,
   suggestRoleAssignments,
   suggestRoleLists,
 } from './guided-setup-logic.mjs';
@@ -67,7 +71,14 @@ function trapFocus(dialog, event) {
  *   loadSkills: () => Promise<Array<{ name: string, source: string, summary?: string }>>,
  *   loadGitStatus?: () => Promise<{ available: boolean, version?: string | null }>,
  *   installGit?: () => Promise<{ available: boolean, version?: string | null }>,
+ *   installGitAuto?: (opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string }>,
  *   recheckGit?: () => Promise<{ available: boolean, version?: string | null }>,
+ *   signInAgent?: (agent: { id: string, label: string }) => Promise<{ ok?: boolean, mode?: 'browser' | 'terminal', commandText?: string } | void>,
+ *   pollAgentSignInStatuses?: () => Promise<Array<{ id: string, label?: string, installed?: boolean, found?: boolean, ready?: boolean, unsupported?: boolean, signInState?: string, signIn?: any }>>,
+ *   signInPollMs?: number,
+ *   installRecheckWindowMs?: number,
+ *   installRecheckIntervalMs?: number,
+ *   autoAdvanceDelayMs?: number,
  *   getKeybindings: () => Record<string, string>,
  *   getCurrentThemeId: () => string,
  *   previewTheme: (themeId: string) => void,
@@ -114,8 +125,35 @@ export function createGuidedSetup(deps) {
   let applyAbort = null;
   /** @type {ReturnType<typeof setInterval> | null} */
   let elapsedTimer = null;
+  /** @type {ReturnType<typeof setInterval> | null} */
+  let signInPollTimer = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let autoAdvanceTimer = null;
+  /** @type {AbortController | null} */
+  let recheckAbort = null;
   /** @type {((event: Event) => void) | null} */
   let agentsChangedListener = null;
+
+  function stopSignInPollTimer() {
+    if (signInPollTimer) {
+      clearInterval(signInPollTimer);
+      signInPollTimer = null;
+    }
+  }
+
+  function stopAutoAdvanceTimer() {
+    if (autoAdvanceTimer) {
+      clearTimeout(autoAdvanceTimer);
+      autoAdvanceTimer = null;
+    }
+  }
+
+  function abortRecheck() {
+    if (recheckAbort) {
+      recheckAbort.abort();
+      recheckAbort = null;
+    }
+  }
 
   function detachAgentsChangedListener() {
     if (agentsChangedListener && typeof window !== 'undefined') {
@@ -240,6 +278,9 @@ export function createGuidedSetup(deps) {
   /** @param {'completed' | 'skipped'} status */
   function closeWizard(status) {
     stopElapsedTimer();
+    stopSignInPollTimer();
+    stopAutoAdvanceTimer();
+    abortRecheck();
     detachAgentsChangedListener();
     if (applyAbort) {
       applyAbort.abort();
@@ -345,30 +386,51 @@ export function createGuidedSetup(deps) {
       card.append(el('p', `Account needed: ${helper.planNote}`, 'guided-setup-note'));
     }
     const row = el('div', '', 'guided-setup-manual-actions');
-    const link = safeExternalLink(helper.docsUrl, `Install ${helper.label} (official page)`);
-    if (link) row.append(link);
-    const checkBtn = /** @type {HTMLButtonElement} */ (el('button', 'Check again', 'btn btn-compact'));
-    checkBtn.type = 'button';
-    checkBtn.addEventListener('click', async () => {
-      checkBtn.disabled = true;
-      try {
+    const fallbackEl = el('p', '', 'guided-setup-note');
+    fallbackEl.hidden = true;
+    const startAutoRecheck = async () => {
+      abortRecheck();
+      recheckAbort = new AbortController();
+      const ctrl = recheckAbort;
+      fallbackEl.hidden = false;
+      fallbackEl.textContent = `Checking for ${helper.label} automatically...`;
+      const found = await pollUntilDetected(async () => {
         const refreshed = await deps.loadHelpers().catch(() => []);
-        if (state && Array.isArray(refreshed)) {
-          state.helpers = refreshed.map(normalizeHelperOption);
-          for (const h of state.helpers) {
-            if (h.found && !h.unsupported && !state.selectedHelpers.includes(h.id)) {
-              state.selectedHelpers.push(h.id);
-            }
+        if (!Array.isArray(refreshed)) return false;
+        const normalized = refreshed.map(normalizeHelperOption);
+        const match = normalized.find((h) => h.id === helper.id && h.found && !h.unsupported);
+        return match ? { found: true, helpers: normalized } : false;
+      }, {
+        windowMs: deps.installRecheckWindowMs ?? INSTALL_RECHECK_WINDOW_MS,
+        intervalMs: deps.installRecheckIntervalMs ?? INSTALL_RECHECK_INTERVAL_MS,
+        signal: ctrl.signal,
+      });
+      if (ctrl.signal.aborted || !state || !dialog?.isConnected) return;
+      if (found.detected && Array.isArray(found.result?.helpers)) {
+        state.helpers = found.result.helpers;
+        for (const h of state.helpers) {
+          if (h.found && !h.unsupported && !state.selectedHelpers.includes(h.id)) {
+            state.selectedHelpers.push(h.id);
           }
-          syncRoleSuggestions();
-          render();
         }
-      } finally {
-        checkBtn.disabled = false;
+        syncRoleSuggestions();
+        render();
+      } else {
+        fallbackEl.replaceChildren(
+          document.createTextNode(`We couldn't find ${helper.label} yet. If you installed it another way, `),
+        );
+        const retryLink = /** @type {HTMLButtonElement} */ (el('button', 'click here.', 'guided-setup-fallback-link'));
+        retryLink.type = 'button';
+        retryLink.addEventListener('click', () => { void startAutoRecheck(); });
+        fallbackEl.append(retryLink);
       }
-    });
-    row.append(checkBtn);
-    card.append(row);
+    };
+    const link = safeExternalLink(helper.docsUrl, `Install ${helper.label} (official page)`);
+    if (link) {
+      link.addEventListener('click', () => { void startAutoRecheck(); });
+      row.append(link);
+    }
+    card.append(row, fallbackEl);
     return card;
   }
 
@@ -395,36 +457,82 @@ export function createGuidedSetup(deps) {
         body.append(el('p', stepDef.installedText, 'guided-setup-confirm'));
       } else {
         const actionsRow = el('div', '', 'guided-setup-manual-actions');
+        const statusNote = el('p', '', 'guided-setup-note');
+        statusNote.hidden = true;
+        statusNote.setAttribute('aria-live', 'polite');
+
+        const advanceAfterGitDetected = () => {
+          if (!state || !dialog?.isConnected) return;
+          state.gitAvailable = true;
+          statusNote.hidden = false;
+          statusNote.className = 'guided-setup-confirm';
+          statusNote.textContent = stepDef.installedText;
+          stopAutoAdvanceTimer();
+          const delay = typeof deps.autoAdvanceDelayMs === 'number' ? deps.autoAdvanceDelayMs : 900;
+          if (delay <= 0) {
+            state.step += 1;
+            render();
+          } else {
+            autoAdvanceTimer = setTimeout(() => {
+              autoAdvanceTimer = null;
+              if (!state || !dialog?.isConnected || !dialog.open) return;
+              if (activeSteps()[state.step]?.id === 'git') {
+                state.step += 1;
+                render();
+              }
+            }, delay);
+          }
+        };
+
+        const runGitAutoRecheck = async () => {
+          abortRecheck();
+          recheckAbort = new AbortController();
+          const ctrl = recheckAbort;
+          statusNote.hidden = false;
+          statusNote.className = 'guided-setup-note';
+          statusNote.textContent = 'Checking for Git...';
+          const polled = await pollUntilDetected(
+            () => (deps.recheckGit ? deps.recheckGit() : Promise.resolve({ available: false })),
+            {
+              windowMs: deps.installRecheckWindowMs ?? INSTALL_RECHECK_WINDOW_MS,
+              intervalMs: deps.installRecheckIntervalMs ?? INSTALL_RECHECK_INTERVAL_MS,
+              signal: ctrl.signal,
+            },
+          );
+          if (ctrl.signal.aborted || !state || !dialog?.isConnected) return;
+          if (polled.detected) {
+            advanceAfterGitDetected();
+            return;
+          }
+          statusNote.hidden = false;
+          statusNote.className = 'guided-setup-note';
+          statusNote.replaceChildren(document.createTextNode(GIT_NOT_FOUND_FALLBACK_PREFIX));
+          const retryLink = /** @type {HTMLButtonElement} */ (el('button', 'click here.', 'guided-setup-fallback-link'));
+          retryLink.type = 'button';
+          retryLink.addEventListener('click', () => { void runGitAutoRecheck(); });
+          statusNote.append(retryLink);
+        };
+
         const installBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.installButton, 'btn btn-compact primary'));
         installBtn.type = 'button';
         installBtn.addEventListener('click', async () => {
           installBtn.disabled = true;
+          statusNote.hidden = false;
+          statusNote.className = 'guided-setup-note';
+          statusNote.textContent = 'Installing Git...';
           try {
             const next = await deps.installGit?.();
             if (state && next?.available) {
-              state.gitAvailable = true;
-              render({ focusNext: true, pulseNext: true });
+              advanceAfterGitDetected();
+            } else {
+              await runGitAutoRecheck();
             }
           } finally {
             installBtn.disabled = false;
           }
         });
-        const checkBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.checkAgainButton, 'btn btn-compact'));
-        checkBtn.type = 'button';
-        checkBtn.addEventListener('click', async () => {
-          checkBtn.disabled = true;
-          try {
-            const next = await deps.recheckGit?.();
-            if (state && next?.available) {
-              state.gitAvailable = true;
-              render({ focusNext: true, pulseNext: true });
-            }
-          } finally {
-            checkBtn.disabled = false;
-          }
-        });
-        actionsRow.append(installBtn, checkBtn);
-        body.append(actionsRow, el('p', stepDef.skipNote, 'guided-setup-note'));
+        actionsRow.append(installBtn);
+        body.append(actionsRow, statusNote, el('p', stepDef.skipNote, 'guided-setup-note'));
       }
       return;
     }
@@ -868,9 +976,19 @@ export function createGuidedSetup(deps) {
     try {
       container.replaceChildren();
       stopElapsedTimer();
+      stopSignInPollTimer();
 
+      // Single heading line above the progress bar (no duplicate "Here's what I'll set up" + "Setting things up...")
+      const titleEl = dlg.querySelector('#guided-setup-title');
+      if (titleEl) titleEl.textContent = WIZARD_COPY.applyHeading;
+
+      const useInstallOnly = typeof deps.installHelper === 'function' && typeof deps.connectHelper !== 'function';
       const useSplit = typeof deps.installHelper === 'function' && typeof deps.connectHelper === 'function';
-      const plannedTotal = countPlannedWizardSteps(state, { splitAgentSteps: useSplit });
+      const includeGitInstall = Boolean(state.showGitStep && !state.gitAvailable && typeof deps.installGitAuto === 'function');
+      const plannedTotal = countPlannedWizardSteps(state, {
+        splitAgentSteps: useSplit,
+        includeGitInstall,
+      });
       const overallWrap = el('div', '', 'guided-setup-overall');
       const overallText = el('span', plannedTotal > 0 ? `0 of ${plannedTotal} done` : 'Finishing setup…', 'guided-setup-overall-text');
       overallText.setAttribute('aria-live', 'polite');
@@ -888,7 +1006,7 @@ export function createGuidedSetup(deps) {
       const progressList = el('ul', '', 'guided-setup-progress');
       const signInBox = el('div', '', 'guided-setup-signin');
       signInBox.hidden = true;
-      container.append(el('p', 'Setting things up for you…', 'guided-setup-text'), overallWrap, progressList, signInBox);
+      container.append(overallWrap, progressList, signInBox);
 
       /** @type {Map<string, { li: HTMLLIElement, status: string, startedAt: number, endedAt: number | null, elapsedEl: HTMLElement | null }>} */
       const rows = new Map();
@@ -1162,14 +1280,17 @@ export function createGuidedSetup(deps) {
       });
 
       const summary = await applyWizardPlan(state, {
-        ...(useSplit
-          ? {
-              installHelper: deps.installHelper,
-              connectHelper: wrapWithSignIn(/** @type {NonNullable<typeof deps.connectHelper>} */ (deps.connectHelper)),
-            }
-          : {
-              onboardHelper: wrapWithSignIn(/** @type {NonNullable<typeof deps.onboardHelper>} */ (deps.onboardHelper)),
-            }),
+        ...(includeGitInstall ? { installGit: deps.installGitAuto } : {}),
+        ...(useInstallOnly
+          ? { installHelper: deps.installHelper }
+          : useSplit
+            ? {
+                installHelper: deps.installHelper,
+                connectHelper: wrapWithSignIn(/** @type {NonNullable<typeof deps.connectHelper>} */ (deps.connectHelper)),
+              }
+            : {
+                onboardHelper: wrapWithSignIn(/** @type {NonNullable<typeof deps.onboardHelper>} */ (deps.onboardHelper)),
+              }),
         addChatProfile: deps.addChatProfile,
         saveRouting: deps.saveRouting,
         installSkill: deps.installSkill,
@@ -1192,7 +1313,13 @@ export function createGuidedSetup(deps) {
       updateOverall(false);
       currentSummary = summary;
       currentChatDockSkipped = summary.some((s) => s.key.startsWith('chat-') && s.ok && s.docked === false);
-      renderDone(container, { chatDockSkipped: currentChatDockSkipped, summary, onRetryItem: triggerRetry });
+      const showClosingSignIn = useInstallOnly || typeof deps.signInAgent === 'function' || typeof deps.pollAgentSignInStatuses === 'function';
+      renderDone(container, {
+        chatDockSkipped: currentChatDockSkipped,
+        summary,
+        onRetryItem: triggerRetry,
+        showSignInPanel: showClosingSignIn,
+      });
       ensureBodyVisible(dlg, container);
     } catch {
       stopElapsedTimer();
@@ -1208,9 +1335,15 @@ export function createGuidedSetup(deps) {
 
   /**
    * @param {HTMLElement} container
-   * @param {{ chatDockSkipped?: boolean, summary?: Array<{ key: string, label: string, ok: boolean, status: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, retry?: () => Promise<any> }>, onRetryItem?: (key: string, label: string, retryFn: (() => Promise<any>) | undefined, item: any) => Promise<any> }} [opts]
+   * @param {{
+   *   chatDockSkipped?: boolean,
+   *   summary?: Array<{ key: string, label: string, ok: boolean, status: string, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any, retry?: () => Promise<any> }>,
+   *   onRetryItem?: (key: string, label: string, retryFn: (() => Promise<any>) | undefined, item: any) => Promise<any>,
+   *   showSignInPanel?: boolean,
+   * }} [opts]
    */
   function renderDone(container, opts = {}) {
+    stopSignInPollTimer();
     const existingDone = container.querySelector('.guided-setup-done');
     if (existingDone) existingDone.remove();
     const summary = Array.isArray(opts.summary) ? opts.summary : [];
@@ -1246,7 +1379,7 @@ export function createGuidedSetup(deps) {
                 item.details = res.details;
               }
             } finally {
-              renderDone(container, { chatDockSkipped: opts.chatDockSkipped, summary, onRetryItem: opts.onRetryItem });
+              renderDone(container, opts);
             }
           });
           rowBtns.append(retryBtn);
@@ -1272,6 +1405,140 @@ export function createGuidedSetup(deps) {
         list.append(li);
       }
       doneWrap.append(list);
+    }
+
+    if (opts.showSignInPanel) {
+      const signInSection = el('section', '', 'guided-setup-signin-panel');
+      signInSection.setAttribute('aria-label', WIZARD_COPY.signInPanelTitle);
+      signInSection.hidden = true;
+      signInSection.append(el('h3', WIZARD_COPY.signInPanelTitle));
+      const signInList = el('ul', '', 'guided-setup-signin-list');
+      signInSection.append(signInList);
+      const signInFoot = el('div', '', 'guided-setup-signin-foot');
+      const laterAllBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.signInLaterAllButton, 'btn btn-compact'));
+      laterAllBtn.type = 'button';
+      laterAllBtn.addEventListener('click', () => {
+        stopSignInPollTimer();
+        signInSection.hidden = true;
+      });
+      signInFoot.append(laterAllBtn);
+      signInSection.append(signInFoot);
+      doneWrap.append(signInSection);
+
+      /** @type {Map<string, string>} */
+      const rowHints = new Map();
+      let signInDismissed = false;
+      laterAllBtn.addEventListener('click', () => { signInDismissed = true; });
+
+      /**
+       * @param {any} entry
+       * @returns {{ label: string, cls: string, signedIn: boolean }}
+       */
+      const statusPillFor = (entry) => {
+        const st = String(entry?.signInState || '').toLowerCase();
+        if (st === 'signed_in' || entry?.ready === true || entry?.state === 'ready') {
+          return { label: 'Signed in', cls: 'guided-setup-signin-pill is-signed-in', signedIn: true };
+        }
+        if (st === 'sign_in_needed' || entry?.state === 'needs_signin') {
+          return { label: 'Needs sign-in', cls: 'guided-setup-signin-pill is-needs-signin', signedIn: false };
+        }
+        const hasStatusCmd = Array.isArray(entry?.signIn?.status) && entry.signIn.status.length > 0;
+        if (!hasStatusCmd && st === 'unknown') {
+          return { label: 'Installed', cls: 'guided-setup-signin-pill is-installed', signedIn: false };
+        }
+        return { label: hasStatusCmd ? 'Unknown' : 'Installed', cls: 'guided-setup-signin-pill is-unknown', signedIn: false };
+      };
+
+      const renderSignInRows = (/** @type {any[]} */ entries) => {
+        if (signInDismissed || !signInSection.isConnected) return;
+        const selectedSet = new Set(state?.selectedHelpers ?? []);
+        const installedAgents = entries.filter((e) => {
+          if (!e || e.unsupported) return false;
+          const isInstalled = e.installed === true || e.found === true || e.ready === true
+            || ['ready', 'installed', 'installed_unverified', 'needs_signin', 'signed_in'].includes(String(e.state || '').toLowerCase());
+          if (!isInstalled) return false;
+          return selectedSet.size === 0 || selectedSet.has(e.id);
+        });
+        if (!installedAgents.length) {
+          signInSection.hidden = true;
+          stopSignInPollTimer();
+          return;
+        }
+        signInSection.hidden = false;
+        signInList.replaceChildren();
+        let allSignedIn = true;
+        for (const agent of installedAgents) {
+          const pillInfo = statusPillFor(agent);
+          if (!pillInfo.signedIn) allSignedIn = false;
+          const li = el('li', '', 'guided-setup-signin-row');
+          li.dataset.agentId = agent.id;
+          const top = el('div', '', 'guided-setup-signin-row-top');
+          top.append(
+            el('strong', agent.label || agent.id, 'guided-setup-signin-name'),
+            el('span', pillInfo.label, pillInfo.cls),
+          );
+          if (!pillInfo.signedIn) {
+            const signInBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.signInButton, 'btn btn-compact'));
+            signInBtn.type = 'button';
+            signInBtn.setAttribute('aria-label', `Sign in to ${agent.label || agent.id}`);
+            signInBtn.addEventListener('click', async () => {
+              signInBtn.disabled = true;
+              signInBtn.textContent = 'Opening…';
+              const isTerminal = agent.id === 'agy' || !(Array.isArray(agent.signIn?.login) && agent.signIn.login.length > 0);
+              rowHints.set(
+                agent.id,
+                isTerminal
+                  ? `${agent.label || agent.id} signs in inside the terminal pane that just opened.`
+                  : `Opened sign-in for ${agent.label || agent.id} in your browser.`,
+              );
+              renderSignInRows(entries);
+              try {
+                const res = await deps.signInAgent?.({ id: agent.id, label: agent.label || agent.id });
+                if (res?.mode === 'terminal') {
+                  rowHints.set(agent.id, `${agent.label || agent.id} signs in inside the terminal pane that just opened.`);
+                } else if (res?.mode === 'browser') {
+                  rowHints.set(agent.id, `Opened sign-in for ${agent.label || agent.id} in your browser.`);
+                }
+              } catch (err) {
+                rowHints.set(agent.id, err instanceof Error ? err.message : String(err));
+              } finally {
+                if (signInBtn.isConnected) {
+                  signInBtn.disabled = false;
+                  signInBtn.textContent = WIZARD_COPY.signInButton;
+                }
+                if (signInSection.isConnected) renderSignInRows(entries);
+              }
+            });
+            top.append(signInBtn);
+          }
+          li.append(top);
+          const hint = rowHints.get(agent.id);
+          if (hint && !pillInfo.signedIn) {
+            li.append(el('span', hint, 'guided-setup-note'));
+          }
+          signInList.append(li);
+        }
+        if (allSignedIn) {
+          stopSignInPollTimer();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('jackalope:agents-changed'));
+          }
+        }
+      };
+
+      const pollNow = async () => {
+        if (signInDismissed || !dialog?.isConnected || !dialog.open) {
+          stopSignInPollTimer();
+          return;
+        }
+        const loader = deps.pollAgentSignInStatuses || deps.loadHelpers;
+        const list = await loader().catch(() => []);
+        if (Array.isArray(list)) renderSignInRows(list);
+      };
+
+      void pollNow();
+      const pollMs = typeof deps.signInPollMs === 'number' && deps.signInPollMs > 0 ? deps.signInPollMs : 3000;
+      signInPollTimer = setInterval(() => { void pollNow(); }, pollMs);
     }
 
     if (opts.chatDockSkipped) {

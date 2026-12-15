@@ -2696,7 +2696,33 @@ const guidedSetup = createGuidedSetup({
   },
   loadGitStatus: () => post('git.status', {}),
   installGit: () => showInstallGitDialog({ post, tell }),
+  async installGitAuto() {
+    const res = await post('git.install', { consent: true }).catch((err) => ({ ok: false, error: err?.message }));
+    if (res?.ok && res?.git?.available) {
+      window.dispatchEvent(new CustomEvent('jackalope:git-changed', { detail: res.git }));
+      return { ok: true };
+    }
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const latest = await post('git.recheck', {}).catch(() => null);
+      if (latest?.available) {
+        window.dispatchEvent(new CustomEvent('jackalope:git-changed', { detail: latest }));
+        return { ok: true };
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    return { ok: false, message: res?.error || 'Could not install Git automatically.' };
+  },
   recheckGit: () => post('git.recheck', {}),
+  signInAgent: async (agent) => {
+    const res = await post('agents.signIn', { id: agent.id });
+    if (res?.mode === 'terminal' && typeof showView === 'function') showView('workbench');
+    return res;
+  },
+  pollAgentSignInStatuses: async () => {
+    const res = await post('agents.catalog').catch(() => ({ entries: [] }));
+    return Array.isArray(res?.entries) ? res.entries : [];
+  },
   getKeybindings: () => keybindingsController.getBindings(),
   getCurrentThemeId: () => themeEditor.getCurrentThemeId(),
   previewTheme: (themeId) => themeEditor.previewTheme(themeId),
@@ -2742,66 +2768,6 @@ const guidedSetup = createGuidedSetup({
     } catch (error) {
       await post('agents.add.cancel', { runId }).catch(() => {});
       return { ok: false, message: error?.message || `Could not install ${helper.label}.`, details: error?.message || '' };
-    }
-  },
-  async connectHelper(helper, onSignInPrompt, opts) {
-    const signal = opts?.signal;
-    const onPhase = opts?.onPhase;
-    const payload = helper.customBinary
-      ? { consent: true, mode: 'connect-only', restartIfRunning: true, custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
-      : { consent: true, mode: 'connect-only', restartIfRunning: true, catalogId: helper.catalogId || helper.id };
-    let started;
-    try {
-      started = await post('agents.add.start', payload);
-    } catch (error) {
-      return { ok: false, message: error?.message || `Could not connect ${helper.label}.`, details: error?.message || '', activeRun: error?.activeRun };
-    }
-    const runId = started?.runId;
-    if (!runId) return { ok: false, message: `Could not connect ${helper.label}.` };
-    let signInShown = false;
-    let deferred = false;
-    try {
-      while (!signal?.aborted && !deferred) {
-        const status = await post('agents.add.status', { runId });
-        if (signal?.aborted || deferred) break;
-        if (status?.phaseLabel) onPhase?.(status.phaseLabel);
-        if (status?.status === 'completed' || status?.status === 'done') {
-          await refresh();
-          window.dispatchEvent(new CustomEvent('jackalope:agents-changed'));
-          return { ok: true, logFile: status.logFile ?? null, logTail: status.logTail ?? '' };
-        }
-        if (status?.status === 'failed' || status?.status === 'canceled' || status?.status === 'cancelled') {
-          const msg = status.error || `Could not connect ${helper.label}.`;
-          return {
-            ok: false,
-            message: String(msg).split(/\r?\n/)[0].slice(0, 140),
-            details: status.details || msg,
-            logFile: status.logFile ?? null,
-            logTail: status.logTail ?? '',
-          };
-        }
-        const waitingSignIn = Boolean(status?.waitingForUser || status?.needsUser || status?.phases?.['sign-in']?.status === 'waiting');
-        if (waitingSignIn && !signInShown) {
-          signInShown = true;
-          const signInMode = status?.signInMode || (helper.id === 'agy' ? 'terminal' : 'browser');
-          onSignInPrompt({
-            label: helper.label,
-            signInMode,
-            onConfirm: async () => { await post('agents.add.confirmSignedIn', { runId }); },
-            onReopen: async () => { await post('agents.add.reopenSignIn', { runId }).catch(() => {}); },
-            onLater: () => {
-              deferred = true;
-              void post('agents.add.cancel', { runId }).catch(() => {});
-            },
-          });
-        }
-        await new Promise((r) => setTimeout(r, 400));
-      }
-      await post('agents.add.cancel', { runId }).catch(() => {});
-      return { ok: false, pending: true, message: `Sign in to ${helper.label} later in Accounts.` };
-    } catch (error) {
-      await post('agents.add.cancel', { runId }).catch(() => {});
-      return { ok: false, message: error?.message || `Could not connect ${helper.label}.`, details: error?.message || '' };
     }
   },
   cancelOnboardingRun: (runId) => post('agents.add.cancel', { runId }),
@@ -3813,8 +3779,12 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         const signInBtn = button('Sign in', async () => {
           try {
             const res = await post('agents.signIn', { id: row.agentId });
-            tell(`Opened terminal for ${row.label} (${res.commandText || row.binary}). Finish signing in, then click Check status.`);
-            if (typeof showView === 'function') showView('workbench');
+            if (res?.mode === 'browser') {
+              tell(`Opened sign-in for ${row.label} in your browser.`);
+            } else {
+              tell(`Opened terminal for ${row.label} (${res.commandText || row.binary}). Sign in inside the terminal.`);
+              if (typeof showView === 'function') showView('workbench');
+            }
           } catch (error) {
             tell(error instanceof Error ? error.message : String(error), true);
           }
@@ -3838,12 +3808,21 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         installBtn.setAttribute('aria-label', `Install ${row.label}`);
         actions.append(installBtn);
       } else if (row.uiState === 'not_installed' && !row.autoInstall) {
-        const checkBtn = button('Check again', () => {
-          void refreshAgents();
-        });
-        checkBtn.className = 'btn btn-compact';
-        checkBtn.setAttribute('aria-label', `Check again for ${row.label}`);
-        actions.append(checkBtn);
+        if (row.catalogEntry?.docsUrl) {
+          const installLink = externalLink('Install', row.catalogEntry.docsUrl);
+          if (installLink) {
+            installLink.className = 'btn btn-compact';
+            installLink.addEventListener('click', () => {
+              const deadline = Date.now() + 15_000;
+              const poll = () => {
+                void refreshAgents();
+                if (Date.now() < deadline) setTimeout(poll, 1500);
+              };
+              setTimeout(poll, 1500);
+            });
+            actions.append(installLink);
+          }
+        }
       }
     }
 

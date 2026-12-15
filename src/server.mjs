@@ -349,10 +349,10 @@ export async function startWorkspace({
     base: store,
     adapters,
     terminalHandoff: (input) => workbench.terminalHandoff(input),
-    openSignInTerminal: async ({ commandText }) => {
+    openSignInTerminal: async ({ commandText, submit = false }) => {
       const started = await workbench.handle('tool.terminalStart', {});
       if (started?.id && commandText) {
-        workbench.handle('tool.terminalInput', { id: started.id, text: commandText, submit: false });
+        workbench.handle('tool.terminalInput', { id: started.id, text: commandText, submit: Boolean(submit) });
       }
       return started;
     },

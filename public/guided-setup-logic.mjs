@@ -27,6 +27,10 @@ export const WIZARD_COPY = Object.freeze({
   backButton: 'Back',
   nextButton: 'Next',
   applyButton: 'Set it up',
+  applyHeading: 'Setting everything up for you...',
+  signInPanelTitle: 'Sign in to your agents',
+  signInButton: 'Sign in',
+  signInLaterAllButton: "I'll do this later",
   doneTitle: "You're all set!",
   continueWithoutButton: 'Continue without these',
   openAgainButton: 'Open again',
@@ -48,7 +52,7 @@ export const WIZARD_COPY = Object.freeze({
     id: 'git',
     title: 'Install Git (optional, recommended)',
     text: 'Git tracks file changes and lets your helpers work on safe copies of your project. You can install it now or skip this step and install it later in Settings.',
-    installedText: 'Git is installed and ready on this computer.',
+    installedText: 'Git installed',
     installButton: 'Install Git',
     checkAgainButton: 'Check again',
     skipNote: 'Click Next to skip for now. Jackalope still works without Git.',
@@ -598,6 +602,42 @@ export const NO_AGENT_DETECTED_NOTE = 'Install at least one agent to use this. Y
 export const SKILLS_NO_AGENT_NOTE = 'Skills teach a helper to do something well. Once at least one agent is installed and connected, open Library > Skills to see and add them.';
 export const PROGRESS_MASCOT_SIZE_PX = 20;
 export const PROGRESS_BAR_HEIGHT_PX = 28;
+export const INSTALL_RECHECK_WINDOW_MS = 15_000;
+export const INSTALL_RECHECK_INTERVAL_MS = 1_500;
+export const GIT_NOT_FOUND_FALLBACK_PREFIX = "We couldn't find Git yet. If you installed it another way, ";
+
+/**
+ * Poll a detection callback until the tool is found or `windowMs` (~15s) elapses.
+ * Injectable `now` and `wait` keep unit tests deterministic with fake timers.
+ * @param {() => Promise<any>} checkFn
+ * @param {{
+ *   windowMs?: number,
+ *   intervalMs?: number,
+ *   signal?: AbortSignal,
+ *   now?: () => number,
+ *   wait?: (ms: number) => Promise<void>,
+ * }} [opts]
+ * @returns {Promise<{ detected: boolean, result: any }>}
+ */
+export async function pollUntilDetected(checkFn, {
+  windowMs = INSTALL_RECHECK_WINDOW_MS,
+  intervalMs = INSTALL_RECHECK_INTERVAL_MS,
+  signal,
+  now = Date.now,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  const deadline = now() + Math.max(0, Number(windowMs) || 0);
+  while (!signal?.aborted) {
+    const res = await Promise.resolve(checkFn()).catch(() => null);
+    if (res && (res === true || res.available === true || res.found === true || res.installed === true)) {
+      return { detected: true, result: res };
+    }
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    await wait(Math.min(Math.max(10, Number(intervalMs) || 100), remaining));
+  }
+  return { detected: false, result: null };
+}
 
 /**
  * Pure check: returns true when at least one agent is installed or available.
@@ -681,17 +721,19 @@ export function formatFinishTitle(attentionCount) {
  * Count total tasks that applyWizardPlan will execute so the overall progress bar
  * can display "X of Y done".
  * @param {ReturnType<typeof createInitialWizardState>} state
- * @param {{ splitAgentSteps?: boolean }} [opts]
+ * @param {{ splitAgentSteps?: boolean, includeGitInstall?: boolean }} [opts]
  * @returns {number}
  */
-export function countPlannedWizardSteps(state, { splitAgentSteps = false } = {}) {
+export function countPlannedWizardSteps(state, { splitAgentSteps = false, includeGitInstall = false } = {}) {
   let count = 0;
+  if (includeGitInstall && state.showGitStep && !state.gitAvailable) count += 1;
   for (const id of state.selectedHelpers) {
     const helper = state.helpers.find((h) => h.id === id);
     if (!helper || helper.unsupported || helper.ready) continue;
     if (!helper.found && !helper.autoInstall) continue;
     if (splitAgentSteps && !helper.found && helper.autoInstall) count += 2;
-    else count += 1;
+    else if (!helper.found && helper.autoInstall) count += 1;
+    else if (splitAgentSteps) count += 1;
   }
   if (state.customHelperEnabled && state.customHelperCommand.trim()) count += 1;
   if (state.useChats && state.selectedChats.length) count += state.selectedChats.length;
@@ -709,6 +751,7 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false } = {})
  *
  * @param {ReturnType<typeof createInitialWizardState>} state
  * @param {{
+ *   installGit?: (opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, logFile?: string | null, logTail?: string }>,
  *   onboardHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, logFile?: string | null, logTail?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
  *   installHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any }>,
  *   connectHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, logFile?: string | null, logTail?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
@@ -790,7 +833,7 @@ export async function applyWizardPlan(state, handlers) {
    * @param {string} key
    * @param {string} label
    * @param {(stepSignal: AbortSignal, helpers: { onPhase: (phase: string) => void }) => Promise<any>} fn
-   * @param {{ timeoutMs?: number | null, initialPhase?: string }} [taskOpts]
+   * @param {{ timeoutMs?: number | null, initialPhase?: string, donePhase?: string }} [taskOpts]
    */
   const runTask = async (key, label, fn, taskOpts = {}) => {
     if (signal?.aborted) return null;
@@ -834,7 +877,7 @@ export async function applyWizardPlan(state, handlers) {
         upsertSummary(entry);
         return entry;
       }
-      handlers.onStepUpdate?.({ key, label, status: 'done', phase: 'Done' });
+      handlers.onStepUpdate?.({ key, label, status: 'done', phase: taskOpts.donePhase || 'Done' });
       const entry = {
         key,
         label,
@@ -870,12 +913,40 @@ export async function applyWizardPlan(state, handlers) {
   const connectFn = handlers.connectHelper;
   const onboardFn = handlers.onboardHelper;
   const useSplitAgentSteps = typeof installFn === 'function' && typeof connectFn === 'function';
+  const useInstallOnlyAgentSteps = typeof installFn === 'function' && !useSplitAgentSteps;
 
-  // 1. Onboard each ticked helper not yet ready (and optional custom helper)
-  // When split Install/Connect handlers are supplied:
-  //   Phase 1a: Install EVERY selected uninstalled agent first (in parallel, independent per-agent locks)
-  //   Phase 1b: THEN Connect/sign in each installed agent one by one (each skippable)
-  if (useSplitAgentSteps) {
+  // 0. Git install (automatic row when Git is missing and installGit handler is supplied)
+  if (!signal?.aborted && state.showGitStep && !state.gitAvailable && typeof handlers.installGit === 'function') {
+    await runTask(
+      'git',
+      'Git',
+      (stepSignal, ctx) => /** @type {NonNullable<typeof handlers.installGit>} */ (handlers.installGit)({ signal: stepSignal, onPhase: ctx.onPhase }),
+      { timeoutMs: installTimeoutMs, initialPhase: 'Installing', donePhase: 'Installed' },
+    );
+  }
+
+  // 1. Agents:
+  //   - Install-only mode (step 12 redesign): ONE row per agent (Installing -> Installed), no Connect rows.
+  //   - Split mode (legacy callers/tests): installs in parallel then connects.
+  //   - Single onboardFn mode (legacy callers/tests).
+  if (useInstallOnlyAgentSteps) {
+    /** @type {Array<{ helper: any, spec: { id: string, label: string, catalogId: string | null } }>} */
+    const toInstall = [];
+    for (const id of state.selectedHelpers) {
+      const helper = state.helpers.find((h) => h.id === id);
+      if (!helper || helper.unsupported || helper.ready || helper.found) continue;
+      if (!helper.autoInstall) continue;
+      toInstall.push({ helper, spec: { id: helper.id, label: helper.label, catalogId: helper.catalogId } });
+    }
+    if (!signal?.aborted && toInstall.length) {
+      await Promise.all(toInstall.map(async ({ helper, spec }) => runTask(
+        `helper-install-${helper.id}`,
+        helper.label,
+        (stepSignal, ctx) => installFn(spec, { signal: stepSignal, onPhase: ctx.onPhase }),
+        { timeoutMs: installTimeoutMs, initialPhase: 'Installing', donePhase: 'Installed' },
+      )));
+    }
+  } else if (useSplitAgentSteps) {
     /** @type {Array<{ helper: any, spec: { id: string, label: string, catalogId: string | null } }>} */
     const toInstall = [];
     /** @type {Array<{ helper: any, spec: { id: string, label: string, catalogId: string | null } }>} */

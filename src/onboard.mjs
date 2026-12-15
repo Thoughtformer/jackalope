@@ -83,7 +83,7 @@ export async function fingerprintAgent(binary, { launcher = launch, resolver = r
     const result = await launcher(resolved.command, [...resolved.prefixArgs, flag], { timeout: 15000, signal });
     signal?.throwIfAborted();
     if (result.code !== 0) throw new Error(result.reason || `${binary} ${flag} failed`);
-    return result.stdout || '';
+    return (result.stdout && result.stdout.trim()) ? result.stdout : (result.stderr || '');
   };
   const version = (await run('--version')).split(/\r?\n/).find((line) => line.trim())?.trim() || '';
   if (!version || version.length > 120) throw new Error('Invalid version output');
