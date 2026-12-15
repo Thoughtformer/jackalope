@@ -31,7 +31,7 @@ test('docked chat open isolates legacy browser_profile accounts and falls back a
     openChatProfile: async (browser, profile, url, profileStore, compact, dock) => {
       attempts.push({ browser, profile, url, profileStore, compact, dock });
       if (attempts.length === 1) throw Object.assign(new Error('Primary browser unavailable'), { statusCode: 404 });
-      return 4242;
+      return { pid: 4242, executable: `C:\\Program Files\\${browser}\\browser.exe`, args: ['--new-window', `--user-data-dir=${profileStore}`, `--app=${url}`] };
     },
   });
 
@@ -52,6 +52,9 @@ test('docked chat open isolates legacy browser_profile accounts and falls back a
     assert.equal(attempts.length, 2, 'Should fall back to a second browser when the first fails');
     assert.notEqual(attempts[0].browser, attempts[1].browser);
     assert.equal(body.browser, attempts[1].browser);
+    assert.equal(body.executable, `C:\\Program Files\\${body.browser}\\browser.exe`);
+    assert.ok(Array.isArray(body.args) && body.args.includes('--new-window'));
+    assert.equal(body.url, 'https://claude.ai/new');
     assert.equal(body.profileStore, resolve(stateDirectory, 'chat-profiles', body.browser, 'claude-legacy'));
     assert.equal(attempts[1].dock, true);
   } finally {

@@ -39,6 +39,8 @@ test('every child_process spawn/execFile call in src/ and bin/ passes windowsHid
       // Skip onboard.mjs local helper `const execute = ...` (not child_process)
       if (fnName === 'execute' && !/\bpromisify\s*\(\s*execFile\s*\)/.test(content)) continue;
 
+      // Allow the GUI chat browser launch in src/server.mjs (windowsHide: true passes SW_HIDE to Edge/Chrome)
+      if (file.replace(/\\/g, '/').endsWith('/src/server.mjs') && /spawn\(executable,\s*fullArgs,/.test(lineText)) continue;
       // Inspect a window of up to 12 lines around the call for `windowsHide: true` or `options` carrying it
       const snippet = lines.slice(Math.max(0, lineIdx - 8), Math.min(lines.length, lineIdx + 12)).join('\n');
       if (!/windowsHide\s*:\s*true/.test(snippet)) {
