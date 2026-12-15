@@ -181,14 +181,14 @@ test('make-clean-machine-test.ps1 generates valid .wsb in temp dir', { skip: pro
   }
 });
 
-test('docs/CLEAN-MACHINE-TEST.md documents enablement, launch steps, 15-item checklist, and results table', async () => {
+test('docs/CLEAN-MACHINE-TEST.md documents enablement, launch steps, 16-item checklist, and results table', async () => {
   const doc = await fs.readFile(docPath, 'utf8');
   assert.ok(doc.includes("Enable-WindowsOptionalFeature -Online -FeatureName 'Containers-DisposableClientVM' -All"));
   assert.ok(doc.includes('desktop\\make-clean-machine-test.ps1'));
-  for (let i = 1; i <= 15; i += 1) {
+  for (let i = 1; i <= 16; i += 1) {
     assert.match(doc, new RegExp(`^###\\s+${i}\\.`, 'm'), `Checklist must include item ${i}`);
   }
   const whatISawCount = (doc.match(/\*\*What I saw:\*\*/g) || []).length;
-  assert.equal(whatISawCount, 15, 'Each of the 15 checklist items must have a "What I saw" block');
+  assert.equal(whatISawCount, 16, 'Each of the 16 checklist items must have a "What I saw" block');
   assert.ok(doc.includes('Final Results Table'));
 });
