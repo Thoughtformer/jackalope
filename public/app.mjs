@@ -2748,8 +2748,8 @@ const guidedSetup = createGuidedSetup({
     const signal = opts?.signal;
     const onPhase = opts?.onPhase;
     const payload = helper.customBinary
-      ? { consent: true, mode: 'connect-only', attachIfRunning: true, custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
-      : { consent: true, mode: 'connect-only', attachIfRunning: true, catalogId: helper.catalogId || helper.id };
+      ? { consent: true, mode: 'connect-only', restartIfRunning: true, custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
+      : { consent: true, mode: 'connect-only', restartIfRunning: true, catalogId: helper.catalogId || helper.id };
     let started;
     try {
       started = await post('agents.add.start', payload);
@@ -2783,11 +2783,16 @@ const guidedSetup = createGuidedSetup({
         const waitingSignIn = Boolean(status?.waitingForUser || status?.needsUser || status?.phases?.['sign-in']?.status === 'waiting');
         if (waitingSignIn && !signInShown) {
           signInShown = true;
+          const signInMode = status?.signInMode || (helper.id === 'agy' ? 'terminal' : 'browser');
           onSignInPrompt({
             label: helper.label,
+            signInMode,
             onConfirm: async () => { await post('agents.add.confirmSignedIn', { runId }); },
             onReopen: async () => { await post('agents.add.reopenSignIn', { runId }).catch(() => {}); },
-            onLater: () => { deferred = true; },
+            onLater: () => {
+              deferred = true;
+              void post('agents.add.cancel', { runId }).catch(() => {});
+            },
           });
         }
         await new Promise((r) => setTimeout(r, 400));

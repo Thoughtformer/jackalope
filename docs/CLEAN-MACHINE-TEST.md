@@ -143,7 +143,13 @@ Before starting, open `Desktop\environment.txt` and keep its facts handy for the
   >
 
 ### 15. Separate per-agent locks, install logs, true agent sign-in status, disabled-without-agent controls, and progress mascot
-- Confirm installs run before sign-ins without blocking each other, clicking **Try again** on an already-installed agent marks it Done (or attaches if still installing), `%LOCALAPPDATA%\Jackalope\logs\install-*.log` is written and selected by **Open log folder**, Accounts shows true status (`Not installed` / `Installed, sign-in needed` / `Installed` / `Signed in`) with row and `...` menu **Sign in**, agent-dependent controls (Skills, Compare, Workflows, Routing, Dogies) are disabled with the Settings > Agents note when 0 agents are installed and re-enable automatically once one is installed, and the running jackalope mascot stays inside the progress bar.
+- Confirm installs run before sign-ins without blocking each other, clicking **Try again** on an already-installed agent marks it Done (or attaches if still installing), `%LOCALAPPDATA%\Jackalope\logs\install-*.log` is written and selected by **Open log folder**, Accounts shows true status (`Not installed` / `Installed, sign-in needed` / `Installed` / `Signed in`) with row and `...` menu **Sign in**, agent-dependent controls (Skills, Compare, Workflows, Routing, Dogies) are disabled with the Settings > Agents note when 0 agents are installed and re-enable automatically once one is installed, and the 28px progress bar shows the full animated running jackalope sprite (still frame under reduced motion) staying inside the bar at 0% and 100%.
+- **Result:** `[ ] Pass  [ ] Fail`
+- **What I saw:**
+  >
+
+### 16. First-run polish: Default Dark theme, Skills note with 0 agents, and Antigravity terminal sign-in
+- Confirm a fresh install starts in **Default Dark** (no CRT green or green flash on splash, Welcome, wizard, or launch/taskbar icon), Step 7 (**Skills**) shows the plain Library > Skills note with no Yes/No question when 0 agents are installed, and Antigravity's connect step never claims a browser window opened (shows **"Antigravity signs in the first time you open it in a terminal pane"** with **Open it now** and **Continue, I'll do it later**, and **Try again** visibly retries).
 - **Result:** `[ ] Pass  [ ] Fail`
 - **What I saw:**
   >
@@ -175,5 +181,6 @@ Copy and paste the block below (plus `Desktop\environment.txt`) when reporting y
 | 12 | Closing app leaves no stray node processes | Pass / Fail | |
 | 13 | No Git installed (clean start, inline notices, Install Git flow) | Pass / Fail | |
 | 14 | Guided setup Apply (progress, sign-in wait, no stale lock, routing, chat auto-add, honest finish) | Pass / Fail | |
-| 15 | Separate locks, install logs, true agent status + Sign in, 0-agent disabled controls, mascot progress bar | Pass / Fail | |
+| 15 | Separate locks, install logs, true agent status + Sign in, 0-agent disabled controls, animated 28px mascot progress bar | Pass / Fail | |
+| 16 | Fresh Default Dark theme + icon, 0-agent Skills note, Antigravity terminal sign-in + working Try again | Pass / Fail | |
 ```

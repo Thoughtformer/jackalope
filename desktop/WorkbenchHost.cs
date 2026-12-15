@@ -306,7 +306,7 @@ sealed class WorkbenchHost : Form
                 Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             }
         } catch {}
-        BackColor = Color.FromArgb(10, 14, 12);
+        BackColor = Color.FromArgb(17, 19, 24);
         FormBorderStyle = FormBorderStyle.Sizable;
         ControlBox = true;
         MinimizeBox = true;
@@ -327,7 +327,7 @@ sealed class WorkbenchHost : Form
             SyncWindowRelaunchProperties();
         };
         SizeChanged += (sender, args) => PostWindowState();
-        workbench.DefaultBackgroundColor = Color.FromArgb(10, 14, 12);
+        workbench.DefaultBackgroundColor = Color.FromArgb(17, 19, 24);
         Controls.Add(workbench);
         Shown += async (sender, args) => {
             try {
@@ -1104,7 +1104,7 @@ sealed class WorkbenchHost : Form
 
     DockedChat DockWindow(IntPtr window)
     {
-        var panel = new BrowserPanel { Visible = false, BrowserWindow = window, BackColor = ColorTranslator.FromHtml("#050806") };
+        var panel = new BrowserPanel { Visible = false, BrowserWindow = window, BackColor = ColorTranslator.FromHtml("#111318") };
         Controls.Add(panel);
         var original = GetWindowLong(window, WindowStyle);
         SetWindowLong(window, WindowStyle, (original | ChildStyle) & ~BorderAndPopupStyles);

@@ -545,6 +545,7 @@ export async function onboardAgent({
       status,
       message,
       ...(extra.needsUser ? { needsUser: extra.needsUser } : {}),
+      ...(extra.signInMode ? { signInMode: extra.signInMode } : {}),
       ...(extra.details ? { details: redactAndCap(extra.details) } : {}),
     });
   };
@@ -733,6 +734,7 @@ export async function onboardAgent({
       if (Array.isArray(entry.signIn?.login) && entry.signIn.login.length) {
         emit('sign-in', 'waiting', 'Finish signing in in the browser window that just opened.', {
           needsUser: 'Finish signing in in the browser window that just opened',
+          signInMode: 'browser',
         });
         const loginAbort = new AbortController();
         const onParentAbort = () => loginAbort.abort(signal.reason);
@@ -817,17 +819,22 @@ export async function onboardAgent({
       }
 
       if (!signedIn && !usedConfirmation) {
-        const loginCommand = Array.isArray(entry.signIn?.login) && entry.signIn.login.length
+        const hasBrowserLogin = Array.isArray(entry.signIn?.login) && entry.signIn.login.length > 0;
+        const loginCommand = hasBrowserLogin
           ? `${binary} ${entry.signIn.login.join(' ')}`
           : binary;
         let terminalInfo = null;
-        if (typeof terminalFallback === 'function') {
+        if (hasBrowserLogin && typeof terminalFallback === 'function') {
           terminalInfo = await terminalFallback({ commandText: loginCommand }).catch(() => null);
         }
-        emit('sign-in', 'waiting', `Finish signing in to ${label} in the terminal pane, then click Confirm or wait.`, {
+        const waitMessage = hasBrowserLogin
+          ? `Finish signing in to ${label} in the terminal pane, then click Confirm or wait.`
+          : `${label} signs in the first time you open it in a terminal pane.`;
+        emit('sign-in', 'waiting', waitMessage, {
           needsUser: terminalInfo?.id
             ? `Finish signing in to ${label} in the terminal pane (run "${loginCommand}")`
-            : `Finish signing in to ${label}, then confirm when done`,
+            : waitMessage,
+          signInMode: 'terminal',
           details: terminalInfo?.id ? `Terminal pane ${terminalInfo.id} pre-filled with: ${loginCommand}` : '',
         });
 

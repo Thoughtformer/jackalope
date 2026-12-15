@@ -1,20 +1,20 @@
 :root {
   color-scheme: dark;
-  --background: #050806;
-  --surface: #0a100c;
-  --surface-raised: #101913;
-  --well: #040705;
-  --line: #1f3b27;
-  --line-strong: #2d593a;
-  --ink: #d4f7dc;
-  --muted: #7eb58c;
-  --olive: #5de084;
-  --phosphor: #46ff7c;
-  --phosphor-bright: #7aff9e;
-  --phosphor-dim: #102e1a;
-  --phosphor-ink: #041208;
-  --attention: #b6ff2e;
-  --problem: #ff8e80;
+  --background: #111318;
+  --surface: #1a1d24;
+  --surface-raised: #252a34;
+  --well: #0c0e12;
+  --line: #384150;
+  --line-strong: #536176;
+  --ink: #e7edf5;
+  --muted: #a6b3c5;
+  --olive: #7fafd9;
+  --phosphor: #68b8ff;
+  --phosphor-bright: #a5d6ff;
+  --phosphor-dim: #173047;
+  --phosphor-ink: #071521;
+  --attention: #ffd166;
+  --problem: #ff928a;
   --mono: "Cascadia Mono", "IBM Plex Mono", "Consolas", monospace;
   --body: "Segoe UI", system-ui, sans-serif;
 }
@@ -2068,7 +2068,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .guided-setup-progress-track {
   position: relative;
   flex: 1;
-  height: 20px;
+  height: 28px;
   border: 1px solid var(--line);
   background: var(--well);
   border-radius: 4px;
@@ -2089,22 +2089,38 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 }
 .guided-setup-mascot {
   position: absolute;
-  top: 0;
+  top: 50%;
   left: 0;
   width: 20px;
   height: 20px;
+  margin-top: -10px;
   background-color: var(--logo-chroma, var(--phosphor));
-  -webkit-mask: url('/assets/jackalope-run-sheet.png') no-repeat 0 0 / 80px 20px;
-  mask: url('/assets/jackalope-run-sheet.png') no-repeat 0 0 / 80px 20px;
+  -webkit-mask-image: url('/assets/jackalope-run-sheet.png');
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: 0 0;
+  -webkit-mask-size: 80px 20px;
+  mask-image: url('/assets/jackalope-run-sheet.png');
+  mask-repeat: no-repeat;
+  mask-position: 0 0;
+  mask-size: 80px 20px;
   image-rendering: pixelated;
   transition: left 180ms ease-out;
 }
-.guided-setup-mascot[data-running="true"] {
-  animation: terminal-jackalope-run .55s steps(4) infinite;
+.guided-setup-mascot[data-running="true"],
+.guided-setup-mascot.is-running {
+  animation: guided-setup-mascot-run .55s steps(4) infinite;
+}
+@keyframes guided-setup-mascot-run {
+  from { -webkit-mask-position: 0 0; mask-position: 0 0; }
+  to { -webkit-mask-position: -80px 0; mask-position: -80px 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .guided-setup-mascot[data-running="true"] {
+  .guided-setup-mascot,
+  .guided-setup-mascot[data-running="true"],
+  .guided-setup-mascot.is-running {
     animation: none;
+    -webkit-mask-position: 0 0;
+    mask-position: 0 0;
   }
   .guided-setup-progress-fill,
   .guided-setup-mascot {

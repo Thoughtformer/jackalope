@@ -163,8 +163,8 @@ test('happy path: already signed in skips login, writes manifest & routes at sec
       assert.equal(final.phases.verify.status, 'passed');
       assert.equal(final.phases.save.status, 'passed');
 
-      // Login was skipped
-      assert.equal(calls.some((c) => c.args.includes('login')), false);
+      // Login was skipped (status checks like `agy login --status` are read-only)
+      assert.equal(calls.some((c) => c.args.includes('login') && !c.args.includes('--status') && !c.args.includes('status')), false);
 
       // Assert manifest on disk
       const manifestFile = join(muxHome, 'agents', 'claude-code.json');
@@ -708,8 +708,7 @@ test('agents.catalog computes true state (not_installed, installed_unverified, r
       assert.equal(byIdNone['claude-code'].state, 'not_installed');
       assert.equal(byIdNone['claude-code'].alreadyAdded, false);
 
-      // 2. Install codex, agy, claude, aider: codex (stub status exit 0) becomes ready;
-      //    agy (no documented CLI status command) shows 'installed' instead of guessing ready;
+      // 2. Install codex, agy, claude, aider: codex and agy (both with documented CLI status commands, stub exit 0) become ready;
       //    claude-code & aider stay installed_unverified
       installedBins.add('codex');
       installedBins.add('agy');
@@ -719,9 +718,9 @@ test('agents.catalog computes true state (not_installed, installed_unverified, r
       const byIdInstalled = Object.fromEntries(catInstalled.json.result.entries.map((e) => [e.id, e]));
       assert.equal(byIdInstalled.codex.state, 'ready');
       assert.equal(byIdInstalled.codex.alreadyAdded, true);
-      assert.equal(byIdInstalled.agy.state, 'installed');
-      assert.equal(byIdInstalled.agy.signInState, 'unknown');
-      assert.equal(byIdInstalled.agy.alreadyAdded, false);
+      assert.equal(byIdInstalled.agy.state, 'ready');
+      assert.equal(byIdInstalled.agy.signInState, 'signed_in');
+      assert.equal(byIdInstalled.agy.alreadyAdded, true);
       assert.equal(byIdInstalled['claude-code'].state, 'installed_unverified');
       assert.equal(byIdInstalled['claude-code'].alreadyAdded, false);
       assert.equal(byIdInstalled.aider.state, 'installed_unverified');

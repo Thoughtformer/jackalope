@@ -63,7 +63,7 @@
       "darwin": ["~/.local/bin"],
       "linux": ["~/.local/bin"]
     },
-    "signIn": null,
+    "signIn": { "status": ["login", "--status"] },
     "personalAccounts": true,
     "recipe": null,
     "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Google", "tier": "paid" },

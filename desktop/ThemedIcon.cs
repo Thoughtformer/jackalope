@@ -8,9 +8,9 @@ using System.Web.Script.Serialization;
 
 internal static class ThemedIcon
 {
-    public const string DefaultTheme = "green-crt";
-    public const string DefaultChroma = "#46ff7c";
-    public const string DefaultWell = "#0a100c";
+    public const string DefaultTheme = "default-dark";
+    public const string DefaultChroma = "#68b8ff";
+    public const string DefaultWell = "#0c0e12";
 
     public static string GetUserDataDir(string envOverride, string localAppData)
     {

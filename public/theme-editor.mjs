@@ -2,7 +2,8 @@
 
 /** @typedef {{ name: string, colors: Record<string, string>, logo: string }} ThemeEntry */
 
-export const DEFAULT_LOGO_CHROMA = '#46ff7c';
+export const DEFAULT_THEME_ID = 'default-dark';
+export const DEFAULT_LOGO_CHROMA = '#68b8ff';
 
 export const tokenNames = [
   'background',
@@ -27,8 +28,8 @@ const palette = (values) => Object.fromEntries(tokenNames.map((key, i) => [key, 
 
 /** @type {Record<string, ThemeEntry>} */
 export const presets = {
-  'green-crt': { name: 'Green CRT Theme', colors: palette(['#050806','#0a100c','#101913','#040705','#1f3b27','#2d593a','#d4f7dc','#7eb58c','#5de084','#46ff7c','#7aff9e','#102e1a','#041208','#b6ff2e','#ff8e80']), logo: DEFAULT_LOGO_CHROMA },
-  'default-dark': { name: 'Default Dark', colors: palette(['#111318','#1a1d24','#252a34','#0c0e12','#384150','#536176','#e7edf5','#a6b3c5','#7fafd9','#68b8ff','#a5d6ff','#173047','#071521','#ffd166','#ff928a']), logo: '#68b8ff' },
+  'green-crt': { name: 'Green CRT Theme', colors: palette(['#050806','#0a100c','#101913','#040705','#1f3b27','#2d593a','#d4f7dc','#7eb58c','#5de084','#46ff7c','#7aff9e','#102e1a','#041208','#b6ff2e','#ff8e80']), logo: '#46ff7c' },
+  'default-dark': { name: 'Default Dark', colors: palette(['#111318','#1a1d24','#252a34','#0c0e12','#384150','#536176','#e7edf5','#a6b3c5','#7fafd9','#68b8ff','#a5d6ff','#173047','#071521','#ffd166','#ff928a']), logo: DEFAULT_LOGO_CHROMA },
   'high-contrast': { name: 'High Contrast', colors: palette(['#000000','#090909','#1c1c1c','#000000','#a0a0a0','#ffffff','#ffffff','#d0d0d0','#ffff00','#ffff00','#ffffff','#3d3d00','#000000','#ffff00','#ff8080']), logo: '#ffff00' },
   midnight: { name: 'Midnight', colors: palette(['#090b1a','#11152b','#1c2240','#060818','#303a61','#4c5b91','#e1e7ff','#a2afd7','#9bafff','#8ea9ff','#c1cdff','#202b52','#090d20','#ffd080','#ff91a4']), logo: '#8ea9ff' },
   'herdr-inspired': { name: 'Herdr-inspired', colors: palette(['#111821','#1b2530','#263442','#0b1118','#3b4c5e','#60758b','#eef2f5','#aab8c6','#8ab9df','#69b5f5','#a8d5ff','#183951','#071827','#ff7777','#ff9292']), logo: '#69b5f5' },
@@ -48,7 +49,7 @@ export function normalizeTheme(value, fallbackLogo = DEFAULT_LOGO_CHROMA) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !value.colors || typeof value.colors !== 'object' || Array.isArray(value.colors)) {
     throw new Error('Invalid theme structure.');
   }
-  const colors = { ...presets['green-crt'].colors };
+  const colors = { ...presets[DEFAULT_THEME_ID].colors };
   for (const key of tokenNames) {
     if (value.colors[key] !== undefined) {
       if (typeof value.colors[key] !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.colors[key])) {
@@ -121,7 +122,7 @@ export function createThemeEditor({
   syncTerminalTheme,
 }) {
   const appearance = item('section', null, 'theme-editor');
-  let themeId = 'green-crt';
+  let themeId = DEFAULT_THEME_ID;
   /** @type {Record<string, string>} */
   let themeColors = {};
   let themeLogo = defaultLogoChroma;
@@ -139,7 +140,7 @@ export function createThemeEditor({
   chromaWheel.append(chroma);
   chromaLabel.append(chromaWheel);
   const themeRows = item('div', null, 'theme-rows');
-  const baseline = () => presets[themeId] || customThemes[themeId] || presets['green-crt'];
+  const baseline = () => presets[themeId] || customThemes[themeId] || presets[DEFAULT_THEME_ID];
 
   function saveAppearance() {
     const themeSettings = JSON.parse(JSON.stringify({ selected: themeId, colors: themeColors, logo: themeLogo, custom: customThemes }));
@@ -242,7 +243,7 @@ export function createThemeEditor({
           }
         } catch {}
       }
-      themeId = presets[saved.selected] || customThemes[saved.selected] ? saved.selected : 'green-crt';
+      themeId = presets[saved.selected] || customThemes[saved.selected] ? saved.selected : DEFAULT_THEME_ID;
       try {
         const normalized = normalizeTheme(saved.selected === 'light' ? baseline() : saved, defaultLogoChroma);
         themeColors = normalized.colors;
@@ -276,7 +277,7 @@ export function createThemeEditor({
   const deleteTheme = button('Delete Theme', () => {
     if (!customThemes[themeId] || !confirm('Delete this theme?')) return;
     delete customThemes[themeId];
-    selectTheme('green-crt');
+    selectTheme(DEFAULT_THEME_ID);
   });
   deleteTheme.className = 'btn btn-compact';
   const importTheme = button('Import', async () => {
@@ -383,7 +384,7 @@ export function createThemeEditor({
   exportTheme.className = 'btn btn-compact';
   const restoreTheme = button('Restore Defaults', () => {
     if (confirm('This will erase all your current color customization and restore defaults. Are you sure you want to proceed?')) {
-      selectTheme('green-crt');
+      selectTheme(DEFAULT_THEME_ID);
     }
   });
   restoreTheme.className = 'btn btn-compact';
