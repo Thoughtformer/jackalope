@@ -41,6 +41,8 @@ sealed class WorkbenchHost : Form
     NotifyIcon trayIcon;
     IntPtr dynamicIconHandle;
     Icon dynamicIcon;
+    System.Windows.Forms.Timer popupWatcher;
+    readonly HashSet<IntPtr> raisedPopups = new HashSet<IntPtr>();
 
     sealed class DockedChat
     {
@@ -375,6 +377,9 @@ sealed class WorkbenchHost : Form
         workbench.DefaultBackgroundColor = Color.FromArgb(17, 19, 24);
         Controls.Add(workbench);
         Shown += async (sender, args) => {
+            popupWatcher = new System.Windows.Forms.Timer { Interval = 400 };
+            popupWatcher.Tick += (tickSender, tickArgs) => RaiseChatPopups();
+            popupWatcher.Start();
             try {
                 var environment = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(
                     userDataFolder: Path.Combine(workspace, ".jackalope", "desktop-workbench"));
@@ -430,6 +435,7 @@ sealed class WorkbenchHost : Form
             finally { shutdownFinished = true; Close(); }
         };
         FormClosed += (sender, args) => {
+            if (popupWatcher != null) { popupWatcher.Stop(); popupWatcher.Dispose(); popupWatcher = null; }
             if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
             if (dynamicIcon != null) { dynamicIcon.Dispose(); dynamicIcon = null; }
             if (dynamicIconHandle != IntPtr.Zero) { DestroyIcon(dynamicIconHandle); dynamicIconHandle = IntPtr.Zero; }
@@ -1141,6 +1147,52 @@ sealed class WorkbenchHost : Form
         }
     }
 
+    // Sign-in popups (for example "Continue with Google") open as separate top-level browser
+    // windows owned by a docked chat window, so they can land behind the workbench. Center each
+    // new one over Jackalope and bring it to the front.
+    void RaiseChatPopups()
+    {
+        if (closingForm || chats.Count == 0) return;
+        const int ExStyleIndex = -20, OwnerIndex = -8, CaptionStyle = 0x00C00000, ToolWindowExStyle = 0x80;
+        var dockedWindows = new HashSet<IntPtr>();
+        var dockedPids = new HashSet<uint>();
+        foreach (var chat in chats.Values) {
+            if (!IsWindow(chat.Window)) continue;
+            uint pid;
+            GetWindowThreadProcessId(chat.Window, out pid);
+            dockedWindows.Add(chat.Window);
+            dockedPids.Add(pid);
+        }
+        raisedPopups.RemoveWhere(window => !IsWindow(window));
+        foreach (var window in BrowserWindows(true)) {
+            if (dockedWindows.Contains(window) || raisedPopups.Contains(window)) continue;
+            uint pid;
+            GetWindowThreadProcessId(window, out pid);
+            if (!dockedPids.Contains(pid)) continue;
+            if ((GetWindowLong(window, WindowStyle) & CaptionStyle) != CaptionStyle) continue;
+            if ((GetWindowLong(window, ExStyleIndex) & ToolWindowExStyle) != 0) continue;
+            RECT rect;
+            if (!GetWindowRect(window, out rect)) continue;
+            var width = rect.Right - rect.Left;
+            var height = rect.Bottom - rect.Top;
+            if (width < 200 || height < 200) continue;
+            raisedPopups.Add(window);
+            SetWindowLong(window, OwnerIndex, 0);
+            if (IsIconic(window)) ShowWindow(window, 9);
+            var area = Screen.FromControl(this).WorkingArea;
+            width = Math.Min(width, area.Width);
+            height = Math.Min(height, area.Height);
+            var x = Math.Max(area.Left, Math.Min(area.Right - width, Bounds.Left + (Bounds.Width - width) / 2));
+            var y = Math.Max(area.Top, Math.Min(area.Bottom - height, Bounds.Top + (Bounds.Height - height) / 2));
+            var topmost = new IntPtr(-1);
+            var notTopmost = new IntPtr(-2);
+            SetWindowPos(window, topmost, x, y, width, height, 0x0040); // SWP_SHOWWINDOW
+            SetWindowPos(window, notTopmost, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
+            AllowSetForegroundWindow(-1);
+            SetForegroundWindow(window);
+        }
+    }
+
     async void RefreshDockedWindow(DockedChat chat)
     {
         var window = chat.Window;
@@ -1539,6 +1591,8 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int limit);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder title, int limit);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out RECT rect);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int size);
