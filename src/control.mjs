@@ -184,7 +184,7 @@ export function detectedSkillAgents(root, running) {
 
 export const CONTROL_SCHEMA_VERSION = 1;
 
-export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff, openSignInTerminal }) {
+export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff, openSignInTerminal, quotaPollMs = 120_000 }) {
   const db = new DatabaseSync(join(stateDirectory, 'control.db'));
   const currentVersion = db.prepare('PRAGMA user_version').get()?.user_version ?? 0;
   if (currentVersion > CONTROL_SCHEMA_VERSION) {
@@ -630,7 +630,14 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     }
   }
   let refreshPromise;
+  let quotaPromise;
+  const usageErrors = new Map();
   let closing = false;
+  // Observations expire at the provider's next reset, so keep re-reading them while running.
+  const quotaTimer = quotaPollMs > 0 ? setInterval(() => {
+    if (!closing && providers.length) void readQuotas().catch(() => {});
+  }, quotaPollMs) : null;
+  quotaTimer?.unref?.();
   const rolesFolder = join(stateDirectory, 'roles');
   const localSkillsFolder = join(stateDirectory, 'skills');
   const workflowsFolder = (current = state()) => current.preferences.workflowsFolder || join(stateDirectory, 'workflows');
@@ -853,24 +860,40 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     return attempt;
   }
 
-  async function refresh() {
-    if (refreshPromise) return refreshPromise;
-    refreshPromise = (async () => {
-      discoveredProviders = await adapters.discoverProviders({ refresh: true });
-      mergeDetectedProviders();
-      const readings = await Promise.allSettled(providers.filter((p) => p.available && p.mode === 'cli')
-        .map(async (p) => adapters.readProviderQuota?.(p.id, { refresh: true })));
-      if (!closing) mutate((current) => {
-        for (const outcome of readings) {
+  // Reads plan usage for every available CLI provider. Failures are remembered per provider so
+  // the UI can say why a row has no usage instead of going blank.
+  async function readQuotas() {
+    if (quotaPromise) return quotaPromise;
+    quotaPromise = (async () => {
+      const polled = providers.filter((p) => p.available && p.mode === 'cli');
+      const readings = await Promise.allSettled(polled.map(async (p) => adapters.readProviderQuota?.(p.id, { refresh: true })));
+      if (closing) return;
+      mutate((current) => {
+        readings.forEach((outcome, index) => {
+          const id = polled[index].id;
           const result = outcome.status === 'fulfilled' ? outcome.value : null;
-          if (!result || result.status !== 'known') continue;
+          if (outcome.status === 'rejected') usageErrors.set(id, `Usage check failed: ${outcome.reason?.message ?? outcome.reason}`);
+          else if (!adapters.readProviderQuota) usageErrors.set(id, 'This build has no usage reader.');
+          else if (!result || result.status !== 'known') usageErrors.set(id, 'The provider did not report usage on the last check.');
+          else usageErrors.delete(id);
+          if (!result || result.status !== 'known') return;
           const windows = Array.isArray(result.windows) ? result.windows : [];
           const resets = windows.map((window) => window.resetAt).filter((date) => Date.parse(date) > clock()).sort();
           observe(current, result.providerId, { remaining: result.remainingPercent ?? null,
             limited: Boolean(result.limitReached), resetsAt: resets[0] ?? null,
             observedAt: result.checkedAt ?? timestamp(), source: 'provider', windows });
-        }
+        });
       });
+    })().finally(() => { quotaPromise = null; });
+    return quotaPromise;
+  }
+
+  async function refresh() {
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+      discoveredProviders = await adapters.discoverProviders({ refresh: true });
+      mergeDetectedProviders();
+      await readQuotas();
       return providers;
     })().finally(() => { refreshPromise = null; });
     return refreshPromise;
@@ -2538,6 +2561,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           return {
             ...baseUsage,
             ...(localUsage ? { localUsage } : {}),
+            usageError: usageErrors.get(provider.id) ?? null,
             blocked: providerUsageBlocked(provider.id, effectiveObservation, current.preferences, nowMs),
           };
         }),
@@ -2556,7 +2580,9 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         ...[...active.values()].map((run) => run.promise),
         ...[...onboardingRuns.values()].map((run) => run.promise),
       ]);
+      if (quotaTimer) clearInterval(quotaTimer);
       await refreshPromise?.catch(() => {});
+      await quotaPromise?.catch(() => {});
       db.close();
     },
   };
