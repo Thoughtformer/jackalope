@@ -232,7 +232,7 @@
     </main>
   </div>
 
-  <dialog id="welcome-dialog" class="doc-dialog" aria-labelledby="welcome-dialog-title">
+  <dialog id="welcome-dialog" class="doc-dialog" tabindex="-1" aria-labelledby="welcome-dialog-title">
     <div class="doc-dialog-shell">
       <header class="doc-dialog-head">
         <h2 id="welcome-dialog-title">Welcome to J.A.C.K.A.L.O.P.E.</h2>
@@ -240,9 +240,9 @@
       <div id="welcome-dialog-body" class="doc-dialog-body" tabindex="0"></div>
       <footer class="doc-dialog-foot">
         <button type="button" id="welcome-open-guide">Open the Guide</button>
-        <div class="row">
-          <button type="button" id="welcome-start">I know my way around - skip setup</button>
-          <button type="button" id="welcome-guided-setup" class="primary" autofocus>I'm new - help me set up</button>
+        <div class="row welcome-choice-row">
+          <button type="button" id="welcome-start" class="btn btn-compact welcome-choice">I know my way around - skip setup</button>
+          <button type="button" id="welcome-guided-setup" class="btn btn-compact welcome-choice">I'm new - help me set up</button>
         </div>
       </footer>
     </div>

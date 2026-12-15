@@ -2657,7 +2657,7 @@ async function openDocDialog(kind) {
     if (data.version) docVersion = data.version;
     renderMarkdown(body, data.markdown || '');
     if (!dialog.open) dialog.showModal();
-    const focusTarget = kind === 'welcome' ? $('welcome-start') : $('guide-close');
+    const focusTarget = kind === 'welcome' ? dialog : $('guide-close');
     focusTarget?.focus();
   } catch {}
 }
@@ -4036,7 +4036,7 @@ async function checkFirstRunWelcome(prefs) {
       const dialog = $('welcome-dialog');
       if (dialog && !dialog.open) {
         dialog.showModal();
-        $('welcome-start')?.focus();
+        dialog.focus();
       }
     };
     const splash = $('splash');

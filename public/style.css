@@ -228,6 +228,17 @@ body[data-native-frame="true"] .window-controls { display: none; }
   background: var(--well);
 }
 .doc-dialog-foot .primary { background: var(--phosphor); border-color: var(--phosphor); color: var(--phosphor-ink); font-weight: 700; }
+#welcome-dialog:focus { outline: none; }
+.welcome-choice-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.welcome-choice {
+  width: 100%;
+  font-weight: 400;
+  white-space: nowrap;
+}
 .brand {
   grid-column: 1;
   display: flex;
