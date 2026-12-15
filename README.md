@@ -10,6 +10,8 @@
 
 ![J.A.C.K.A.L.O.P.E. demo: control room, accounts, settings, welcome and guide](docs/assets/showcase/demo.gif)
 
+![J.A.C.K.A.L.O.P.E. control room](docs/assets/showcase/hero-control-room.png)
+
 </div>
 
 J.A.C.K.A.L.O.P.E. is a local, Windows-first control room for running and coordinating AI coding agents side by side — terminals, docked web chats, files, diffs, parallel worktree comparisons, and quota-aware routing in one tiling desktop workbench built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2** host.
