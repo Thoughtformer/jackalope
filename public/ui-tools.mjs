@@ -1197,6 +1197,13 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   function showMenu(event, pane) {
     beginMenu(event);
     const contextActions = leaves.get(pane.id)?.contextActions?.(event) ?? [];
+    if (event.ctrlKey) {
+      const reveal = contextActions.find(([label]) => /in Explorer$/.test(label));
+      if (reveal) {
+        void safe(reveal[1])();
+        return;
+      }
+    }
     for (const [label, action] of contextActions) menu.append(button(label, action));
     const group = groupFor(pane);
     const target = group ?? pane;
@@ -1690,18 +1697,52 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       ?? (typeof pane.label === 'string' && pane.label.trim() ? pane.label.trim() : (pane.kind[0].toUpperCase() + pane.kind.slice(1)));
   }
 
+  function beginTabRename(group, pane) {
+    const view = groupViews.get(group)?.find((entry) => entry.pane === pane);
+    const tab = view?.select.parentElement;
+    if (!view || !tab) return;
+    const field = document.createElement('input');
+    field.type = 'text';
+    field.className = 'group-tab-rename';
+    field.maxLength = 64;
+    field.value = pane.label || tabTitle(pane);
+    field.setAttribute('aria-label', 'Tab label');
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const trimmed = field.value.trim().slice(0, 64);
+      if (commit) {
+        if (trimmed) pane.label = trimmed;
+        else delete pane.label;
+      }
+      field.remove();
+      view.select.hidden = false;
+      updateTabLabels(group);
+      if (commit) store();
+    };
+    // Keep every pointer/mouse gesture inside the field so drag-selecting text never
+    // starts a pane drag, and releasing the mouse off the tab cannot dismiss the editor.
+    for (const type of ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu']) {
+      field.addEventListener(type, (event) => event.stopPropagation());
+    }
+    field.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+      else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+    });
+    field.addEventListener('blur', () => finish(true));
+    view.select.hidden = true;
+    tab.insertBefore(field, view.select);
+    setTimeout(() => { field.focus(); field.select(); }, 0);
+  }
+
   function showTabMenu(event, group, pane) {
     beginMenu(event);
     if (pane.kind === 'terminal') {
       menu.append(button('Rename tab', () => {
         dismissMenu();
-        const next = prompt('Tab label:', pane.label || '');
-        if (next === null) return;
-        const trimmed = next.trim().slice(0, 64);
-        if (trimmed) pane.label = trimmed;
-        else delete pane.label;
-        updateTabLabels(group);
-        store();
+        beginTabRename(group, pane);
       }));
     }
     if (!pane.linkGroup) menu.append(button('Move out to new pane', () => {

@@ -131,15 +131,6 @@ export function mountChatPane({
       wrap.append(slotBtn, removeBtn);
       return wrap;
     });
-    const addSlotBtn = button('+ Slot', () => {
-      const current = Number.isInteger(pane.slotCount) ? pane.slotCount : connected.length;
-      pane.slotCount = Math.min(8, Math.max(connected.length, current) + 1);
-      renderTabs();
-      store();
-    });
-    addSlotBtn.className = 'pane-chat-add-slot';
-    addSlotBtn.setAttribute('aria-label', 'Add empty chat slot');
-    addSlotBtn.title = 'Add empty chat slot';
     tabs.replaceChildren(...[...groups.values()].flatMap((group) => group.map((account) => {
       const tab = button(account.label + (account.tier === 'paid' ? ' · PAID' : ''), () => selectAccount(account.id));
       tab.dataset.accountId = account.id;
@@ -155,7 +146,7 @@ export function mountChatPane({
       add.setAttribute('aria-label', 'Connect a chat account');
       add.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>';
       return add;
-    })(), addSlotBtn);
+    })());
   }
 
   /** @param {string} id */

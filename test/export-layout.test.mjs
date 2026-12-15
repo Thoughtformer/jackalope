@@ -178,7 +178,7 @@ test('cloneCleanLayout strips chat account ids while preserving slotCount and te
   assert.doesNotThrow(() => sanitizeLayoutForExport(legacy));
 });
 
-test('UI supports Rename tab on placeholder terminal tabs and + Slot / remove controls on chat panes at 900px', { skip: process.platform !== 'win32' }, async () => {
+test('UI supports Rename tab on placeholder terminal tabs and remove controls on chat panes at 900px', { skip: process.platform !== 'win32' }, async () => {
   await withTempDir('jk-slot-rename-ui-', async (dir) => {
     const workspaceRoot = path.join(dir, 'workspace');
     const stateDirectory = path.join(dir, 'state');
@@ -204,24 +204,27 @@ test('UI supports Rename tab on placeholder terminal tabs and + Slot / remove co
       await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
       await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'flow-state chat pane mounted');
 
-      // Chat pane starts with 4 empty slots; + Slot adds a fifth, remove (x) brings it back to 4
+      // Chat pane starts with 4 empty slots; remove (x) drops one to 3
       const initialSlots = await evaluate(`document.querySelectorAll('.workbench-pane[data-kind=chat] .pane-chat-slot').length`);
       assert.equal(initialSlots, 4);
-      await evaluate(`document.querySelector('.workbench-pane[data-kind=chat] .pane-chat-add-slot').click()`);
-      const afterAdd = await evaluate(`document.querySelectorAll('.workbench-pane[data-kind=chat] .pane-chat-slot').length`);
-      assert.equal(afterAdd, 5);
+      assert.equal(await evaluate(`document.querySelectorAll('.pane-chat-add-slot').length`), 0);
       await evaluate(`document.querySelector('.workbench-pane[data-kind=chat] .pane-chat-slot-remove').click()`);
       const afterRemove = await evaluate(`document.querySelectorAll('.workbench-pane[data-kind=chat] .pane-chat-slot').length`);
-      assert.equal(afterRemove, 4);
+      assert.equal(afterRemove, 3);
 
       // Right-click a terminal tab -> Rename tab updates its label without running a shell
       await evaluate(`(() => {
-        window.prompt = () => 'Architect';
         const tab = document.querySelector('.group-tab-title');
         tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 100, clientY: 100 }));
       })()`);
       await wait('!document.querySelector(".pane-menu")?.hidden', 'tab menu opened');
       await evaluate(`Array.from(document.querySelectorAll('.pane-menu button')).find((b) => b.textContent === 'Rename tab').click()`);
+      await wait('Boolean(document.querySelector(".group-tab-rename"))', 'inline rename field opened');
+      await wait('document.activeElement?.classList.contains("group-tab-rename")', 'rename field focused');
+      // A mouseup/click elsewhere (as when a drag-select overshoots the tab) must not close the editor
+      await evaluate(`document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))`);
+      assert.equal(await evaluate('Boolean(document.querySelector(".group-tab-rename"))'), true);
+      await evaluate(`(() => { const f = document.querySelector('.group-tab-rename'); f.value = 'Architect'; f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
       await wait(`Array.from(document.querySelectorAll('.group-tab-title')).some((t) => t.textContent === 'Architect')`, 'tab renamed to Architect');
 
       assert.equal(browser.errors.length, 0);

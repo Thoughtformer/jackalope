@@ -1103,7 +1103,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       let bin, args;
       if (windows) {
         bin = 'explorer.exe';
-        args = useSelect ? ['/select,', targetPath] : [targetPath];
+        args = [useSelect ? `/select,"${targetPath}"` : `"${targetPath}"`];
       } else if (process.platform === 'darwin') {
         bin = 'open';
         args = useSelect ? ['-R', targetPath] : [targetPath];
@@ -1111,7 +1111,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
         bin = 'xdg-open';
         args = [isDir ? targetPath : dirname(targetPath)];
       }
-      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: !windows, windowsVerbatimArguments: windows });
       await once(child, 'spawn');
       child.unref();
       return { path: display, opened: true };
@@ -1123,7 +1123,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       let bin, args;
       if (windows) {
         bin = 'explorer.exe';
-        args = hasFile ? ['/select,', handbookPath] : [folderDir];
+        args = [hasFile ? `/select,"${handbookPath}"` : `"${folderDir}"`];
       } else if (process.platform === 'darwin') {
         bin = 'open';
         args = hasFile ? ['-R', handbookPath] : [folderDir];
@@ -1131,7 +1131,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
         bin = 'xdg-open';
         args = [folderDir];
       }
-      const child = spawn(bin, args, { detached: true, stdio: 'ignore', windowsHide: true });
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: windows });
       child.unref();
       return { ok: true, path: handbookPath, folder: folderDir };
     },
@@ -1149,7 +1149,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       let bin, args;
       if (windows) {
         bin = 'explorer.exe';
-        args = selectFile ? ['/select,', selectFile] : [logDir];
+        args = [selectFile ? `/select,"${selectFile}"` : `"${logDir}"`];
       } else if (process.platform === 'darwin') {
         bin = 'open';
         args = selectFile ? ['-R', selectFile] : [logDir];
@@ -1157,7 +1157,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
         bin = 'xdg-open';
         args = [logDir];
       }
-      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsVerbatimArguments: windows });
       await once(child, 'spawn');
       child.unref();
       return { path: selectFile || logDir, opened: true };
