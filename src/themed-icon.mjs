@@ -1,11 +1,13 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { deflateSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { deflateSync, inflateSync } from 'node:zlib';
 
 export const DEFAULT_THEME = 'default-dark';
 export const DEFAULT_CHROMA = '#68b8ff';
 export const DEFAULT_WELL = '#0c0e12';
+export const CURRENT_LOGO_ASSET_PATH = fileURLToPath(new URL('../public/assets/jackalope-mono-idle.png', import.meta.url));
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -85,25 +87,100 @@ function parseRgb(hex) {
   ];
 }
 
-// 16x16 pixel-art jackalope silhouette (1 = primary chroma, 2 = highlight)
-const GLYPH_16 = [
-  '....1....1......',
-  '...11...11......',
-  '...1.1..1.1.....',
-  '....11..11......',
-  '.....1111.......',
-  '....112211......',
-  '...11111111.....',
-  '..1111211111....',
-  '..11111111111...',
-  '...1111111111...',
-  '....11111111....',
-  '.....1111111....',
-  '....111..111....',
-  '...111....111...',
-  '...11......11...',
-  '................',
-];
+/** @type {{ width: number, height: number, data: Buffer } | null} */
+let cachedLogoRgba = null;
+
+/**
+ * Decode an RGBA/RGB/Grayscale PNG buffer using Node stdlib zlib.
+ * @param {Buffer} buf
+ */
+export function decodePngRgba(buf) {
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  const colorType = buf[25];
+  const idats = [];
+  let off = 8;
+  while (off < buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    if (type === 'IDAT') idats.push(buf.subarray(off + 8, off + 8 + len));
+    off += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(idats));
+  const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : 1;
+  const stride = width * bpp;
+  const recon = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y += 1) {
+    const f = raw[y * (stride + 1)];
+    for (let i = 0; i < stride; i += 1) {
+      const x = raw[y * (stride + 1) + 1 + i];
+      const a = i >= bpp ? recon[y * stride + i - bpp] : 0;
+      const b = y > 0 ? recon[(y - 1) * stride + i] : 0;
+      const c = (y > 0 && i >= bpp) ? recon[(y - 1) * stride + i - bpp] : 0;
+      let v = x;
+      if (f === 1) v = (x + a) & 255;
+      else if (f === 2) v = (x + b) & 255;
+      else if (f === 3) v = (x + ((a + b) >> 1)) & 255;
+      else if (f === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        v = (x + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      }
+      recon[y * stride + i] = v;
+    }
+  }
+  if (bpp === 4) return { width, height, data: recon };
+  const rgba = Buffer.alloc(width * height * 4);
+  for (let i = 0; i < width * height; i += 1) {
+    const r = recon[i * bpp];
+    const g = bpp >= 3 ? recon[i * bpp + 1] : r;
+    const b = bpp >= 3 ? recon[i * bpp + 2] : r;
+    const a = bpp === 2 ? recon[i * bpp + 1] : 255;
+    rgba[i * 4] = r;
+    rgba[i * 4 + 1] = g;
+    rgba[i * 4 + 2] = b;
+    rgba[i * 4 + 3] = a;
+  }
+  return { width, height, data: rgba };
+}
+
+function loadCurrentLogoRgba() {
+  if (!cachedLogoRgba) {
+    cachedLogoRgba = decodePngRgba(readFileSync(CURRENT_LOGO_ASSET_PATH));
+  }
+  return cachedLogoRgba;
+}
+
+/**
+ * Sample the current monochrome logo artwork over [x0, x1) x [y0, y1) using area averaging,
+ * returning { light, alpha } in [0..255].
+ */
+function sampleLogoBox(logo, x0, y0, x1, y1) {
+  const sx0 = Math.max(0, Math.floor(x0));
+  const sy0 = Math.max(0, Math.floor(y0));
+  const sx1 = Math.min(logo.width, Math.max(sx0 + 1, Math.ceil(x1)));
+  const sy1 = Math.min(logo.height, Math.max(sy0 + 1, Math.ceil(y1)));
+  // Subsample stride for large sizes to keep 256px generation fast while preserving smooth anti-aliasing
+  const stepX = Math.max(1, Math.floor((sx1 - sx0) / 4));
+  const stepY = Math.max(1, Math.floor((sy1 - sy0) / 4));
+  let aSum = 0;
+  let lSum = 0;
+  let n = 0;
+  for (let y = sy0; y < sy1; y += stepY) {
+    for (let x = sx0; x < sx1; x += stepX) {
+      const idx = (y * logo.width + x) * 4;
+      const a = logo.data[idx + 3];
+      const l = 0.2126 * logo.data[idx] + 0.7152 * logo.data[idx + 1] + 0.0722 * logo.data[idx + 2];
+      aSum += a;
+      lSum += l * a;
+      n += 1;
+    }
+  }
+  if (!n || aSum <= 0) return { light: 0, alpha: 0 };
+  return { light: lSum / aSum, alpha: aSum / n };
+}
 
 export const MULTI_ICON_SIZES = Object.freeze([16, 24, 32, 48, 64, 128, 256]);
 
@@ -136,26 +213,29 @@ export function buildMultiPngIco(entries) {
 }
 
 /**
- * Deterministically render a square RGBA PNG badge at `size` for (theme, chroma, well).
+ * Deterministically render a square RGBA PNG badge at `size` derived from the current
+ * title-bar logo (`public/assets/jackalope-mono-idle.png`), tinted for (theme, chroma, well).
  */
 export function renderThemedIconPng({ size = 64, theme = DEFAULT_THEME, chroma = DEFAULT_CHROMA, well = DEFAULT_WELL } = {}) {
+  const logo = loadCurrentLogoRgba();
   const accentHex = normalizeHexColor(chroma, DEFAULT_CHROMA);
   const wellHex = normalizeHexColor(well, DEFAULT_WELL);
   const [ar, ag, ab] = parseRgb(accentHex);
   const [wr, wg, wb] = parseRgb(wellHex);
+  const targetLum = 0.2126 * ar + 0.7152 * ag + 0.0722 * ab;
   const themeKey = sanitizeThemeId(theme);
   let themeHash = 0;
   for (let i = 0; i < themeKey.length; i += 1) themeHash = ((themeHash * 31) + themeKey.charCodeAt(i)) & 0xff;
-  const hiR = Math.min(255, Math.round(ar + (255 - ar) * 0.45));
-  const hiG = Math.min(255, Math.round(ag + (255 - ag) * 0.45));
-  const hiB = Math.min(255, Math.round(ab + (255 - ab) * 0.45));
 
   const scale = size / 64;
-  const pad = Math.max(0, Math.round(2 * scale));
-  const r = Math.max(2, Math.round(13 * scale));
-  const border = Math.max(1, Math.round(3 * scale));
-  const glyphMargin = Math.round(8 * scale);
-  const glyphSpan = Math.max(16, size - glyphMargin * 2);
+  const pad = Math.max(0, Math.round(2.5 * scale));
+  const wBox = size - pad * 2;
+  const r = Math.max(2, Math.round(wBox * 0.24));
+  const border = Math.max(1, Math.round(2.5 * scale));
+  // Match ui-tools.mjs updateAppIcon inner = w * 0.82 centered
+  const inner = wBox * 0.82;
+  const innerLeft = (size - inner) / 2;
+  const innerTop = (size - inner) / 2;
   const raw = Buffer.alloc(size * (1 + size * 4));
 
   for (let y = 0; y < size; y += 1) {
@@ -177,20 +257,36 @@ export function renderThemedIconPng({ size = 64, theme = DEFAULT_THEME, chroma =
         raw[idx] = ar; raw[idx + 1] = ag; raw[idx + 2] = ab; raw[idx + 3] = 255;
         continue;
       }
-      const gx = Math.floor(((x - glyphMargin) * 16) / glyphSpan);
-      const gy = Math.floor(((y - glyphMargin) * 16) / glyphSpan);
-      const cell = (gx >= 0 && gx < 16 && gy >= 0 && gy < 16) ? GLYPH_16[gy][gx] : '.';
-      if (cell === '1') {
-        raw[idx] = ar; raw[idx + 1] = ag; raw[idx + 2] = ab; raw[idx + 3] = 255;
-      } else if (cell === '2') {
-        raw[idx] = hiR; raw[idx + 1] = hiG; raw[idx + 2] = hiB; raw[idx + 3] = 255;
-      } else {
-        const cornerDot = (x === minC + r && y === minC + border + 1);
-        raw[idx] = cornerDot ? ((wr + themeHash) & 0xff) : wr;
-        raw[idx + 1] = wg;
-        raw[idx + 2] = wb;
-        raw[idx + 3] = 255;
+      // Well background with 1px subtle interior pixel encoding theme identity
+      const cornerDot = (x === minC + r && y === minC + border + 1);
+      let outR = cornerDot ? ((wr + themeHash) & 0xff) : wr;
+      let outG = wg;
+      let outB = wb;
+
+      if (x >= innerLeft && x < innerLeft + inner && y >= innerTop && y < innerTop + inner) {
+        const sx0 = ((x - innerLeft) / inner) * logo.width;
+        const sy0 = ((y - innerTop) / inner) * logo.height;
+        const sx1 = ((x + 1 - innerLeft) / inner) * logo.width;
+        const sy1 = ((y + 1 - innerTop) / inner) * logo.height;
+        const { light, alpha } = sampleLogoBox(logo, sx0, sy0, sx1, sy1);
+        if (alpha > 0) {
+          const a = alpha / 255;
+          const tint = (ch) => (light <= targetLum && targetLum > 0
+            ? ch * light / targetLum
+            : ch + (255 - ch) * (light - targetLum) / (255 - targetLum || 1));
+          const fgR = Math.max(0, Math.min(255, tint(ar)));
+          const fgG = Math.max(0, Math.min(255, tint(ag)));
+          const fgB = Math.max(0, Math.min(255, tint(ab)));
+          outR = Math.round(fgR * a + outR * (1 - a));
+          outG = Math.round(fgG * a + outG * (1 - a));
+          outB = Math.round(fgB * a + outB * (1 - a));
+        }
       }
+
+      raw[idx] = outR;
+      raw[idx + 1] = outG;
+      raw[idx + 2] = outB;
+      raw[idx + 3] = 255;
     }
   }
 
