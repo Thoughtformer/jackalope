@@ -1,8 +1,15 @@
 # J.A.C.K.A.L.O.P.E.
 
-A local, Windows-first control room for running and coordinating AI coding agents side by side — built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2 desktop host**.
+J.A.C.K.A.L.O.P.E. is a local, Windows-first control room for running and coordinating AI coding agents side by side — terminals, docked web chats, files, diffs, parallel worktree comparisons, and quota-aware routing in one tiling desktop workbench built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2** host.
 
 ![J.A.C.K.A.L.O.P.E. Workbench](docs/assets/workbench-preview.png)
+
+- **Who it is for:** Developers, builders, and hobbyists who already use one or more AI coding assistants and want a single local workspace to route tasks, compare outputs, and enforce project guardrails without a cloud wrapper or extra API billing.
+- **Install on Windows (self-contained ZIP):** Download `jackalope-v0.3.0-win-x64.zip` and its `.sha256` file from [GitHub Releases](https://github.com/Thoughtformer/jackalope/releases), verify the checksum, extract the folder, and double-click `Jackalope.Desktop.exe` to start guided first-run setup (Node.js 24 LTS is bundled; Git is optional).
+- **Unsigned build note:** `Jackalope.Desktop.exe` is currently unsigned, so Windows SmartScreen may prompt **More info → Run anyway** on first launch; verify the published SHA-256 checksum before running.
+- **Supported agents:** Built-in support and one-click setup for **Claude Code**, **Codex**, and **Antigravity**, plus manifests for Gemini CLI, Aider, docked web chats (ChatGPT, Claude, Gemini, Grok, NotebookLM), and custom CLI agents via `agents/*.json`.
+- **Benchmark note:** Default routing ratings in `allocation.toml` are **provisional** until you measure your own agents with the built-in blind-scored benchmark harness ([docs/BENCHMARK.md](docs/BENCHMARK.md)) and explicitly apply a proposal.
+- **How it was built:** See [docs/HOW-IT-WAS-BUILT.md](docs/HOW-IT-WAS-BUILT.md) for how J.A.C.K.A.L.O.P.E. was designed, implemented, and verified.
 
 ## What It Does
 - **Unified Tiling Workbench**: Arrange Terminals, docked Web Chat accounts, Files, Editor, Changes, Log Editor (with expandable inline editor toggle), Parallel Compare, and Live Preview in one draggable, linkable, savable pane tree.
