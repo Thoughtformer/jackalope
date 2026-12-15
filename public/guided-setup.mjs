@@ -99,6 +99,9 @@ function trapFocus(dialog, event) {
  *   ) => Promise<{ ok: boolean, message?: string, details?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
  *   cancelOnboardingRun?: (runId: string) => Promise<any>,
  *   openLogFolder?: (filePath?: string | null) => Promise<any>,
+ *   getHandbookPath?: () => Promise<string> | string,
+ *   openHandbookFolder?: () => Promise<any>,
+ *   openGuide?: () => void,
  *   copyDetails?: (text: string) => Promise<boolean> | boolean,
  *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
@@ -1544,6 +1547,50 @@ export function createGuidedSetup(deps) {
     if (opts.chatDockSkipped) {
       doneWrap.append(el('p', WIZARD_COPY.noChatPaneNote, 'guided-setup-note guided-setup-no-chat-note'));
     }
+
+    if (typeof deps.getHandbookPath === 'function') {
+      const handbookSection = el('section', '', 'guided-setup-signin-panel guided-setup-handbook-panel');
+      handbookSection.setAttribute('aria-label', 'Agent handbook');
+      handbookSection.hidden = true;
+      doneWrap.append(handbookSection);
+      void Promise.resolve(deps.getHandbookPath()).catch(() => '').then((rawPath) => {
+        const handbookPath = typeof rawPath === 'string' ? rawPath.trim() : '';
+        if (!handbookPath || !handbookSection.isConnected) return;
+        handbookSection.hidden = false;
+        handbookSection.replaceChildren(
+          el('p', 'Want quick answers? Hand this file to any agent and ask it anything about Jackalope.', 'guided-setup-text'),
+          el('code', handbookPath, 'guided-setup-cmd'),
+          el('p', `Example: "Read ${handbookPath} and help me set up Jackalope."`, 'guided-setup-note'),
+        );
+        const row = el('div', '', 'guided-setup-progress-actions');
+        const copyPathBtn = /** @type {HTMLButtonElement} */ (el('button', 'Copy path', 'btn btn-compact'));
+        copyPathBtn.type = 'button';
+        copyPathBtn.addEventListener('click', async () => {
+          const ok = await copyTextSafe(handbookPath);
+          copyPathBtn.textContent = ok ? 'Copied' : 'Copy failed';
+          setTimeout(() => { if (copyPathBtn.isConnected) copyPathBtn.textContent = 'Copy path'; }, 2000);
+        });
+        row.append(copyPathBtn);
+        if (typeof deps.openHandbookFolder === 'function') {
+          const openFolderBtn = /** @type {HTMLButtonElement} */ (el('button', 'Open folder', 'btn btn-compact'));
+          openFolderBtn.type = 'button';
+          openFolderBtn.addEventListener('click', () => { void deps.openHandbookFolder?.().catch(() => {}); });
+          row.append(openFolderBtn);
+        }
+        if (typeof deps.openGuide === 'function') {
+          const openGuideBtn = /** @type {HTMLButtonElement} */ (el('button', 'Open guide', 'btn btn-compact'));
+          openGuideBtn.type = 'button';
+          openGuideBtn.addEventListener('click', () => { deps.openGuide?.(); });
+          row.append(openGuideBtn);
+        }
+        const skipNextBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.nextButton, 'btn btn-compact'));
+        skipNextBtn.type = 'button';
+        skipNextBtn.addEventListener('click', () => { handbookSection.hidden = true; });
+        row.append(skipNextBtn);
+        handbookSection.append(row);
+      });
+    }
+
     const actions = el('div', '', 'guided-setup-done-actions');
     const openProjBtn = /** @type {HTMLButtonElement} */ (el('button', WIZARD_COPY.openProjectButton, 'btn primary'));
     openProjBtn.type = 'button';

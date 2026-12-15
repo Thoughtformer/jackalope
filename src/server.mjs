@@ -14,7 +14,7 @@ import { defaultAccountsFile } from './mux/router.mjs';
 import * as providerAdapters from './providers.mjs';
 import { openStore } from './store.mjs';
 import { createUpdateChecker, defaultUpdateCachePath } from './update-check.mjs';
-import { APP_VERSION, detectInstallInfo, formatAboutDetails, formatGitUpdateCommands, userDataDir } from './version.mjs';
+import { APP_VERSION, detectInstallInfo, formatAboutDetails, formatGitUpdateCommands, resolveAgentHandbookPath, userDataDir } from './version.mjs';
 import { getGitCapability } from './git-workspace.mjs';
 import { createWorkbench } from './workbench.mjs';
 
@@ -460,6 +460,7 @@ export async function startWorkspace({
           settingsDir: stateDirectory,
           userDataDir: appUserDataDir,
           backupsDir,
+          agentHandbookPath: resolveAgentHandbookPath(),
           gitUpdateCommands: install.type === 'git' ? formatGitUpdateCommands(install.repoPath) : [],
         };
         return send(response, 200, {

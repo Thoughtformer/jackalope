@@ -20,6 +20,15 @@ export function readAppVersion(pkgPath = DEFAULT_PKG_PATH) {
 
 export const APP_VERSION = readAppVersion();
 
+export function resolveAgentHandbookPath(appRoot = DEFAULT_APP_ROOT) {
+  const rootPath = resolve(appRoot);
+  const zipRootPath = join(rootPath, 'JACKALOPE-AGENT-HANDBOOK.md');
+  if (existsSync(zipRootPath)) return zipRootPath;
+  const docsPath = join(rootPath, 'docs', 'AGENT-HANDBOOK.md');
+  if (existsSync(docsPath)) return docsPath;
+  return docsPath;
+}
+
 export function userDataDir(env = process.env, platform = process.platform, home = homedir()) {
   if (env.JACKALOPE_USER_DATA_DIR && String(env.JACKALOPE_USER_DATA_DIR).trim()) {
     return String(env.JACKALOPE_USER_DATA_DIR).trim();
