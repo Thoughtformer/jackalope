@@ -486,8 +486,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     openingChats.delete(data.account);
     for (const leaf of leaves.values()) {
       if (!leaf.accounts?.().some(({ id }) => id === data.account)) continue;
-      if (data.ok) leaf.docked(data.account, data.skinPath);
-      else leaf.failed(data.account, data.stage);
+      if (data.ok) leaf.docked(data.account, data.skinPath, data.browser);
+      else leaf.failed(data.account, data.stage, data.detail, data.logPath);
     }
   });
 

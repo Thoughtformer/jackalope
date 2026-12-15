@@ -54,13 +54,23 @@ export function mountChatPane({
   const connection = element('p', '', 'pane-chat-connection');
   const failure = element('div', '', 'pane-chat-failure');
   failure.hidden = true;
-  const failureText = element('span', 'Could not open this chat');
+  const failureText = element('span', 'Could not open this chat', 'pane-chat-failure-title');
   failureText.setAttribute('role', 'status');
-  failure.append(failureText, button('Retry', () => {
-    failures.delete(pane.account);
-    renderFailure();
-    return openProvider();
-  }));
+  const failureDetail = element('p', '', 'pane-chat-failure-detail');
+  const failureActions = element('div', '', 'pane-chat-failure-actions');
+  failureActions.append(
+    button('Retry', () => {
+      failures.delete(pane.account);
+      renderFailure();
+      return openProvider();
+    }),
+    button('Open in full browser', () => {
+      failures.delete(pane.account);
+      renderFailure();
+      return openProvider(pane.account, false);
+    }),
+  );
+  failure.append(failureText, failureDetail, failureActions);
   const skinNotice = element('div', '', 'chat-skin-notice');
   skinNotice.hidden = true;
   const skinLifetime = noticeLifetime(skinNotice);
@@ -74,7 +84,7 @@ export function mountChatPane({
   const openAccounts = () => (getChatAccounts() ?? []).filter((account) => pane.accounts?.includes(account.id));
   /** @type {Set<string>} */
   const dockedAccounts = new Set();
-  /** @type {Map<string, string>} */
+  /** @type {Map<string, { stage: string, detail?: string, logPath?: string }>} */
   const failures = new Map();
 
   /** @param {string} id */
@@ -175,10 +185,18 @@ export function mountChatPane({
   }
 
   function renderFailure() {
-    const stage = failures.get(pane.account);
-    failure.hidden = !stage;
-    failureText.title = stage ? `Failed stage: ${stage}` : '';
-    connection.hidden = Boolean(stage);
+    const entry = failures.get(pane.account);
+    failure.hidden = !entry;
+    failureText.title = entry ? `Failed stage: ${entry.stage}` : '';
+    const detail = entry?.detail || (entry?.stage === 'discovery'
+      ? 'The browser started, but its window did not appear in time.'
+      : entry?.stage === 'dock'
+        ? 'Windows could not dock the browser window into this pane.'
+        : entry ? 'The chat browser could not be started.' : '');
+    failureDetail.textContent = detail;
+    failureDetail.title = entry?.logPath ? `Log: ${entry.logPath}` : '';
+    failureDetail.hidden = !detail;
+    connection.hidden = Boolean(entry);
   }
 
   function renderSkinNotice() {
@@ -273,8 +291,9 @@ export function mountChatPane({
     /**
      * @param {string} account
      * @param {string} [skinPath]
+     * @param {string} [_browser]
      */
-    docked(account, skinPath) {
+    docked(account, skinPath, _browser) {
       failures.delete(account);
       dockedAccounts.add(account);
       if (skinPath) skinPaths.set(account, skinPath);
@@ -314,9 +333,11 @@ export function mountChatPane({
     /**
      * @param {string} account
      * @param {string} [stage]
+     * @param {string} [detail]
+     * @param {string} [logPath]
      */
-    failed(account, stage) {
-      failures.set(account, stage || 'launch');
+    failed(account, stage, detail, logPath) {
+      failures.set(account, { stage: stage || 'launch', detail, logPath });
       if (pane.account === account) {
         body.hidden = false;
         resumeChat.hidden = true;

@@ -594,7 +594,9 @@ body {
 .terminal-role:not([hidden]) { display: flex; align-items: center; gap: 6px; padding: 2px 12px; font-size: 12px; }
 .chat-account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-account-color { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--tab-color, var(--muted)); }
-.pane-chat-failure:not([hidden]) { height: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
+.pane-chat-failure:not([hidden]) { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; text-align: center; font-size: 12px; }
+.pane-chat-failure-detail { margin: 0; max-width: 360px; color: var(--muted); line-height: 1.4; }
+.pane-chat-failure-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
 .explorer { grid-row: span 2; }
 .panel {
   min-width: 0;
