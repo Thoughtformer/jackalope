@@ -1,497 +1,422 @@
-# J.A.C.K.A.L.O.P.E. Guide
+# J.A.C.K.A.L.O.P.E. User Guide
 
-A quick tutorial first, then a full reference. This file is written for people and for AI agents: paths, commands and settings are stated exactly.
+*Guide version: `0.2.0` (matches `package.json`). Press **F1** inside the app to open this guide any time.*
+
+## Start here
+
+If this is your first time opening Jackalope, follow these four steps:
+
+1. Unzip the Windows release folder and double-click `Jackalope.Desktop.exe`.
+2. On the Welcome screen, click **I'm new - help me set up** (or **I know my way around - skip setup** if you prefer to configure things yourself).
+3. Follow the guided setup. Jackalope installs the AI helpers you pick, sets up your starting layout, and opens a closing **Sign in to your agents** panel when it finishes.
+4. Click **Open a project** to add a folder (called a **Range**) and start working.
+
+Nothing leaves your computer except requests to the AI tools you choose and an optional once-a-day check for new Jackalope releases. You can turn off the update check in **Settings**.
 
 ---
 
-## 1. What this is
+## Table of contents
 
-A local workbench that puts terminals, agent chats, files, changes and a live preview in one tiling window. You can send one task to several agents, run your project's own tests on each result, and merge only the one you choose.
+1. [What Jackalope is and who it is for](#1-what-jackalope-is-and-who-it-is-for)
+2. [What is in the download](#2-what-is-in-the-download)
+3. [Installing and starting Jackalope](#3-installing-and-starting-jackalope)
+4. [Guided first-run setup](#4-guided-first-run-setup)
+5. [Agents and sign-in](#5-agents-and-sign-in)
+6. [Browser chat accounts](#6-browser-chat-accounts)
+7. [The team template (roles and workflow)](#7-the-team-template-roles-and-workflow)
+8. [How Jackalope chooses an agent](#8-how-jackalope-chooses-an-agent)
+9. [Backups and Restore previous](#9-backups-and-restore-previous)
+10. [Activity record and Why this agent](#10-activity-record-and-why-this-agent)
+11. [Layouts](#11-layouts)
+12. [Themes and appearance](#12-themes-and-appearance)
+13. [The desktop window](#13-the-desktop-window)
+14. [Usage bars](#14-usage-bars)
+15. [About & Updates](#15-about--updates)
+16. [Skills](#16-skills)
+17. [Controls that unlock after an agent is detected](#17-controls-that-unlock-after-an-agent-is-detected)
+18. [Keyboard shortcuts](#18-keyboard-shortcuts)
+19. [Privacy and safety](#19-privacy-and-safety)
+20. [Troubleshooting](#20-troubleshooting)
+21. [Glossary](#21-glossary)
+22. [Where files live](#22-where-files-live)
 
-It runs on your machine. The server listens on `127.0.0.1` only.
-
-## 2. Quick start
-
-**Requirements**
-- Windows 10/11 (x64) for the desktop app. Linux and macOS use the browser workbench and command-line tools; macOS is expected to work in the same modes but is not covered by CI.
-- Node.js 24 or newer (`node -v`).
-- PowerShell 7 on Windows (`pwsh -v`) for building from source and optional terminal process helpers.
-- Microsoft Edge WebView2 Runtime for the Windows desktop app (included with Windows 11).
-- Optional: install herdr-core for interactive terminals. Without it, the pipe shell accepts submitted commands only.
-
-**Launch**
-```powershell
-# Desktop app (from release ZIP: double-click Jackalope.Desktop.exe directly)
-# Or from source:
-pwsh -NoProfile -File "desktop\Open JACKALOPE.ps1"
-
-# Or the browser version
-npm start
-```
-In browser mode the terminal prints a one-time `/auth?n=…` link. Open that link once to sign in.
-
-### Platform support
-
-| Feature | Windows | Linux / macOS |
-|---|---|---|
-| Command-line tools (`jackalope`, `mux`) | Yes, Node >= 24 | Yes, Node >= 24 |
-| Routing, allocation, agent onboarding, packets, workflows | CLI and browser workbench | CLI and browser workbench |
-| Workbench window | Native desktop app or browser | Browser (`jackalope serve`) |
-| Docked web chat panes | Desktop app only | No; open chats separately and copy and paste packets |
-| Interactive terminals | Install herdr-core; otherwise submitted commands only | Install herdr-core; otherwise submitted commands only |
-| File clipboard copy | Yes | No |
-| Native toasts and tray icon | Desktop app | No; browser notifications may be available |
-| Installer / release bundle | ZIP bundle | None; run from source |
-| Automated testing | `windows-latest` | `ubuntu-latest`; macOS not in CI |
-
-Per Herdr's documentation, its installers cover Linux and macOS, the macOS build is Apple silicon, and herdr-app on Linux needs a Vulkan driver. See the [roadmap](../README.md#roadmap--coming-soon) for planned native desktop apps.
-
-**First-time setup**
-New users start with the pre-packaged **flow-state** layout (terminal tabs, chat, files, editor, changes, and log editor) on first launch, whether they run guided setup or skip it; existing users and existing saved layouts are never overwritten.
-When you first open J.A.C.K.A.L.O.P.E., the Welcome window offers two choices (alongside **Open the Guide**):
-- **I know my way around - skip setup** closes Welcome and goes straight to the workbench without asking again.
-- **I'm new - help me set up** opens an 11-step guided setup modal covering AI helpers (found on your computer, one-click installable for Claude Code, Codex, and Antigravity, guided manual install with a **Check again** button for others, or unlisted), browser chat websites (with a **Free or paid?** plan picker, default `reviewer` / second-opinion job, and automatic tab placement in the layout's chat panel), the recommended workflow, helper jobs (Planner, Explorer, Builder, Reviewer — with up to 3 ordered choices per job via **+ Add a backup**, a live **By helper** summary, and a tip when Builder and Reviewer share the same first choice), suggested routing, optional skills, handoffs, keyboard shortcuts, live theme previews, and layout tips.
-- Nothing is written to disk, installed, or started until you click **Set it up** on Step 11, where every install lists the exact command that will run as your current user before you confirm. Closing or skipping mid-way changes nothing and reverts any theme preview.
-- You can re-run setup any time from **Settings → Help & Documentation → Run setup again**; re-running never overwrites your edits.
-
-**First five minutes**
-1. Open a project folder. This creates a **Range**.
-2. Open a terminal pane (`Ctrl + T`) and start your agent.
-3. Arrange panes by dragging. Save the layout.
-4. Press `Alt + S` for settings, or `F1` anytime to open this Guide.
-
-## 3. Concepts
-
-| Term | Meaning |
-|---|---|
-| **Range** | A project root with its own saved layout and file and git boundaries. |
-| **Dogie** | A live agent or chat account shown in the sidebar, with activity age, quota bars and attention markers. |
-| **Pane** | A tile in the workbench: terminal, chat, files, editor, changes, ledger, compare, preview, log editor. |
-| **Layout** | The arrangement of panes. Layouts can be saved, loaded and reset, with 20 steps of undo and redo. |
-| **Compare (race)** | One task sent to 2–4 agents in separate git worktrees. |
-| **Profile** | `jackalope.toml` in the project root, declaring tests, agents and guard rules. |
-
-## 4. Everyday tasks
-
-**Start an agent.** Open a terminal pane and run the agent's command. Built-in manifests cover `codex`, `claude`, `gemini`, `agy`, `grok` and `aider`.
-
-**Dock a chat.** Add a chat account in **Accounts** (top bar). Each account uses its own managed browser profile, so your sessions stay separate. Jackalope does not automate logins, scrape, or pool accounts.
-
-**Compare agents.** Open a **Compare** pane (`Ctrl + P` → Compare):
-1. **Task prompt:** Describe the change you want each agent to make.
-2. **Agents (pick 2–4):** The dropdowns offer agents with an executable headless adapter and workspace-write access. Leave slots 3–4 on `None` for a 2-way compare, or pick up to 4 contenders.
-3. **Verify command (optional):** Leave blank to automatically run the `verify_command` declared in your project's `jackalope.toml` (or skip verification if none is set). To override it for a single run, type a space-separated command such as `npm test`, `node --test test/router.test.mjs`, `pytest`, `cargo test`, or `go test ./...`.
-4. Click **Run Compare**. Each agent works in its own isolated Git worktree, then Jackalope runs the verify command inside each worktree (60 s timeout, no shell) and badges each card `VERIFY PASS` or `VERIFY FAIL (exit code)`. Inspect the side-by-side diffs, then click **Keep this one** on the winner (or **Discard** to delete all temporary worktrees).
-
-Open **Agent output** on any contender card to see the redacted reply, exit code, elapsed time, and any sign-in, input, or quota flags. **Agent finished without editing files** means the worktree has no diff and the agent left a reply you can read there.
-
-**Keep a winner.** Before anything is applied, the merge guards run (section 6). If a guard blocks the merge, the message names the rule and the file.
-
-**Find things.** `Alt + F` searches the focused pane: whole-project files, terminal scrollback, changes and the editor.
-
-### Layouts
-
-Right-click any pane or tab header to **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**. Seven read-only **Starter layouts** appear at the top of **Load Layout** (saving a layout with the same name overrides the starter locally without modifying built-ins):
-
-- **`flow-state`** — Best for: everyone. The balanced starting layout.
-  `[ Terminal tabs / Chat | Files / Editor | Changes / Log Editor ]`
-- **`solo`** — Best for one agent, or a first project:
-  `[ Files 20% | Terminal 45% | Editor 35% ]`
-- **`crew`** — Best for running a team workflow:
-  `[ Planner / Builder / Reviewer tabs 60% | Changes 35% / Log Editor 65% (40%) ]`
-- **`review-desk`** — Best for checking finished work:
-  `[ Changes 35% | Log Editor 60% / (Reviewer 55% | Chat 45%) 40% (65%) ]`
-- **`face-off`** — Best for comparing agents on one task:
-  `[ Compare 65% ] / [ Changes 40% | Log Editor 60% (35%) ]`
-- **`think-tank`** — Best for planning with chat assistants:
-  `[ Chat A (2 slots) 50% | Chat B (1 slot) 50% (75%) ] / [ Terminal 25% ]`
-- **`focus`** — Best for small screens and no distractions:
-  `[ Terminal 100% ]`
-
-Placeholder terminal tabs (such as `Planner`, `Builder`, `Reviewer`) and empty `Add a chat` slots are filled automatically before new tabs are created when you open agent terminals or connect chat accounts.
-
-**Review changes.** The Changes pane shows what changed, per Range.
-
-**Ledger.** The Ledger pane is a searchable timeline of what ran in this Range.
-
-## 5. Configuration
-
-### 5.1 Project profile: `jackalope.toml`
-
-Place this file in the project root. It is read from the **repository root**, not from an agent's working copy, so an agent cannot change its own rules mid-task.
-
-```toml
-verify_command = ["node", "--test"]
-agents = ["codex", "claude"]
-protected_paths = ["docs/"]
-owned_paths = ["src/**"]
-require_verify_before_merge = true
-```
-
-| Key | Type | Meaning |
-|---|---|---|
-| `verify_command` | array of strings | The command that proves a result is good. Run without a shell, 60 s limit, process tree killed on timeout. Up to 20 items. |
-| `agents` | array of strings | Preferred agents for this project. Up to 12. |
-| `protected_paths` | array of paths or globs | Additional files agents may not change in a merged result. **Setting this adds to the built-in defaults** (`.github/`, `jackalope.toml`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`), which always stay protected. |
-| `owned_paths` | array of paths or globs | If set, a merged result may only change files inside these paths. Include `.agent/**` when agents following `AGENTS.md` write `.agent/plan.md` or `.agent/checkpoint.md`. |
-| `require_verify_before_merge` | boolean | If `true`, a result must pass `verify_command` before it can be kept. |
-| `layout` | string | Name of a saved layout to open with this project. |
-
-**Globs.** `*` matches within a folder, `**` matches across folders, `?` matches one character. Matching ignores case. A plain name with no slash (for example `package-lock.json`) also matches inside subfolders.
-
-### 5.2 Adding or overriding an agent
-
-Drop a JSON file in `.jackalope/agents/` to add a terminal agent or override an existing agent's display fields. Trusted execution settings remain protected as described below.
-
-```json
-{
-  "id": "myagent",
-  "label": "My Agent",
-  "providerId": "myagent",
-  "mode": "cli",
-  "protocol": "pty",
-  "binary": "myagent",
-  "exitCommand": "/exit",
-  "resumePattern": "^myagent resume [A-Za-z0-9._:-]+$",
-  "url": "https://example.com/"
-}
-```
-
-| Field | Meaning |
-|---|---|
-| `id`, `label`, `providerId` | Identifiers and display name. |
-| `mode` | `cli` or `manual`. |
-| `binary` | Executable name, found on your `PATH`. |
-| `exitCommand` | Text sent to ask the agent to quit. |
-| `resumePattern` | A regular expression a resume command must match exactly. Keep it strict: only letters, digits and `._:-` in the id part. |
-| `protocol` | Informational metadata (`pty`, `acp`). `acp` does not add a transport today; it only records what the agent speaks. |
-
-`launchArgs` and `bannerPattern` are accepted in manifests but not yet used.
-
-**Headless execution.** The shipped Claude, Gemini CLI, Grok and Aider examples have `headless.enabled: false` and `headless.verified: false`. Check your installed `<binary> --help`, fill in the matching flags, copy the manifest to `~/.mux/agents` (or `$MUX_HOME/agents`), and set `enabled: true` and `verified: true`. Only built-in and global manifests can supply headless blocks. Project manifests may add terminal-pane agents and override display fields, but cannot supply headless blocks or change the binary or provider ID of an agent whose headless or native Codex/agy execution comes from a trusted layer. Such execution fields are ignored with a warning.
-
-| `headless` field | Validated value and purpose |
-|---|---|
-| `enabled` | Only `true` enables the adapter; default false. |
-| `verified` | `false` disables it; omitted defaults to true. Set true after checking flags. |
-| `prompt` | `stdin` (default) or `arg`. |
-| `promptFlag` | Required for `arg`: `--` or a long flag matching `^--[a-z0-9][a-z0-9-]{0,40}$`. The prompt follows `--` or is sent as one `--flag=prompt` argument. |
-| `output` | `text` (default), `codex-jsonl`, or `agy-jsonl`. |
-| `args` | Base argument array, default empty. |
-| `access` | Object with `read-only` argument array (default empty) and optional `workspace-write` argument array. The latter is required for workspace writes. |
-| `model`, `resume` | Argument arrays, default empty; the entire argument may be `{model}` or `{session}` respectively. |
-| `timeoutMinutes` | Number from 1 to 30, default 10. |
-| `_note` | Optional informational string. |
-
-Argument arrays may total at most 40 strings, each at most 200 characters; placeholders are allowed only as described above. Optional top-level `models` lists model IDs; invalid entries are filtered. On Windows, supported npm `.cmd` shims are resolved to their Node entry point without a shell. Failed text-mode runs show the last stderr text, redacted for known secrets and limited to 500 characters. Compare only offers executable agents with workspace-write access.
-
-Child processes have known credential and provider override variables removed, as well as names matching credential suffixes and `BEARER_TOKEN`; `OLLAMA_` variables are preserved.
-
-**Agent rules and quota.** A trusted manifest may set `rulesFile` to a bare Markdown filename matching `^[A-Za-z0-9._-]{1,64}\.md$`, except `AGENTS.md` and `GEMINI.md`. When its headless adapter is active, mux init and doctor manage that file with a block directing the agent to the shared `AGENTS.md`; content outside the block is preserved. The built-in Claude manifest names `CLAUDE.md`, but its shipped headless adapter is disabled. Project-layer `rulesFile` values are ignored.
-
-A trusted manifest may also define, for example, `"quota": { "args": ["status", "--json"], "jsonPath": "usage.remainingPercent", "resetPath": "usage.resetsAt" }`. Verify the command and output before adding it to the global manifest; no built-in manifest ships a quota command. `args` has at most 20 strings, each at most 200 characters. Each dot-path segment uses only letters, digits and underscores; `resetPath` is optional. The command runs the trusted binary with a 15-second timeout and must return JSON. A numeric 0–100 value at `jsonPath` is remaining percent; invalid output or values give unknown quota. A valid date string at `resetPath` supplies the reset time. Project-layer quota blocks are ignored. Native Codex and agy quota readers remain unchanged. Add a `cost_unit_weights` entry in `ROUTING.md` for each engine you add.
-
-Personal Google accounts, including Google AI Pro, can no longer sign in to Gemini CLI since 2026-06-18 (`IneligibleTierError`); Google AI Pro users should use Antigravity (`agy`). Gemini CLI also requires a trusted folder.
-
-### Adding an agent
-
-#### In-app one-click onboarding (primary path)
-
-Open **Accounts → Agents** and click **Add** or **Set up** on a supported agent row under **Add an agent** (or use the first-run **Add your first agent** banner in **Library** to jump straight to **Agents**). **Your agents** lists agents that are installed and ready or need attention (**Ready**, **Needs sign-in**, **Check failed**, or **Disabled**). **Add an agent** lists supported agents not yet ready (**Not installed** or **Installed - not set up**), with unsupported/advanced entries and the **Other CLI** custom-command form collapsed under **More agents**. Each agent appears once across sections, and non-runnable web-chat placeholder manifests are not listed as CLI agents.
-
-**Consent dialog.** Clicking **Add** opens a consent box and sends nothing until you click **Allow** (pressing `Escape` or **Cancel** closes it with no request). The consent box lists what the setup run will do:
-- If the agent is not yet installed and is eligible for auto-install, it shows the official installer's source address (`docsUrl`) and domain—not the full shell command text.
-- A sign-in window opens in your browser so you can sign in with your own account.
-- Jackalope runs about four small checks that use a small amount of your plan allowance (or two checks if the recipe has no workspace-write mode).
-- Settings are saved in your user `.mux` folder with a backup of your routing file.
-
-**Setup phases.** Once you click **Allow**, the progress panel tracks five phases:
-1. **Find it (`detect`)** — Checks whether the CLI binary is on `PATH` or in its catalog `knownPaths` (for example, `%USERPROFILE%/.local/bin` on Windows or `~/.local/bin` on macOS/Linux).
-2. **Install (`install`)** — Runs the official installer only if the binary is missing and the entry comes from the shipped catalog with `autoInstall: true`; skipped if already installed.
-3. **Sign in (`sign-in`)** — Checks sign-in status, opens the CLI's browser sign-in flow if needed, and falls back to an interactive terminal pane plus an **I'm signed in** confirmation button if needed. Plan-ineligible accounts fail without writing anything.
-4. **Check it works (`verify`)** — Fingerprints `--version` and `--help`, verifies every recipe flag against `--help`, and runs probes in a disposable Git repository (P0 startup-rule codeword and decoy check, P1 read/reply, P2 workspace-write file creation, and P3 read-only enforcement).
-5. **Save (`save`)** — Writes the manifest and updates task routes atomically, placing the new agent as a secondary option by default so it does not replace your first choice.
-
-**Fail-closed read-only safety and "read-only check untested".** If the read-only enforcement check (P3) fails, Jackalope does **not** add the agent and offers only **Try again** (never an override). If a recipe has no workspace-write mode, P2 and P3 cannot compare write vs. read-only behavior; Jackalope saves the agent as read-only, displays a muted **read-only check untested** note on the row (and in the setup summary: "use it only for review jobs you watch"), and never routes write tasks to it.
-
-**Managing your agents.** Each row in **Your agents** shows its name, version, file-access sub-line (`Can edit files` or `Read-only`), a single status pill, and a **`...`** actions menu:
-- **Use for Building**, **Use for Reviewing**, **Use for Everything** — Updates the agent's task routing preset in `allocation.toml`.
-- **Make first choice** — Promotes the agent to primary placement in its configured task routes.
-- **Re-verify** (non-built-in agents; also shown directly when a CLI version change is detected) — Re-runs fingerprinting and verification probes after a CLI update.
-- **Disable** (non-built-in agents; asks for confirmation) — Removes the agent from task routes and renames its manifest from `<id>.json` to `<id>.json.disabled` rather than deleting it. Built-in agents cannot be disabled.
-
-**Catalogs and saved files.**
-- Shipped catalog: `kit/AGENT_CATALOG.json` (in the Jackalope installation).
-- User catalog: `$MUX_HOME/agent-catalog.json` when `MUX_HOME` is set, otherwise `~/.mux/agent-catalog.json`. User catalog entries are validated and **never auto-install** (`autoInstall` is honored only for shipped catalog entries).
-- Saved manifests: `~/.mux/agents/<id>.json` (or `$MUX_HOME/agents/<id>.json`). Disabled manifests are renamed to `<id>.json.disabled`.
-- Saved routing: `~/.mux/allocation.toml` (or `$MUX_HOME/allocation.toml`). Before updating `allocation.toml`, Jackalope writes a backup copy and validates the result; if validation fails, it restores the previous allocation and rolls back the manifest write.
-
-**Safety rules.**
-- **Consent required:** `agents.add.start` rejects any request without `consent: true`, and only one onboarding run can execute at a time.
-- **Authenticated actions:** All onboarding control actions require the authenticated loopback session (`HttpOnly` cookie or `X-Jackalope-Token`).
-- **Trusted folders only:** Auto-install commands come only from the shipped `kit/AGENT_CATALOG.json`, and unattended execution manifests are loaded only from built-in `agents/` or `~/.mux/agents` (never from a project's `.jackalope/` folder).
-- **Atomic writes and redaction:** Manifest and `allocation.toml` writes are atomic with backup/rollback, probes run in a throwaway Git repo, provider credentials are stripped from agent environments, and error output is secret-redacted.
-
-**Claude Code catalog specifics.** In the shipped `kit/AGENT_CATALOG.json`, the `claude-code` entry configures:
-- Sign-in: `claude auth status` to check login state and `claude auth login` to start sign-in (`planNote`: requires Claude Pro, Max, Team, or Enterprise; Claude Free does not include Claude Code).
-- Headless execution: `stdin` prompt delivery with base args `["--print", "--output-format", "text", "--safe-mode"]`, read-only access `["--permission-mode", "plan"]`, workspace-write access `["--permission-mode", "acceptEdits"]`, model `["--model", "{model}"]`, and resume `["--resume", "{session}"]`.
-- The shipped recipe uses `--safe-mode` rather than `--bare`. Before enabling the agent, Jackalope checks every flag in the recipe against your installed `claude --help` output (run `claude --help` and `claude auth --help` locally to inspect your installed CLI's exact flag descriptions).
-- **Claude Code usage display:** Jackalope never reads Claude credential files and never fakes a percentage. To surface real 5-hour and 7-day subscription usage bars (for Pro/Max logins, populated after the first response of a session), point Claude Code's `statusLine` command in `~/.claude/settings.json` at `jackalope claude-statusline`: it reads only `rate_limits.five_hour` and `rate_limits.seven_day` (`used_percentage` and Unix-second `resets_at`, ignoring expired windows) from Claude Code's `stdin` JSON and caches them in `~/.mux/claude-rate-limits.json`. When no active `rate_limits` snapshot is present, **Show usage under agent** is unchecked by default and the **Usage** table shows `Plan usage: type /usage inside Claude Code`; checking **Show usage under agent** opts in to reading only token-count and timestamp metadata from `~/.claude/projects/**/*.jsonl` (never prompts, replies, or auth files) to show Today and This week totals labeled `tokens used here (not your plan limit)`.
-
-#### Command-line onboarding (advanced path)
-
-For custom CLIs or scripted setups, install the CLI, run it interactively once to sign in and trust the folder, then run `jackalope agents add <id> --interactive`. Use `--binary <name>` if its command differs from the id, and `--provider <id>` if its routing provider id differs. The command inspects the installed CLI's version and help, asks for its headless flags, and shows the proposed manifest before running probes. Shipped recipes are optional shortcuts; without a usable recipe the wizard opens in a terminal. For automation, `--from <file>` supplies a JSON manifest, and `--dry-run` checks and prints it without probing or writing.
-
-The CLI probes use the same disposable Git repository and cost four small requests when workspace writes are enabled, or two with `--no-write-probe` (which skips P2 and P3 and leaves the agent read-only). Add extra candidate rule filenames, one per line, to `~/.mux/rule-files.txt` (or `$MUX_HOME/rule-files.txt`); lines may contain `#` comments. Run `jackalope agents doctor` after CLI updates to report invalid manifests and mark changed fingerprints unverified, then re-onboard with `jackalope agents add <id> --force`.
-
-After CLI onboarding, you may add or edit a subscription surface in `~/.mux/allocation.toml` (for example, `ratings = { review = "STRONG" }`) and inspect `jackalope routes`. For an imaginary stdin CLI, run `jackalope agents add acme-cli --interactive`, choose `stdin`, and enter the flags shown by its help. For an imaginary argument CLI, run `jackalope agents add foo-agent --interactive`, choose `arg`, and enter a supported long prompt flag such as `--prompt`. These names and flags are examples; use the installed CLI's actual help.
-
-### Workflow format v2
-
-In **Library > Workflows**, select a workflow and click **Start** beside the dropdown. The adjacent **Jobs** section shows the latest jobs first, with the task or workflow step, status, agent, access, isolation, and target folder when available. Click **Approve** on a job awaiting approval to authorize its access and request a run. If the run request fails, Jackalope displays the server error and the approved job stays visible.
-
-Saved v2 workflows are Markdown files in the configured workflows folder (by default `.jackalope/workflows`). Front matter has `name`, `description`, and `format: jackalope-steps-v2`. Under `## Steps`, put one fenced `toml` block per step, containing exactly one single-line `step = { ... }` inline table. For example:
-
-````markdown
----
-name: Review and implement
-description: Two reviews feed an implementation
-format: jackalope-steps-v2
 ---
 
-## Steps
+## 1. What Jackalope is and who it is for
 
-```toml
-step = { id = "inspect", name = "Inspect", description = "Inspect the code", task = "analysis", access = "read-only", requires = [] }
-```
+J.A.C.K.A.L.O.P.E. (Joint Agent Command Kit Auditing Locally Orchestrated Parallel Executions) is a local desktop workbench for running AI coding helpers and browser chats side by side in one window.
 
-```toml
-step = { id = "review", name = "Review", description = "Review the risks", task = "review", access = "read-only", requires = [] }
-```
+- **First-time builders and hobbyists:** Keep your files, terminals, AI helpers, and browser chats in one place without learning command-line setup.
+- **Regular AI coding users:** Give different helpers clear jobs, switch backups when one runs low on usage, and save layouts for different tasks.
+- **Senior developers:** Run isolated parallel Git worktree comparisons, enforce `jackalope.toml` verification and path guards, inspect JSONL activity records, and automate with the headless `jackalope` CLI.
 
-```toml
-step = { id = "implement", name = "Implement", description = "Apply the findings", task = "implementation", access = "workspace", requires = ["inspect", "review"], agent = "codex" }
-```
-````
+Jackalope does not sell AI credits or host a cloud service. It works with the AI tools and accounts you already use.
 
-Each step has an `id` of 1–32 lowercase letters, digits or hyphens; a one-line `name` of 1–80 characters; a one-line `description` of 1–240 characters; and a known `task`. `access` defaults to `read-only`; `workspace` requires a task permitted by `canWrite` and runs in an isolated Git worktree with approval. `requires` defaults to an empty array and lists earlier step IDs. Independent read-only steps can run in parallel; dependent steps wait for prerequisites. Optional `agent` pins a provider ID; a pinned workspace agent must support workspace writes. Omit it to use routing.
+---
 
-Validation identifies the step and rejects: no steps or more than 50; invalid or duplicate IDs; missing, multiline, or overlong names or descriptions; unknown tasks or access; a workspace task without write permission; a non-array or non-string `requires` list; unknown dependency IDs, cycles, or dependencies on later steps; unknown pinned agents or pinned agents without workspace-write support. Invalid or extra text outside the fenced TOML blocks, malformed TOML, and blocks without a single inline step table are also rejected. The existing v1 and plain Markdown workflow behavior is unchanged.
+## 2. What is in the download
 
-### Your subscriptions (`allocation.toml`)
+The Windows release ZIP (`jackalope-v0.2.0-win-x64.zip`) is self-contained.
 
-`jackalope routes [--json] [--allocation <file>]` prints the effective order and its source. An explicit `--allocation` wins. Otherwise the loader checks `$MUX_HOME/allocation.toml` when `MUX_HOME` is set, or `~/.mux/allocation.toml` when it is not; if that file is absent, it uses `kit/ALLOCATION.toml`. Setting `MUX_HOME` does not additionally check the home directory.
+- It includes `Jackalope.Desktop.exe`, WebView2 loader DLLs, the app source, starter layouts, roles, and its own bundled **Node.js 24 LTS** runtime under `runtime/node/`.
+- You do **not** need to install Node.js separately to run the release ZIP.
+- **Git is optional.** Jackalope starts and works without Git. Without Git, Git-dependent features (**Changes**, **Compare**, and **Ledger**) show a plain notice with an **Install Git** button. Installing Git turns on change tracking, safe worktree copies, and side-by-side comparison.
 
-Each `[[subscription]]` has a unique lowercase `id`, optional `label`, `tier` (`paid` or `free`) and `headroom` (`STRONG`, `FAIR`, `WEAK`). Each `[[surface]]` has a unique `id`, `subscription` referencing a subscription ID, `kind` (`cli` or `manual`), optional `label` and `url`, and an inline `ratings` table keyed by task names. IDs start with a lowercase letter or digit and contain only lowercase letters, digits and hyphens (maximum 48 characters). Ratings rank `TOP > STRONG > FAIR > WEAK`; `NONE` or a missing rating excludes the surface. Ties use higher headroom, then paid before free, then surface declaration order. Optional `[routes]` arrays override generated orders for named tasks.
+> **Details (developers):** `desktop/package-release.ps1` verifies the bundled Node.js archive against `desktop/node-runtime.json` (`desktop/node-runtime-verify.ps1`), compiles `desktop/WorkbenchHost.cs` + `desktop/NodeRuntime.cs` + `desktop/ThemedIcon.cs` + `desktop/WindowChromeHitTest.cs` with `/win32icon:desktop/jackalope.ico`, and copies runtime files into `output/release/jackalope-v0.2.0-win-x64.zip`. At launch, `desktop/NodeRuntime.cs` prefers the bundled `runtime/node/node.exe` and falls back to `PATH` Node.js >= 24.
 
-Optional `[tasks]` adds custom task types, for example `write_tests = { label = "Write tests", writes = true }`. An ID matches `^[a-z][a-z0-9_]{0,31}$` and cannot reuse a built-in task ID. `label` is required and has 1–60 characters; `writes` is an optional boolean, defaulting to false. `jackalope routes` lists custom tasks too. `canWrite` permits workspace writes for the built-in `implementation`, `scaffold`, and `frontend` tasks and custom tasks with `writes = true`.
+---
 
-Optional `[packet_roles]` uses bare role keys and inline tables, for example `pitch = { template = "my-pitch", account_role = "pitcher" }`. Role keys use lowercase letters, digits and underscores, start with a letter, and are at most 32 characters. `account_role` is optional and defaults to the role key; it may also contain hyphens. The template must exist in `CHAT_PREAMBLES.md`. Defaults map `review` to `claude-review`/`reviewer`, `write` to `claude-writing`/`writer`, `scout` to `grok-scout`/`scout`, and `research` to `gemini-chat-request`/`researcher`. `mux packet <role>` selects an uncapped manual chat account with the mapped role; `--account <id>` narrows the selection. Provider-specific preferences fall back to generic preferences.
+## 3. Installing and starting Jackalope
 
-For example, this complete file describes Claude Pro CLI, Gemini free web chat, and Aider using a local Ollama model. Configure the actual CLIs and model separately; allocation is routing metadata.
+### Windows release ZIP (recommended for most people)
 
-```toml
-[[subscription]]
-id = "claude-pro"
-label = "Claude Pro"
-tier = "paid"
-headroom = "FAIR"
+1. Download `jackalope-v0.2.0-win-x64.zip` from the GitHub Releases page.
+2. Extract the ZIP to any folder on your computer (folders with spaces work).
+3. Double-click `Jackalope.Desktop.exe`.
+4. If Windows SmartScreen warns that the app is unrecognized, see [Unsigned download and SmartScreen](#unsigned-download-and-smartscreen) below.
 
-[[subscription]]
-id = "gemini-free"
-label = "Gemini Free"
-tier = "free"
-headroom = "WEAK"
+### From a Git clone (developers)
 
-[[subscription]]
-id = "ollama-local"
-label = "Local Ollama"
-tier = "free"
-headroom = "STRONG"
+1. Make sure **Node.js >= 24** (`node -v`) and **PowerShell 7** (`pwsh -v`) are installed on Windows.
+2. Clone the repository: `git clone https://github.com/Thoughtformer/jackalope.git`
+3. Start the Windows desktop host: `pwsh -NoProfile -File "desktop\Open JACKALOPE.ps1"`
+4. Or start the browser workbench without the desktop shell: `npm start`
 
-[[surface]]
-id = "claude"
-subscription = "claude-pro"
-kind = "cli"
-label = "Claude CLI"
-ratings = { implementation = "TOP", research = "STRONG", review = "TOP" }
+### Linux and macOS status
 
-[[surface]]
-id = "gemini-web"
-subscription = "gemini-free"
-kind = "manual"
-label = "Gemini web"
-url = "https://gemini.google.com/app"
-ratings = { research = "TOP", review = "FAIR" }
+Jackalope runs on Linux and macOS in **browser workbench** mode (`npm start` or `jackalope serve`) and **CLI** mode (`jackalope ...`).
 
-[[surface]]
-id = "aider"
-subscription = "ollama-local"
-kind = "cli"
-label = "Aider with local Ollama model"
-ratings = { implementation = "STRONG", review = "TOP" }
-```
+- **Windows** has the native desktop app (`Jackalope.Desktop.exe`), docked web chat panes, native toasts, tray icon, file clipboard copy, and the release ZIP.
+- **Linux and macOS** do **not** yet have a native desktop app or release bundle. Docked web chat panes require the Windows desktop host; on Linux and macOS, open browser chats in your regular browser and use copy-and-paste handoffs.
+- CI tests run on `windows-latest` and `ubuntu-latest`. macOS is not yet covered by CI.
 
-With no `[routes]`, the result is `research: gemini-web -> claude`, `implementation: claude -> aider`, and `review: aider -> claude -> gemini-web`; other task routes are empty. Aider wins the review tie on headroom.
+> **Details (developers):** `package.json` defines `npm start` (`node src/server.mjs`), `npm test` (`node --test test/*.test.mjs`), `npm run check:baseline` (`node src/check-baseline.mjs`), `npm run export:layout` (`node scripts/export-layout.mjs`), and `npm run test:ui` (`node test/ui-features-proof.mjs`). The CLI entry point is `bin/jackalope.mjs`.
 
-### Mux engines and accounts
+---
 
-Mux resolves engine IDs through the same trusted registry; an agent in that registry with an executable headless adapter can be an engine, with Codex and agy built in. Mux account provider IDs and roles are free-form within their validation patterns; a role is required only for `chat-manual`. Caps match `account.provider` exactly to the engine ID. Add an entry for each added engine to `cost_unit_weights` in `ROUTING.md` for meaningful cost estimates.
+## 4. Guided first-run setup
 
-### 5.3 Where Jackalope keeps things
+On a fresh install, the Welcome dialog offers **I'm new - help me set up** and **I know my way around - skip setup**. You can re-run the wizard at any time from **Settings → Run setup again**.
 
-All per-project state lives in `<project>/.jackalope/`:
+Nothing is installed or written to disk until you click **Set it up** on the review step.
 
-| Path | Contents |
+### Step by step
+
+- **Install Git (shown only when Git is missing):** Click **Install Git** to install via `winget` (or follow the download page fallback). After the installer finishes, Jackalope re-checks automatically for about 15 seconds, shows **Git installed**, and advances to the next step on its own. Click **Next** to skip Git for now.
+- **Which AI helpers will you use?** Tick the helpers you want (Claude Code, Codex, Antigravity, or an unlisted helper). Already-installed helpers are tagged **Found on this computer**; others are tagged **Not installed yet**.
+- **Do you also use AI chat websites?** Pick **Yes** or **No**. If **Yes**, tick Claude, ChatGPT, Gemini, Grok, or Other and choose **Free** or **Paid** for each.
+- **Want to use a workflow?** Pick **Yes, use the recommended one** or **No thanks**.
+- **Want to give your helpers jobs?** Pick **Yes** to review and adjust Planner, Explorer, Builder, and Reviewer assignments (including up to 3 ordered choices per job with **+ Add a backup**), or **No**.
+- **Want Jackalope to choose who gets which job?** Pick **Yes, suggest it** or **No, I'll do it myself**.
+- **Want to add some skills?** If no agent is installed and able to list skills yet, Jackalope shows a short note explaining that you can open **Library → Skills** after an agent is connected, with **Next** ready. If an agent is already installed and can list skills, you can pick **Yes, show me a few** or **No**.
+- **Passing work between helpers**, **Keyboard shortcuts**, **Pick a look** (live theme preview that reverts if you cancel), and **Move things around** introduce the workbench.
+- **Here's what I'll set up:** Reviews every choice, shows the exact install command for any helper being installed, and lists skipped choices clearly. Click **Set it up** to begin.
+
+### Progress step and closing Sign-in panel
+
+1. The heading changes to **Setting everything up for you...** above the animated progress bar.
+2. Jackalope lists **one automatic row per item**: each agent being installed (**Claude Code**, **Codex**, **Antigravity**, moving from `Installing` to `Installed` with elapsed time), each browser chat, saving helper jobs and routing, saving the chosen look, and **Git** when Git is missing. There are no separate "Connect" rows and no warnings for agents you have not signed in to yet.
+3. A row shows a warning only if Jackalope itself failed to complete it, with **Try again**, **Copy details**, and **Open log folder**.
+4. If every automatic row succeeded, the summary says **You're all set!**. If one or more automatic rows failed, it says **Almost there: N thing(s) need attention** (never "all set") with **Continue without these**.
+5. When automatic rows finish, a closing **Sign in to your agents** panel appears with each installed agent, its live status pill, one compact **Sign in** button each, and one **I'll do this later** button for all of them. Signing in is optional and never blocks the wizard.
+
+### Auto-detection after installs
+
+Whenever you install Git or a manual-install agent, Jackalope automatically re-checks known install locations and `PATH` for about 15 seconds and advances on its own. There is no manual "Check again" button. Only if the tool is still not found after ~15 seconds does a small fallback appear: *"We couldn't find Git yet. If you installed it another way, click here."*
+
+> **Details (developers):** Wizard state and apply logic live in `public/guided-setup-logic.mjs` and `public/guided-setup.mjs`. Per-agent install locks are separate so installs run in parallel without blocking each other. `pollUntilDetected` handles the 15-second re-check window (`INSTALL_RECHECK_WINDOW_MS = 15000`, `INSTALL_RECHECK_INTERVAL_MS = 1500`).
+
+---
+
+## 5. Agents and sign-in
+
+Manage agents in **Accounts → CLI providers** (grouped under **Your agents**, **Add an agent**, and collapsed **More agents**).
+
+### Supported one-click agents
+
+| Agent | How it installs (Windows) | How it signs in | Status command |
+|---|---|---|---|
+| **Claude Code** (`claude`) | `irm https://claude.ai/install.ps1 \| iex` | Opens documented browser sign-in (`claude auth login`) | `claude auth status` |
+| **Codex** (`codex`) | `npm install -g --prefix "$env:LOCALAPPDATA\Jackalope\tools" @openai/codex` (uses bundled `npm.cmd`) | Opens documented browser sign-in (`codex login`) | `codex login status` |
+| **Antigravity** (`agy`) | `irm https://antigravity.google/cli/install.ps1 \| iex` | Opens a visible terminal pane running `agy login` (OAuth cached in OS keyring; signs in inside the terminal, never a browser-wait dialog) | `agy login --status` |
+
+**Gemini CLI** (`gemini`, enterprise accounts only) and **Aider** (`aider`) are listed under **More agents** as manual-install entries with links to their official install pages. Neither has a documented sign-in status command in Jackalope, so they show **Installed** once detected.
+
+### Status pills
+
+- **Signed in** — installed and the agent's documented status command reported signed in.
+- **Needs sign-in** (or **Installed, sign-in needed** on **Accounts**) — installed, not yet signed in.
+- **Installed** — installed, with no documented status command to check sign-in.
+- **Installing** — an install is running now.
+- **Unknown** — the status check timed out (4-second limit) or could not determine sign-in state.
+- **Not set up** — binary found on disk, not yet verified/onboarded.
+- **Not installed** — binary not found on `PATH` or known install locations.
+- **Check failed** / **Disabled** — verification failed or you disabled the agent.
+
+While the closing **Sign in to your agents** panel is open, Jackalope polls each agent's documented status command every few seconds (4-second timeout, hidden window, never reading credential files) and flips the pill to **Signed in** automatically.
+
+> **Details (developers):** Shipped catalog entries live in `kit/AGENT_CATALOG.json`; optional user entries live in `~/.mux/agent-catalog.json` (never auto-installed). Built-in manifests live in `agents/`; trusted global manifests live in `~/.mux/agents/`; project manifests in `.jackalope/agents/` can add terminal-pane agents only. CLI commands: `jackalope agents`, `jackalope agents add <id>`, `jackalope agents doctor`.
+
+---
+
+## 6. Browser chat accounts
+
+Jackalope can dock your web chat sessions (**Claude**, **ChatGPT**, **Gemini**, **Grok**) next to your terminals on Windows.
+
+1. Open **Accounts** or add them during guided setup.
+2. Choose **Free** or **Paid** for each chat.
+3. Click **+** on any panel header and choose **Chat** if your layout does not already have a chat panel.
+4. When you want a second opinion, Jackalope prepares a redacted handoff note to copy and paste into the chat tab, and you paste the reply back for your next helper.
+
+Jackalope never automates web logins, scrapes chat websites, or shares cookies across accounts.
+
+> **Details (developers):** Chat accounts are stored in `~/.mux/accounts.toml` (or `$MUX_HOME/accounts.toml`). Managed browser profiles live under `<stateDirectory>/chat-profiles/<browser>/<account>`.
+
+---
+
+## 7. The team template (roles and workflow)
+
+Jackalope ships a starter team setup in **Library**:
+
+- **Planner / Checker:** Makes the plan, owns Git commits, and checks the final result.
+- **Explorer:** Answers code questions, researches the codebase, and writes documentation.
+- **Builder:** Writes features, fixes bugs, and adds tests inside `owned_paths`.
+- **Reviewer:** Checks finished work for mistakes.
+
+The shipped workflow is **Recommended: Plan > Build > Verify > Review** (v2 steps: Plan, Explore, Build, Verify, Review, Accept). Editing it automatically creates a copy so the starter template stays intact.
+
+- **One agent can hold several roles** (for example, when you only have one agent installed).
+- **Independent Reviewer rule:** Whenever two or more ready agents are configured, Jackalope assigns a **different** agent to **Reviewer** than **Builder** so a second model checks the work. If only one agent is ready, it handles both with a plain note.
+- Before a workflow starts, Jackalope checks which agents are required and offers to open any missing agent terminals in your project folder.
+
+> **Details (developers):** Starter roles live in `kit/roles/` (`planner-checker.md`, `explorer.md`, `builder.md`, `reviewer.md`), rules in `kit/AGENTS.md`, and full delegation protocol (`hc ls`, `hc send`, `hc read`, `Agent:` / `Committed-by:` / `Reviewed-by-agent:` commit trailers) in [docs/TEAM.md](TEAM.md). Project setup (**Set up team rules**) runs idempotent `mux init` logic in-process without overwriting existing `AGENTS.md` content.
+
+---
+
+## 8. How Jackalope chooses an agent
+
+When a task is routed, Jackalope follows three steps in order (also shown in the in-app **i** info popover):
+
+1. **Your explicit assignments first:** A pinned agent on the task, then saved in-app task routes, then `[routes]` in `allocation.toml`.
+2. **Roles and provisional ratings:** `TOP > STRONG > FAIR > WEAK`, using subscription headroom, paid-before-free tier, and file order as tie-breaks. **Ratings are provisional** starter suggestions based on general strengths.
+3. **Availability and remaining usage:** Skips any helper that is unavailable, cannot edit files for a write task, or has hit its usage block threshold (default **5%** left).
+
+**Not yet implemented:**
+- Measured ratings learned from your own past task outcomes (ratings remain provisional for now).
+- Dynamic re-ranking by remaining usage above the block threshold.
+
+> **Details (developers):** Routing explanation and per-task reasons are generated from live router state by `buildRoutingExplanation` and `explainRouteChoice` in `src/workflows.mjs`. Inspect effective routes from the CLI with `jackalope routes [--json]`.
+
+---
+
+## 9. Backups and Restore previous
+
+Before Jackalope writes a routing or allocation config change, it saves a timestamped backup automatically (keeping the latest **20** backups per config file).
+
+1. Open **Accounts → CLI providers → Advanced: task routing (optional)**.
+2. Click **Restore previous** to see saved backups with timestamps.
+3. Pick a backup and confirm to restore it. The restore itself is logged in **Activity**.
+
+> **Details (developers):** Implemented in `src/allocation-config.mjs` (`backupConfigFile`, `listConfigBackups`, `restoreConfigBackup`, `MAX_CONFIG_BACKUPS = 20`). Backups are written atomically beside the config under `~/.mux/backups/`. Note: full state-directory backup/restore for SQLite DBs and browser profiles is still manual — see [docs/STORAGE.md](STORAGE.md).
+
+---
+
+## 10. Activity record and Why this agent
+
+Each project keeps a local, append-only activity log showing observable events: terminal launches, approval mode changes, workflow runs, routed tasks, `Needs you` prompts (event only, never prompt text or answers), owned-path diffs, and agent commits (`Agent:`, `Committed-by:`, `Reviewed-by-agent:` trailers).
+
+Routed task entries include a **`Why:`** line explaining why Jackalope picked that agent (for example, pinned by you, first available in your route, or fallback after another helper was unavailable). Click the **i** icon in the Activity header to read what is recorded and what is never recorded.
+
+> **Details (developers):** Stored in `<project>/.jackalope/activity.jsonl` (git-ignored) and implemented in `src/activity-record.mjs`.
+
+---
+
+## 11. Layouts
+
+Jackalope arranges panes in a tiling tree that you can split, resize, zoom, drag, save, and reload.
+
+### Starter layouts
+
+Right-click any tab header and open **Load Layout** to switch between 7 built-in read-only starter layouts (hover or focus a name for 300 ms to see its description):
+
+- **flow-state** — Default starting layout for new users. Balanced workspace.
+- **solo** — Best for one agent or a first project.
+- **crew** — Best for running a team workflow.
+- **review-desk** — Best for checking finished work.
+- **face-off** — Best for comparing agents on one task.
+- **think-tank** — Best for planning with chat assistants.
+- **focus** — Best for small screens and no distractions.
+
+### Saving, resetting, and exporting
+
+- Right-click any tab header for **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**.
+- Click **+** in a panel header to add a new tab (Terminal, Chat, Files, Editor, Changes, Compare, Ledger, Preview).
+- Layouts support **20-step undo/redo** (`Ctrl+Z` / `Ctrl+Y`).
+- Empty placeholder terminal tabs and `Add a chat` slots are filled automatically when you open agent terminals or connect chats.
+
+> **Details (developers):** Built-in layouts live in `kit/layouts/` with manifest `kit/layouts/index.json`. User layouts live in `.jackalope/saved-layouts.json` (user layouts with the same name override built-ins). Export a cleaned layout (stripped of personal IDs/profiles) with `npm run export:layout -- <name>` (`scripts/export-layout.mjs`).
+
+---
+
+## 12. Themes and appearance
+
+Fresh installs start in **Default Dark** (`#68b8ff` blue accent on `#111318` / `#0c0e12`, no CRT green or scanline tint). The splash screen, Welcome dialog, guided setup, favicon, installed `Jackalope.Desktop.exe`, and Windows shortcuts all use the Default Dark blue icon out of the box.
+
+- Open **Settings → Appearance** to pick from **10 built-in presets** (`Default Dark`, `Green CRT Theme`, `High Contrast`, `Midnight`, `Herdr-inspired`, `Synthwave`, `Cyberpunk Neon`, `Nord`, `Dracula`, `Tokyo Night`), change **Logo Chroma**, edit any color token, or import/export palettes.
+- **Saved themes are preserved.** If you already chose `Green CRT Theme` or a custom theme, Jackalope keeps your saved colors and chroma exactly.
+- Changing theme or chroma updates the running window icon, taskbar icon, and shortcut icon automatically.
+
+> **Details (developers):** Presets live in `public/theme-editor.mjs`. Themed `.ico` files are generated deterministically by `src/themed-icon.mjs` and applied by `desktop/ThemedIcon.cs` + `desktop/WorkbenchHost.cs` under `%LOCALAPPDATA%\Jackalope\icons\<theme>-<chroma>.ico` with metadata in `%LOCALAPPDATA%\Jackalope\icon-settings.json`.
+
+---
+
+## 13. The desktop window
+
+The Windows desktop app (`Jackalope.Desktop.exe`) uses a custom dark title bar while keeping native Windows window styles:
+
+- Drag the title bar to snap left/right or maximize.
+- Use `Win+Left`, `Win+Right`, `Win+Up`, and `Win+Z` (or hover the maximize button) for Windows Snap Layouts.
+- Resize from any edge or corner.
+- **Fallback:** If you ever need a standard Windows title bar (for example, with third-party window managers), launch with the environment variable `JACKALOPE_NATIVE_FRAME=1`.
+
+> **Details (developers):** Implemented in `desktop/WorkbenchHost.cs` and `desktop/WindowChromeHitTest.cs` using `WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_SYSMENU | WS_CAPTION`, `WM_NCCALCSIZE`, Per-Monitor V2 DPI, and `WM_NCHITTEST`.
+
+---
+
+## 14. Usage bars
+
+In **Accounts → Usage** and on **Dogies** sidebar cards, Jackalope can show usage information for your agents.
+
+- **Claude Code plan usage (opt-in with consent):** Tick **Show usage under agent** and confirm the consent dialog to configure Claude Code's documented `statusLine` hook (`jackalope claude-statusline`). When Claude Code reports `rate_limits.five_hour` and `rate_limits.seven_day`, Jackalope displays Today and This week "% left" bars.
+- **Local token totals fallback:** When plan rate limits are absent or expired, opting in reads only token counts and timestamps from your local `~/.claude/projects/**/*.jsonl` files (never credential files or message text) and labels them `tokens used here (not your plan limit)`.
+- **Nothing leaves your machine.** Usage snapshots are written locally to `~/.mux/claude-rate-limits.json` and read by your local Jackalope server only. Unticking the toggle cleanly restores your previous `~/.claude/settings.json` backup.
+
+> **Details (developers):** Implemented in `src/claude-usage.mjs` and `bin/jackalope.mjs` (`jackalope claude-statusline`).
+
+---
+
+## 15. About & Updates
+
+Open **Settings → About & Updates** to see:
+
+- Current version (`v0.2.0`), install type (**release ZIP** or **git clone**), Node.js version, Git version, `herdr-core` version, and your settings/backups folder paths.
+- **Copy details** copies a redacted diagnostics block (replacing your Windows user profile path with `%USERPROFILE%`).
+- **Check for updates (once a day):** Enabled by default; untick to turn it off completely. Click **Check now** to check on demand.
+- **What the update check sends:** A single HTTPS `GET` request to `https://api.github.com/repos/Thoughtformer/jackalope/releases/latest` with headers `User-Agent: Jackalope/0.2.0` and `Accept: application/vnd.github+json`. No machine ID, no username, no project data, and no analytics are sent.
+- **Manual updates only:** Jackalope **never** auto-updates. When a newer stable release is found, a dismissible top-bar **Jackalope** notice opens instructions for your install type:
+  - **Release ZIP:** Download the new ZIP from GitHub Releases and extract it over/beside your folder (your settings in `%LOCALAPPDATA%\Jackalope` and `~/.mux` stay intact).
+  - **Git clone:** Run `git checkout main`, `git pull --ff-only origin main`, and `pwsh -NoProfile -File desktop\build.ps1`.
+
+> **Details (developers):** Version single source of truth is `package.json` read by `src/version.mjs`. Update checking lives in `src/update-check.mjs` with cache at `%LOCALAPPDATA%\Jackalope\update-check.json`.
+
+---
+
+## 16. Skills
+
+A skill is a small set of instructions that teaches an AI helper how to handle a recurring task well.
+
+- Open **Library → Skills** to search, filter (by source, installed status, or agent), create, import, export, or install skills.
+- **Why skills appear after an agent is connected:** Skills are discovered from your detected agents' skill folders plus Jackalope's local library. On a fresh machine with 0 agents installed, guided setup shows a plain note pointing to **Library → Skills** instead of an empty list, and updates live as soon as an agent is installed.
+
+---
+
+## 17. Controls that unlock after an agent is detected
+
+When 0 agents are detected on your computer, agent-dependent controls (**Library → Skills**, **Library → Workflows**, **Compare**, **Accounts → Routing**, and **Dogies** actions) stay disabled with a plain note: *"Install at least one agent to use this. You can do that in Settings > Agents."*
+
+As soon as you install at least one agent, those controls enable automatically without restarting Jackalope.
+
+---
+
+## 18. Keyboard shortcuts
+
+All shortcuts can be rebound in **Settings → Keybindings** (with conflict detection and **Restore Defaults**):
+
+| Default shortcut | Action |
 |---|---|
-| `layout.json` | Current layout. Written atomically with a `.bak` copy. |
-| `saved-layouts.json` | Named layouts. |
-| `agents/` | Your agent manifests. |
-| `*.db` | Local job and ledger state (SQLite). |
-
-Jackalope blocks its own file API from reading `.jackalope`, `.git` and secret-style files (`.env*`, keys). Do not hand-edit state files while the app is running.
-
-### 5.4 Keyboard shortcuts
-
-All rebindable in **Settings → Keybindings**.
-
-| Shortcut | Action |
-|---|---|
-| `Ctrl + T` | New terminal pane |
-| `Ctrl + P` | New empty pane |
-| `Ctrl + Z` / `Ctrl + Y` | Undo / redo layout change |
-| `Alt + F` | Find in focused pane |
-| `Alt + S` | Settings |
-| `Alt + Space` | Back to the active project |
-| `Shift + Tab` | Cycle projects |
+| `Ctrl+T` | Open a new terminal |
+| `Ctrl+P` | Open a new pane |
+| `Ctrl+Z` | Undo last action (up to 20) |
+| `Ctrl+Y` | Redo action |
+| `Alt+S` | Settings |
+| `Alt+Space` | Back to active Project page |
+| `Shift+Tab` | Toggle through projects |
 | `Tab` | Cycle through open terminals |
-| `Alt + Z` | Zoom / restore focused pane (`Ctrl + Z` also restores) |
-| `Shift + A` | Cycle active agents |
-| `Shift + C` | Focus chat input |
-| `F1` | Open this guide |
+| `Shift+A` | Toggle through active agents |
+| `Shift+C` | Select Chat pane and text field |
+| `Alt+F` | Find in focused pane |
+| `Alt+Z` | Zoom / restore focused pane |
+| `F1` | Open Guide |
 
-### 5.5 Command line
+> **Details (developers):** Defined in `public/keybindings.mjs` (`keybindingDefs`).
 
-```text
-jackalope status [--json] [--cwd <dir>]     Profile, git status, agent count
-jackalope agents [--json] [--cwd <dir>]     List built-in and custom agents
-jackalope routes [--json] [--allocation <file>]  Show effective task routes
-jackalope verify [--cwd <dir>]              Run verify_command from jackalope.toml
-jackalope handoff <file> [--out <path>]     Make a secret-redacted handoff packet
-jackalope guide [--json]                    Print path to docs/GUIDE.md
-jackalope serve [--port <n>] [--cwd <dir>]  Start the loopback server without the desktop shell
-```
+---
 
-### 5.6 Read-only status view
+## 19. Privacy and safety
 
-`/status` is a read-only page served on loopback. To view it from another machine, tunnel the **same port number**:
+- **Local-first:** The server binds to `127.0.0.1` only, authenticated by a per-launch `HttpOnly; SameSite=Strict` session cookie (or `X-Jackalope-Token` header) with Host/Origin checks and Content Security Policy.
+- **Never reads credential files:** Jackalope never reads `~/.codex/auth.json`, Claude credential/OAuth/keychain files, or Antigravity auth/keyring files. Sign-in status comes strictly from documented CLI status commands.
+- **Never auto-approves permissions by default:** Each project defaults to **Ask me**. Auto-approve is opt-in per project, requires explicit confirmation, and displays a visible badge on the tab and Dogie.
+- **Explicit consent before installs:** One-click installs (agents, Git, Claude usage hook) show the exact command before running anything.
+- **Secret and path guards:** Merge/commit guards scan for common secret patterns and enforce `protected_paths`, `owned_paths`, and `verify_command` from `jackalope.toml`. Provider API keys are stripped from agent environments.
 
-```bash
-ssh -L 4177:127.0.0.1:4177 <host>
-```
-Then open `http://127.0.0.1:4177/status`. The server only accepts requests addressed to `127.0.0.1`, so a plain LAN address will not work.
+---
 
-### 5.7 Updating Jackalope
+## 20. Troubleshooting
 
-Jackalope has no installer and **never** downloads, installs, pulls, or runs updates by itself.
+### Unsigned download and SmartScreen
 
-**Update check:** By default, **Settings → About & Updates → Check for updates (once a day)** is on. At most once every 24 hours (and when you click **Check now**), the local server sends a single plain `GET` request to `https://api.github.com/repos/Thoughtformer/jackalope/releases/latest` with `User-Agent: Jackalope/<version>`, no token, no user data, and no identifiers — GitHub sees only your IP address, nothing else. Turning the toggle off stops all update requests.
+`Jackalope.Desktop.exe` is currently unsigned. On first launch, Windows Defender SmartScreen may show *"Windows protected your PC"*.
 
-When a newer stable release exists, a compact **Jackalope** pill appears in the top bar (separate from the **herdr-core** pill). Clicking it shows release notes and manual instructions for your install type:
+1. Verify the ZIP's SHA-256 checksum against the GitHub Releases page (`Get-FileHash jackalope-v0.2.0-win-x64.zip -Algorithm SHA256`).
+2. In the SmartScreen prompt, click **More info** → **Run anyway**.
 
-- **Git clone install:** Close Jackalope first, then run in PowerShell:
-  ```powershell
-  git -C <repo> checkout main
-  git -C <repo> pull --ff-only origin main
-  pwsh -NoProfile -File <repo>\desktop\build.ps1
-  ```
-- **Release ZIP install:** Download the new ZIP from the GitHub release page, close Jackalope, extract it to a new folder, and launch it. Your settings, layouts-by-range, and backups live in your user data folder and are kept.
+### Console window flashes at launch
 
-You can check your current version, install type, Node version, `herdr-core` version, and data folders at any time in **Settings → About & Updates**, and use **Copy details** to copy a bug-report summary with `%USERPROFILE%` redacted.
+Jackalope runs all background probes and Node server processes with hidden windows and disables agent background auto-updaters during probes (`AGY_CLI_DISABLE_AUTO_UPDATE=true`, `DISABLE_AUTOUPDATER=1`, `NO_UPDATE_NOTIFIER=1`).
 
-## 6. Safety and trust
+> **Details (developers):** Run `pwsh -NoProfile -File desktop\verify-no-console-flash.ps1` to measure and verify zero console flashes at launch.
 
-- **Local only.** The server binds to `127.0.0.1`. Access needs a per-launch session (a one-time sign-in link or an HttpOnly cookie).
-- **Your permissions.** Terminals and agents run as you. They can do whatever you can.
-- **Preview runs your code.** The Node preview executes the project's own module. Only preview projects you trust.
-- **Merge guards.** Before a result is kept or committed, Jackalope blocks protected paths, paths outside `owned_paths`, results that fail `verify_command`, and text that looks like a provider key, token or private key. This is a safety net, not a sandbox.
-- **Verify is yours.** `verify_command` runs your tests. If a result changes the tests themselves, review that diff by hand.
-- **Chats and terms of service.** Jackalope launches official CLIs and docks your own browser sessions. It does not scrape APIs, automate web logins or pool credentials. You are responsible for following each provider's terms.
-- **Not affiliated** with Anthropic, OpenAI, Google, xAI or Microsoft.
+### Startup log and install logs
 
-## 7. Troubleshooting
+- **Startup log:** `%LOCALAPPDATA%\Jackalope\logs\startup.log` (rotated and redacted).
+- **Agent install logs:** `%LOCALAPPDATA%\Jackalope\logs\install-<agent>-<timestamp>.log` (redacted, pruned to the latest 20). Click **Open log folder** on any failed setup row to select the log file in Explorer.
 
-| Symptom | Likely cause and fix |
+### Git is missing
+
+Jackalope runs without Git, with **Changes**, **Compare**, and **Ledger** paused until Git is installed. Click **Install Git** in guided setup, in any Git notice, or in **Settings → About & Updates**.
+
+### Clean-machine test (Windows Sandbox)
+
+To verify a release ZIP on a completely fresh disposable Windows 11 desktop (no Node.js, no Git, no agents, no saved settings), follow [docs/CLEAN-MACHINE-TEST.md](CLEAN-MACHINE-TEST.md) and run `pwsh -NoProfile -File desktop\make-clean-machine-test.ps1`.
+
+---
+
+## 21. Glossary
+
+- **Range:** A project folder open in Jackalope, with its own saved pane layout and file/Git boundaries.
+- **Dogie:** A live AI helper or docked chat account shown in the left sidebar with status, run time, usage bars, and attention alerts.
+- **Pane:** One tile inside the workbench window (Terminal, Chat, Files, Editor, Changes, Compare, Ledger, or Live Preview).
+- **Library:** The top-bar screen holding your **Workflows**, **Roles**, and **Skills**.
+- **Accounts:** The top-bar screen for **CLI providers**, **Usage**, and **Chat accounts**.
+- **Workflow:** A multi-step recipe saying which role handles each step (for example, Plan → Build → Verify → Review).
+- **Role:** A job charter (Planner/Checker, Explorer, Builder, Reviewer) assigned to one or more helpers.
+- **Skill:** A reusable instruction snippet for a specific task.
+- **Handoff:** A redacted summary note passed between a terminal helper and a browser chat tab.
+- **Worktree:** An isolated Git copy of your project used by **Compare** so agents do not overwrite each other's files.
+
+---
+
+## 22. Where files live
+
+| What | Location |
 |---|---|
-| App will not start | Check `node -v` is 24 or newer, and `pwsh -v` works on Windows. |
-| Windows warns about the app | The executable is unsigned. Choose "More info → Run anyway" if you trust the download. Verify the SHA-256 from the release page. |
-| Blank window | Install the WebView2 Runtime. |
-| Terminal is basic | Install herdr-core for a full terminal. On Linux/macOS, a terminal that only accepts submitted commands means herdr-core (`hc`) isn't installed. |
-| "Missing or invalid workspace token" | Open the one-time `/auth` link again, or restart the app. |
-| Port already in use | Pass `--port <n>` to `jackalope serve`. |
-| Commit fails with "Author identity unknown" | Set a git identity: `git config --global user.name "…"` and `git config --global user.email "…"`. |
-| Codex says the workspace is read-only on Windows | Jackalope ignores Codex user config when it launches the CLI and defaults to the unelevated Windows sandbox. Set `JACKALOPE_CODEX_WINDOWS_SANDBOX` to `elevated` if your machine already uses that setup, `unelevated` to select the default explicitly, or `none` to omit the explicit Windows mode. Restart Jackalope after changing it. The requested read-only or workspace-write scope stays in effect. |
-| Verify says it timed out | `verify_command` has a 60 s limit. Use a faster subset for the guard check. |
-| A guard blocked a merge | Read the message: it names the rule and the file. Adjust `protected_paths` or `owned_paths` in `jackalope.toml`, or change the result. |
-| Desktop window frame or snapping misbehaves | Set `JACKALOPE_NATIVE_FRAME=1` in your environment before launching the desktop app to fall back to the standard Windows title bar and borders (the custom web window buttons are hidden automatically). |
-| Brief console/terminal flash when launching desktop app | Run `pwsh -NoProfile -File desktop\verify-no-console-flash.ps1` to measure both `Open JACKALOPE Desktop.lnk` and `output\desktop\Jackalope.Desktop.exe` over 20 s and report any visible console window, its parent process, and duration. Rebuild with `pwsh -NoProfile -File desktop\build.ps1` (after closing Jackalope) to refresh the stable exe and repair any pinned Jackalope taskbar shortcut. |
-| Taskbar or shortcut icon shows wrong or stale theme colors | Jackalope generates deterministic themed icons into `%LOCALAPPDATA%\Jackalope\icons\<theme>-<chroma>.ico` (tracked in `%LOCALAPPDATA%\Jackalope\icon-settings.json`) and updates the running window icon (`WM_SETICON` + `RelaunchIconResource`) and shortcuts live on theme/chroma changes. If Windows still caches an old pinned taskbar icon, unpin Jackalope from the taskbar, launch Jackalope, and re-pin it from the running taskbar button. |
+| Desktop startup & install logs | `%LOCALAPPDATA%\Jackalope\logs\` |
+| Themed window/taskbar icons & icon settings | `%LOCALAPPDATA%\Jackalope\icons\`, `%LOCALAPPDATA%\Jackalope\icon-settings.json` |
+| Update check cache | `%LOCALAPPDATA%\Jackalope\update-check.json` |
+| Per-user Codex npm tools prefix (Windows) | `%LOCALAPPDATA%\Jackalope\tools\` |
+| App databases, layouts, chat profiles | `<install-dir>\.jackalope\` (`workspace.db`, `control.db`, `layout.json`, `saved-layouts.json`, `chat-profiles\`) |
+| Accounts, routing, trusted agent manifests, backups, Claude usage snapshot | `%USERPROFILE%\.mux\` (or `$MUX_HOME`): `accounts.toml`, `allocation.toml`, `agents\`, `backups\`, `claude-rate-limits.json` |
+| Per-project profile & activity log | `<project>\jackalope.toml`, `<project>\.jackalope\activity.jsonl` |
 
-### Desktop window snapping checklist (Windows)
-
-Because OS window snapping cannot be verified in headless CI, check these manually after building `desktop\build.ps1`:
-
-- `Win+Left` and `Win+Right` snap to left/right halves; `Win+Up` maximizes without covering the taskbar; `Win+Down` restores and then minimizes.
-- Dragging the title bar to the left, right, or top monitor edge snaps or maximizes; dragging away restores cleanly.
-- `Win+Z` and hovering the maximize button show the Windows 11 Snap Layouts flyout; clicking the maximize button toggles maximize/restore.
-- Double-clicking the title bar toggles maximize/restore; resizing works from every edge and corner.
-- `Alt+Space` opens the system menu; taskbar click minimizes and restores with remembered window size.
-- Moving and maximizing on a second monitor with different DPI scaling respects that monitor's work area and keeps hit-testing aligned.
-
-### What is in the ZIP
-
-The Windows release ZIP (`jackalope-v<version>-win-x64.zip`) is self-contained for a clean Windows 11 machine:
-
-- `Jackalope.Desktop.exe` and the WebView2 SDK loader DLLs (`Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll`).
-- `runtime\node\` — a pinned, SHA-256-verified Windows x64 Node.js LTS distribution (`node.exe`, `npm`, `npx`, and `runtime\node\LICENSE`). Jackalope resolves `runtime\node\node.exe` first, falling back to `node.exe` >= 24 on `PATH` for git-clone installs. When bundled Node is active, `runtime\node` and `%LOCALAPPDATA%\Jackalope\tools` are prepended to `PATH` for Jackalope's own server and terminals only (never modifying your system/user `PATH` or registry).
-- Application code (`src/`, `public/`, `bin/`, `kit/`, `agents/`, `browser-skin/`, `docs/`), `package.json`, `LICENSE`, and `THIRD_PARTY_NOTICES.md`.
-
-### Jackalope without Git
-
-Git is optional for starting Jackalope. If Git is not installed on your machine, Jackalope launches normally and lets you browse files, open terminals, run guided setup, and chat with your helpers. Features that rely on Git—**Changes**, **Compare**, commit history in **Ledger** and **Activity**, isolated worktrees, and branch/commit steps—display a plain inline notice with an **Install Git** button instead of failing.
-
-You can install Git from guided setup, any degraded pane, or **Settings → About & Updates**:
-- When **winget** is available, Jackalope shows the exact `winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements` command for your consent before running it.
-- When **winget** is unavailable, Jackalope links to `https://git-scm.com/download/win` with step-by-step instructions.
-- After installation, click **Check again** (or let the one-click install finish): Jackalope checks standard Windows Git locations (`%ProgramFiles%\Git\cmd`, `%ProgramFiles(x86)%\Git\cmd`, `%LOCALAPPDATA%\Programs\Git\cmd`) and updates its own process `PATH` without restarting or touching your system `PATH` or registry.
-
-### If Jackalope will not start
-
-Jackalope writes a rotated startup log (with your profile path redacted as `%USERPROFILE%`, no tokens or secrets) to `%LOCALAPPDATA%\Jackalope\logs\startup.log`. If a prerequisite is missing or the local server fails to start, Jackalope displays a plain-language dialog with **Copy details** (and **Open the download page** when a runtime download is needed):
-
-- **WebView2 Runtime missing:** Click **Open the download page** to install the Microsoft Edge WebView2 Evergreen Runtime (`https://developer.microsoft.com/microsoft-edge/webview2/`), then reopen Jackalope.
-- **Node.js missing or too old:** On a release ZIP install, re-extract the entire ZIP so `runtime\node\node.exe` is present. On a git clone, install Node.js 24 or newer.
-- **Local server failed to start:** Review the log tail in the dialog (or click **Copy details**), close any stray Jackalope processes, and reopen the app.
-
-### Updating the pinned Node.js version
-
-1. Pick a Windows x64 Node.js LTS release >= 24 from `https://nodejs.org/dist/` and copy the `node-v<version>-win-x64.zip` SHA-256 hash from that release's `SHASUMS256.txt`.
-2. Update `version`, `url`, and `sha256` in `desktop/node-runtime.json`.
-3. Rebuild with `pwsh -NoProfile -File desktop\package-release.ps1` (downloads are cached in `%LOCALAPPDATA%\Jackalope\build-cache` and fail closed on any SHA-256 mismatch).
-
-## 8. For agents reading this file
-
-- Repository facts: Node ESM, zero npm runtime dependencies, tests with `npm test` (`node --test`).
-- Task routing comes from `allocation.toml`.
-- Do not edit: `.jackalope/`, `.git/`, `jackalope.toml` (unless the task says so), lockfiles, `.github/`, `public/vendor/`.
-- Before reporting done: run the project's `verify_command` (`jackalope verify`).
-- New files are scanned for secrets at commit time. Never write keys, tokens or `.env` content into the repository.
-- Resume commands must match the agent's `resumePattern` exactly. Do not append shell operators.
-- State lives in `.jackalope/`. It is private to the app.
-- For multi-agent roles, the seeded `Plan > Build > Verify > Review` workflow, and file-based / `hc` delegation, see [docs/TEAM.md](TEAM.md).
-
-## 9. Feedback
-
-This is the first release. New features and plans will appear in the repository over time.
-
-Questions, bugs, concerns and suggestions are all welcome: **thoughtformerstudio@proton.me**
+> **Details (developers):** On Linux/macOS, user data defaults to `$XDG_DATA_HOME/jackalope` (`~/.local/share/jackalope`) and can be overridden with `JACKALOPE_USER_DATA_DIR`. See [docs/STORAGE.md](STORAGE.md) for full storage details and [docs/DECISIONS.md](DECISIONS.md) for architecture notes.
