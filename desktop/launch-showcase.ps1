@@ -23,10 +23,10 @@ import { loadAgentCatalog, probeAgentSignInStatus } from './src/onboard.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
-const catalog = loadAgentCatalog();
-const targets = ['claude-code', 'codex', 'antigravity'];
+const { entries: catalog = [] } = await loadAgentCatalog();
+const targets = ['claude-code', 'codex', 'agy'];
 for (const id of targets) {
-  const entry = catalog.find((item) => item.id === id);
+  const entry = catalog.find((item) => item.id === id || item.binary === id);
   if (!entry) continue;
   let binaryPath = null;
   try {
@@ -34,11 +34,11 @@ for (const id of targets) {
     binaryPath = stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean) || null;
   } catch {}
   if (!binaryPath) {
-    console.log(entry.name + ': not signed in');
+    console.log((entry.label || entry.name || entry.id) + ': not signed in');
     continue;
   }
   const probe = await probeAgentSignInStatus(entry, { binaryPath }, {}).catch(() => ({ signInState: 'needs_signin' }));
-  console.log(entry.name + ': ' + (probe.signInState === 'signed_in' ? 'signed in' : 'not signed in'));
+  console.log((entry.label || entry.name || entry.id) + ': ' + (probe.signInState === 'signed_in' ? 'signed in' : 'not signed in'));
 }
 "@
   Push-Location $repoRoot

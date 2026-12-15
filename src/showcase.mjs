@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { loadShippedStarterLayout } from './starter-templates.mjs';
 
 export const DEFAULT_SHOWCASE_PROJECT = 'C:\\Projects\\jackalope-demo';
+export const SHOWCASE_RANGE_ID = '00000000-0000-4000-8000-000000000099';
 
 const SHOWCASE_CHAT_ACCOUNTS = [
   { id: 'showcase-claude', provider: 'claude', label: 'Claude', role: 'reviewer', tier: 'free' },
@@ -111,14 +112,26 @@ export function prepareShowcaseEnvironment({
   if (!existsSync(paths.muxAccountsFile)) {
     writeFileSync(paths.muxAccountsFile, renderShowcaseAccountsToml(), 'utf8');
   }
-  if (!existsSync(paths.layoutFile)) {
+  let needsLayoutSeed = !existsSync(paths.layoutFile);
+  if (!needsLayoutSeed) {
+    try {
+      const existing = JSON.parse(readFileSync(paths.layoutFile, 'utf8'));
+      if (existing?.activeRange === 'showcase-range' || !Array.isArray(existing?.ranges) ||
+          existing.ranges.some((r) => typeof r?.id !== 'string' || !/^[a-f0-9-]{36}$/i.test(r.id))) {
+        needsLayoutSeed = true;
+      }
+    } catch {
+      needsLayoutSeed = true;
+    }
+  }
+  if (needsLayoutSeed) {
     const projectName = basename(paths.projectDir) || 'jackalope-demo';
     const layoutState = {
       schemaVersion: 1,
-      activeRange: 'showcase-range',
+      activeRange: SHOWCASE_RANGE_ID,
       ranges: [
         {
-          id: 'showcase-range',
+          id: SHOWCASE_RANGE_ID,
           name: projectName,
           root: paths.projectDir,
           layout: buildShowcaseLayout(),
