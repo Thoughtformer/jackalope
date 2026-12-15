@@ -105,30 +105,44 @@ const GLYPH_16 = [
   '................',
 ];
 
+export const MULTI_ICON_SIZES = Object.freeze([16, 24, 32, 48, 64, 128, 256]);
+
 export function buildPngIco(pngBytes, size = 64) {
-  const buf = Buffer.alloc(22 + pngBytes.length);
-  buf[2] = 1; // ICO type
-  buf[4] = 1; // 1 image
-  buf[6] = size >= 256 ? 0 : size;
-  buf[7] = size >= 256 ? 0 : size;
-  buf[10] = 1; // color planes
-  buf[12] = 32; // bpp
-  buf.writeUInt32LE(pngBytes.length, 14);
-  buf.writeUInt32LE(22, 18);
-  pngBytes.copy(buf, 22);
+  return buildMultiPngIco([{ size, pngBytes }]);
+}
+
+export function buildMultiPngIco(entries) {
+  const count = entries.length;
+  const headerSize = 6 + count * 16;
+  const totalBytes = headerSize + entries.reduce((sum, e) => sum + e.pngBytes.length, 0);
+  const buf = Buffer.alloc(totalBytes);
+  buf.writeUInt16LE(0, 0); // reserved
+  buf.writeUInt16LE(1, 2); // ICO type
+  buf.writeUInt16LE(count, 4);
+  let dataOffset = headerSize;
+  for (let i = 0; i < count; i += 1) {
+    const { size, pngBytes } = entries[i];
+    const dirOff = 6 + i * 16;
+    buf[dirOff] = size >= 256 ? 0 : size;
+    buf[dirOff + 1] = size >= 256 ? 0 : size;
+    buf.writeUInt16LE(1, dirOff + 4); // color planes
+    buf.writeUInt16LE(32, dirOff + 6); // bpp
+    buf.writeUInt32LE(pngBytes.length, dirOff + 8);
+    buf.writeUInt32LE(dataOffset, dirOff + 12);
+    pngBytes.copy(buf, dataOffset);
+    dataOffset += pngBytes.length;
+  }
   return buf;
 }
 
 /**
- * Deterministically generate a 64x64 RGBA PNG-in-ICO badge for (theme, chroma, well).
+ * Deterministically render a square RGBA PNG badge at `size` for (theme, chroma, well).
  */
-export function generateThemedIcoBytes({ theme = DEFAULT_THEME, chroma = DEFAULT_CHROMA, well = DEFAULT_WELL } = {}) {
-  const size = 64;
+export function renderThemedIconPng({ size = 64, theme = DEFAULT_THEME, chroma = DEFAULT_CHROMA, well = DEFAULT_WELL } = {}) {
   const accentHex = normalizeHexColor(chroma, DEFAULT_CHROMA);
   const wellHex = normalizeHexColor(well, DEFAULT_WELL);
   const [ar, ag, ab] = parseRgb(accentHex);
   const [wr, wg, wb] = parseRgb(wellHex);
-  // Subtle theme tint hash so distinct themes with identical chroma remain distinct
   const themeKey = sanitizeThemeId(theme);
   let themeHash = 0;
   for (let i = 0; i < themeKey.length; i += 1) themeHash = ((themeHash * 31) + themeKey.charCodeAt(i)) & 0xff;
@@ -136,9 +150,12 @@ export function generateThemedIcoBytes({ theme = DEFAULT_THEME, chroma = DEFAULT
   const hiG = Math.min(255, Math.round(ag + (255 - ag) * 0.45));
   const hiB = Math.min(255, Math.round(ab + (255 - ab) * 0.45));
 
-  const pad = 2;
-  const r = 13;
-  const border = 3;
+  const scale = size / 64;
+  const pad = Math.max(0, Math.round(2 * scale));
+  const r = Math.max(2, Math.round(13 * scale));
+  const border = Math.max(1, Math.round(3 * scale));
+  const glyphMargin = Math.round(8 * scale);
+  const glyphSpan = Math.max(16, size - glyphMargin * 2);
   const raw = Buffer.alloc(size * (1 + size * 4));
 
   for (let y = 0; y < size; y += 1) {
@@ -146,7 +163,6 @@ export function generateThemedIcoBytes({ theme = DEFAULT_THEME, chroma = DEFAULT
     raw[rowStart] = 0; // filter: None
     for (let x = 0; x < size; x += 1) {
       const idx = rowStart + 1 + x * 4;
-      // Signed distance to rounded rectangle [pad, size - 1 - pad]
       const minC = pad;
       const maxC = size - 1 - pad;
       const dx = Math.max(minC + r - x, 0, x - (maxC - r));
@@ -161,16 +177,14 @@ export function generateThemedIcoBytes({ theme = DEFAULT_THEME, chroma = DEFAULT
         raw[idx] = ar; raw[idx + 1] = ag; raw[idx + 2] = ab; raw[idx + 3] = 255;
         continue;
       }
-      // Glyph area: 48x48 centered (3x3 pixels per cell)
-      const gx = Math.floor((x - 8) / 3);
-      const gy = Math.floor((y - 8) / 3);
+      const gx = Math.floor(((x - glyphMargin) * 16) / glyphSpan);
+      const gy = Math.floor(((y - glyphMargin) * 16) / glyphSpan);
       const cell = (gx >= 0 && gx < 16 && gy >= 0 && gy < 16) ? GLYPH_16[gy][gx] : '.';
       if (cell === '1') {
         raw[idx] = ar; raw[idx + 1] = ag; raw[idx + 2] = ab; raw[idx + 3] = 255;
       } else if (cell === '2') {
         raw[idx] = hiR; raw[idx + 1] = hiG; raw[idx + 2] = hiB; raw[idx + 3] = 255;
       } else {
-        // Well fill with 1px subtle interior pixel encoding theme identity
         const cornerDot = (x === minC + r && y === minC + border + 1);
         raw[idx] = cornerDot ? ((wr + themeHash) & 0xff) : wr;
         raw[idx + 1] = wg;
@@ -187,13 +201,34 @@ export function generateThemedIcoBytes({ theme = DEFAULT_THEME, chroma = DEFAULT
   ihdr[9] = 6; // RGBA
   const pngSig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   const compressed = deflateSync(raw, { level: 9 });
-  const png = Buffer.concat([
+  return Buffer.concat([
     pngSig,
     pngChunk('IHDR', ihdr),
     pngChunk('IDAT', compressed),
     pngChunk('IEND', Buffer.alloc(0)),
   ]);
-  return buildPngIco(png, size);
+}
+
+/**
+ * Deterministically generate a 64x64 RGBA PNG-in-ICO badge for (theme, chroma, well).
+ */
+export function generateThemedIcoBytes({ theme = DEFAULT_THEME, chroma = DEFAULT_CHROMA, well = DEFAULT_WELL } = {}) {
+  return buildPngIco(renderThemedIconPng({ size: 64, theme, chroma, well }), 64);
+}
+
+/**
+ * Deterministically generate a multi-size PNG-in-ICO (16..256) for embedded exe/shortcut icons.
+ */
+export function generateMultiSizeIcoBytes({
+  sizes = MULTI_ICON_SIZES,
+  theme = DEFAULT_THEME,
+  chroma = DEFAULT_CHROMA,
+  well = DEFAULT_WELL,
+} = {}) {
+  return buildMultiPngIco(sizes.map((size) => ({
+    size,
+    pngBytes: renderThemedIconPng({ size, theme, chroma, well }),
+  })));
 }
 
 function writeAtomic(filePath, content) {
