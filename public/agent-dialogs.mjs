@@ -762,28 +762,31 @@ export function showInstallGitDialog({ post, tell }) {
       cancelBtn.type = 'button';
       cancelBtn.addEventListener('click', () => finish(lastStatus));
 
-      const checkAgainBtn = /** @type {HTMLButtonElement} */ (el('button', 'Check again', 'btn btn-compact'));
-      checkAgainBtn.type = 'button';
-      checkAgainBtn.addEventListener('click', async () => {
-        checkAgainBtn.disabled = true;
+      const autoRecheckGit = async () => {
         statusMsg.hidden = false;
         statusMsg.className = 'guided-setup-note';
         statusMsg.textContent = 'Checking for Git...';
-        try {
-          const next = await post('git.recheck', {});
+        const deadline = Date.now() + 15_000;
+        while (dialog.isConnected && dialog.open) {
+          const next = await post('git.recheck', {}).catch(() => null);
           if (next?.available) {
             emitGitChanged(next);
-            tell?.('Git detected — change tracking is now on.');
+            tell?.('Git installed');
             render(next);
-          } else {
-            render(next, { note: 'Git was not found yet. Finish the installer, then click Check again.' });
+            return;
           }
-        } catch (error) {
-          render(status, { note: error instanceof Error ? error.message : String(error), isError: true });
-        } finally {
-          checkAgainBtn.disabled = false;
+          if (Date.now() >= deadline) break;
+          await new Promise((r) => setTimeout(r, 1500));
         }
-      });
+        if (!dialog.isConnected || !dialog.open) return;
+        statusMsg.hidden = false;
+        statusMsg.className = 'guided-setup-note';
+        statusMsg.replaceChildren(document.createTextNode("We couldn't find Git yet. If you installed it another way, "));
+        const retryLink = /** @type {HTMLButtonElement} */ (el('button', 'click here.', 'guided-setup-fallback-link'));
+        retryLink.type = 'button';
+        retryLink.addEventListener('click', () => { void autoRecheckGit(); });
+        statusMsg.append(retryLink);
+      };
 
       if (install.wingetAvailable && install.command) {
         dialog.append(el('p', 'Click Install Git to run this command:', 'guided-setup-note'));
@@ -795,7 +798,6 @@ export function showInstallGitDialog({ post, tell }) {
         installBtn.addEventListener('click', async () => {
           installBtn.disabled = true;
           cancelBtn.disabled = true;
-          checkAgainBtn.disabled = true;
           statusMsg.hidden = false;
           statusMsg.className = 'guided-setup-note';
           statusMsg.textContent = 'Installing Git via winget... This may take a minute.';
@@ -803,25 +805,20 @@ export function showInstallGitDialog({ post, tell }) {
             const res = await post('git.install', { consent: true });
             if (res?.ok && res?.git?.available) {
               emitGitChanged(res.git);
-              tell?.('Git installed and ready — no restart needed.');
+              tell?.('Git installed');
               render({ ...res.git, install });
             } else {
-              const latest = await post('git.recheck', {}).catch(() => status);
-              if (latest?.available) {
-                emitGitChanged(latest);
-                render(latest);
-              } else {
-                render(latest, {
-                  note: res?.error || 'Could not finish installing Git automatically. You can install it from the download page and click Check again.',
-                  isError: true,
-                });
-              }
+              cancelBtn.disabled = false;
+              await autoRecheckGit();
             }
           } catch (error) {
             render(status, { note: error instanceof Error ? error.message : String(error), isError: true });
+          } finally {
+            installBtn.disabled = false;
+            cancelBtn.disabled = false;
           }
         });
-        actions.append(cancelBtn, checkAgainBtn, installBtn);
+        actions.append(cancelBtn, installBtn);
       } else {
         dialog.append(el('p', 'Windows Package Manager (winget) is not available here. Follow these steps to install Git:', 'guided-setup-note'));
         const steps = Array.isArray(install.manualSteps) && install.manualSteps.length
@@ -829,7 +826,7 @@ export function showInstallGitDialog({ post, tell }) {
           : [
               `Open the Git download page (${downloadUrl}) and run the 64-bit Windows installer.`,
               'Accept the default options and finish the installer.',
-              'Return to Jackalope and click "Check again" — no restart needed.',
+              'Return to Jackalope — Git will be detected automatically with no restart needed.',
             ];
         const ol = el('ol', '', 'guided-setup-checklist');
         for (const step of steps) ol.append(el('li', step));
@@ -839,8 +836,9 @@ export function showInstallGitDialog({ post, tell }) {
         downloadBtn.type = 'button';
         downloadBtn.addEventListener('click', () => {
           post('tool.openExternal', { url: downloadUrl }).catch(() => {});
+          void autoRecheckGit();
         });
-        actions.append(cancelBtn, checkAgainBtn, downloadBtn);
+        actions.append(cancelBtn, downloadBtn);
       }
 
       dialog.append(actions);

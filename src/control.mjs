@@ -2009,12 +2009,27 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         const loginArgs = Array.isArray(catalogEntry?.signIn?.login) && catalogEntry.signIn.login.length
           ? catalogEntry.signIn.login
           : [];
-        const commandText = loginArgs.length ? `${binary} ${loginArgs.join(' ')}` : binary;
+        const providerId = catalogEntry?.providerId || manifest?.providerId || id;
+        // Claude Code and Codex use their documented browser sign-in commands;
+        // Antigravity (agy) and terminal-session agents open a visible terminal pane.
+        if (loginArgs.length > 0) {
+          const resolver = adapters?.resolveProviderCommand ?? resolveProviderCommand;
+          const launcher = adapters?.launch ?? launch;
+          const resolved = resolver(providerId, { binaryFor: () => binary });
+          const commandText = `${binary} ${loginArgs.join(' ')}`;
+          if (resolved?.command) {
+            void launcher(resolved.command, [...(resolved.prefixArgs ?? []), ...loginArgs], {
+              timeout: 30 * 60 * 1000,
+            }).catch(() => {});
+            return { ok: true, id, mode: 'browser', commandText, terminalId: null };
+          }
+        }
+        const terminalCommand = (id === 'agy' || binary === 'agy') ? 'agy login' : (loginArgs.length ? `${binary} ${loginArgs.join(' ')}` : binary);
         if (typeof openSignInTerminal !== 'function') {
           throw makeError(501, 'Sign-in terminal is unavailable');
         }
-        const terminal = await openSignInTerminal({ commandText });
-        return { ok: true, id, commandText, terminalId: terminal?.id ?? null };
+        const terminal = await openSignInTerminal({ commandText: terminalCommand, submit: true });
+        return { ok: true, id, mode: 'terminal', commandText: terminalCommand, terminalId: terminal?.id ?? null };
       }
       case 'agents.add.start': {
         if (input?.consent !== true) {

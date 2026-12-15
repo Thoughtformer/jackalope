@@ -148,8 +148,8 @@ Before starting, open `Desktop\environment.txt` and keep its facts handy for the
 - **What I saw:**
   >
 
-### 16. First-run polish: Default Dark theme, Skills note with 0 agents, and Antigravity terminal sign-in
-- Confirm a fresh install starts in **Default Dark** (no CRT green or green flash on splash, Welcome, wizard, or launch/taskbar icon), Step 7 (**Skills**) shows the plain Library > Skills note with no Yes/No question when 0 agents are installed, and Antigravity's connect step never claims a browser window opened (shows **"Antigravity signs in the first time you open it in a terminal pane"** with **Open it now** and **Continue, I'll do it later**, and **Try again** visibly retries).
+### 16. First-run polish: Default Dark theme, Skills note, 1-row Step 12, closing Sign-in panel, and install auto-advance
+- Confirm a fresh install starts in **Default Dark** (no CRT green or green flash on splash, Welcome, wizard, or launch/taskbar icon), Step 7 (**Skills**) shows the plain Library > Skills note with no Yes/No question when 0 agents are installed, Git/install steps auto-detect and auto-advance with no manual **Check again** button (showing the fallback link only after ~15s if missing), and Step 12 shows one heading (**Setting everything up for you...**), one automatic row per agent/item (no **Connect** rows, no warnings for unsigned-in agents), and a closing **Sign in to your agents** panel with live-polled status pills, one compact **Sign in** button each (browser for Claude Code/Codex, visible terminal pane running `agy login` for Antigravity), and one **I'll do this later** button.
 - **Result:** `[ ] Pass  [ ] Fail`
 - **What I saw:**
   >
@@ -182,5 +182,5 @@ Copy and paste the block below (plus `Desktop\environment.txt`) when reporting y
 | 13 | No Git installed (clean start, inline notices, Install Git flow) | Pass / Fail | |
 | 14 | Guided setup Apply (progress, sign-in wait, no stale lock, routing, chat auto-add, honest finish) | Pass / Fail | |
 | 15 | Separate locks, install logs, true agent status + Sign in, 0-agent disabled controls, animated 28px mascot progress bar | Pass / Fail | |
-| 16 | Fresh Default Dark theme + icon, 0-agent Skills note, Antigravity terminal sign-in + working Try again | Pass / Fail | |
+| 16 | Default Dark theme, 0-agent Skills note, 1-row Step 12 + closing Sign-in panel, Antigravity terminal `agy login`, install auto-advance | Pass / Fail | |
 ```

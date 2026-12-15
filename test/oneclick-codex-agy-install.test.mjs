@@ -316,13 +316,15 @@ test('Wizard consent shows exact commands, nothing runs before confirm, and non-
         await wizard.open();
         const dlg1 = document.getElementById('guided-setup-dialog');
         const manualCard = dlg1.querySelector('[data-manual-helper="aider"]');
-        const manualLink = manualCard?.querySelector('a')?.href || '';
+        const manualLinkEl = manualCard?.querySelector('a');
+        const manualLink = manualLinkEl?.href || '';
         const manualText = manualCard?.textContent || '';
-        const checkAgainBtn = Array.from(manualCard?.querySelectorAll('button') || []).find((b) => b.textContent === 'Check again');
-        checkAgainBtn?.click();
+        // No manual "Check again" button; clicking the install link triggers automatic re-detection
+        manualLinkEl?.addEventListener('click', (e) => e.preventDefault());
+        manualLinkEl?.click();
         await new Promise((r) => setTimeout(r, 80));
 
-        // After Check again, Aider became ready so its manual card disappears
+        // After auto-recheck, Aider became ready so its manual card disappears
         const manualCardAfter = Boolean(document.querySelector('#guided-setup-dialog [data-manual-helper="aider"]'));
 
         // Tick Codex and Antigravity, walk to Step 11 review

@@ -2149,6 +2149,72 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
   white-space: nowrap;
 }
 .guided-setup-progress-detail {
+  margin-top: 6px;
+}
+.guided-setup-signin-panel {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.guided-setup-signin-panel h3 {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+.guided-setup-signin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.guided-setup-signin-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.guided-setup-signin-row-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.guided-setup-signin-name {
+  flex: 1;
+}
+.guided-setup-signin-pill {
+  font-size: 0.78rem;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--well);
+  white-space: nowrap;
+}
+.guided-setup-signin-pill.is-signed-in {
+  color: var(--phosphor);
+  border-color: var(--phosphor);
+}
+.guided-setup-signin-pill.is-needs-signin {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.guided-setup-signin-foot {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-end;
+}
+.guided-setup-fallback-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--phosphor);
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
   display: grid;
   gap: 6px;
   padding-left: 18px;
