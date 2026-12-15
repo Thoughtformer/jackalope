@@ -7,6 +7,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ### Added
 - README showcase: demo GIF, "Why Jackalope", layout and colors, Windows install steps, and a portfolio entry (docs/PORTFOLIO-ENTRY.md).
 
+### Fixed
+- Codex and Antigravity usage no longer disappears in a long-running session: plan usage is now re-read in the background every 2 minutes (it previously ran only at startup and expired at the provider's next reset), and a failed read shows "Usage not reported" with the reason in a tooltip instead of a blank row.
+
 ## [0.3.2] - 2026-12-15
 
 ### Fixed

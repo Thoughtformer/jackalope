@@ -334,7 +334,7 @@ function runBaselineCheck() {
 export async function startWorkspace({
   port = 4177, stateDirectory = join(root, '.jackalope'), workspaceRoot = root, adapters = providerAdapters,
   muxAccountsFile = defaultAccountsFile(), openChatProfile = openBrowserProfile,
-  appRoot = root, updateFetch, updateCacheFile,
+  appRoot = root, updateFetch, updateCacheFile, quotaPollMs,
   showcase = process.env.JACKALOPE_SHOWCASE === '1',
   dataDir = process.env.JACKALOPE_SHOWCASE_DATA_DIR,
   showcaseProject = process.env.JACKALOPE_SHOWCASE_PROJECT,
@@ -365,6 +365,7 @@ export async function startWorkspace({
     stateDirectory,
     base: store,
     adapters,
+    ...(quotaPollMs === undefined ? {} : { quotaPollMs }),
     terminalHandoff: (input) => workbench.terminalHandoff(input),
     openSignInTerminal: async ({ commandText, submit = false }) => {
       const started = await workbench.handle('tool.terminalStart', {});

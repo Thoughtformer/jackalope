@@ -260,6 +260,14 @@ let testToolsEnabled = localStorage.getItem('jackalope-test-tools') === 'true';
 function usageSettings(id) { return state.preferences.usageSettings?.[id] ?? {}; }
 function saveUsageSettings(id, settings) { return perform('preference.save', { preferences: { usageSettings: { [id]: settings } } }); }
 function measurable(entry) { return Number.isFinite(entry?.remaining) || entry?.limited || list(entry?.windows).some((window) => Number.isFinite(window.remainingPercent)); }
+function usageNotReported(entry) {
+  const reason = entry?.usageError
+    || (entry?.source === 'stale' ? 'The last usage reading expired and has not been refreshed yet.' : 'No usage has been reported for this agent yet.');
+  const note = item('span', 'Usage not reported', 'claude-statusline-note is-warn provider-usage-unreported');
+  note.title = reason;
+  note.dataset.tip = reason;
+  return note;
+}
 function hasLocalUsageData(entry) {
   return Boolean(entry?.localUsage?.enabled && Number.isFinite(entry.localUsage.todayTokens) && Number.isFinite(entry.localUsage.weekTokens));
 }
@@ -399,6 +407,7 @@ function renderProviders() {
     row.append(details);
     if (measurable(usage)) row.append(showLabel, bell);
     else if (isClaudeLocal) row.append(showLabel);
+    else row.append(usageNotReported(usage));
     row.append(focusLabel); wrap.append(row);
     if (isClaudeLocal && usage.localUsage.statusLine) {
       const sl = usage.localUsage.statusLine;
@@ -473,12 +482,10 @@ function renderUsage() {
       row.append(cell);
     } else {
       row.append(item('th', displayLabel));
-      for (const period of ['day', 'week']) {
-        const cell = item('td');
-        const { percent, resetAt } = windowFor(entry, period);
-        cell.append(usageBar(percent, { resetAt, showPercent: true }));
-        row.append(cell);
-      }
+      const cell = /** @type {HTMLTableCellElement} */ (item('td'));
+      cell.colSpan = 2;
+      cell.append(usageNotReported(entry));
+      row.append(cell);
     }
     table.append(row);
   }
