@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { MULTI_ICON_SIZES } from '../src/themed-icon.mjs';
+import { CURRENT_LOGO_ASSET_PATH, MULTI_ICON_SIZES, decodePngRgba, renderThemedIconPng } from '../src/themed-icon.mjs';
 
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -85,8 +85,9 @@ function assertDefaultDarkBlue(stats, label) {
   );
 }
 
-test('desktop/jackalope.ico contains all required sizes (16..256) in default-dark blue, not green', async () => {
+test('desktop/jackalope.ico contains all required sizes (16..256) derived from current logo in default-dark blue', async () => {
   const ico = await fs.readFile(path.resolve('desktop/jackalope.ico'));
+  const currentLogo = decodePngRgba(await fs.readFile(CURRENT_LOGO_ASSET_PATH));
   assert.equal(ico.readUInt16LE(0), 0, 'ICO reserved word');
   assert.equal(ico.readUInt16LE(2), 1, 'ICO type');
   const count = ico.readUInt16LE(4);
@@ -101,12 +102,51 @@ test('desktop/jackalope.ico contains all required sizes (16..256) in default-dar
     const imgOff = ico.readUInt32LE(off + 12);
     assert.equal(w, h, `Entry ${i} must be square`);
     foundSizes.push(w);
-    const stats = analyzePngForeground(ico.subarray(imgOff, imgOff + size));
+    const pngBuf = ico.subarray(imgOff, imgOff + size);
+    const stats = analyzePngForeground(pngBuf);
     assert.equal(stats.width, w);
     assert.equal(stats.height, h);
     assertDefaultDarkBlue(stats, `desktop/jackalope.ico ${w}x${h}`);
+
+    // Compare inner alpha silhouette to current title-bar logo (jackalope-mono-idle.png)
+    const frame = decodePngRgba(pngBuf);
+    const scale = w / 64;
+    const pad = Math.max(0, Math.round(2.5 * scale));
+    const wBox = w - pad * 2;
+    const border = Math.max(1, Math.round(2.5 * scale));
+    const inner = wBox * 0.82;
+    const innerLeft = (w - inner) / 2;
+    const innerTop = (w - inner) / 2;
+    let inter = 0;
+    let uni = 0;
+    for (let y = Math.ceil(pad + border); y < Math.floor(w - pad - border); y += 1) {
+      for (let x = Math.ceil(pad + border); x < Math.floor(w - pad - border); x += 1) {
+        if (x < innerLeft || x >= innerLeft + inner || y < innerTop || y >= innerTop + inner) continue;
+        const fi = (y * w + x) * 4;
+        const iconFg = (frame.data[fi] + frame.data[fi + 1] + frame.data[fi + 2]) > 75;
+        const sx = Math.min(currentLogo.width - 1, Math.floor(((x + 0.5 - innerLeft) / inner) * currentLogo.width));
+        const sy = Math.min(currentLogo.height - 1, Math.floor(((y + 0.5 - innerTop) / inner) * currentLogo.height));
+        const logoFg = currentLogo.data[(sy * currentLogo.width + sx) * 4 + 3] > 60;
+        if (iconFg && logoFg) inter += 1;
+        if (iconFg || logoFg) uni += 1;
+      }
+    }
+    const iou = uni > 0 ? inter / uni : 0;
+    const minIou = w >= 32 ? 0.70 : 0.50;
+    assert.ok(iou >= minIou, `desktop/jackalope.ico ${w}x${h} silhouette IoU vs current logo must be >= ${minIou}, got ${iou.toFixed(3)}`);
   }
   assert.deepEqual(foundSizes, [...MULTI_ICON_SIZES], 'ICO must include 16, 24, 32, 48, 64, 128, 256');
+});
+
+test('runtime themed icon generator follows saved theme chroma (default-dark, green-crt, synthwave)', () => {
+  const darkStats = analyzePngForeground(renderThemedIconPng({ size: 64, theme: 'default-dark', chroma: '#68b8ff', well: '#0c0e12' }));
+  assertDefaultDarkBlue(darkStats, 'runtime default-dark');
+
+  const greenStats = analyzePngForeground(renderThemedIconPng({ size: 64, theme: 'green-crt', chroma: '#46ff7c', well: '#0a100c' }));
+  assert.ok(greenStats.avgG > greenStats.avgB && greenStats.avgG > greenStats.avgR, 'green-crt icon must be green-dominant');
+
+  const synthStats = analyzePngForeground(renderThemedIconPng({ size: 64, theme: 'synthwave', chroma: '#ff4fd8', well: '#090611' }));
+  assert.ok(synthStats.avgR > synthStats.avgG && synthStats.avgB > synthStats.avgG, 'synthwave icon must be magenta-dominant');
 });
 
 test('public/jackalope.png and public/assets/jackalope-leap.png are default-dark blue, not green', async () => {
@@ -146,12 +186,13 @@ test('build.ps1 and package-release.ps1 reference only desktop/jackalope.ico and
     return out;
   };
 
-  for (const rootDir of ['src', 'public', 'desktop']) {
+  for (const rootDir of ['src', 'public', 'desktop', 'docs']) {
     for (const file of await walk(path.resolve(rootDir))) {
       const text = await fs.readFile(file, 'utf8');
       for (const oldAsset of removed) {
         assert.ok(!text.includes(oldAsset), `${path.relative(process.cwd(), file)} must not reference removed asset ${oldAsset}`);
       }
+      assert.ok(!text.includes('GLYPH_16'), `${path.relative(process.cwd(), file)} must not reference deleted old GLYPH_16`);
     }
   }
 });
