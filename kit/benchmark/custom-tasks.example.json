@@ -1,0 +1,11 @@
+[
+  {
+    "id": "custom-example-1",
+    "type": "bug-fix",
+    "variant": "custom-1",
+    "access": "workspace-write",
+    "sourceDir": "C:\\path\\to\\your\\project-copy-source",
+    "prompt": "Describe the task here. The harness always copies sourceDir into a throwaway temp folder and never edits sourceDir in place.",
+    "customVerifyCommand": ["npm", "test"]
+  }
+]

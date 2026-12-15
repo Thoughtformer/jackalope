@@ -1,0 +1,138 @@
+[
+  {
+    "id": "bug-fix-v1",
+    "type": "bug-fix",
+    "variant": "v1",
+    "access": "workspace-write",
+    "subjective": false,
+    "prompt": "Fix the pagination bug in src/ledger.mjs so slicePage(items, 1, 2) returns the first 2 items and page 2 returns items 3..4. Keep all tests in test/ledger.test.mjs passing."
+  },
+  {
+    "id": "bug-fix-v2",
+    "type": "bug-fix",
+    "variant": "v2",
+    "access": "workspace-write",
+    "subjective": false,
+    "prompt": "Fix normalizeTags in src/ledger.mjs so null, undefined, or non-string items in the input array do not throw and are ignored. Keep tests passing."
+  },
+  {
+    "id": "feature-with-tests-v1",
+    "type": "feature-with-tests",
+    "variant": "v1",
+    "access": "workspace-write",
+    "subjective": false,
+    "prompt": "Export a new function groupByKey(items, key) from src/ledger.mjs that groups an array of objects into a plain object keyed by item[key], and add unit tests in test/ledger.test.mjs."
+  },
+  {
+    "id": "feature-with-tests-v2",
+    "type": "feature-with-tests",
+    "variant": "v2",
+    "access": "workspace-write",
+    "subjective": false,
+    "prompt": "Export a new function mergeTotals(left, right) from src/ledger.mjs that returns a new object summing numeric values for matching keys from left and right, and add unit tests."
+  },
+  {
+    "id": "refactor-v1",
+    "type": "refactor",
+    "variant": "v1",
+    "access": "workspace-write",
+    "subjective": true,
+    "rubric": "refactor",
+    "prompt": "Extract and export a formatCurrency(amount) helper in src/ledger.mjs used by renderSummary, keeping behavior and all tests green."
+  },
+  {
+    "id": "refactor-v2",
+    "type": "refactor",
+    "variant": "v2",
+    "access": "workspace-write",
+    "subjective": true,
+    "rubric": "refactor",
+    "prompt": "Extract and export a clampRange(value, min, max) helper in src/parser.mjs and have clampNumber delegate to it, keeping all tests green."
+  },
+  {
+    "id": "write-tests-v1",
+    "type": "write-tests",
+    "variant": "v1",
+    "access": "workspace-write",
+    "subjective": false,
+    "prompt": "Add node:test unit tests in test/ covering src/stats.mjs (mean, median, bucketCounts, including empty arrays) to reach at least 80% line coverage."
+  },
+  {
+    "id": "write-tests-v2",
+    "type": "write-tests",
+    "variant": "v2",
+    "access": "workspace-write",
+    "subjective": false,
+    "prompt": "Add node:test unit tests in test/ covering src/formatter.mjs (padRight, formatDurationMs, formatUtcDate) to reach at least 80% line coverage."
+  },
+  {
+    "id": "explain-code-v1",
+    "type": "explain-code",
+    "variant": "v1",
+    "access": "read-only",
+    "subjective": true,
+    "rubric": "explain-code",
+    "prompt": "Answer 5 short questions about src/ledger.mjs and src/parser.mjs: (1) How does slicePage compute the slice start? (2) What does slicePage return if page < 1? (3) How does normalizeTags deduplicate? (4) What whitespace handling does normalizeTags do? (5) Which lines does parseKeyValues skip?"
+  },
+  {
+    "id": "explain-code-v2",
+    "type": "explain-code",
+    "variant": "v2",
+    "access": "read-only",
+    "subjective": true,
+    "rubric": "explain-code",
+    "prompt": "Answer 5 short questions about src/stats.mjs and src/formatter.mjs: (1) What does mean([]) return? (2) How does median handle even-length arrays? (3) How does bucketCounts compute keys? (4) What does padRight do if str is already longer than width? (5) What format does formatUtcDate return?"
+  },
+  {
+    "id": "code-review-v1",
+    "type": "code-review",
+    "variant": "v1",
+    "access": "read-only",
+    "subjective": true,
+    "rubric": "code-review",
+    "prompt": "Review review.diff in this repository. List every bug or security issue you find with line/function name and why it is a problem. Do not invent false alarms."
+  },
+  {
+    "id": "code-review-v2",
+    "type": "code-review",
+    "variant": "v2",
+    "access": "read-only",
+    "subjective": true,
+    "rubric": "code-review",
+    "prompt": "Review review.diff in this repository. List every bug, security vulnerability, or reliability hazard you find with the function name and a concise fix. Avoid false alarms."
+  },
+  {
+    "id": "docs-v1",
+    "type": "docs",
+    "variant": "v1",
+    "access": "workspace-write",
+    "subjective": true,
+    "rubric": "docs",
+    "prompt": "Update README.md to add a '## Quick Start' section showing how to run `npm test` and short usage examples for `slicePage` and `normalizeTags`."
+  },
+  {
+    "id": "docs-v2",
+    "type": "docs",
+    "variant": "v2",
+    "access": "workspace-write",
+    "subjective": true,
+    "rubric": "docs",
+    "prompt": "Update README.md to add a '## Troubleshooting' section mentioning `node --test`, `formatDurationMs`, and `parseKeyValues`."
+  },
+  {
+    "id": "debug-failing-test-v1",
+    "type": "debug-failing-test",
+    "variant": "v1",
+    "access": "workspace-write",
+    "subjective": false,
+    "prompt": "Run `node --test`, diagnose why the failing test in test/ledger.test.mjs fails, and fix the root cause in src/ledger.mjs without weakening the test."
+  },
+  {
+    "id": "debug-failing-test-v2",
+    "type": "debug-failing-test",
+    "variant": "v2",
+    "access": "workspace-write",
+    "subjective": false,
+    "prompt": "Run `node --test`, diagnose why the failing test in test/ledger.test.mjs fails, and fix the root cause in src/formatter.mjs without weakening the test."
+  }
+]
