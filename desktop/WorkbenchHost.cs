@@ -637,8 +637,42 @@ sealed class WorkbenchHost : Form
         }
     }
 
+    static bool IsAltSpaceSysCommand(int msg, IntPtr wParam, IntPtr lParam)
+    {
+        const int WM_SYSCOMMAND = 0x0112;
+        const int SC_KEYMENU = 0xF100;
+        return msg == WM_SYSCOMMAND && (wParam.ToInt32() & 0xFFF0) == SC_KEYMENU && lParam.ToInt32() == 0x20;
+    }
+
+    void PostAltSpaceAccelerator()
+    {
+        if (workbench.CoreWebView2 == null || IsDisposed) return;
+        try {
+            workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {
+                type = "window.accelerator",
+                key = " ",
+                altKey = true,
+            }));
+        } catch {}
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == (Keys.Alt | Keys.Space)) {
+            PostAltSpaceAccelerator();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     protected override void WndProc(ref Message m)
     {
+        if (IsAltSpaceSysCommand(m.Msg, m.WParam, m.LParam)) {
+            PostAltSpaceAccelerator();
+            m.Result = IntPtr.Zero;
+            return;
+        }
+
         if (nativeFrame) {
             base.WndProc(ref m);
             return;
