@@ -4,6 +4,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- README showcase: demo GIF, "Why Jackalope", layout and colors, Windows install steps, and a portfolio entry (docs/PORTFOLIO-ENTRY.md).
+
 ## [0.3.2] - 2026-12-15
 
 ### Fixed
