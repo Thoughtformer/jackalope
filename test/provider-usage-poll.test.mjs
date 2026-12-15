@@ -8,7 +8,7 @@ import { startWorkspace } from '../src/server.mjs';
 test('failed usage reads show a reason and the background poll recovers usage without a refresh', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jackalope-usage-poll-'));
   await mkdir(join(root, 'workspace'));
-  let reads = 0;
+  let healthy = false;
   const ws = await startWorkspace({
     port: 0,
     workspaceRoot: join(root, 'workspace'),
@@ -17,8 +17,7 @@ test('failed usage reads show a reason and the background poll recovers usage wi
     adapters: {
       discoverProviders: async () => [{ id: 'codex', label: 'Codex', mode: 'cli', installed: true, available: true, version: '1' }],
       readProviderQuota: async (providerId) => {
-        reads += 1;
-        if (reads === 1) throw new Error('boom');
+        if (!healthy) throw new Error('boom');
         return { providerId, status: 'known', remainingPercent: 42, windows: [], checkedAt: new Date().toISOString(), limitReached: false };
       },
     },
@@ -31,6 +30,7 @@ test('failed usage reads show a reason and the background poll recovers usage wi
     const failed = (await call({})).usage.find((entry) => entry.providerId === 'codex');
     assert.equal(failed.remaining, null);
     assert.match(failed.usageError, /boom/);
+    healthy = true;
     let recovered;
     for (let attempt = 0; attempt < 50 && !recovered; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 40));
