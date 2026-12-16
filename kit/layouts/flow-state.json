@@ -4,11 +4,11 @@
   "version": 1,
   "layout": {
     "direction": "right",
-    "ratio": 68.89,
+    "ratio": 70.96,
     "children": [
       {
         "direction": "right",
-        "ratio": 60.88,
+        "ratio": 75.15,
         "children": [
           {
             "direction": "below",
@@ -47,7 +47,7 @@
           },
           {
             "direction": "below",
-            "ratio": 47.77,
+            "ratio": 48.07,
             "children": [
               {
                 "id": "00000000-0000-4000-8000-000000000007",
@@ -63,7 +63,7 @@
       },
       {
         "direction": "below",
-        "ratio": 47.91,
+        "ratio": 48.21,
         "children": [
           {
             "id": "00000000-0000-4000-8000-000000000009",

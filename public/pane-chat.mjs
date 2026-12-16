@@ -87,14 +87,42 @@ export function mountChatPane({
   /** @type {Map<string, { stage: string, detail?: string, logPath?: string }>} */
   const failures = new Map();
 
+  const DEFAULTS_KEY = 'jackalope-default-chat-accounts';
+  /** @returns {string[]} */
+  function readDefaults() {
+    try {
+      const list = JSON.parse(localStorage.getItem(DEFAULTS_KEY) || '[]');
+      return Array.isArray(list) ? list.filter((id) => typeof id === 'string') : [];
+    } catch { return []; }
+  }
+  /** Remember connected accounts per device so new or empty layouts reconnect them. @param {string} id */
+  function rememberDefault(id) {
+    try { localStorage.setItem(DEFAULTS_KEY, JSON.stringify([...new Set([...readDefaults(), id])])); } catch {}
+  }
+
+  /** Fill an empty chat pane with this device's remembered accounts. @param {any[]} chatAccounts */
+  function seedDefaults(chatAccounts) {
+    const slots = Number.isInteger(pane.slotCount) ? pane.slotCount : 0;
+    if (slots < 1 || pane.accounts?.length) return;
+    const taken = new Set();
+    for (const leaf of leaves.values()) if (leaf.pane !== pane) for (const id of leaf.pane?.accounts ?? []) taken.add(id);
+    const picks = readDefaults().filter((id) => !taken.has(id) && chatAccounts.some((account) => account.id === id)).slice(0, slots);
+    if (!picks.length) return;
+    pane.accounts = picks;
+    pane.account = picks[0];
+    store();
+  }
+
   /** @param {string} id */
   function attachAccount(id) {
+    rememberDefault(id);
     pane.accounts = [...new Set([...(pane.accounts ?? []), id])];
     selectAccount(id);
   }
 
   /** @param {string} id */
   function attachAccountTab(id) {
+    rememberDefault(id);
     pane.accounts = [...new Set([...(pane.accounts ?? []), id])];
     if (!pane.account) pane.account = id;
     renderTabs();
@@ -131,15 +159,6 @@ export function mountChatPane({
       wrap.append(slotBtn, removeBtn);
       return wrap;
     });
-    const addSlotBtn = button('+ Slot', () => {
-      const current = Number.isInteger(pane.slotCount) ? pane.slotCount : connected.length;
-      pane.slotCount = Math.min(8, Math.max(connected.length, current) + 1);
-      renderTabs();
-      store();
-    });
-    addSlotBtn.className = 'pane-chat-add-slot';
-    addSlotBtn.setAttribute('aria-label', 'Add empty chat slot');
-    addSlotBtn.title = 'Add empty chat slot';
     tabs.replaceChildren(...[...groups.values()].flatMap((group) => group.map((account) => {
       const tab = button(account.label + (account.tier === 'paid' ? ' · PAID' : ''), () => selectAccount(account.id));
       tab.dataset.accountId = account.id;
@@ -155,7 +174,7 @@ export function mountChatPane({
       add.setAttribute('aria-label', 'Connect a chat account');
       add.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#icon-plus"></use></svg>';
       return add;
-    })(), addSlotBtn);
+    })());
   }
 
   /** @param {string} id */
@@ -211,6 +230,7 @@ export function mountChatPane({
     /** @type {string[]} */
     const previous = pane.accounts ?? [];
     pane.accounts = previous.filter((id) => chatAccounts.some((account) => account.id === id));
+    seedDefaults(chatAccounts);
     const active = pane.account;
     if (!active && !pane.accounts.length) {
       renderTabs();

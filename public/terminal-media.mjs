@@ -382,6 +382,12 @@ let itemContextMenu = null;
 export function showFileItemMenu(event, { path, name, rangeId, jobId, deleted = false, post, tell }) {
   event.preventDefault();
   event.stopPropagation();
+  if (event.ctrlKey) {
+    if (itemContextMenu) itemContextMenu.hidden = true;
+    openInExplorer(post, { path, rangeId, jobId, select: true })
+      .catch((err) => tell(err instanceof Error ? err.message : String(err), true));
+    return;
+  }
   if (!itemContextMenu) {
     itemContextMenu = document.createElement('div');
     itemContextMenu.className = 'pane-menu';
