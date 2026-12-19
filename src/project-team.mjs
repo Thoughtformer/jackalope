@@ -4,7 +4,7 @@ import { appendActivity } from './activity-record.mjs';
 import { backupConfigFile } from './allocation-config.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { inspectManagedFile, readLock } from './mux/kit.mjs';
-import { TEAM_ROLES, loadProjectProfile, normalizeAgentId, parseProjectProfile } from './project-profile.mjs';
+import { DEFAULT_PROTECTED_PATHS, TEAM_ROLES, loadProjectProfile, normalizeAgentId, parseProjectProfile } from './project-profile.mjs';
 
 export const ROLE_LABELS = { planner: 'Planner', builder: 'Builder', explorer: 'Explorer', reviewer: 'Reviewer' };
 export const ROLE_FILES = {
@@ -171,6 +171,9 @@ export function saveProjectProfile(root, edits = {}, { registry = null, actor = 
   const file = join(root, 'jackalope.toml');
   let text = existsSync(file) ? readFileSync(file, 'utf8') : '# J.A.C.K.A.L.O.P.E. Project Profile\n';
   const changed = [];
+  let current = null;
+  try { current = loadProjectProfile(root, { registry }); } catch {}
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const set = (section, key, literal, label) => { text = upsertTomlKey(text, section, key, literal); changed.push(label ?? key); };
   const unset = (section, key, label) => { text = removeTomlKey(text, section, key); changed.push(label ?? key); };
 
@@ -178,21 +181,27 @@ export function saveProjectProfile(root, edits = {}, { registry = null, actor = 
     for (const role of TEAM_ROLES) {
       if (!(role in edits.team)) continue;
       const v = edits.team[role];
+      if (same(v ? normalizeAgentId(v, registry) : null, current?.team?.[role])) continue;
       if (v) set('team', role, q(normalizeAgentId(v, registry)), `team.${role}`);
       else unset('team', role, `team.${role}`);
     }
-    if ('workflow' in edits.team) {
+    if ('workflow' in edits.team && !same(edits.team.workflow || null, current?.team?.workflow)) {
       if (edits.team.workflow) set('team', 'workflow', q(String(edits.team.workflow).slice(0, 80)), 'team.workflow');
       else unset('team', 'workflow', 'team.workflow');
     }
   }
-  if ('verifyCommand' in edits) {
+  if ('verifyCommand' in edits && !same(edits.verifyCommand?.length ? edits.verifyCommand : null, current?.verifyCommand)) {
     if (Array.isArray(edits.verifyCommand) && edits.verifyCommand.length) set('', 'verify_command', arr(edits.verifyCommand));
     else unset('', 'verify_command');
   }
-  if (Array.isArray(edits.ownedPaths)) set('', 'owned_paths', arr(edits.ownedPaths));
-  if (Array.isArray(edits.protectedPaths)) set('', 'protected_paths', arr(edits.protectedPaths));
-  if ('layout' in edits) {
+  if (Array.isArray(edits.ownedPaths) && !same(edits.ownedPaths, current?.ownedPaths ?? [])) set('', 'owned_paths', arr(edits.ownedPaths));
+  if (Array.isArray(edits.protectedPaths)) {
+    // Built-in protected paths always apply; only customisations belong in the file.
+    const custom = edits.protectedPaths.filter((p) => !DEFAULT_PROTECTED_PATHS.includes(p));
+    const currentCustom = (current?.protectedPaths ?? []).filter((p) => !DEFAULT_PROTECTED_PATHS.includes(p));
+    if (!same(custom, currentCustom)) set('', 'protected_paths', arr(custom));
+  }
+  if ('layout' in edits && !same(edits.layout || null, current?.layout)) {
     if (edits.layout) set('', 'layout', q(edits.layout)); else unset('', 'layout');
   }
   if (!changed.length) return { changed: [], backup: null, version: profileVersion(root) };

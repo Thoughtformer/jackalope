@@ -684,12 +684,12 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     return { registry, profile, roles, error };
   }
 
-  function deliverRoleText(session, text, { delayMs = 1500, maxWaitMs = 30000 } = {}) {
+  function deliverRoleText(session, text, onSent, { delayMs = 1500, maxWaitMs = 12000 } = {}) {
     const started = Date.now();
     const tick = () => {
       if (closing || !session.active) return;
       const quiet = session.log.lastOutputAt && Date.now() - session.log.lastOutputAt >= delayMs;
-      if (quiet || Date.now() - started > maxWaitMs) { session.lastInputAt = Date.now(); session.input(`${text}\r`); return; }
+      if (quiet || Date.now() - started > maxWaitMs) { session.lastInputAt = Date.now(); session.input(`${text}\r`); onSent?.(); return; }
       setTimeout(tick, 500).unref?.();
     };
     setTimeout(tick, 500).unref?.();
@@ -703,10 +703,12 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     session.profileVersion = profileVersion(session.projectRoot);
     if (!roles.length) return false;
     const text = buildRolePreamble({ roles, project: basename(session.projectRoot), profile: snap.profile, update });
-    if (wait) deliverRoleText(session, text); else { session.lastInputAt = Date.now(); session.input(`${text}\r`); }
-    try {
-      appendActivity(session.projectRoot, { agentId: session.agent, paneName: session.terminalName ?? '', eventType: 'role.injected', detail: `${update ? 'Sent updated' : 'Sent'} role preamble (${roles.map((r) => ROLE_LABELS[r]).join(', ')})` });
-    } catch {}
+    const logSent = () => {
+      try {
+        appendActivity(session.projectRoot, { agentId: session.agent, paneName: session.terminalName ?? '', eventType: 'role.injected', detail: `${update ? 'Sent updated' : 'Sent'} role preamble (${roles.map((r) => ROLE_LABELS[r]).join(', ')})` });
+      } catch {}
+    };
+    if (wait) deliverRoleText(session, text, logSent); else { session.lastInputAt = Date.now(); session.input(`${text}\r`); logSent(); }
     return true;
   }
 

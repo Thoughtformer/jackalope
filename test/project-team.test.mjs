@@ -85,3 +85,14 @@ test('starter profile for <name>/public source has no src/**', async (t) => {
   assert.match(toml, /synth\/public\/\*\*/);
   assert.doesNotMatch(toml, /src\/\*\*/);
 });
+
+test('saveProjectProfile skips unchanged fields: no backup, no default protected_paths written', (t) => {
+  const dir = tmp(t);
+  writeFileSync(join(dir, 'jackalope.toml'), 'agents = ["codex"]\nowned_paths = ["src/**"]\n[team]\nbuilder = "codex"\n');
+  const current = loadProjectProfile(dir);
+  const res = saveProjectProfile(dir, { team: { builder: 'codex', reviewer: null }, ownedPaths: ['src/**'], protectedPaths: current.protectedPaths, verifyCommand: null });
+  assert.deepEqual(res.changed, []);
+  assert.equal(res.backup, null);
+  saveProjectProfile(dir, { protectedPaths: [...current.protectedPaths, 'secrets/'] });
+  assert.match(readFileSync(join(dir, 'jackalope.toml'), 'utf8'), /protected_paths = \["secrets\/"\]/);
+});

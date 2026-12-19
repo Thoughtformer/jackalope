@@ -108,7 +108,7 @@ export async function showProjectTeamDialog({ folderName, rangeId, post, tell, p
       const counts = el('ul', '', 'team-path-counts');
       for (const p of paths) {
         const n = data.matchCounts[p] ?? 0;
-        counts.append(el('li', `${p}: ${n} match${n === 1 ? '' : 'es'}`, n === 0 ? 'team-zero' : 'team-ok'));
+        counts.append(el('li', `${p}: ${n} match${n === 1 ? '' : 'es'}`, n === 0 && key === 'ownedPaths' ? 'team-zero' : 'team-ok'));
       }
       root.append(el('h4', label), area, counts);
     }
