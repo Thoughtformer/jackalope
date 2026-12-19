@@ -52,6 +52,7 @@ import {
   showActivityDialog,
   workflowRequirementsDialog,
 } from './agent-dialogs.mjs';
+import { showProjectTeamDialog } from './project-team-dialog.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
 import { createAwayDigestController } from './away-digest.mjs';
@@ -935,6 +936,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           tell,
           agentLabels,
         })));
+        menu.append(button('Project team', () => showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell })));
         menu.append(button('Rename', async () => {
           const name = window.prompt('Range name', range.name)?.trim();
           if (!name) return;

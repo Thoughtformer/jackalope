@@ -288,7 +288,12 @@ export function mountTerminalPane({
       img.src = url;
     }
   }
-  section.append(limited, roleNotice, empty, output, mediaStrip);
+  const staleBadge = element('div', '', 'terminal-role terminal-settings-stale');
+  staleBadge.append(element('span', 'Settings changed since this agent started.'), button('Send update', async () => {
+    try { await post('tool.teamSync', { rangeId }); staleBadge.hidden = true; } catch (error) { tell(error instanceof Error ? error.message : String(error), true); }
+  }));
+  staleBadge.hidden = true;
+  section.append(limited, roleNotice, staleBadge, empty, output, mediaStrip);
   async function poll() {
     if (polling || !pane.session) return;
     const visible = !document.hidden && section.getClientRects().length;
@@ -304,6 +309,7 @@ export function mountTerminalPane({
           if (!firstOutput && pane.session === id) { firstOutput = true; leaf.updateRole(); queueResize(); }
         });
       }
+      staleBadge.hidden = !result.settingsStale;
       if (result.resume && pane.resume !== result.resume) {
         pane.resume = result.resume;
         store();

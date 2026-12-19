@@ -16,11 +16,13 @@ export const ACTIVITY_EVENT_TYPES = new Set([
   'commit.recorded',
   'project.setup',
   'config.restored',
+  'config.changed',
+  'role.injected',
   'tool.installed',
 ]);
 
 export const ACTIVITY_RECORD_NOTE =
-  'Recorded: terminals opened/closed, approval mode changes, workflows started, tasks sent, results received, needs-you prompts shown/answered (event only, never prompt text or typed answers), owned-path file changes from git status snapshots, and commits carrying the Agent: <id> trailer. Not recorded: prompts, replies, secrets, file contents, or individual tool calls inside an agent unless that agent provides hooks. Watch live output in each agent terminal tab.';
+  'Recorded: terminals opened/closed, approval mode changes, workflows started, tasks sent, results received, needs-you prompts shown/answered (event only, never prompt text or typed answers), owned-path file changes from git status snapshots, and commits carrying the Agent: <id> trailer. Role preambles sent to a pane and jackalope.toml changes are recorded as events only (never the preamble text). Not recorded: prompts, replies, secrets, file contents, or individual tool calls inside an agent unless that agent provides hooks. Watch live output in each agent terminal tab.';
 
 export function activityFilePath(projectRoot) {
   return join(projectRoot, '.jackalope', 'activity.jsonl');

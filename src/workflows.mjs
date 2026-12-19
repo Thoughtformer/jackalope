@@ -170,6 +170,7 @@ export function buildRoutingExplanation({ allocation = null, preferences = {}, p
     `2. Roles and provisional ratings (${ratedTaskCount} tasks currently ranked by ratings): TOP > STRONG > FAIR > WEAK, with subscription headroom, paid-before-free tier, and file order as tie-breaks. Ratings are provisional until measured on your own tasks (measured ratings are not yet implemented).`,
     `3. Availability and remaining usage (${readyCount} helper${readyCount === 1 ? '' : 's'} currently ready): skips helpers that are unavailable, cannot edit files for write tasks, or have hit their usage block threshold (default 5% left). Remaining usage above that threshold does not yet re-rank helpers.`,
   ];
+  steps.push('Project roles (Planner, Builder, Explorer, Reviewer) resolve in this order: 1. a pane assignment in the app; 2. [team] in the project jackalope.toml; 3. [routes] in ~/.mux/allocation.toml; 4. role/rating defaults and the project agents list. The Project team panel shows which rule chose each role.');
   return {
     title: 'How Jackalope chooses a helper',
     paragraphs: steps,
