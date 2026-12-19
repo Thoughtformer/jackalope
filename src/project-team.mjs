@@ -107,7 +107,7 @@ export function resolveTeam({ profile, allocation = null, registry = null, paneA
       if (routed) { agent = routed; rule = 'allocation'; why = `[routes] ${ROLE_TASKS[role]} in allocation.toml.`; }
       else if (defaults[role]) { agent = defaults[role]; rule = 'default'; why = 'Default from the project agents list.'; }
     }
-    roles[role] = { role, label: ROLE_LABELS[role], agent, rule, why, charter: ROLE_FILES[role] };
+    roles[role] = { role, label: ROLE_LABELS[role], agent, rule, why, charter: ROLE_FILES[role], teamValue: team?.[role] ?? null };
   }
   return roles;
 }

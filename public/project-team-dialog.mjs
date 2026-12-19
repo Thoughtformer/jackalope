@@ -61,7 +61,7 @@ export async function showProjectTeamDialog({ folderName, rangeId, post, tell, p
       sel.setAttribute('aria-label', `${info.label} agent`);
       sel.append(new Option('(not set)', ''));
       for (const a of data.agents) sel.append(new Option(a.label || a.id, a.id));
-      sel.value = info.rule === 'team' ? (info.agent ?? '') : '';
+      sel.value = info.teamValue ?? '';
       selects[role] = sel;
       const status = info.pane ? `pane ${info.pane.name || 'open'}: ${info.pane.state}${info.pane.settingsStale ? ' (needs update)' : ''}` : 'no open pane';
       row.append(el('strong', info.label), sel,

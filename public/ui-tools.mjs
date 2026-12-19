@@ -676,6 +676,19 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     return { target: { kind: 'terminal', paneId: pane.id }, rangeId: range.id, name, project: range.name };
   }
 
+  const TEAM_ROLE_BY_LIBRARY_ID = { planner: 'planner', 'planner-checker': 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' };
+  /** Team role -> agent id for open agent panes in this range that have a Library role assigned. */
+  function paneRoleAssignments(rangeId) {
+    const out = {};
+    if (rangeId !== data.activeRange) return out;
+    for (const { pane, agent, account } of dogieEntries()) {
+      if (account || !agent) continue;
+      const teamRole = TEAM_ROLE_BY_LIBRARY_ID[assignedRole(terminalTarget(pane, activeRange(), ''))?.id];
+      if (teamRole && !out[teamRole]) out[teamRole] = agent;
+    }
+    return out;
+  }
+
   function roleButton(target) {
     const control = button('R', () => openRoleTarget(target));
     control.className = 'role-button';
@@ -936,7 +949,10 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           tell,
           agentLabels,
         })));
-        menu.append(button('Project team', () => showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell })));
+        menu.append(button('Project team', () => {
+          if (data.activeRange !== range.id) selectRange(range);
+          return showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell, paneAssignments: () => paneRoleAssignments(range.id) });
+        }));
         menu.append(button('Rename', async () => {
           const name = window.prompt('Range name', range.name)?.trim();
           if (!name) return;
