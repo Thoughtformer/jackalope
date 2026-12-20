@@ -182,7 +182,12 @@ export function mountTerminalPane({
       const size = fit() ?? {};
       if (disposed) return;
       session = await startShell(rangeId, resume, size, options);
-    } catch (error) { end(); throw error; }
+    } catch (error) {
+      // Nothing to reattach (terminal ended, or another window owns it): fall back to the empty pane.
+      if (options?.adoptRef) { delete pane.terminalRef; end(); return; }
+      end();
+      throw error;
+    }
     finally { starting = false; }
     if (leaves.get(pane.id) !== leaf) {
       await post('tool.terminalStop', { id: session.id, rangeId });
@@ -196,6 +201,7 @@ export function mountTerminalPane({
       pane.startedAgent = initialAgent;
     }
     if (session.terminalName) pane.terminalName = session.terminalName;
+    if (session.terminalRef) pane.terminalRef = session.terminalRef;
     terminalAgents.set(session.id, {
       agent: initialAgent,
       startedAgent: initialAgent,
@@ -221,6 +227,11 @@ export function mountTerminalPane({
   }
   leaf.start = start;
   const empty = shellPlaceholder(() => start());
+  if (pane.terminalRef && pane.autoStart !== true && !pane.session) {
+    queueMicrotask(() => {
+      if (!disposed && !pane.session) void safe(start)(undefined, { adoptRef: pane.terminalRef });
+    });
+  }
   if (pane.autoStart === true && !pane.session) {
     queueMicrotask(() => {
       if (!disposed && !pane.session) void safe(start)();
@@ -351,6 +362,7 @@ export function mountTerminalPane({
     }
     terminalAgents.delete(pane.session);
     pane.session = null;
+    delete pane.terminalRef;
     firstOutput = false;
     leaf.updateRole();
     terminal?.dispose();

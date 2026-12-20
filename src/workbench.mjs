@@ -28,6 +28,7 @@ import { resolveAgentHandbookPath, userDataDir } from './version.mjs';
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
 const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview', 'compare', 'ledger']);
+const TERMINAL_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const validId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id);
 
 /**
@@ -80,6 +81,7 @@ export function validatePaneLayout(pane, { matchesResume = () => false, depth = 
     if (typeof pane.resume === 'string' && pane.resume.length <= 4096 && matchesResume(pane.resume)) shape.resume = pane.resume;
     if (typeof pane.startedAgent === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(pane.startedAgent)) shape.startedAgent = pane.startedAgent;
     if (pane.autoStart === true) shape.autoStart = true;
+    if (typeof pane.terminalRef === 'string' && TERMINAL_NAME.test(pane.terminalRef)) shape.terminalRef = pane.terminalRef;
   }
   return shape;
 }
@@ -278,14 +280,49 @@ function callHerdr(argv) {
     .then(({ stdout }) => JSON.parse(stdout));
 }
 
-async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminalName } = {}) {
-  const name = typeof terminalName === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(terminalName)
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
+
+const sameFolder = (a, b) => typeof a === 'string' && typeof b === 'string' &&
+  (windows ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
+
+// A terminal left running in the herdr daemon by a Jackalope window that has since died.
+// Safe to take over only if it is live, in this folder, was started by Jackalope (owner label),
+// and that owner process no longer exists.
+export async function findAdoptableTerminal(ref, root, { call = callHerdr, alive = pidAlive, self = process.pid } = {}) {
+  if (typeof ref !== 'string' || !TERMINAL_NAME.test(ref)) return null;
+  let record;
+  try { record = await call(['get', '--json', ref]); } catch { return null; }
+  if (!record || record.name !== ref || record.state !== 'live' || !sameFolder(record.cwd, root)) return null;
+  const owner = Number(record.labels?.jk_owner);
+  if (!Number.isSafeInteger(owner) || owner <= 0 || owner === self || alive(owner)) return null;
+  return record;
+}
+
+async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminalName, agentId, approvalMode } = {}) {
+  const name = typeof terminalName === 'string' && TERMINAL_NAME.test(terminalName)
     ? terminalName
     : `jk-${randomUUID().slice(0, 12)}`;
-  const target = await callHerdr(['run', '--bg', '--json', '--no-parent', '--no-notify', '--name', name, '--cwd', root, '--', shell, ...args]);
+  const labels = ['--label', `jk_owner=${process.pid}`, ...(agentId ? ['--label', `jk_agent=${agentId}`, '--label', `jk_mode=${approvalMode === 'auto' ? 'auto' : 'ask'}`] : [])];
+  const target = await callHerdr(['run', '--bg', '--json', '--no-parent', '--no-notify', '--name', name, ...labels, '--cwd', root, '--', shell, ...args]);
   const address = target.address;
   if (typeof address !== 'string' || !/^t[a-z0-9]+$/i.test(address)) throw new Error('Herdr did not return an owned local terminal.');
+  return attachHerdrSession({ name, address, target, log, cols, rows, adopted: false });
+}
 
+// Take over an orphaned terminal. Writing our pid into the owner label is what claims it;
+// reading it back makes a second window that raced us back off.
+async function adoptHerdrTerminal(record, log, cols, rows) {
+  await callHerdr(['label', '--json', record.address, `jk_owner=${process.pid}`]);
+  const check = await callHerdr(['get', '--json', record.address]);
+  if (check.name !== record.name || check.state !== 'live' || Number(check.labels?.jk_owner) !== process.pid) {
+    throw new Error('Another window took this terminal.');
+  }
+  return attachHerdrSession({ name: check.name, address: check.address, target: check, log, cols, rows, adopted: true });
+}
+
+async function attachHerdrSession({ name, address, target, log, cols, rows, adopted }) {
   async function killOwned() {
     const terminal = await callHerdr(['get', '--json', address]);
     if (terminal.name !== name) throw new Error('The terminal no longer belongs to this workspace.');
@@ -299,7 +336,7 @@ async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminal
   const identity = Number.isSafeInteger(shellPid) ? shellIdentity(shellPid) :
     callHerdr(['get', '--json', address]).then((record) =>
       record.name === name ? shellIdentity(record.shell_pid ?? record.pid) : null).catch(() => null);
-  const session = { transport: 'herdr', format: 'ansi', active: true, identity, log };
+  const session = { transport: 'herdr', format: 'ansi', active: true, identity, log, name, adopted, labels: target.labels ?? {} };
   let channel;
   function accept(message) {
     if (channel === undefined) {
@@ -327,7 +364,8 @@ async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminal
     connection.send(channel, kind.FOCUS, Buffer.from([1]));
   } catch (error) {
     connection.close();
-    await killOwned().catch(() => {});
+    // Never kill a terminal we were only trying to take over.
+    if (!adopted) await killOwned().catch(() => {});
     throw error;
   }
   session.input = (bytes) => connection.send(channel, kind.DATA, Buffer.from(bytes));
@@ -1473,7 +1511,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
         : args;
       const log = sessionLog(true);
       const starting = (async () => {
-        const session = await startHerdrTerminal(folder.path, shell, interactiveArgs, log, cols, rows, { terminalName: resolvedName }).catch(() =>
+        const session = await startHerdrTerminal(folder.path, shell, interactiveArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode }).catch(() =>
           startPipeTerminal(folder.path, shell, args, log));
         const id = randomUUID();
         sessions.set(id, Object.assign(session, {
@@ -1515,6 +1553,39 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
           transport: session.transport,
           format: session.format,
           state: 'idle',
+          terminalRef: session.name ?? null,
+        };
+      })();
+      pendingTerminals.add(starting);
+      try { return await starting; }
+      finally { pendingTerminals.delete(starting); }
+    },
+
+    // Reattach a pane to a terminal that outlived the window that started it (crash or force-quit).
+    'tool.terminalAdopt': async ({ rangeId, terminalRef, cols = 100, rows = 28 }) => {
+      validateTerminalSize(cols, rows);
+      const root = rangeRoot(rangeId);
+      if ([...sessions.values()].some((s) => s.active && s.name === terminalRef)) throw fault(409, 'This terminal is already open.');
+      const record = await findAdoptableTerminal(terminalRef, root);
+      if (!record) throw fault(404, 'There is no terminal to reattach.');
+      const starting = (async () => {
+        const session = await adoptHerdrTerminal(record, sessionLog(true), cols, rows).catch(() => null);
+        if (!session) throw fault(409, 'This terminal could not be reattached.');
+        const labelled = session.labels?.jk_agent;
+        const manifest = typeof labelled === 'string' ? loadTrustedRegistry({ stateDir: stateDirectory }).byId.get(labelled) : null;
+        const agent = manifest && manifest.source !== 'project' ? manifest.id : undefined;
+        const approvalMode = session.labels?.jk_mode === 'auto' ? 'auto' : 'ask';
+        const id = randomUUID();
+        sessions.set(id, Object.assign(session, {
+          id, rangeId, projectRoot: root, path: '', shell: record.argv?.[0] ?? (windows ? 'pwsh.exe' : '/bin/sh'),
+          agent, terminalName: undefined, approvalMode, lastInputAt: 0, profileVersion: profileVersion(root),
+        }));
+        try {
+          appendActivity(root, { agentId: agent ?? '', paneName: '', eventType: 'terminal.opened', detail: 'Reattached to a terminal that kept running after the window closed' });
+        } catch {}
+        return {
+          id, path: '', shell: session.shell, agent: agent ?? null, terminalName: null, approvalMode,
+          transport: session.transport, format: session.format, state: 'idle', terminalRef: session.name, adopted: true,
         };
       })();
       pendingTerminals.add(starting);

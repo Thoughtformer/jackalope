@@ -1823,6 +1823,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   function startShell(rangeId, resume, size, options = {}) {
+    if (options.adoptRef) return post('tool.terminalAdopt', { rangeId, terminalRef: options.adoptRef, ...size });
     return post('tool.terminalStart', { path: '', rangeId, predictions: predictionsEnabled(), resume, ...size, ...options });
   }
 
