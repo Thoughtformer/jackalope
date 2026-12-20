@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -8,6 +8,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { createControl } from './control.mjs';
+import { acquireInstanceLock } from './instance-lock.mjs';
 import { addAccount, capAccount, listAccounts, removeAccount, renameAccount, setAccountFields } from './mux/accounts.mjs';
 import { importReply } from './mux/handoff.mjs';
 import { defaultAccountsFile } from './mux/router.mjs';
@@ -113,6 +114,12 @@ function resolveTerminalImage(rawPath, rangeRoot, allowedRoots) {
   const info = statSync(real);
   if (!info.isFile() || info.size > 25_000_000) return null;
   return { path: real, contentType, name: basename(real) };
+}
+
+function tokenMatches(candidate, expected) {
+  if (typeof candidate !== 'string' || typeof expected !== 'string') return false;
+  const left = createHash('sha256').update(candidate).digest();
+  return timingSafeEqual(left, createHash('sha256').update(expected).digest());
 }
 
 function chatError(message, statusCode = 400) {
@@ -350,6 +357,7 @@ export async function startWorkspace({
     updateCacheFile = isolated.updateCacheFile;
   }
   mkdirSync(stateDirectory, { recursive: true });
+  const instanceLock = acquireInstanceLock(stateDirectory);
   const store = openStore(join(stateDirectory, 'workspace.db'));
   const updateChecker = createUpdateChecker({
     currentVersion: APP_VERSION,
@@ -423,7 +431,7 @@ export async function startWorkspace({
       if (pathname.startsWith('/api/')) {
         const headerToken = request.headers['x-jackalope-token'];
         const cookieToken = readCookie(request, 'jackalope_session');
-        if (headerToken !== apiToken && cookieToken !== apiToken) {
+        if (!tokenMatches(headerToken, apiToken) && !tokenMatches(cookieToken, apiToken)) {
           return send(response, 403, { error: 'Missing or invalid workspace token' });
         }
       }
@@ -746,13 +754,18 @@ export async function startWorkspace({
       server.once('error', reject);
       server.listen(port, '127.0.0.1', resolveListen);
     });
-    store.recoverInterrupted();
-    control.recover();
+    // Only the primary instance may recover: a second instance sharing this state
+    // directory would otherwise mark the first one's live jobs interrupted.
+    if (instanceLock.primary) {
+      store.recoverInterrupted();
+      control.recover();
+    }
     origin = `http://127.0.0.1:${server.address().port}`;
   } catch (error) {
     if (server.listening) server.close();
     await Promise.allSettled([control.close(), workbench.close()]);
     store.close();
+    instanceLock.release();
     throw error;
   }
 
@@ -769,6 +782,7 @@ export async function startWorkspace({
         await Promise.allSettled([control.close(), workbench.close()]);
         await closed;
         store.close();
+        instanceLock.release();
       })();
       return closePromise;
     },

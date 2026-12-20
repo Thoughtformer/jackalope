@@ -7,7 +7,14 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ### Added
 - README showcase: demo GIF, "Why Jackalope", layout and colors, Windows install steps, and a portfolio entry (docs/PORTFOLIO-ENTRY.md).
 
+### Changed
+- Routing is simpler: blank-task routes and per-agent fallback routines are removed. Each task has one ordered route; existing fallbacks are folded into task routes automatically on first start. "Prompt for approval" is now one setting, "Ask me before switching agents".
+- The router now balances compute: agents at or below 30% remaining are tried after agents with headroom, and get lighter models or lower effort (your saved routes and pins are never overridden).
+
 ### Fixed
+- Opening a second Jackalope window no longer interrupts jobs or deletes race worktrees in the first (only the first instance runs startup recovery); database writes wait up to 10 seconds instead of failing when another instance holds the lock.
+- Usage meters no longer go blank after reopening: windows that have not reset yet stay visible, marked stale, until a fresh reading arrives.
+- Theme import can no longer read credential or settings files; the API token is compared in constant time.
 - Codex and Antigravity usage no longer disappears in a long-running session: plan usage is now re-read in the background every 2 minutes (it previously ran only at startup and expired at the provider's next reset), and a failed read shows "Usage not reported" with the reason in a tooltip instead of a blank row.
 
 ## [0.3.2] - 2026-12-15

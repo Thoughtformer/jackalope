@@ -72,26 +72,18 @@ export const initialPreferences = {
   requireSignoff: false,
   defaultPriority: 'normal',
   routes: {},
-  blankTaskRoutes: {},
-  agentFallbacks: {},
+  askBeforeSwitching: false,
 };
 
 export function resolveTaskRoute(task, preferences, providerId, routes = taskRoutes) {
   const knownTask = Object.hasOwn(taskRoutes, task) || Object.hasOwn(routes, task);
+  const promptForApproval = Boolean(preferences.askBeforeSwitching);
   const specific = knownTask ? preferences.routes?.[task] : undefined;
-  if (specific?.length) {
-    return { order: specific, source: 'task' };
-  }
-  const first = providerId || (knownTask ? (routes[task]?.[0] ?? taskRoutes[task]?.[0]) : undefined);
-  if (!first) return null;
-  if (Object.hasOwn(preferences.blankTaskRoutes ?? {}, first)) {
-    return { order: [first, preferences.blankTaskRoutes[first]].filter(Boolean), source: 'blank task' };
-  }
-  const routine = preferences.agentFallbacks?.[first];
-  if (routine?.fallback) {
-    return { order: [first, routine.fallback], source: 'per-agent routine', promptForApproval: routine.promptForApproval };
-  }
-  return null;
+  if (specific?.length) return { order: specific, source: 'task', promptForApproval };
+  const defaults = knownTask ? (routes[task] ?? taskRoutes[task] ?? []) : [];
+  const order = [...new Set([providerId, ...defaults])].filter(Boolean);
+  if (!order.length) return null;
+  return { order, source: 'default', promptForApproval };
 }
 
 export function currentUsage(observation, now) {
@@ -107,6 +99,18 @@ export function usageBlocked(observation, thresholds, now) {
       .some((remaining) => Number.isFinite(remaining) && thresholds.some((threshold) => remaining <= threshold)));
 }
 
+// At or below this percent remaining, an agent counts as "tight": the router prefers other agents
+// and lighter tiers for it, well before the hard block threshold (default 5%) stops it entirely.
+const TIGHT_HEADROOM = 30;
+
+/** Lowest remaining percent across the current reading's windows; 100 when usage is unknown. */
+export function usageHeadroom(observation, now) {
+  if (!currentUsage(observation, now)) return 100;
+  const values = [observation.remaining, ...(observation.windows ?? []).map((window) => window.remainingPercent)]
+    .filter(Number.isFinite);
+  return values.length ? Math.min(...values) : 100;
+}
+
 export function providerUsageBlocked(id, observation, preferences, now) {
   const thresholds = preferences.usageSettings?.[id]?.thresholds;
   return usageBlocked(observation, thresholds?.length ? [0, ...thresholds] : [5], now);
@@ -114,6 +118,8 @@ export function providerUsageBlocked(id, observation, preferences, now) {
 
 export function routeJob(job, providers, quotas, preferences, now = Date.now(), routes = taskRoutes) {
   const resolved = resolveTaskRoute(job.task, preferences, job.providerId, routes);
+  // Saved agents come first; built-in defaults are only a last resort when none of them is usable.
+  const userOrdered = resolved?.source === 'task';
   const candidates = job.providerPinned && job.providerId
     ? [job.providerId]
     : [...new Set([...(resolved?.order ?? []), ...(routes[job.task] ?? [])])];
@@ -125,22 +131,38 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
     if (job.modelPinned && !provider.models.includes(job.model)) return [];
     return [provider];
   });
-  const eligible = preferences?.autoSwitch === false
+  let eligible = preferences?.autoSwitch === false
     ? (available[0] && !providerUsageBlocked(available[0].id, quotas[available[0].id], preferences, now) ? [available[0]] : [])
     : available.filter((provider) => !providerUsageBlocked(provider.id, quotas[provider.id], preferences, now));
+  // Compute balancing: when the order was not set by the user or a pin, move agents that are nearly
+  // out of quota behind agents with comfortable headroom, so work drains the fullest pool first.
+  const headroom = (id) => usageHeadroom(quotas[id], now);
+  const tight = (id) => headroom(id) <= TIGHT_HEADROOM;
+  if (!userOrdered && !job.providerPinned && !(job.sessionId && job.providerId) && eligible.length > 1) {
+    eligible = [...eligible.filter((entry) => !tight(entry.id)), ...eligible.filter((entry) => tight(entry.id))];
+  }
   const provider = eligible[0];
   if (!provider) return null;
+  const constrained = tight(provider.id);
+  const trivial = job.priority === 'low' || ['conversation', 'testing', 'scaffold'].includes(job.task);
   let model = job.modelPinned ? job.model : null;
   let effort = job.effort;
+  let tierNote = '';
   if (!model && provider.mode === 'cli') {
     const matches = (pattern) => provider.models.find((choice) => pattern.test(choice));
     if (provider.id === 'gemini') {
-      model = job.priority === 'urgent' || ['architecture', 'analysis', 'defensive', 'design'].includes(job.task)
-        ? matches(/neon-(high|medium)$/i)
+      const heavy = job.priority === 'urgent' || ['architecture', 'analysis', 'defensive', 'design'].includes(job.task);
+      // Heavy work keeps the stronger tier when quota is tight, but never the top effort.
+      model = heavy
+        ? (constrained && job.priority !== 'urgent' ? matches(/neon-medium$/i) ?? matches(/neon-(high|medium)$/i) : matches(/neon-(high|medium)$/i))
         : matches(/hydrogen-(low|medium)$/i) ?? matches(/carbon-(low|medium)$/i);
+      if (heavy && constrained && job.priority !== 'urgent') tierNote = 'quota is tight, so the middle tier was used';
     } else if (provider.id === 'codex') {
-      model = job.priority === 'urgent' ? matches(/astra/i) : matches(/sol/i);
-      effort ??= job.priority === 'urgent' ? 'high' : job.priority === 'low' ? 'low' : 'medium';
+      const urgentOk = job.priority === 'urgent' && !constrained;
+      model = urgentOk ? matches(/astra/i) : matches(/sol/i);
+      effort ??= urgentOk ? 'high' : (job.priority === 'low' || trivial || constrained) ? 'low' : 'medium';
+      if (job.priority === 'urgent' && constrained) tierNote = 'quota is tight, so the premium model was skipped';
+      else if (!job.effort && effort === 'low' && job.priority !== 'low') tierNote = 'light task or tight quota, so low effort was used';
     }
   }
   return {
@@ -148,11 +170,12 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
     model: model ?? null,
     effort: effort ?? null,
     mode: provider.mode,
-    routeReason: job.providerPinned
+    routeReason: (job.providerPinned
       ? 'Pinned provider within current access and quota'
       : job.sessionId && job.providerId === provider.id
         ? 'Continued existing provider session'
-        : `First eligible provider in the ${job.task} preference order${provider.mode === 'manual' ? ' (manual handoff)' : ''}`,
+        : `First eligible provider in the ${job.task} preference order${provider.mode === 'manual' ? ' (manual handoff)' : ''}`)
+      + (tierNote ? `; ${tierNote}` : ''),
   };
 }
 

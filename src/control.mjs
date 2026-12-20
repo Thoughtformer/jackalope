@@ -20,7 +20,7 @@ import { canWrite, listConfigBackups, loadAllocation, restoreConfigBackup, saveA
 import { disableAgent, isPrerequisiteAvailable, loadAgentCatalog, onboardAgent, probeAgentSignInStatus, redactAndCap } from './onboard.mjs';
 import { writeInstallLog } from './install-log.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
-import { buildRoutingExplanation, currentUsage, explainRouteChoice, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
+import { buildRoutingExplanation, currentUsage, explainRouteChoice, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
 import { seedStarterTemplates } from './starter-templates.mjs';
 import { computeWorkflowRequirements, formatRequirementsPrompt } from './workflow-requirements.mjs';
 import { appendActivity } from './activity-record.mjs';
@@ -136,16 +136,25 @@ function usageView(provider, jobs, observation, now) {
   });
   const series = days(7);
   const current = currentUsage(observation, now);
+  // An expired reading (for example after the app was closed for a while) must not blank the
+  // meter: windows whose reset time is still ahead remain accurate, so keep showing them,
+  // marked stale, until a fresh reading replaces them. Blocking logic still uses currentUsage().
+  const survivingWindows = !current && observation
+    ? (observation.windows ?? []).filter((window) => Date.parse(window.resetAt) > now)
+    : [];
+  const survivingRemaining = survivingWindows
+    .map((window) => window.remainingPercent).filter(Number.isFinite);
   const recent = series.at(-1);
   const known = series.filter((item) => item.tokens !== null);
   return {
     providerId: provider.id, label: provider.label, day: recent, series,
     week: { runs: series.reduce((sum, item) => sum + item.runs, 0),
       tokens: known.length ? known.reduce((sum, item) => sum + item.tokens, 0) : null },
-    remaining: current ? observation.remaining : null, limited: current ? observation.limited : false,
+    remaining: current ? observation.remaining : (survivingRemaining.length ? Math.min(...survivingRemaining) : null),
+    limited: current ? observation.limited : false,
     observedAt: observation?.observedAt ?? null, resetsAt: observation?.resetsAt ?? null,
     source: current ? observation.source : observation ? 'stale' : 'unknown',
-    windows: current ? observation.windows ?? [] : [],
+    windows: current ? observation.windows ?? [] : survivingWindows,
   };
 }
 
@@ -185,7 +194,7 @@ export function detectedSkillAgents(root, running) {
 export const CONTROL_SCHEMA_VERSION = 1;
 
 export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff, openSignInTerminal, quotaPollMs = 120_000 }) {
-  const db = new DatabaseSync(join(stateDirectory, 'control.db'));
+  const db = new DatabaseSync(join(stateDirectory, 'control.db'), { timeout: 10_000 });
   const currentVersion = db.prepare('PRAGMA user_version').get()?.user_version ?? 0;
   if (currentVersion > CONTROL_SCHEMA_VERSION) {
     db.close();
@@ -754,6 +763,23 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     for (const skill of current.skills) {
       if (skill.status === 'vetted') Object.assign(skill, { status: 'installed', path: null, source: 'local' });
     }
+  });
+
+  // One-time migration: blank-task routes and per-agent fallbacks were folded into per-task routes.
+  mutate((current) => {
+    const prefs = current.preferences;
+    if (!('blankTaskRoutes' in prefs) && !('agentFallbacks' in prefs)) return;
+    const defaults = allocation?.routes ?? taskRoutes;
+    const fallbackFor = (agent) => prefs.agentFallbacks?.[agent]?.fallback || prefs.blankTaskRoutes?.[agent] || '';
+    prefs.routes ??= {};
+    for (const [task, order] of Object.entries(defaults)) {
+      const first = order?.[0];
+      const fallback = first && fallbackFor(first);
+      if (fallback && fallback !== first && !prefs.routes[task]?.length) prefs.routes[task] = [first, fallback];
+    }
+    if (Object.values(prefs.agentFallbacks ?? {}).some((routine) => routine?.promptForApproval)) prefs.askBeforeSwitching = true;
+    delete prefs.blankTaskRoutes;
+    delete prefs.agentFallbacks;
   });
 
   const findJob = (current, id) => {
@@ -2315,7 +2341,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             if (!isAbsolute(folder) || !statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw makeError(400, 'Choose an existing absolute workflows folder');
             current.preferences.workflowsFolder = folder;
           }
-          for (const key of ['audible', 'autoSwitch', 'checkForUpdates', 'desktopNotifications', 'requireSignoff', 'splash', 'splashSeen', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter']) {
+          for (const key of ['audible', 'autoSwitch', 'askBeforeSwitching', 'checkForUpdates', 'desktopNotifications', 'requireSignoff', 'splash', 'splashSeen', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter']) {
             if (typeof values[key] === 'boolean') current.preferences[key] = values[key];
           }
           if (Number.isInteger(values.riskyPasteLineThreshold) && values.riskyPasteLineThreshold >= 2 && values.riskyPasteLineThreshold <= 100) {
@@ -2347,8 +2373,6 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           if (['low', 'normal', 'high', 'urgent'].includes(values.defaultPriority)) current.preferences.defaultPriority = values.defaultPriority;
           if (values.replaceRouting === true) {
             current.preferences.routes = {};
-            current.preferences.blankTaskRoutes = {};
-            current.preferences.agentFallbacks = {};
           }
           if (values.routes && typeof values.routes === 'object') {
             current.preferences.routes ??= {};
@@ -2377,30 +2401,15 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
               }
             }
           }
-          const knownProvider = (id) => providers.some((provider) => provider.id === id);
-          if (values.blankTaskRoutes !== undefined) {
-            current.preferences.blankTaskRoutes ??= {};
-            if (!values.blankTaskRoutes || typeof values.blankTaskRoutes !== 'object' || Array.isArray(values.blankTaskRoutes)) throw makeError(400, 'Invalid blank-task routes');
-            for (const [first, fallback] of Object.entries(values.blankTaskRoutes)) {
-              if (!knownProvider(first) || (fallback !== '' && (!knownProvider(fallback) || first === fallback))) {
-                throw makeError(400, 'Invalid blank-task route');
-              }
-              current.preferences.blankTaskRoutes[first] = fallback;
-            }
-          }
-          if (values.agentFallbacks !== undefined) {
-            current.preferences.agentFallbacks ??= {};
-            if (!values.agentFallbacks || typeof values.agentFallbacks !== 'object' || Array.isArray(values.agentFallbacks)) throw makeError(400, 'Invalid per-agent fallbacks');
-            for (const [agent, routine] of Object.entries(values.agentFallbacks)) {
-              if (!knownProvider(agent) || !knownProvider(routine?.fallback) || agent === routine.fallback ||
-                  typeof routine.promptForApproval !== 'boolean') throw makeError(400, 'Invalid per-agent fallback');
-              current.preferences.agentFallbacks[agent] = { fallback: routine.fallback, promptForApproval: routine.promptForApproval };
-            }
-          }
           return current.preferences;
         });
       case 'theme.read': {
         if (typeof input.path !== 'string' || !isAbsolute(input.path) || !/\.(json|hex|gpl|txt)$/i.test(input.path)) throw makeError(400, 'Choose a theme or palette file');
+        // Defense in depth: theme import must not double as a generic file reader for credentials.
+        if (/(^|[\\/])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.claude|\.codex|\.gemini|\.grok|\.mux|\.jackalope|\.git|\.env[^\\/]*)([\\/]|$)/i.test(input.path)
+          || /(credential|secret|token|password|passwd|auth|api[-_]?key|private)/i.test(basename(input.path))) {
+          throw makeError(400, 'Choose a theme or palette file, not a settings or credentials file');
+        }
         const info = statSync(input.path);
         if (!info.isFile() || info.size > 100000) throw makeError(400, 'Theme file must be under 100 KB');
         return readFileSync(input.path, 'utf8');

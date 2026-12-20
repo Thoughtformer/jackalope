@@ -207,11 +207,9 @@ function providerOptions(onlyInteractive = false) {
 function renderSelections() {
   const tasks = Object.entries(state.tasks).map(([id, label]) => ({ id, label }));
   updateSelect($('skill-task'), tasks, { placeholder: 'Select a task' });
-  updateSelect(routingTask, tasks, { placeholder: '(Any task)' });
+  updateSelect(routingTask, tasks, { placeholder: 'Select a task' });
   updateSelect($('route-first'), getProviders(), { placeholder: 'First choice' });
   updateSelect($('route-fallback'), getProviders(), { placeholder: 'Fallback' });
-  updateSelect(routineAgent, getProviders(), { placeholder: 'Select agent' });
-  updateSelect(routineFallback, getProviders(), { placeholder: 'Select fallback' });
   renderRoutingChips();
 }
 
@@ -1804,38 +1802,17 @@ const routingForm = $('routing-form');
 const routingTask = $('routing-task');
 const routeFirst = $('route-first');
 const routeFallback = $('route-fallback');
-routingTask.required = false;
+routingTask.required = true;
 routeFirst.required = true;
 const routeChips = item('div', null, 'usage-chips routing-chips');
 routeChips.setAttribute('role', 'group');
 routeChips.setAttribute('aria-label', 'Saved task routes');
-const routineChips = item('div', null, 'usage-chips routing-chips');
-routineChips.setAttribute('role', 'group');
-routineChips.setAttribute('aria-label', 'Saved per-agent fallback routines');
-const routineToggle = item('input');
-routineToggle.type = 'checkbox';
-const routineLabel = item('label', null, 'check');
-routineLabel.append(routineToggle, 'Set per-agent fallback routines');
-const routineSection = item('div');
-routineSection.hidden = true;
-const routineForm = item('form', null, 'routing-routine');
-routineToggle.addEventListener('change', () => { routineSection.hidden = !routineToggle.checked; });
-const routineAgent = item('select');
-const routineFallback = item('select');
-routineAgent.name = 'agent';
-routineFallback.name = 'fallback';
-routineAgent.setAttribute('aria-label', 'Select agent');
-routineFallback.setAttribute('aria-label', 'Select fallback');
-routineAgent.required = routineFallback.required = true;
-const routineApproval = item('input');
-routineApproval.type = 'checkbox';
-const approvalLabel = item('label', null, 'check');
-approvalLabel.append(routineApproval, 'Prompt for approval before routing');
-const routineSave = item('button', 'Save');
-routineSave.type = 'submit';
-routineForm.append(routineAgent, routineFallback, approvalLabel, routineSave);
-routineSection.append(routineForm, routineChips);
-routingForm.after(routeChips, routineLabel, routineSection);
+const askToggle = item('input');
+askToggle.type = 'checkbox';
+const askLabel = item('label', null, 'check');
+askLabel.append(askToggle, 'Ask me before switching agents');
+askToggle.addEventListener('change', () => perform('preference.save', { preferences: { askBeforeSwitching: askToggle.checked } }));
+routingForm.after(routeChips, askLabel);
 
 const routingEditor = item('dialog', null, 'routing-editor');
 document.body.append(routingEditor);
@@ -1849,34 +1826,23 @@ const showRoutes = button('Show all', () => {
   };
   const providers = getProviders();
   const tasks = Object.entries(state.tasks).map(([id, label]) => ({ id, label }));
-  const addRow = (kind, key, first, fallback, approval = false) => {
+  const addRow = (key, first, fallback) => {
     const row = item('div', null, 'routing-editor-row');
-    row.dataset.kind = kind;
-    const keySelect = select(kind === 'task' ? tasks : providers, key, undefined, kind === 'task' ? 'Task' : 'Agent');
-    const fallbackSelect = select(providers, fallback, kind === 'routine' ? 'Select fallback' : 'No fallback', 'Fallback');
-    row.append(item('span', kind === 'task' ? 'Task' : kind === 'blank' ? 'Any task' : 'Routine'), keySelect);
-    if (kind === 'task') row.append(select(providers, first, 'Select first choice', 'First choice'));
-    row.append(fallbackSelect);
-    if (kind === 'routine') {
-      const check = item('input'); check.type = 'checkbox'; check.checked = approval;
-      const label = item('label', null, 'check'); label.append(check, 'Prompt for approval before routing'); row.append(label);
-    }
+    const keySelect = select(tasks, key, undefined, 'Task');
+    const fallbackSelect = select(providers, fallback, 'No fallback', 'Fallback');
+    row.append(item('span', 'Task'), keySelect, select(providers, first, 'Select first choice', 'First choice'), fallbackSelect);
     row.append(button('Delete', () => row.remove()));
     entries.append(row);
   };
-  for (const [task, order] of Object.entries(state.preferences.routes ?? {})) addRow('task', task, order[0], order[1] ?? '');
-  for (const [first, fallback] of Object.entries(state.preferences.blankTaskRoutes ?? {})) addRow('blank', first, first, fallback);
-  for (const [agent, routine] of Object.entries(state.preferences.agentFallbacks ?? {})) addRow('routine', agent, agent, routine.fallback, routine.promptForApproval);
+  for (const [task, order] of Object.entries(state.preferences.routes ?? {})) addRow(task, order[0], order[1] ?? '');
   const save = button('Save', async () => {
-    const preferences = { replaceRouting: true, routes: {}, blankTaskRoutes: {}, agentFallbacks: {} };
+    const preferences = { replaceRouting: true, routes: {} };
     for (const row of entries.children) {
-      const selects = [...row.querySelectorAll('select')].map((control) => control.value);
-      const [key, first, fallback] = row.dataset.kind === 'task' ? selects : [selects[0], selects[0], selects[1]];
-      const collection = row.dataset.kind === 'task' ? preferences.routes : row.dataset.kind === 'blank' ? preferences.blankTaskRoutes : preferences.agentFallbacks;
-      if (!key || !first || (row.dataset.kind === 'routine' && !fallback) || (fallback && first === fallback) || Object.hasOwn(collection, key)) {
+      const [key, first, fallback] = [...row.querySelectorAll('select')].map((control) => control.value);
+      if (!key || !first || (fallback && first === fallback) || Object.hasOwn(preferences.routes, key)) {
         tell('Choose valid, unique routes and different fallback providers.', true); return;
       }
-      collection[key] = row.dataset.kind === 'task' ? [first, fallback].filter(Boolean) : row.dataset.kind === 'blank' ? fallback : { fallback, promptForApproval: row.querySelector('input').checked };
+      preferences.routes[key] = [first, fallback].filter(Boolean);
     }
     try { await post('preference.save', { preferences }); routingEditor.close(); await refresh(); }
     catch (error) { tell(error.message, true); }
@@ -1952,7 +1918,8 @@ routingInfo.button.addEventListener('click', () => {
 routingForm.append(routingInfo.button, routingInfo.popover);
 
 function renderRoutingChips() {
-  const { routes = {}, blankTaskRoutes = {} } = state.preferences;
+  const { routes = {} } = state.preferences;
+  askToggle.checked = Boolean(state.preferences.askBeforeSwitching);
   const names = new Map(getProviders().map(({ id, label }) => [id, label]));
   const label = (id) => names.get(id) ?? id;
   const chip = (text, title) => {
@@ -1961,42 +1928,23 @@ function renderRoutingChips() {
     return node;
   };
   const task = routingTask.value;
-  const order = task ? routes[task] : Object.hasOwn(blankTaskRoutes, routeFirst.value) ? [routeFirst.value, blankTaskRoutes[routeFirst.value]].filter(Boolean) : null;
-  const taskLabel = task ? state.tasks[task] ?? task : '(Any task)';
+  const order = task ? routes[task] : null;
+  const taskLabel = task ? state.tasks[task] ?? task : '';
   routeChips.replaceChildren(...(order?.length ? [chip(`${taskLabel} · ${order.map(label).join(' → ')}`, `${taskLabel} · ${order.map(label).join(' → ')}`)] : []));
 }
 
 routingTask.addEventListener('change', () => {
-  if (routingTask.value) {
-    const route = state.preferences.routes?.[routingTask.value] ?? [];
-    routeFirst.value = route[0] ?? '';
-    routeFallback.value = route[1] ?? '';
-  } else {
-    routeFallback.value = state.preferences.blankTaskRoutes?.[routeFirst.value] ?? '';
-  }
+  const route = state.preferences.routes?.[routingTask.value] ?? [];
+  routeFirst.value = route[0] ?? '';
+  routeFallback.value = route[1] ?? '';
   renderRoutingChips();
 });
-routeFirst.addEventListener('change', () => {
-  if (!routingTask.value) routeFallback.value = state.preferences.blankTaskRoutes?.[routeFirst.value] ?? '';
-  renderRoutingChips();
-});
+routeFirst.addEventListener('change', renderRoutingChips);
 routingForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const { task, first, fallback } = Object.fromEntries(new FormData(form));
-  const preferences = task ? { routes: { [task]: [first, fallback].filter(Boolean) } }
-    : { blankTaskRoutes: { [first]: fallback } };
-  perform('preference.save', { preferences }, { form, success: 'Routing preference saved.' });
-});
-routineAgent.addEventListener('change', () => {
-  const routine = state.preferences.agentFallbacks?.[routineAgent.value];
-  routineFallback.value = routine?.fallback ?? '';
-  routineApproval.checked = Boolean(routine?.promptForApproval);
-});
-routineForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const agentFallbacks = { [routineAgent.value]: { fallback: routineFallback.value, promptForApproval: routineApproval.checked } };
-  perform('preference.save', { preferences: { agentFallbacks } }, { form: routineForm, success: 'Fallback routine saved.' });
+  perform('preference.save', { preferences: { routes: { [task]: [first, fallback].filter(Boolean) } } }, { form, success: 'Routing preference saved.' });
 });
 skillList.addEventListener('pointerover', (event) => updateSkillHover(event.target));
 skillList.addEventListener('pointerout', (event) => updateSkillHover(event.relatedTarget));
