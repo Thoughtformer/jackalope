@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   AGENT_SCAFFOLD_FILES,
@@ -57,8 +57,13 @@ export function detectOwnedPaths(projectDir) {
 function atomicWriteFileSync(targetPath, content) {
   mkdirSync(dirname(targetPath), { recursive: true });
   const tempPath = `${targetPath}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(tempPath, content, 'utf8');
-  renameSync(tempPath, targetPath);
+  try {
+    writeFileSync(tempPath, content, 'utf8');
+    renameSync(tempPath, targetPath);
+  } catch (error) {
+    try { unlinkSync(tempPath); } catch {}
+    throw error;
+  }
 }
 
 function applyProjectOwnedPaths(content, projectDir) {

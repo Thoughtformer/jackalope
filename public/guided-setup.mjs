@@ -1620,14 +1620,22 @@ export function createGuidedSetup(deps) {
         }
       };
 
+      // Status checks run each agent's CLI; never let a slow one stack up behind the 3-second timer.
+      let pollInFlight = false;
       const pollNow = async () => {
         if (signInDismissed || !dialog?.isConnected || !dialog.open) {
           stopSignInPollTimer();
           return;
         }
-        const loader = deps.pollAgentSignInStatuses || deps.loadHelpers;
-        const list = await loader().catch(() => []);
-        if (Array.isArray(list)) renderSignInRows(list);
+        if (pollInFlight) return;
+        pollInFlight = true;
+        try {
+          const loader = deps.pollAgentSignInStatuses || deps.loadHelpers;
+          const list = await loader().catch(() => []);
+          if (Array.isArray(list)) renderSignInRows(list);
+        } finally {
+          pollInFlight = false;
+        }
       };
 
       void pollNow();
