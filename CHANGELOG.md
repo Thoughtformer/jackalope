@@ -15,6 +15,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ### Fixed
 - Desktop: links to other sites (Install, docs, guide links) now open in your default browser instead of doing nothing; closing a pop-out window no longer shuts down the server of the window it came from; the Node version probe now honours its 3-second timeout; and the server gets 20 seconds instead of 12 to start.
+- Build scripts: the WebView2 SDK download is now checked against a pinned SHA-256; `Open JACKALOPE.ps1` rebuilds when `NodeRuntime.cs` changes and waits up to 20 seconds for the server; `launch-showcase.ps1` quotes its paths.
 - A second window no longer logs the first one out: each instance now uses its own session cookie (`jackalope_session_<port>`), because cookies ignore ports and desktop windows share one WebView2 profile.
 - The routing "Usage mode" selector now has a visible label.
 - Usage meters recover on their own after a slow start: an installed agent whose sign-in check failed at launch is rediscovered within seconds instead of staying blank until you press refresh.

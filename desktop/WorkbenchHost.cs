@@ -97,11 +97,12 @@ sealed class WorkbenchHost : Form
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        if (args.Length == 2 && !args[0].StartsWith("--", StringComparison.Ordinal)) {
+        bool viewer = args.Length == 3 && args[2] == "--viewer";
+        if ((args.Length == 2 || viewer) && !args[0].StartsWith("--", StringComparison.Ordinal)) {
             Uri directOrigin;
             if (!Uri.TryCreate(args[0], UriKind.Absolute, out directOrigin) ||
                 directOrigin.Scheme != "http" || directOrigin.Host != "127.0.0.1" || directOrigin.AbsolutePath != "/") return;
-            Application.Run(new WorkbenchHost(directOrigin, Path.GetFullPath(args[1]), true));
+            Application.Run(new WorkbenchHost(directOrigin, Path.GetFullPath(args[1]), viewer));
             return;
         }
 
@@ -394,7 +395,7 @@ sealed class WorkbenchHost : Form
                     if (SameOrigin(request.Uri)) {
                         if (!IsApiUri(request.Uri)) Process.Start(new ProcessStartInfo {
                             FileName = Application.ExecutablePath,
-                            Arguments = Quote(request.Uri) + " " + Quote(workspace),
+                            Arguments = Quote(request.Uri) + " " + Quote(workspace) + " --viewer",
                             UseShellExecute = false,
                         });
                     } else {
