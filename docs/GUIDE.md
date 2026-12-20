@@ -434,3 +434,14 @@ Run `pwsh -NoProfile -File desktop\launch-showcase.ps1` (or `Jackalope.Desktop.e
 | Per-project profile & activity log | `<project>\jackalope.toml`, `<project>\.jackalope\activity.jsonl` |
 
 > **Details (developers):** On Linux/macOS, user data defaults to `$XDG_DATA_HOME/jackalope` (`~/.local/share/jackalope`) and can be overridden with `JACKALOPE_USER_DATA_DIR`. See [docs/STORAGE.md](STORAGE.md) for full storage details and [docs/DECISIONS.md](DECISIONS.md) for architecture notes.
+
+## 23. Running a large build
+
+Jackalope can run a lot of work at once without running away with your usage. These controls are on by default.
+
+- **Stop all runs** (next to *Usage mode*): pauses new work and stops every running job. Work is preserved. The same button becomes **Resume runs**, and resuming starts whatever was waiting.
+- **Limits**: 4 jobs at once, 60 job starts per hour, 90 minutes per job. A job past its time limit is stopped and keeps its work. Change them with `preference.save` and a `guard` object (`maxConcurrent`, `maxJobsPerHour`, `maxJobMinutes`, `swarm`).
+- **Waiting your turn**: `job.run` with `whenReady: true` queues a job behind the limits and starts it by itself when a slot frees up, instead of failing.
+- **Learning from results**: after an agent has finished at least 5 jobs of a kind on your project, its real success rate and speed can put it ahead of an otherwise equal agent, if it is clearly better. Pins, saved routes and remaining usage always win.
+- **Swarms**: an isolated workspace job that owns 3 or more separate paths, in a project with a `verify_command`, runs as a swarm: Neon coordinates, one lightweight worker per path, and the coordinator runs the verify command. For the `mux` command line, `mux task --swarm` does the same for Build tasks with 3 or more `--own-only` paths and an acceptance check; otherwise it says why the swarm was dropped. Turn swarms off with the `swarm` limit.
+- **Which model should be orchestrating**: set *Orchestrating model* next to *Usage mode*. Jackalope then says when moving up (repeated failures, hard open work, a pending swarm, a large plan) or down (routine bulk work, low usage) is worthwhile, and why. It only advises; you choose.

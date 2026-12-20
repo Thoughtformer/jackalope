@@ -445,7 +445,53 @@ function checkEngineCap(engine, {
   return { capped: false, reason: null };
 }
 
+/**
+ * Chooses the engine and tier for an envelope. A swarm envelope goes to the configured coordinator
+ * (agy:neon-high) only when a swarm would actually pay for itself: Build work, enough independent
+ * owned paths, acceptance criteria to prove it, and a coordinator that has usage left. Otherwise
+ * the normal route is used and the result says the swarm was dropped and why, so the prompt never
+ * tells an engine to swarm when it cannot.
+ */
 export function selectRoute(envelope, routingConfig, options = {}) {
+  assertValidEnvelope(envelope);
+  if (envelope.swarm !== true) return { ...selectBaseRoute(envelope, routingConfig, options), swarm: false };
+  const settings = routingConfig?.swarm ?? {};
+  const minimum = Number(settings.min_independent_subtasks ?? 3);
+  const ownOnly = Array.isArray(envelope.own_only) ? envelope.own_only : [];
+  const acceptance = Array.isArray(envelope.acceptance) ? envelope.acceptance : [];
+  let dropped = null;
+  if (envelope.route) dropped = 'an explicit route was given';
+  else if (envelope.type !== 'Build') dropped = `${envelope.type} work is never swarmed`;
+  else if (!settings.coordinator) dropped = 'no swarm coordinator is configured';
+  else if (ownOnly.length < minimum) dropped = `it owns ${ownOnly.length} path(s) and a swarm needs ${minimum} or more`;
+  else if (settings.requires_verify_command !== false && acceptance.length === 0) dropped = 'there is no acceptance check to verify the result';
+  if (!dropped) {
+    const parsed = parseRouteSpec(settings.coordinator);
+    const blocked = (() => {
+      try { mapEngineToProviderId(parsed.engine, options.registry ?? loadTrustedRegistry()); } catch (error) { return error.message; }
+      const cap = checkEngineCap(parsed.engine, options);
+      return cap.capped ? `the coordinator is ${cap.reason}` : null;
+    })();
+    if (blocked) dropped = blocked;
+    else {
+      const resolved = resolveTierSpec(routingConfig, parsed.engine, parsed.tier);
+      return {
+        ...resolved,
+        spec: `${resolved.engine}:${resolved.tier}`,
+        attempt: 1,
+        signal: 'swarm',
+        switched: false,
+        swarm: true,
+        workerTier: settings.worker_tier ?? null,
+        reason: `swarm: ${ownOnly.length} independent paths, coordinated by ${resolved.engine}:${resolved.tier}`,
+      };
+    }
+  }
+  const base = selectBaseRoute(envelope, routingConfig, options);
+  return { ...base, swarm: false, swarmDropped: dropped, reason: `${base.reason}; swarm dropped because ${dropped}` };
+}
+
+function selectBaseRoute(envelope, routingConfig, options = {}) {
   assertValidEnvelope(envelope);
   const registry = options.registry ?? loadTrustedRegistry();
   const checked = (route) => {
@@ -661,7 +707,7 @@ export async function launchTask(envelope, {
   const priorFailure = envelope.parent
     ? path.relative(resolvedProjectDir, failureReportPath(resolvedProjectDir, envelope.parent))
     : null;
-  const prompt = renderEnvelopeMessage(envelope, { caps, priorFailurePath: priorFailure });
+  const prompt = renderEnvelopeMessage({ ...envelope, swarm: route.swarm === true }, { caps, priorFailurePath: priorFailure });
 
   if (route.engine === 'chat') {
     return {

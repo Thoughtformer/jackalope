@@ -1198,7 +1198,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
 
   function pump() {
     const current = state();
-    for (const job of current.jobs.filter((entry) => entry.workflowRunId && entry.status === 'queued' && ready(current, entry))) {
+    for (const job of current.jobs.filter((entry) => (entry.workflowRunId || entry.autoStart) && entry.status === 'queued' && ready(current, entry))) {
       try {
         dispatch(job.id, true);
       } catch (error) {
@@ -1375,8 +1375,13 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           job.approvedAt = timestamp();
           return transition(current, job, 'queued', 'Workspace access approved by the user');
         });
-      case 'job.run':
-        return dispatch(input.jobId, Boolean(state().jobs.find((item) => item.id === input.jobId)?.workflowRunId));
+      case 'job.run': {
+        // whenReady: wait for a free slot instead of failing when limits are reached, and start by itself.
+        const deferred = input.whenReady === true;
+        if (deferred) mutate((current) => { const job = findJob(current, input.jobId); if (job.status === 'queued') job.autoStart = true; });
+        const queued = state().jobs.find((item) => item.id === input.jobId);
+        return dispatch(input.jobId, Boolean(queued?.workflowRunId) || deferred) ?? findJob(state(), input.jobId);
+      }
       case 'runs.stopAll': {
         // Kill switch: pause first so nothing new starts, then cancel everything that is running.
         const stopped = mutate((current) => {
@@ -1389,12 +1394,14 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         for (const jobId of stopped) active.get(jobId)?.controller.abort();
         return { paused: true, stopped: stopped.length };
       }
-      case 'runs.resume':
-        return mutate((current) => {
+      case 'runs.resume': {
+        mutate((current) => {
           current.preferences.guard = { ...readGuard(current.preferences), paused: false };
           record(current, 'guard', 'Runs resumed.');
-          return { paused: false };
         });
+        pump();
+        return { paused: false };
+      }
       case 'job.cancel': {
         const result = mutate((current) => {
           const job = findJob(current, input.jobId);

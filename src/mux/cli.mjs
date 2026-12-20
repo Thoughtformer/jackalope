@@ -384,7 +384,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       const caps = resolveEffectiveCaps(envelope, routingConfig);
       stdout(`Route: ${route.spec} (${route.reason})`);
       stdout('---');
-      stdout(renderEnvelopeMessage(envelope, { caps }));
+      stdout(renderEnvelopeMessage({ ...envelope, swarm: route.swarm === true }, { caps }));
       return 0;
     }
 
