@@ -1821,7 +1821,9 @@ for (const [value, label, tip] of [
 ]) { const option = item('option', label); option.value = value; option.title = tip; modeSelect.append(option); }
 modeSelect.title = 'How aggressively Jackalope spares your usage when choosing agents and models';
 modeSelect.addEventListener('change', () => perform('preference.save', { preferences: { routingMode: modeSelect.value } }));
-routingForm.after(routeChips, modeSelect, askLabel);
+const modeLabel = item('label', null, 'check');
+modeLabel.append('Usage mode ', modeSelect);
+routingForm.after(routeChips, modeLabel, askLabel);
 
 const routingEditor = item('dialog', null, 'routing-editor');
 document.body.append(routingEditor);

@@ -390,6 +390,9 @@ export async function startWorkspace({
   let closePromise;
   let exitScheduled = false;
   let origin;
+  // Cookies ignore ports, and desktop windows share one WebView2 profile, so a
+  // fixed name lets a second instance overwrite the first one's session token.
+  let cookieName = 'jackalope_session';
   const apiToken = process.env.JACKALOPE_API_TOKEN || randomUUID();
   let bootstrapNonce = randomUUID();
   const readCookie = (request, name) => {
@@ -419,7 +422,7 @@ export async function startWorkspace({
         bootstrapNonce = null;
         response.writeHead(302, {
           location: '/',
-          'set-cookie': `jackalope_session=${apiToken}; HttpOnly; SameSite=Strict; Path=/`,
+          'set-cookie': `${cookieName}=${apiToken}; HttpOnly; SameSite=Strict; Path=/`,
           'cache-control': 'no-store',
         });
         response.end();
@@ -432,8 +435,9 @@ export async function startWorkspace({
       }
       if (pathname.startsWith('/api/')) {
         const headerToken = request.headers['x-jackalope-token'];
-        const cookieToken = readCookie(request, 'jackalope_session');
-        if (!tokenMatches(headerToken, apiToken) && !tokenMatches(cookieToken, apiToken)) {
+        const cookieToken = readCookie(request, cookieName);
+        const legacyCookieToken = readCookie(request, 'jackalope_session');
+        if (!tokenMatches(headerToken, apiToken) && !tokenMatches(cookieToken, apiToken) && !tokenMatches(legacyCookieToken, apiToken)) {
           return send(response, 403, { error: 'Missing or invalid workspace token' });
         }
       }
@@ -763,6 +767,7 @@ export async function startWorkspace({
       control.recover();
     }
     origin = `http://127.0.0.1:${server.address().port}`;
+    cookieName = `jackalope_session_${server.address().port}`;
   } catch (error) {
     if (server.listening) server.close();
     await Promise.allSettled([control.close(), workbench.close()]);

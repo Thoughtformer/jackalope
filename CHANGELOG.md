@@ -14,6 +14,8 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - Usage mode (Saver / Balanced / Max) next to routing: Saver spares usage early, Max keeps strong models until an agent is nearly empty. The router also spends quota that resets within the hour first, warns when a heavy job starts on an agent with under 15% left, and recommends a swarm (3+ independent subtasks, a verify command, 40%+ headroom).
 
 ### Fixed
+- A second window no longer logs the first one out: each instance now uses its own session cookie (`jackalope_session_<port>`), because cookies ignore ports and desktop windows share one WebView2 profile.
+- The routing "Usage mode" selector now has a visible label.
 - Usage meters recover on their own after a slow start: an installed agent whose sign-in check failed at launch is rediscovered within seconds instead of staying blank until you press refresh.
 - Layout, saved-layout and account files are written through unique temp files, so two windows saving at once cannot corrupt them. The doc endpoints no longer return filesystem paths, and requests during shutdown get a 503 instead of an error.
 - Opening a second Jackalope window no longer interrupts jobs or deletes race worktrees in the first (only the first instance runs startup recovery); database writes wait up to 10 seconds instead of failing when another instance holds the lock.

@@ -401,7 +401,7 @@ sealed class WorkbenchHost : Form
                 };
                 var sessionToken = Environment.GetEnvironmentVariable("JACKALOPE_API_TOKEN");
                 if (!String.IsNullOrEmpty(sessionToken)) {
-                    var cookie = workbench.CoreWebView2.CookieManager.CreateCookie("jackalope_session", sessionToken, origin.Host, "/");
+                    var cookie = workbench.CoreWebView2.CookieManager.CreateCookie("jackalope_session_" + origin.Port, sessionToken, origin.Host, "/");
                     cookie.IsHttpOnly = true;
                     workbench.CoreWebView2.CookieManager.AddOrUpdateCookie(cookie);
                 }

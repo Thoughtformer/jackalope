@@ -36,3 +36,22 @@ test('a second instance does not interrupt jobs running in the first', async () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('two instances keep independent session cookies in a shared browser profile', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jk-cookie-'));
+  const a = await startWorkspace({ port: 0, stateDirectory: dir, workspaceRoot: dir, quotaPollMs: 3_600_000, token: 'token-a' });
+  const b = await startWorkspace({ port: 0, stateDirectory: dir, workspaceRoot: dir, quotaPollMs: 3_600_000, token: 'token-b' });
+  try {
+    const portOf = (runtime) => new URL(runtime.origin).port;
+    // One cookie jar holding both instances' cookies, as a shared WebView2 profile would.
+    const jar = `jackalope_session_${portOf(a)}=${a.token}; jackalope_session_${portOf(b)}=${b.token}`;
+    for (const runtime of [a, b]) {
+      const response = await fetch(`${runtime.origin}/api/status`, { headers: { cookie: jar } });
+      assert.equal(response.status, 200, `${runtime.origin} accepts its own cookie despite the other's`);
+    }
+  } finally {
+    await b.close();
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
