@@ -28,7 +28,14 @@ export async function withProcessLock(file, fn, { staleMs = LOCK_STALE_MS, waitM
       try { await handle.writeFile(JSON.stringify({ pid: process.pid, at: Date.now() })); } finally { await handle.close(); }
       break;
     } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
+      // Windows reports a lock file that another process is still deleting as EPERM/EACCES/EBUSY rather than
+      // EEXIST. That is contention too: wait and try again instead of failing the caller.
+      if (!['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+      if (error.code !== 'EEXIST') {
+        if (Date.now() > deadline) throw new Error('Another Jackalope window is updating accounts. Try again in a moment.');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        continue;
+      }
       let holder = null;
       try { holder = JSON.parse(await fs.readFile(lockFile, 'utf8')); } catch { /* being written, or unreadable */ }
       let age = Date.now() - (holder?.at ?? 0);
@@ -41,7 +48,17 @@ export async function withProcessLock(file, fn, { staleMs = LOCK_STALE_MS, waitM
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
-  try { return await fn(); } finally { await fs.rm(lockFile, { force: true }); }
+  try { return await fn(); } finally { await releaseLock(lockFile); }
+}
+
+// A reader holding the file open can make the delete fail briefly on Windows; retry before giving up.
+async function releaseLock(lockFile) {
+  for (let attempt = 0; ; attempt += 1) {
+    try { await fs.rm(lockFile, { force: true }); return; } catch (error) {
+      if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
 }
 
 function withFileLock(file, fn) {

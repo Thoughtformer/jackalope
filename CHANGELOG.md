@@ -5,9 +5,18 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Orchestration on/off switch at the top of Project team (per project, `[team] enabled`). Off sends no role instructions and disables muster; settings are kept.
+- Muster: one click briefs every open agent and writes the team roster; the Orchestrator's `muster` command confirms readiness and reports.
+- Role charters name the professional occupations each role holds, with deliverables and named methods.
+- Role charters: every role (Orchestrator, Planner/Checker, Builder, Explorer, Reviewer) now has an expert charter with a mission, scope, step-by-step workflow, quality bar, output caps and escalation rules, plus one shared lean-execution block. Lean limits are lifted only when the Orchestrator or the user names a waiver in the task; the Orchestrator charter says when and how to grant one. Charters are copied into each project's own `.agent/roles/` folder when a role is assigned (never mixed between projects) and the agent is told to read it.
+- Project team: an Orchestrator role, a backup agent per role that covers when the primary is unavailable or out of usage, and a "Use recommended team" button. New projects start with the recommended team written to `jackalope.toml`; it can be changed at any time.
+- Role-aware model policy (`src/role-policy.mjs`): jobs delegated to a role get a model tier and effort from the role, priority, earlier failures and usage left.
 - README showcase: demo GIF, "Why Jackalope", layout and colors, Windows install steps, and a portfolio entry (docs/PORTFOLIO-ENTRY.md).
 
 ### Changed
+- Adding accounts from two windows at once no longer fails on Windows when the lock file is mid-delete (retries on EPERM/EACCES/EBUSY).
+- Swarm runs get a tool-call and turn allowance for each worker, and the swarm prompt no longer asks the coordinator to run the verify command (Jackalope runs it afterwards).
+- The Library "R" button now delivers the role to the agent instead of only recording it.
 - Routing is simpler: blank-task routes and per-agent fallback routines are removed. Each task has one ordered route; existing fallbacks are folded into task routes automatically on first start. "Prompt for approval" is now one setting, "Ask me before switching agents".
 - The router now balances compute: agents at or below 30% remaining are tried after agents with headroom, and get lighter models or lower effort (your saved routes and pins are never overridden).
 

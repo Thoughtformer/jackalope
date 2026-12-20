@@ -673,10 +673,10 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   function terminalTarget(pane, range, name) {
-    return { target: { kind: 'terminal', paneId: pane.id }, rangeId: range.id, name, project: range.name };
+    return { target: { kind: 'terminal', paneId: pane.id }, rangeId: range.id, name, project: range.name, sessionId: paneSession(pane) };
   }
 
-  const TEAM_ROLE_BY_LIBRARY_ID = { planner: 'planner', 'planner-checker': 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' };
+  const TEAM_ROLE_BY_LIBRARY_ID = { orchestrator: 'orchestrator', planner: 'planner', 'planner-checker': 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' };
   /** Team role -> agent id for open agent panes in this range that have a Library role assigned. */
   function paneRoleAssignments(rangeId) {
     const out = {};

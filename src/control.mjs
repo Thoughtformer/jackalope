@@ -980,7 +980,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     return [
       'Swarm run chosen by the router to save time and usage.',
       `You coordinate. Split the work into at most ${job.independentSubtasks} independent subtasks, one per owned path, and give each to a lightweight worker that touches only its own files.`,
-      `When the workers finish, run the project verify command (${command}) yourself and report the result. If the subtasks turn out not to be independent, say so and do the work alone instead.`,
+      `When the workers finish, confirm each owned path by reading it, and report what you saw. Jackalope runs the project verify command (${command}) after you finish, so do not run it yourself, and do not retry a command that is refused. If the subtasks turn out not to be independent, say so and do the work alone instead.`,
     ].join(' ');
   }
 
@@ -2565,6 +2565,16 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
 
   return {
     handle, recover, refresh,
+    /** Provider id -> why it cannot take work right now (not installed or signed in, or out of usage). */
+    unavailableProviders() {
+      const current = state();
+      const out = {};
+      for (const provider of providers) {
+        if (!provider.available) out[provider.id] = 'it is not installed or not signed in';
+        else if (providerUsageBlocked(provider.id, current.observations[provider.id], current.preferences, clock())) out[provider.id] = 'its usage is almost used up';
+      }
+      return out;
+    },
     snapshot() {
       const current = state();
       const legacy = base.snapshot();

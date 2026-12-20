@@ -1,7 +1,7 @@
 // @ts-check
 /** Project team panel: resolved roles, verify, paths, workflow. Pure DOM + textContent. */
 
-const ROLES = ['planner', 'builder', 'explorer', 'reviewer'];
+const ROLES = ['orchestrator', 'planner', 'builder', 'explorer', 'reviewer'];
 
 /** @param {string} tag @param {string} [text] @param {string} [cls] */
 function el(tag, text = '', cls = '') {
@@ -47,12 +47,29 @@ export async function showProjectTeamDialog({ folderName, rangeId, post, tell, p
       } catch (e) { err(e); }
     }), btn('Close', () => root.close()));
     const findings = el('ul', '', 'team-findings');
+    // One switch for the whole mode, stored per project in jackalope.toml. Off means no role text is sent,
+    // no muster, and no charters are delivered; the team settings below are kept for when it is turned on.
+    const modeRow = el('label', '', 'team-mode-switch');
+    const modeBox = /** @type {HTMLInputElement} */ (el('input'));
+    modeBox.type = 'checkbox';
+    modeBox.checked = data.enabled !== false;
+    modeBox.setAttribute('role', 'switch');
+    modeBox.setAttribute('aria-label', 'Orchestration');
+    modeBox.addEventListener('change', async () => {
+      try {
+        const res = await post('tool.teamSave', { rangeId, edits: { team: { enabled: modeBox.checked } } });
+        tell(modeBox.checked ? `Orchestration is on. ${res.panesUpdated} open pane(s) updated.` : 'Orchestration is off. Agents get no role instructions from Jackalope until you turn it back on.');
+        await render();
+      } catch (e) { modeBox.checked = !modeBox.checked; err(e); }
+    });
+    modeRow.append(el('strong', 'Orchestration'), modeBox, el('span', modeBox.checked ? 'On: roles, backups and muster are active for this project.' : 'Off: no role instructions are sent. Your team settings are kept.'));
     const order = el('p', `Resolution order: ${data.resolutionOrder.join('  ›  ')}`);
     if (data.error) order.append(el('strong', ` Profile error: ${data.error}`, 'team-error'));
-    root.append(head, order);
+    root.append(head, modeRow, order);
     if (!data.found) root.append(el('p', 'No jackalope.toml yet. Saving a change creates one.'));
 
     /** @type {Record<string, HTMLSelectElement>} */ const selects = {};
+    /** @type {Record<string, HTMLSelectElement>} */ const backups = {};
     const table = el('div', '', 'team-roles');
     for (const role of ROLES) {
       const info = data.roles[role];
@@ -63,11 +80,18 @@ export async function showProjectTeamDialog({ folderName, rangeId, post, tell, p
       for (const a of data.agents) sel.append(new Option(a.label || a.id, a.id));
       sel.value = info.teamValue ?? '';
       selects[role] = sel;
+      const backupSel = /** @type {HTMLSelectElement} */ (el('select'));
+      backupSel.setAttribute('aria-label', `${info.label} backup agent`);
+      backupSel.append(new Option('(no backup)', ''));
+      for (const a of data.agents) backupSel.append(new Option(a.label || a.id, a.id));
+      backupSel.value = info.backup ?? '';
+      backups[role] = backupSel;
+      const policy = info.policy ? `Typical model: ${info.policy.tier} tier, ${info.policy.effort} effort` : '';
       const status = info.pane ? `pane ${info.pane.name || 'open'}: ${info.pane.state}${info.pane.settingsStale ? ' (needs update)' : ''}` : 'no open pane';
-      row.append(el('strong', info.label), sel,
-        el('span', info.agent ? `→ ${info.agent}` : '→ unassigned', 'team-resolved'),
+      row.append(el('strong', info.label), sel, backupSel,
+        el('span', info.agent ? `→ ${info.agent}${info.usedBackup ? ' (backup covering)' : ''}` : '→ unassigned', 'team-resolved'),
         el('span', status, 'team-pane-status'),
-        el('span', `Why: ${info.why}`, 'team-why'));
+        el('span', `Why: ${info.why}${policy ? ` · ${policy}` : ''}`, 'team-why'));
       table.append(row);
     }
     const wf = /** @type {HTMLSelectElement} */ (el('select'));
@@ -77,7 +101,16 @@ export async function showProjectTeamDialog({ folderName, rangeId, post, tell, p
     wf.value = data.workflow ?? '';
     const wfRow = el('div', '', 'team-role-row');
     wfRow.append(el('strong', 'Workflow'), wf);
-    root.append(table, wfRow);
+    const header = el('div', '', 'team-role-row');
+    header.append(el('strong', 'Role'), el('span', 'Primary agent'), el('span', 'Backup agent'));
+    const recommend = btn('Use recommended team', () => {
+      const pick = data.recommended;
+      if (!pick) return;
+      for (const role of ROLES) { selects[role].value = pick.team[role] ?? ''; backups[role].value = pick.backup[role] ?? ''; }
+      tell('Recommended team filled in. Review it, then Save to jackalope.toml.');
+    });
+    recommend.title = 'Fills every role from the agents that are ready: reasoning roles to the strongest, building to Codex, reading to Antigravity, with a backup for each.';
+    root.append(recommend, header, table, wfRow);
 
     // Verify command
     const verifyInput = /** @type {HTMLInputElement} */ (el('input'));
@@ -119,6 +152,7 @@ export async function showProjectTeamDialog({ folderName, rangeId, post, tell, p
     actions.append(btn('Save to jackalope.toml', async () => {
       const lines = (/** @type {string} */ v) => v.split('\n').map((x) => x.trim()).filter(Boolean);
       const team = Object.fromEntries(ROLES.map((r) => [r, selects[r].value || null]));
+      team.backup = Object.fromEntries(ROLES.map((r) => [r, backups[r].value || null]));
       team.workflow = /** @type {any} */ (wf.value || null);
       try {
         const res = await post('tool.teamSave', { rangeId, edits: {
@@ -129,6 +163,13 @@ export async function showProjectTeamDialog({ folderName, rangeId, post, tell, p
         } });
         tell(res.changed.length ? `Saved. Backup kept. ${res.panesUpdated} open pane(s) updated.` : 'Nothing changed.');
         await render();
+      } catch (e) { err(e); }
+    }));
+    actions.append(btn('Muster team', async () => {
+      try {
+        const res = await post('tool.muster', { rangeId });
+        const gaps = res.missing.length ? ` Open a terminal for: ${res.missing.map((m) => `${m.role} (${m.agent})`).join(', ')}.` : '';
+        tell(`${res.briefed.length} agent(s) briefed.${gaps} Now tell the Orchestrator: muster.`);
       } catch (e) { err(e); }
     }));
     root.append(actions);

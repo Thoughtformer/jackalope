@@ -15,8 +15,9 @@ import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mj
 import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts } from './starter-templates.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { inspectProjectSetup, runProjectSetup } from './project-setup.mjs';
-import { loadProjectProfile } from './project-profile.mjs';
-import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, buildRolePreamble, doctorProfile, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
+import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
+import { roleModelPolicy } from './role-policy.mjs';
+import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, ROSTER_FILE, buildMusterRoster, buildRolePreamble, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { loadAllocation } from './allocation-config.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
@@ -597,7 +598,7 @@ async function createPreview(path, directory, mode, entry) {
   };
 }
 
-export function createWorkbench({ root, stateDirectory, getJobs = () => [], seedLayouts = false }) {
+export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -720,8 +721,10 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     try { profile = loadProjectProfile(root, { registry }); } catch (e) { error = e.message; profile = loadProjectProfile(join(root, '.jackalope-no-profile')); }
     let allocation = null;
     try { allocation = loadAllocation(); } catch {}
-    const roles = resolveTeam({ profile, allocation, registry, paneAssignments });
-    return { registry, profile, roles, error };
+    let unavailable = {};
+    try { unavailable = getUnavailable() ?? {}; } catch {}
+    const roles = resolveTeam({ profile, allocation, registry, paneAssignments, unavailable });
+    return { registry, profile, roles, error, unavailable };
   }
 
   function deliverRoleText(session, text, onSent, { delayMs = 1500, maxWaitMs = 12000 } = {}) {
@@ -735,13 +738,24 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     setTimeout(tick, 500).unref?.();
   }
 
+  /** Writes the roster only when the team changed, so every muster and role send sees the same file. */
+  function ensureRoster(root, snap) {
+    const text = buildMusterRoster({ roles: snap.roles, project: basename(root), profile: snap.profile });
+    const file = join(root, ROSTER_FILE);
+    let current = null;
+    try { current = readFileSync(file, 'utf8'); } catch {}
+    if (current !== text) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text, 'utf8'); }
+    return ROSTER_FILE;
+  }
+
   function sendRoleToSession(session, { update = false, wait = true } = {}) {
     if (!session.agent || !session.projectRoot) return false;
     const snap = teamSnapshot(session.projectRoot);
-    if (!snap.profile.found || !snap.profile.team) return false;
+    if (!snap.profile.found || !snap.profile.team || snap.profile.team.enabled === false) return false;
     const roles = rolesForAgent(snap.roles, session.agent);
     session.profileVersion = profileVersion(session.projectRoot);
     if (!roles.length) return false;
+    try { ensureRoleFiles(session.projectRoot, roles, { libraryDir: join(stateDirectory, 'roles') }); ensureRoster(session.projectRoot, snap); } catch {}
     const text = buildRolePreamble({ roles, project: basename(session.projectRoot), profile: snap.profile, update });
     const logSent = () => {
       try {
@@ -1419,20 +1433,22 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     },
     'tool.teamGet': ({ rangeId, paneAssignments = {} }) => {
       const root = rangeRoot(rangeId);
-      const { registry, profile, roles, error } = teamSnapshot(root, paneAssignments && typeof paneAssignments === 'object' ? paneAssignments : {});
+      const { registry, profile, roles, error, unavailable } = teamSnapshot(root, paneAssignments && typeof paneAssignments === 'object' ? paneAssignments : {});
       const paths = [...new Set([...profile.ownedPaths, ...profile.protectedPaths])];
       const counts = matchCounts(root, paths);
       const open = [...sessions.values()].filter((x) => x.active && x.projectRoot === root && x.agent);
       for (const role of Object.values(roles)) {
         const pane = open.find((x) => x.agent === role.agent);
+        role.policy = roleModelPolicy(role.role) ?? null;
         role.pane = pane ? { id: pane.id, name: pane.terminalName ?? '', state: terminalState(pane), settingsStale: pane.profileVersion !== profileVersion(root) } : null;
       }
       return {
-        root, found: profile.found, error, version: profileVersion(root),
+        root, found: profile.found, error, version: profileVersion(root), enabled: profile.team?.enabled !== false,
         roles, workflow: profile.team?.workflow ?? null, workflows: WORKFLOWS, layout: profile.layout,
         verifyCommand: profile.verifyCommand, ownedPaths: profile.ownedPaths, protectedPaths: profile.protectedPaths,
         matchCounts: counts, warnings: profile.warnings ?? [], resolutionOrder: RESOLUTION_ORDER,
-        agents: registry.agents.filter((a) => a.source !== 'project').map((a) => ({ id: a.id, label: a.label })),
+        agents: registry.agents.filter((a) => a.source !== 'project').map((a) => ({ id: a.id, label: a.label, unavailable: unavailable[a.id] ?? null })),
+        recommended: recommendTeam(registry.agents.filter((a) => a.source !== 'project' && !unavailable[a.id]).map((a) => a.id)),
       };
     },
     'tool.teamSave': ({ rangeId, edits }) => {
@@ -1446,6 +1462,46 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       } catch (error) { throw fault(400, error.message); }
     },
     'tool.teamSync': ({ rangeId }) => ({ panesUpdated: syncOpenPanes(rangeRoot(rangeId)) }),
+    // Muster: put every role's charter and the team roster in this project, then brief each open agent.
+    // The orchestrator then confirms readiness with its own muster procedure.
+    'tool.muster': ({ rangeId }) => {
+      const root = rangeRoot(rangeId);
+      const snap = teamSnapshot(root);
+      if (snap.profile.team?.enabled === false) throw fault(409, 'Orchestration is off for this project. Turn it on at the top of Project team.');
+      if (!snap.profile.found || !snap.profile.team) throw fault(400, 'No team is set for this project yet. Open Project team and press "Use recommended team", then Save.');
+      const assigned = TEAM_ROLES.filter((r) => snap.roles[r]?.agent);
+      ensureRoleFiles(root, assigned, { libraryDir: join(stateDirectory, 'roles') });
+      const roster = ensureRoster(root, snap);
+      const open = [...sessions.values()].filter((s) => s.active && s.projectRoot === root && s.agent);
+      const briefed = [];
+      for (const session of open) {
+        if (briefed.some((b) => b.agent === session.agent)) continue;
+        const roles = rolesForAgent(snap.roles, session.agent);
+        if (roles.length && sendRoleToSession(session, { update: false, wait: false })) briefed.push({ agent: session.agent, roles: roles.map((r) => ROLE_LABELS[r]) });
+      }
+      const openIds = new Set(open.map((s) => s.agent));
+      const missing = assigned.filter((r) => !openIds.has(snap.roles[r].agent)).map((r) => ({ role: ROLE_LABELS[r], agent: snap.roles[r].agent, backup: snap.roles[r].backup ?? null }));
+      const orchestrator = snap.roles.orchestrator?.agent ?? null;
+      try { appendActivity(root, { agentId: orchestrator ?? '', paneName: '', eventType: 'team.muster', detail: `Muster: ${briefed.length} agent(s) briefed, ${missing.length} role(s) without an open pane` }); } catch {}
+      return { roster, briefed, missing, orchestrator, orchestratorOpen: orchestrator ? openIds.has(orchestrator) : false };
+    },
+    // The Roles library "R" button: put the role's charter in the project and tell the running agent to read it.
+    'tool.roleSend': ({ rangeId, sessionId, role }) => {
+      const session = sessions.get(sessionId);
+      const roleKey = { orchestrator: 'orchestrator', 'planner-checker': 'planner', planner: 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' }[role];
+      if (!session?.active || !session.agent) throw fault(404, 'That agent is not running in a terminal.');
+      if (!roleKey) return { sent: false, reason: 'This role has no built-in charter to deliver.' };
+      const root = rangeRoot(rangeId);
+      if (session.projectRoot !== root) throw fault(409, 'That agent belongs to a different project.');
+      const profile = loadProjectProfile(root);
+      if (profile.team?.enabled === false) throw fault(409, 'Orchestration is off for this project. Turn it on at the top of Project team.');
+      ensureRoleFiles(root, [roleKey], { libraryDir: join(stateDirectory, 'roles') });
+      const text = buildRolePreamble({ roles: [roleKey], project: basename(root), profile });
+      session.lastInputAt = Date.now();
+      session.input(`${text}\r`);
+      try { appendActivity(root, { agentId: session.agent, paneName: session.terminalName ?? '', eventType: 'role.injected', detail: `Sent role preamble (${ROLE_LABELS[roleKey]}) from the Roles library` }); } catch {}
+      return { sent: true, charter: ROLE_FILES[roleKey] };
+    },
     'tool.teamVerify': async ({ rangeId }) => {
       const root = rangeRoot(rangeId);
       const profile = loadProjectProfile(root);

@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { createControl } from './control.mjs';
 import { acquireInstanceLock } from './instance-lock.mjs';
+import { loadTrustedRegistry } from './agent-registry.mjs';
 import { addAccount, capAccount, listAccounts, removeAccount, renameAccount, setAccountFields } from './mux/accounts.mjs';
 import { importReply } from './mux/handoff.mjs';
 import { defaultAccountsFile } from './mux/router.mjs';
@@ -390,7 +391,16 @@ export async function startWorkspace({
       return started;
     },
   });
-  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, getJobs: () => control.snapshot().jobs, seedLayouts: true });
+  // Agent id -> why it is unavailable, so a role's backup can take over. Agents map to providers.
+  const unavailableAgents = () => {
+    const blocked = control.unavailableProviders();
+    const out = {};
+    for (const agent of loadTrustedRegistry({ stateDir: stateDirectory }).agents) {
+      if (blocked[agent.providerId]) out[agent.id] = blocked[agent.providerId];
+    }
+    return out;
+  };
+  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true });
   const running = new Map();
   const openingProfiles = new Set();
   let closePromise;

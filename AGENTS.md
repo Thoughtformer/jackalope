@@ -16,6 +16,10 @@ Contributor and coding-agent guide for J.A.C.K.A.L.O.P.E.
 - Never commit secrets, tokens, or compiled `.exe`/`.dll`/`.zip` artifacts.
 - Keep `src/` and `public/` dependency-free (Node >= 24 built-ins only) and Windows-first (`path.join`, quoted paths with spaces).
 
+## Team roles
+- Charters live in `kit/roles/` (shared lean block: `kit/ROLE_COMMON.md`) and are copied per project into `.agent/roles/`. Never mix projects in one folder.
+- Start a project: Project team, Use recommended team, Save, Muster team, then tell the Orchestrator `muster` (see `docs/GUIDE.md` section 24).
+
 ## Reference
 - Full user and agent documentation: `docs/GUIDE.md` (or run `jackalope guide`).
 - Architecture decisions: `docs/DECISIONS.md`.

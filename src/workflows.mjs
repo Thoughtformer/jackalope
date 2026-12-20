@@ -1,5 +1,6 @@
 import { learnedPick } from './learning.mjs';
 import { readGuard } from './run-guard.mjs';
+import { modelForTier, roleModelPolicy } from './role-policy.mjs';
 
 export const taskRoutes = {
   requirements: ['codex', 'gemini'],
@@ -184,7 +185,17 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
   let model = job.modelPinned ? job.model : null;
   let effort = job.effort;
   let tierNote = '';
-  if (!model && provider.mode === 'cli') {
+  // A job delegated to a team role takes its model and effort from the role policy, which weighs the
+  // role, priority, earlier failures and the usage left. Without a role the task-based rules below apply.
+  const rolePolicy = job.role && !job.modelPinned && provider.mode === 'cli'
+    ? roleModelPolicy(job.role, { priority: job.priority, failures: job.priorFailures ?? 0, headroom: headroom(provider.id), mode })
+    : null;
+  const roleModel = rolePolicy ? modelForTier(provider.id, rolePolicy.tier, provider.models) : null;
+  if (roleModel) {
+    model = roleModel;
+    effort ??= provider.id === 'codex' ? rolePolicy.effort : null;
+    tierNote = `role ${job.role}: ${rolePolicy.tier} tier${rolePolicy.reasons.length > 1 ? ` (${rolePolicy.reasons.slice(1).join('; ')})` : ''}`;
+  } else if (!model && provider.mode === 'cli') {
     const matches = (pattern) => provider.models.find((choice) => pattern.test(choice));
     if (provider.id === 'gemini') {
       const heavy = job.priority === 'urgent' || HEAVY_TASKS.includes(job.task);

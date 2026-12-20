@@ -572,11 +572,18 @@ export function mapEngineToProviderId(engine, registry = loadTrustedRegistry()) 
   throw new Error(`Engine "${engine}" has no executable headless adapter; see GUIDE §5.2`);
 }
 
+// A swarm's tool calls and turns include its workers', so the default caps grow with the number of
+// workers. A cap the envelope sets explicitly is respected exactly as written.
+const SWARM_TURNS_PER_WORKER = 5;
+const SWARM_TOOL_CALLS_PER_WORKER = 15;
+
 export function resolveEffectiveCaps(envelope, routingConfig) {
   const defaults = routingConfig?.caps?.[envelope.type] || {};
+  const workers = envelope.swarm === true && Array.isArray(envelope.own_only) ? envelope.own_only.length : 0;
+  const grown = (value, extra) => (value === undefined || value === null ? null : value + extra * workers);
   return {
-    max_turns: envelope.caps?.max_turns ?? defaults.max_turns ?? null,
-    max_tool_calls: envelope.caps?.max_tool_calls ?? defaults.max_tool_calls ?? null,
+    max_turns: envelope.caps?.max_turns ?? grown(defaults.max_turns, SWARM_TURNS_PER_WORKER),
+    max_tool_calls: envelope.caps?.max_tool_calls ?? grown(defaults.max_tool_calls, SWARM_TOOL_CALLS_PER_WORKER),
     max_minutes: envelope.caps?.max_minutes ?? defaults.max_minutes ?? null,
   };
 }
@@ -703,7 +710,7 @@ export async function launchTask(envelope, {
     }
   }
 
-  const caps = resolveEffectiveCaps(envelope, config);
+  const caps = resolveEffectiveCaps({ ...envelope, swarm: route.swarm === true }, config);
   const priorFailure = envelope.parent
     ? path.relative(resolvedProjectDir, failureReportPath(resolvedProjectDir, envelope.parent))
     : null;

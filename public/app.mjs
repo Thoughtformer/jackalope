@@ -870,6 +870,11 @@ function renderRoles() {
   async function assign(target, roleId) {
     try {
       await post('roles.assign', { target: target.target, rangeId: target.rangeId, roleId });
+      // A running agent is told to read its charter now, so the role takes effect without a restart.
+      if (roleId && target.sessionId) {
+        const sent = await post('tool.roleSend', { rangeId: target.rangeId, sessionId: target.sessionId, role: roleId }).catch(() => null);
+        if (sent?.sent) tell('Role assigned. The agent was told to read its charter in .agent/roles.');
+      }
       pendingRole = undefined;
       await refreshRoles();
     } catch (error) { tell(error.message, true); }

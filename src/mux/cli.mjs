@@ -381,7 +381,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         exhaustedEngines: splitListFlag(flags.exhausted),
       });
       if (route.status === 'blocked') { stderr(`Blocked: ${route.reason}`); return 1; }
-      const caps = resolveEffectiveCaps(envelope, routingConfig);
+      const caps = resolveEffectiveCaps({ ...envelope, swarm: route.swarm === true }, routingConfig);
       stdout(`Route: ${route.spec} (${route.reason})`);
       stdout('---');
       stdout(renderEnvelopeMessage({ ...envelope, swarm: route.swarm === true }, { caps }));
