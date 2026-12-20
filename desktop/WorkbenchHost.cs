@@ -24,6 +24,8 @@ sealed class WorkbenchHost : Form
     const uint RefreshFrame = 0x0020 | 0x0010 | 0x0004 | 0x0002 | 0x0001;
     readonly Uri origin;
     readonly string workspace;
+    // A popup window attached to another window's server must not shut that server down when it closes.
+    readonly bool viewerOnly;
     readonly WebView2 workbench = new WebView2 { Dock = DockStyle.Fill };
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     readonly Dictionary<string, DockedChat> chats = new Dictionary<string, DockedChat>();
@@ -99,7 +101,7 @@ sealed class WorkbenchHost : Form
             Uri directOrigin;
             if (!Uri.TryCreate(args[0], UriKind.Absolute, out directOrigin) ||
                 directOrigin.Scheme != "http" || directOrigin.Host != "127.0.0.1" || directOrigin.AbsolutePath != "/") return;
-            Application.Run(new WorkbenchHost(directOrigin, Path.GetFullPath(args[1])));
+            Application.Run(new WorkbenchHost(directOrigin, Path.GetFullPath(args[1]), true));
             return;
         }
 
@@ -200,7 +202,7 @@ sealed class WorkbenchHost : Form
         Process server = null;
         try {
             server = StartHiddenNodeServer(projectRoot, port, nodeResolution, toolsDir, startupLogPath, serverLogs, serverLogLock);
-            if (!WaitForServerReady(origin, server, 12000)) {
+            if (!WaitForServerReady(origin, server, 20000)) {
                 var exitedEarly = server == null || server.HasExited;
                 int? exitCode = null;
                 if (server != null && server.HasExited) {
@@ -329,8 +331,9 @@ sealed class WorkbenchHost : Form
         return false;
     }
 
-    WorkbenchHost(Uri origin, string workspace)
+    WorkbenchHost(Uri origin, string workspace, bool viewerOnly = false)
     {
+        this.viewerOnly = viewerOnly;
         this.origin = origin;
         this.workspace = workspace;
         Text = Environment.GetEnvironmentVariable("JACKALOPE_SHOWCASE") == "1"
@@ -388,11 +391,20 @@ sealed class WorkbenchHost : Form
                 workbench.CoreWebView2.NavigationCompleted += (view, nav) => PostWindowState();
                 workbench.CoreWebView2.NewWindowRequested += (view, request) => {
                     request.Handled = true;
-                    if (SameOrigin(request.Uri) && !IsApiUri(request.Uri)) Process.Start(new ProcessStartInfo {
-                        FileName = Application.ExecutablePath,
-                        Arguments = Quote(request.Uri) + " " + Quote(workspace),
-                        UseShellExecute = false,
-                    });
+                    if (SameOrigin(request.Uri)) {
+                        if (!IsApiUri(request.Uri)) Process.Start(new ProcessStartInfo {
+                            FileName = Application.ExecutablePath,
+                            Arguments = Quote(request.Uri) + " " + Quote(workspace),
+                            UseShellExecute = false,
+                        });
+                    } else {
+                        // Links to other sites open in the default browser; only web URLs, never file: or custom schemes.
+                        Uri external;
+                        if (Uri.TryCreate(request.Uri, UriKind.Absolute, out external) &&
+                            (external.Scheme == Uri.UriSchemeHttps || external.Scheme == Uri.UriSchemeHttp)) {
+                            try { Process.Start(new ProcessStartInfo { FileName = external.AbsoluteUri, UseShellExecute = true }); } catch {}
+                        }
+                    }
                 };
                 workbench.CoreWebView2.WebMessageReceived += async (view, message) => {
                     if (!SameOrigin(message.Source)) return;
@@ -426,7 +438,7 @@ sealed class WorkbenchHost : Form
             args.Cancel = true;
             if (closingForm) return;
             closingForm = true;
-            try { await RequestShutdown(); }
+            try { if (!viewerOnly) await RequestShutdown(); }
             finally { shutdownFinished = true; Close(); }
         };
         FormClosed += (sender, args) => {

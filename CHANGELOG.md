@@ -14,6 +14,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - Usage mode (Saver / Balanced / Max) next to routing: Saver spares usage early, Max keeps strong models until an agent is nearly empty. The router also spends quota that resets within the hour first, warns when a heavy job starts on an agent with under 15% left, and recommends a swarm (3+ independent subtasks, a verify command, 40%+ headroom).
 
 ### Fixed
+- Desktop: links to other sites (Install, docs, guide links) now open in your default browser instead of doing nothing; closing a pop-out window no longer shuts down the server of the window it came from; the Node version probe now honours its 3-second timeout; and the server gets 20 seconds instead of 12 to start.
 - A second window no longer logs the first one out: each instance now uses its own session cookie (`jackalope_session_<port>`), because cookies ignore ports and desktop windows share one WebView2 profile.
 - The routing "Usage mode" selector now has a visible label.
 - Usage meters recover on their own after a slow start: an installed agent whose sign-in check failed at launch is rediscovered within seconds instead of staying blank until you press refresh.
