@@ -15,6 +15,10 @@ import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mj
 import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts } from './starter-templates.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { inspectProjectSetup, runProjectSetup } from './project-setup.mjs';
+import { loadProjectProfile } from './project-profile.mjs';
+import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, buildRolePreamble, doctorProfile, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
+import { runVerifyCommand } from './verify.mjs';
+import { loadAllocation } from './allocation-config.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
 import { detectedSkillAgents } from './control.mjs';
 import { redactSecrets, scanSecrets } from './guards.mjs';
@@ -667,6 +671,57 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       closeSync(fd);
     }
     renameSync(temp, path);
+  }
+
+  // ---- project team (roles, preamble, live apply) ----
+  function teamSnapshot(root, paneAssignments = {}) {
+    const registry = loadTrustedRegistry({ stateDir: stateDirectory });
+    let profile; let error = null;
+    try { profile = loadProjectProfile(root, { registry }); } catch (e) { error = e.message; profile = loadProjectProfile(join(root, '.jackalope-no-profile')); }
+    let allocation = null;
+    try { allocation = loadAllocation(); } catch {}
+    const roles = resolveTeam({ profile, allocation, registry, paneAssignments });
+    return { registry, profile, roles, error };
+  }
+
+  function deliverRoleText(session, text, onSent, { delayMs = 1500, maxWaitMs = 12000 } = {}) {
+    const started = Date.now();
+    const tick = () => {
+      if (closing || !session.active) return;
+      const quiet = session.log.lastOutputAt && Date.now() - session.log.lastOutputAt >= delayMs;
+      if (quiet || Date.now() - started > maxWaitMs) { session.lastInputAt = Date.now(); session.input(`${text}\r`); onSent?.(); return; }
+      setTimeout(tick, 500).unref?.();
+    };
+    setTimeout(tick, 500).unref?.();
+  }
+
+  function sendRoleToSession(session, { update = false, wait = true } = {}) {
+    if (!session.agent || !session.projectRoot) return false;
+    const snap = teamSnapshot(session.projectRoot);
+    if (!snap.profile.found || !snap.profile.team) return false;
+    const roles = rolesForAgent(snap.roles, session.agent);
+    session.profileVersion = profileVersion(session.projectRoot);
+    if (!roles.length) return false;
+    const text = buildRolePreamble({ roles, project: basename(session.projectRoot), profile: snap.profile, update });
+    const logSent = () => {
+      try {
+        appendActivity(session.projectRoot, { agentId: session.agent, paneName: session.terminalName ?? '', eventType: 'role.injected', detail: `${update ? 'Sent updated' : 'Sent'} role preamble (${roles.map((r) => ROLE_LABELS[r]).join(', ')})` });
+      } catch {}
+    };
+    if (wait) deliverRoleText(session, text, logSent); else { session.lastInputAt = Date.now(); session.input(`${text}\r`); logSent(); }
+    return true;
+  }
+
+  function syncOpenPanes(root) {
+    const version = profileVersion(root);
+    let sent = 0;
+    for (const session of sessions.values()) {
+      if (!session.active || session.projectRoot !== root || !session.agent) continue;
+      if (session.profileVersion === version) continue;
+      if (sendRoleToSession(session, { update: true, wait: false })) sent += 1;
+      else session.profileVersion = version;
+    }
+    return sent;
   }
 
   function rangeRoot(rangeId) {
@@ -1322,6 +1377,48 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
         readyAgents: Array.isArray(readyAgents) ? readyAgents : [],
       });
     },
+    'tool.teamGet': ({ rangeId, paneAssignments = {} }) => {
+      const root = rangeRoot(rangeId);
+      const { registry, profile, roles, error } = teamSnapshot(root, paneAssignments && typeof paneAssignments === 'object' ? paneAssignments : {});
+      const paths = [...new Set([...profile.ownedPaths, ...profile.protectedPaths])];
+      const counts = matchCounts(root, paths);
+      const open = [...sessions.values()].filter((x) => x.active && x.projectRoot === root && x.agent);
+      for (const role of Object.values(roles)) {
+        const pane = open.find((x) => x.agent === role.agent);
+        role.pane = pane ? { id: pane.id, name: pane.terminalName ?? '', state: terminalState(pane), settingsStale: pane.profileVersion !== profileVersion(root) } : null;
+      }
+      return {
+        root, found: profile.found, error, version: profileVersion(root),
+        roles, workflow: profile.team?.workflow ?? null, workflows: WORKFLOWS, layout: profile.layout,
+        verifyCommand: profile.verifyCommand, ownedPaths: profile.ownedPaths, protectedPaths: profile.protectedPaths,
+        matchCounts: counts, warnings: profile.warnings ?? [], resolutionOrder: RESOLUTION_ORDER,
+        agents: registry.agents.filter((a) => a.source !== 'project').map((a) => ({ id: a.id, label: a.label })),
+      };
+    },
+    'tool.teamSave': ({ rangeId, edits }) => {
+      const root = rangeRoot(rangeId);
+      if (!edits || typeof edits !== 'object') throw fault(400, 'Edits are required.');
+      const registry = loadTrustedRegistry({ stateDir: stateDirectory });
+      try {
+        const result = saveProjectProfile(root, edits, { registry });
+        const updated = result.changed.length ? syncOpenPanes(root) : 0;
+        return { ...result, panesUpdated: updated };
+      } catch (error) { throw fault(400, error.message); }
+    },
+    'tool.teamSync': ({ rangeId }) => ({ panesUpdated: syncOpenPanes(rangeRoot(rangeId)) }),
+    'tool.teamVerify': async ({ rangeId }) => {
+      const root = rangeRoot(rangeId);
+      const profile = loadProjectProfile(root);
+      if (!profile.verifyCommand) throw fault(400, 'No verify_command is set in jackalope.toml.');
+      const res = await runVerifyCommand(root, profile.verifyCommand, { timeoutMs: 60_000 });
+      return { exitCode: res.exitCode, output: redactSecrets(String(res.output ?? '')).slice(-4000), at: new Date().toISOString() };
+    },
+    'tool.teamDoctor': async ({ rangeId, runVerify = false }) => {
+      const root = rangeRoot(rangeId);
+      const registry = loadTrustedRegistry({ stateDir: stateDirectory });
+      const openAgents = [...sessions.values()].filter((x) => x.active && x.projectRoot === root && x.agent).map((x) => x.agent);
+      return doctorProfile(root, { registry, openAgents, runVerify: runVerify === true });
+    },
     'tool.activityList': ({ rangeId, agentId = '', limit = 200 }) => {
       const root = rangeRoot(rangeId);
       const gitAvailable = getGitCapability().available;
@@ -1387,10 +1484,12 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
           terminalName: resolvedName,
           approvalMode: effectiveMode,
           lastInputAt: 0,
+          profileVersion: profileVersion(folder.path),
         }));
         if (manifest && !closing && session.active) {
           const launchLine = buildAgentLaunchLine(manifest, effectiveMode);
           session.input(`${launchLine}\r`);
+          try { sendRoleToSession(session); } catch {}
         } else if (resume && !closing && session.active) {
           session.input(resume);
         }
@@ -1422,10 +1521,12 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     },
 
     'tool.terminalList': () => [...sessions.values()].map((session) =>
-      ({ id: session.id, path: session.path, shell: session.shell, active: session.active, transport: session.transport, format: session.format, state: terminalState(session) })),
+      ({ id: session.id, path: session.path, shell: session.shell, active: session.active, transport: session.transport, format: session.format, state: terminalState(session),
+        agent: session.agent ?? null, terminalName: session.terminalName ?? null,
+        settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) })),
     'tool.terminalRead': ({ id, offset, tail }) => {
       const session = item(sessions, id, 'Terminal');
-      return { ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)), active: session.active, format: session.format, state: terminalState(session), lastOutputAt: session.log.lastOutputAt, resume: session.log.resume };
+      return { ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)), active: session.active, format: session.format, state: terminalState(session), lastOutputAt: session.log.lastOutputAt, resume: session.log.resume, settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) };
     },
     'tool.terminalExport': ({ id, rangeId }) => {
       rangeRoot(rangeId);

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   AGENT_SCAFFOLD_FILES,
@@ -18,13 +18,41 @@ import { getGitCapability, git, hasOwnRepository } from './git-workspace.mjs';
 import { loadProjectProfile, parseProjectProfile } from './project-profile.mjs';
 import { appendActivity } from './activity-record.mjs';
 
-export const DEFAULT_STARTER_OWNED_PATHS = [
-  'src/**',
-  'test/**',
-  'tests/**',
-  'docs/**',
-  '.agent/**',
-];
+const SKIP_DIRS = new Set(['node_modules', '.git', '.jackalope', '.agent', 'dist', 'build', 'target', 'vendor']);
+const SOURCE_DIR_NAMES = ['src', 'lib', 'app', 'public', 'test', 'tests', 'docs'];
+
+function hasFiles(dir, depth = 3) {
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return false; }
+  for (const e of entries) {
+    if (e.isFile()) return true;
+    if (e.isDirectory() && depth > 0 && !SKIP_DIRS.has(e.name) && hasFiles(join(dir, e.name), depth - 1)) return true;
+  }
+  return false;
+}
+
+/**
+ * Detect owned_paths globs that match real files: top-level src/lib/app/public/test(s)/docs
+ * and the same names one level down (e.g. `<name>/public`). Returns [] when nothing is found.
+ */
+export function detectOwnedPaths(projectDir) {
+  const found = [];
+  const scan = (base, prefix) => {
+    for (const name of SOURCE_DIR_NAMES) {
+      const abs = join(base, name);
+      try { if (!statSync(abs).isDirectory()) continue; } catch { continue; }
+      if (hasFiles(abs)) found.push(`${prefix}${name}/**`);
+    }
+  };
+  scan(projectDir, '');
+  let top = [];
+  try { top = readdirSync(projectDir, { withFileTypes: true }); } catch {}
+  for (const e of top) {
+    if (!e.isDirectory() || e.name.startsWith('.') || SKIP_DIRS.has(e.name) || SOURCE_DIR_NAMES.includes(e.name)) continue;
+    scan(join(projectDir, e.name), `${e.name}/`);
+  }
+  return found;
+}
 
 function atomicWriteFileSync(targetPath, content) {
   mkdirSync(dirname(targetPath), { recursive: true });
@@ -57,6 +85,9 @@ export function detectVerifyCommand(projectDir) {
       if (testScript && !/no test specified/i.test(testScript)) {
         return ['npm', 'test'];
       }
+      for (const name of ['check', 'lint']) {
+        if (typeof pkg?.scripts?.[name] === 'string' && pkg.scripts[name].trim()) return ['npm', 'run', name];
+      }
     } catch {}
   }
 
@@ -82,9 +113,10 @@ export function detectVerifyCommand(projectDir) {
 /**
  * Build a starter jackalope.toml following the exact parseProjectProfile schema.
  */
-export function buildStarterProfileToml({ verifyCommand = null, agents = [], ownedPaths = DEFAULT_STARTER_OWNED_PATHS } = {}) {
+export function buildStarterProfileToml({ verifyCommand = null, agents = [], ownedPaths = null } = {}) {
   const cleanAgents = [...new Set((agents ?? []).map((a) => String(a).trim().toLowerCase()).filter(Boolean))];
-  const cleanOwned = (ownedPaths?.length ? ownedPaths : DEFAULT_STARTER_OWNED_PATHS);
+  // Only detected globs are written; never assume src/** exists.
+  const cleanOwned = Array.isArray(ownedPaths) ? ownedPaths : [];
   const lines = [
     '# J.A.C.K.A.L.O.P.E. Project Profile',
     '# Declares verification, preferred agents, and merge-guard boundaries for this repository.',
@@ -93,11 +125,14 @@ export function buildStarterProfileToml({ verifyCommand = null, agents = [], own
   if (Array.isArray(verifyCommand) && verifyCommand.length > 0) {
     lines.push(`verify_command = [${verifyCommand.map((s) => JSON.stringify(s)).join(', ')}]`);
   } else {
-    lines.push('# Set verify_command to your project test command, for example:');
-    lines.push('# verify_command = ["npm", "test"]');
+    lines.push('# verify_command is unset: add your project test command (needs a verify command).');
   }
   lines.push(`agents = [${cleanAgents.map((s) => JSON.stringify(s)).join(', ')}]`);
-  lines.push(`owned_paths = [${cleanOwned.map((s) => JSON.stringify(s)).join(', ')}]`);
+  if (cleanOwned.length) {
+    lines.push(`owned_paths = [${cleanOwned.map((s) => JSON.stringify(s)).join(', ')}]`);
+  } else {
+    lines.push('# owned_paths is unset: no source folders were detected yet.');
+  }
   lines.push('require_verify_before_merge = true');
   lines.push('');
   const text = lines.join('\n');
@@ -190,7 +225,7 @@ export async function runProjectSetup(projectDir, {
       starterProfile = { action: 'skipped-exists', path: profilePath };
     } else {
       const verifyCommand = detectVerifyCommand(projectDir);
-      const toml = buildStarterProfileToml({ verifyCommand, agents: readyAgents });
+      const toml = buildStarterProfileToml({ verifyCommand, agents: readyAgents, ownedPaths: detectOwnedPaths(projectDir) });
       atomicWriteFileSync(profilePath, toml);
       starterProfile = { action: 'written', path: profilePath, verifyCommand };
       try {

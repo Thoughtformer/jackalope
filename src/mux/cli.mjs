@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { doctorProfile } from '../project-team.mjs';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import readline from 'node:readline/promises';
@@ -188,6 +189,9 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
           : item.state;
         stdout(`  ${item.file}: ${label}`);
       }
+      const profileReport = await doctorProfile(proj.projectDir, { registry: loadTrustedRegistry(), runVerify: Boolean(flags.verify) });
+      for (const f of profileReport.findings) stdout(`  [${f.level}] ${f.message}`);
+      if (!profileReport.findings.length) stdout('  jackalope.toml: ok');
     }
     const { summary } = report;
     stdout(

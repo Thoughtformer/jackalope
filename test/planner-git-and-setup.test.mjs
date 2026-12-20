@@ -166,7 +166,7 @@ test('starter jackalope.toml detects stack verify_command, preserves existing fi
     assert.equal(parsed.verifyCommand, null);
     assert.deepEqual(parsed.agents, ['claude', 'codex']);
     assert.equal(parsed.requireVerifyBeforeMerge, true);
-    assert.ok(parsed.ownedPaths.includes('src/**'));
+    assert.deepEqual(parsed.ownedPaths, []);
   });
 
   // Creation + never overwriting existing jackalope.toml + Activity log

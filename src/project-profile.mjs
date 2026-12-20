@@ -5,6 +5,8 @@ import { parseRoutingToml } from './mux/router.mjs';
 export const DEFAULT_PROTECTED_PATHS = [
   '.github/',
   'jackalope.toml',
+  'AGENTS.md',
+  'GEMINI.md',
   'package-lock.json',
   'yarn.lock',
   'pnpm-lock.yaml',
@@ -27,7 +29,63 @@ function cleanStringArray(value, fieldName, { max = 20, maxLen = 200 } = {}) {
   return value.map((v) => v.trim());
 }
 
-export function parseProjectProfile(tomlText) {
+export const KNOWN_PROFILE_KEYS = [
+  'verify_command', 'agents', 'owned_paths', 'protected_paths',
+  'require_verify_before_merge', 'layout', 'team', 'project',
+];
+export const TEAM_ROLES = ['planner', 'builder', 'explorer', 'reviewer'];
+const KNOWN_TEAM_KEYS = [...TEAM_ROLES, 'workflow', 'routes'];
+// Built-in spellings that name the same agent (profile says `agy`, routes say `gemini`).
+const AGENT_ALIASES = { gemini: 'agy' };
+
+/** Normalise an agent id; optional registry resolves providerId spellings. */
+export function normalizeAgentId(id, registry = null) {
+  const key = String(id ?? '').trim().toLowerCase();
+  if (!key) return '';
+  const hit = registry?.byId?.get(key) ?? registry?.byProviderId?.get(key);
+  if (hit?.id) return hit.id;
+  return AGENT_ALIASES[key] ?? key;
+}
+
+function parseTeam(rawTeam, agents, registry) {
+  if (rawTeam === undefined) return null;
+  if (!rawTeam || typeof rawTeam !== 'object' || Array.isArray(rawTeam)) {
+    throw new Error('Invalid [team] in jackalope.toml: expected a table.');
+  }
+  const warnings = [];
+  for (const key of Object.keys(rawTeam)) {
+    if (!KNOWN_TEAM_KEYS.includes(key)) warnings.push(`jackalope.toml: unknown key "team.${key}" ignored.`);
+  }
+  const team = { workflow: null, routes: {} };
+  for (const role of TEAM_ROLES) {
+    const v = rawTeam[role];
+    if (v === undefined) { team[role] = null; continue; }
+    if (typeof v !== 'string' || !v.trim() || v.length > 64) {
+      throw new Error(`Invalid team.${role} in jackalope.toml: expected an agent id string.`);
+    }
+    team[role] = normalizeAgentId(v, registry);
+    if (registry?.byId && !registry.byId.has(team[role])) {
+      warnings.push(`jackalope.toml: team.${role} "${v.trim()}" is not a known agent.`);
+    }
+  }
+  if (typeof rawTeam.workflow === 'string' && rawTeam.workflow.trim()) team.workflow = rawTeam.workflow.trim().slice(0, 80);
+  if (rawTeam.routes !== undefined) {
+    if (!rawTeam.routes || typeof rawTeam.routes !== 'object' || Array.isArray(rawTeam.routes)) {
+      throw new Error('Invalid team.routes in jackalope.toml: expected a table.');
+    }
+    for (const [name, list] of Object.entries(rawTeam.routes)) {
+      team.routes[name] = cleanStringArray(list, `team.routes.${name}`, { max: 12, maxLen: 64 }).map((id) => normalizeAgentId(id, registry));
+    }
+  }
+  const distinct = new Set([...agents, ...TEAM_ROLES.map((r) => team[r]).filter(Boolean)].map((id) => normalizeAgentId(id, registry)));
+  if (team.builder && team.reviewer && team.builder === team.reviewer && distinct.size >= 2) {
+    throw new Error(`Invalid jackalope.toml: team.reviewer and team.builder are both "${team.builder}"; the reviewer must differ from the builder when two or more agents are configured.`);
+  }
+  team.warnings = warnings;
+  return team;
+}
+
+export function parseProjectProfile(tomlText, { registry = null } = {}) {
   const parsed = parseRoutingToml(tomlText);
   const raw = parsed.project && typeof parsed.project === 'object' ? { ...parsed, ...parsed.project } : parsed;
 
@@ -43,6 +101,16 @@ export function parseProjectProfile(tomlText) {
   const protectedPaths = [...new Set([...DEFAULT_PROTECTED_PATHS, ...customProtected])];
   const ownedPaths = cleanPathList(raw.owned_paths, 'owned_paths');
   const requireVerifyBeforeMerge = raw.require_verify_before_merge === true;
+  const warnings = Object.keys(parsed)
+    .filter((k) => !KNOWN_PROFILE_KEYS.includes(k))
+    .map((k) => `jackalope.toml: unknown key "${k}" ignored.`);
+  if (parsed.project && typeof parsed.project === 'object') {
+    for (const k of Object.keys(parsed.project)) {
+      if (!KNOWN_PROFILE_KEYS.includes(k)) warnings.push(`jackalope.toml: unknown key "project.${k}" ignored.`);
+    }
+  }
+  const team = parseTeam(parsed.team, agents.map((a) => normalizeAgentId(a, registry)), registry);
+  if (team) warnings.push(...team.warnings);
   const layout = typeof raw.layout === 'string' && raw.layout.trim() ? raw.layout.trim().slice(0, 80) : null;
 
   return {
@@ -52,10 +120,12 @@ export function parseProjectProfile(tomlText) {
     ownedPaths,
     requireVerifyBeforeMerge,
     layout,
+    team,
+    warnings,
   };
 }
 
-export function loadProjectProfile(root) {
+export function loadProjectProfile(root, options = {}) {
   const file = join(root, 'jackalope.toml');
   if (!existsSync(file)) {
     return {
@@ -67,12 +137,14 @@ export function loadProjectProfile(root) {
       ownedPaths: [],
       requireVerifyBeforeMerge: false,
       layout: null,
+      team: null,
+      warnings: [],
     };
   }
   const content = readFileSync(file, 'utf8');
   return {
     found: true,
     path: file,
-    ...parseProjectProfile(content),
+    ...parseProjectProfile(content, options),
   };
 }
