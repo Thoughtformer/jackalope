@@ -67,6 +67,7 @@ export function taskLabelFor(task, allocation) {
 }
 
 export const initialPreferences = {
+  routingMode: 'balanced',
   audible: false,
   autoSwitch: true,
   requireSignoff: false,
@@ -101,7 +102,14 @@ export function usageBlocked(observation, thresholds, now) {
 
 // At or below this percent remaining, an agent counts as "tight": the router prefers other agents
 // and lighter tiers for it, well before the hard block threshold (default 5%) stops it entirely.
-const TIGHT_HEADROOM = 30;
+// Saver spares quota early, Balanced is the default, Max only protects agents that are almost empty.
+export const ROUTING_MODES = { saver: 50, balanced: 30, max: 15 };
+const WARN_HEADROOM = 15;
+const SWARM_MIN_HEADROOM = 40;
+const SWARM_MIN_SUBTASKS = 3;
+const SPEND_BEFORE_RESET_MINUTES = 60;
+const SPEND_BEFORE_RESET_HEADROOM = 60;
+const HEAVY_TASKS = ['architecture', 'analysis', 'defensive', 'design'];
 
 /** Lowest remaining percent across the current reading's windows; 100 when usage is unknown. */
 export function usageHeadroom(observation, now) {
@@ -137,9 +145,24 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
   // Compute balancing: when the order was not set by the user or a pin, move agents that are nearly
   // out of quota behind agents with comfortable headroom, so work drains the fullest pool first.
   const headroom = (id) => usageHeadroom(quotas[id], now);
-  const tight = (id) => headroom(id) <= TIGHT_HEADROOM;
+  const mode = Object.hasOwn(ROUTING_MODES, preferences?.routingMode) ? preferences.routingMode : 'balanced';
+  const tight = (id) => headroom(id) <= ROUTING_MODES[mode];
+  // Quota that is about to reset is free to spend, so an agent with plenty left and a reset within the
+  // hour goes first; agents that are nearly empty go last.
+  const spendable = (id) => {
+    const quota = quotas[id];
+    if (!currentUsage(quota, now) || headroom(id) < SPEND_BEFORE_RESET_HEADROOM) return false;
+    return (quota.windows ?? []).some((window) => {
+      const reset = Date.parse(window.resetAt);
+      return reset > now && reset - now <= SPEND_BEFORE_RESET_MINUTES * 60_000;
+    });
+  };
   if (!userOrdered && !job.providerPinned && !(job.sessionId && job.providerId) && eligible.length > 1) {
-    eligible = [...eligible.filter((entry) => !tight(entry.id)), ...eligible.filter((entry) => tight(entry.id))];
+    eligible = [
+      ...eligible.filter((entry) => spendable(entry.id)),
+      ...eligible.filter((entry) => !spendable(entry.id) && !tight(entry.id)),
+      ...eligible.filter((entry) => !spendable(entry.id) && tight(entry.id)),
+    ];
   }
   const provider = eligible[0];
   if (!provider) return null;
@@ -151,7 +174,7 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
   if (!model && provider.mode === 'cli') {
     const matches = (pattern) => provider.models.find((choice) => pattern.test(choice));
     if (provider.id === 'gemini') {
-      const heavy = job.priority === 'urgent' || ['architecture', 'analysis', 'defensive', 'design'].includes(job.task);
+      const heavy = job.priority === 'urgent' || HEAVY_TASKS.includes(job.task);
       // Heavy work keeps the stronger tier when quota is tight, but never the top effort.
       model = heavy
         ? (constrained && job.priority !== 'urgent' ? matches(/neon-medium$/i) ?? matches(/neon-(high|medium)$/i) : matches(/neon-(high|medium)$/i))
@@ -160,14 +183,26 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
     } else if (provider.id === 'codex') {
       const urgentOk = job.priority === 'urgent' && !constrained;
       model = urgentOk ? matches(/astra/i) : matches(/sol/i);
-      effort ??= urgentOk ? 'high' : (job.priority === 'low' || trivial || constrained) ? 'low' : 'medium';
+      const saverLight = mode === 'saver' && job.priority !== 'urgent' && !HEAVY_TASKS.includes(job.task);
+      effort ??= urgentOk ? 'high' : (job.priority === 'low' || trivial || constrained || saverLight) ? 'low' : 'medium';
       if (job.priority === 'urgent' && constrained) tierNote = 'quota is tight, so the premium model was skipped';
-      else if (!job.effort && effort === 'low' && job.priority !== 'low') tierNote = 'light task or tight quota, so low effort was used';
+      else if (!job.effort && effort === 'low' && job.priority !== 'low') tierNote = mode === 'saver' ? 'Saver mode, so low effort was used' : 'light task or tight quota, so low effort was used';
     }
   }
+  const left = headroom(provider.id);
+  const warning = left <= WARN_HEADROOM && (job.priority === 'urgent' || HEAVY_TASKS.includes(job.task) || job.access === 'workspace')
+    ? `only ${Math.round(left)}% of this agent's usage is left, so a long run may not finish`
+    : null;
+  // Recommend a swarm (Neon coordinates, Hydrogen workers) only when it pays for itself: independent
+  // subtasks, a machine-checkable verify command, and enough quota to absorb the extra workers.
+  const swarm = mode !== 'saver' && ['gemini', 'agy'].includes(provider.id)
+    && Number(job.independentSubtasks) >= SWARM_MIN_SUBTASKS && Boolean(job.verifyCommand)
+    && left >= SWARM_MIN_HEADROOM;
   return {
     providerId: provider.id,
     model: model ?? null,
+    swarm,
+    warning,
     effort: effort ?? null,
     mode: provider.mode,
     routeReason: (job.providerPinned
@@ -175,7 +210,7 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
       : job.sessionId && job.providerId === provider.id
         ? 'Continued existing provider session'
         : `First eligible provider in the ${job.task} preference order${provider.mode === 'manual' ? ' (manual handoff)' : ''}`)
-      + (tierNote ? `; ${tierNote}` : ''),
+      + (tierNote ? `; ${tierNote}` : '') + (warning ? `; warning: ${warning}` : '') + (swarm ? '; swarm recommended' : ''),
   };
 }
 

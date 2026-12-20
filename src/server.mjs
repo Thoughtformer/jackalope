@@ -409,6 +409,8 @@ export async function startWorkspace({
       }
       const url = new URL(request.url, origin);
       const { pathname } = url;
+      // Requests that arrive while shutting down would hit closed databases.
+      if (closePromise && pathname.startsWith('/api/')) return send(response, 503, { error: 'Workspace is closing' });
       if (request.method === 'GET' && pathname === '/auth') {
         const nonce = url.searchParams.get('n');
         if (!bootstrapNonce || !nonce || nonce !== bootstrapNonce) {
@@ -469,7 +471,7 @@ export async function startWorkspace({
         const docName = pathname.endsWith('/welcome') ? 'WELCOME.md' : 'GUIDE.md';
         const docPath = join(root, 'docs', docName);
         const markdown = existsSync(docPath) ? readFileSync(docPath, 'utf8') : '';
-        return send(response, 200, { version: APP_VERSION, name: docName, path: docPath, markdown });
+        return send(response, 200, { version: APP_VERSION, name: docName, markdown });
       }
       if (request.method === 'GET' && pathname === '/api/about') {
         const [install, herdr] = await Promise.all([

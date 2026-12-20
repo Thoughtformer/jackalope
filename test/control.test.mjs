@@ -24,7 +24,10 @@ async function fixture(t, runProvider = async () => result(), { root = process.c
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-control-'));
   const base = openStore(':memory:');
   const control = createControl({ root, base, stateDirectory: dir,
-    adapters: { discoverProviders: async () => providers, runProvider } });
+    adapters: { discoverProviders: async () => providers, runProvider,
+      // Keep the suite independent of the developer's real Claude Code files.
+      readClaudeRateLimits: () => null, readClaudeLocalUsage: () => null,
+      inspectClaudeStatusLine: () => ({ kind: 'none', stale: false, command: null }) } });
   t.after(async () => {
     await control.close();
     base.close();

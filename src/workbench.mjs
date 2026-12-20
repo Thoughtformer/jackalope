@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, watch } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, watch } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -662,7 +662,9 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     if (existsSync(path)) {
       try { copyFileSync(path, path + '.bak'); } catch {}
     }
-    const temp = path + '.tmp';
+    // Unique per writer: several instances can share this folder, and a shared temp name would let
+    // two simultaneous saves interleave into one corrupt file.
+    const temp = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
     const fd = openSync(temp, 'w');
     try {
       writeFileSync(fd, JSON.stringify(payload), 'utf8');
@@ -670,7 +672,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     } finally {
       closeSync(fd);
     }
-    renameSync(temp, path);
+    try { renameSync(temp, path); } catch (error) { try { unlinkSync(temp); } catch {} throw error; }
   }
 
   // ---- project team (roles, preamble, live apply) ----

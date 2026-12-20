@@ -11,7 +11,11 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - Routing is simpler: blank-task routes and per-agent fallback routines are removed. Each task has one ordered route; existing fallbacks are folded into task routes automatically on first start. "Prompt for approval" is now one setting, "Ask me before switching agents".
 - The router now balances compute: agents at or below 30% remaining are tried after agents with headroom, and get lighter models or lower effort (your saved routes and pins are never overridden).
 
+- Usage mode (Saver / Balanced / Max) next to routing: Saver spares usage early, Max keeps strong models until an agent is nearly empty. The router also spends quota that resets within the hour first, warns when a heavy job starts on an agent with under 15% left, and recommends a swarm (3+ independent subtasks, a verify command, 40%+ headroom).
+
 ### Fixed
+- Usage meters recover on their own after a slow start: an installed agent whose sign-in check failed at launch is rediscovered within seconds instead of staying blank until you press refresh.
+- Layout, saved-layout and account files are written through unique temp files, so two windows saving at once cannot corrupt them. The doc endpoints no longer return filesystem paths, and requests during shutdown get a 503 instead of an error.
 - Opening a second Jackalope window no longer interrupts jobs or deletes race worktrees in the first (only the first instance runs startup recovery); database writes wait up to 10 seconds instead of failing when another instance holds the lock.
 - Usage meters no longer go blank after reopening: windows that have not reset yet stay visible, marked stale, until a fresh reading arrives.
 - Theme import can no longer read credential or settings files; the API token is compared in constant time.

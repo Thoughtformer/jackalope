@@ -20,7 +20,7 @@ function withFileLock(file, fn) {
 async function writeAccountsAtomic(file, content) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   try { await fs.copyFile(file, file + '.bak'); } catch {}
-  const temp = file + '.tmp';
+  const temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   const fh = await fs.open(temp, 'w');
   try {
     await fh.writeFile(content, 'utf8');
@@ -28,7 +28,7 @@ async function writeAccountsAtomic(file, content) {
   } finally {
     await fh.close();
   }
-  await fs.rename(temp, file);
+  try { await fs.rename(temp, file); } catch (error) { await fs.rm(temp, { force: true }); throw error; }
 }
 
 export function addAccount(file, account) {

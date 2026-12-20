@@ -20,7 +20,7 @@ import { canWrite, listConfigBackups, loadAllocation, restoreConfigBackup, saveA
 import { disableAgent, isPrerequisiteAvailable, loadAgentCatalog, onboardAgent, probeAgentSignInStatus, redactAndCap } from './onboard.mjs';
 import { writeInstallLog } from './install-log.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
-import { buildRoutingExplanation, currentUsage, explainRouteChoice, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, taskRoutes, usageBlocked, workflows } from './workflows.mjs';
+import { buildRoutingExplanation, currentUsage, explainRouteChoice, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, taskRoutes, ROUTING_MODES, usageBlocked, workflows } from './workflows.mjs';
 import { seedStarterTemplates } from './starter-templates.mjs';
 import { computeWorkflowRequirements, formatRequirementsPrompt } from './workflow-requirements.mjs';
 import { appendActivity } from './activity-record.mjs';
@@ -643,10 +643,25 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   const usageErrors = new Map();
   let closing = false;
   // Observations expire at the provider's next reset, so keep re-reading them while running.
-  const quotaTimer = quotaPollMs > 0 ? setInterval(() => {
-    if (!closing && providers.length) void readQuotas().catch(() => {});
-  }, quotaPollMs) : null;
+  // A sign-in check can time out while the machine is busy (for example right after reopening), which
+  // leaves an installed agent marked unavailable and therefore never polled. Re-run discovery then,
+  // instead of re-reading quotas for a stale provider list.
+  const needsDiscovery = () => !providers.length
+    || providers.some((entry) => entry.mode === 'cli' && entry.installed && !entry.available);
+  const pollUsage = () => {
+    if (closing) return;
+    void (needsDiscovery() ? refresh() : readQuotas()).catch(() => {});
+  };
+  const quotaTimer = quotaPollMs > 0 ? setInterval(pollUsage, quotaPollMs) : null;
   quotaTimer?.unref?.();
+  // Quick retries shortly after start, so a transient startup failure heals in seconds, not minutes.
+  let startupRetries = 0;
+  const startupRetryTimer = quotaPollMs > 0 ? setInterval(() => {
+    startupRetries += 1;
+    if (closing || startupRetries > 4) { clearInterval(startupRetryTimer); return; }
+    if (needsDiscovery()) pollUsage(); else clearInterval(startupRetryTimer);
+  }, Math.min(15_000, quotaPollMs)) : null;
+  startupRetryTimer?.unref?.();
   const rolesFolder = join(stateDirectory, 'roles');
   const localSkillsFolder = join(stateDirectory, 'skills');
   const workflowsFolder = (current = state()) => current.preferences.workflowsFolder || join(stateDirectory, 'workflows');
@@ -2370,6 +2385,10 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             }
             current.preferences.keybindings = clean;
           }
+          if (values.routingMode !== undefined) {
+            if (!Object.hasOwn(ROUTING_MODES, values.routingMode)) throw makeError(400, 'Choose Saver, Balanced or Max');
+            current.preferences.routingMode = values.routingMode;
+          }
           if (['low', 'normal', 'high', 'urgent'].includes(values.defaultPriority)) current.preferences.defaultPriority = values.defaultPriority;
           if (values.replaceRouting === true) {
             current.preferences.routes = {};
@@ -2590,6 +2609,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         ...[...onboardingRuns.values()].map((run) => run.promise),
       ]);
       if (quotaTimer) clearInterval(quotaTimer);
+      if (startupRetryTimer) clearInterval(startupRetryTimer);
       await refreshPromise?.catch(() => {});
       await quotaPromise?.catch(() => {});
       db.close();

@@ -69,3 +69,25 @@ test('legacy blank-task routes and per-agent fallbacks migrate into task routes 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('modes, spend-before-reset, early warning and swarm recommendation', () => {
+  const inAnHour = new Date(now + 30 * 60_000).toISOString();
+  const expiring = { remaining: 80, observedAt: new Date(now - 1000).toISOString(), resetsAt: inAnHour,
+    windows: [{ remainingPercent: 80, resetAt: inAnHour }] };
+  // Saver lightens ordinary work; Balanced does not; Max keeps the same tier until nearly empty.
+  assert.equal(routeJob(job, [providers[0]], {}, { ...initialPreferences, routingMode: 'saver' }, now).effort, 'low');
+  assert.equal(routeJob(job, [providers[0]], {}, initialPreferences, now).effort, 'medium');
+  assert.equal(routeJob(job, [providers[0]], { codex: reading(25) }, { ...initialPreferences, routingMode: 'max' }, now).effort, 'medium');
+  // Quota that resets within the hour is spent first.
+  assert.equal(routeJob(job, providers, { gemini: expiring }, initialPreferences, now).providerId, 'gemini');
+  // A heavy job on an almost-empty agent is warned about.
+  const warned = routeJob({ ...job, task: 'architecture' }, [providers[1]], { gemini: reading(10) }, initialPreferences, now);
+  assert.match(warned.warning, /10%/);
+  // Swarm needs subtasks, a verify command, headroom, and a non-Saver mode.
+  const big = { ...job, independentSubtasks: 4, verifyCommand: ['node', '--test'] };
+  assert.equal(routeJob(big, [providers[1]], {}, initialPreferences, now).swarm, true);
+  assert.equal(routeJob(big, [providers[1]], { gemini: reading(35) }, initialPreferences, now).swarm, false);
+  assert.equal(routeJob(big, [providers[1]], {}, { ...initialPreferences, routingMode: 'saver' }, now).swarm, false);
+  assert.equal(routeJob({ ...big, independentSubtasks: 2 }, [providers[1]], {}, initialPreferences, now).swarm, false);
+  assert.equal(routeJob(big, [providers[0]], {}, initialPreferences, now).swarm, false);
+});

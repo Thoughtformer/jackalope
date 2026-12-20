@@ -1812,7 +1812,16 @@ askToggle.type = 'checkbox';
 const askLabel = item('label', null, 'check');
 askLabel.append(askToggle, 'Ask me before switching agents');
 askToggle.addEventListener('change', () => perform('preference.save', { preferences: { askBeforeSwitching: askToggle.checked } }));
-routingForm.after(routeChips, askLabel);
+const modeSelect = item('select');
+modeSelect.setAttribute('aria-label', 'Usage mode');
+for (const [value, label, tip] of [
+  ['saver', 'Saver', 'Spare usage early: lighter models and low effort for everyday work.'],
+  ['balanced', 'Balanced', 'Default: switch to lighter tiers when an agent is under 30% left.'],
+  ['max', 'Max', 'Use the strongest models until an agent is almost empty (under 15%).'],
+]) { const option = item('option', label); option.value = value; option.title = tip; modeSelect.append(option); }
+modeSelect.title = 'How aggressively Jackalope spares your usage when choosing agents and models';
+modeSelect.addEventListener('change', () => perform('preference.save', { preferences: { routingMode: modeSelect.value } }));
+routingForm.after(routeChips, modeSelect, askLabel);
 
 const routingEditor = item('dialog', null, 'routing-editor');
 document.body.append(routingEditor);
@@ -1920,6 +1929,7 @@ routingForm.append(routingInfo.button, routingInfo.popover);
 function renderRoutingChips() {
   const { routes = {} } = state.preferences;
   askToggle.checked = Boolean(state.preferences.askBeforeSwitching);
+  modeSelect.value = state.preferences.routingMode || 'balanced';
   const names = new Map(getProviders().map(({ id, label }) => [id, label]));
   const label = (id) => names.get(id) ?? id;
   const chip = (text, title) => {
