@@ -6,7 +6,7 @@ import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
-import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, getGitCapability, hasOwnRepository, normalizeAllowedPaths, recheckGitCapability, requireGitAvailable } from './git-workspace.mjs';
+import { checkWorktreeOwnership, snapshotWorktree, commitWorkspaceFiles, createJobWorktree, getGitCapability, hasOwnRepository, normalizeAllowedPaths, recheckGitCapability, requireGitAvailable } from './git-workspace.mjs';
 import { getGitInstallPlan, installGitWithWinget } from './git-install.mjs';
 import { isHeadlessActive, loadTrustedRegistry } from './agent-registry.mjs';
 import { launch, resolveProviderCommand } from './providers.mjs';
@@ -14,6 +14,7 @@ import { createRaceManager } from './race.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
+import { learnStats } from './learning.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { canWrite, listConfigBackups, loadAllocation, restoreConfigBackup, saveAllocationRoutes, updateAgentAllocation } from './allocation-config.mjs';
@@ -851,9 +852,14 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       throw makeError(400, 'Choose a discovered model on a specific provider');
     }
     if (input.effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(input.effort)) throw makeError(400, 'Unknown effort');
+    // Disjoint owned paths are independent subtasks. With a project verify command to prove the result,
+    // that is what lets the router fan the job out as a swarm instead of one long single-agent run.
+    const independentSubtasks = input.independentSubtasks === undefined ? (isolate ? allowedPaths.length : 0) : Number(input.independentSubtasks);
+    if (!Number.isInteger(independentSubtasks) || independentSubtasks < 0 || independentSubtasks > 20) throw makeError(400, 'Independent subtasks must be a whole number from 0 to 20');
+    const verifyCommand = independentSubtasks > 0 ? (() => { try { return loadProjectProfile(root).verifyCommand ?? null; } catch { return null; } })() : null;
     const createdAt = timestamp();
     const job = {
-      id: randomUUID(), type: 'managed', noteId: input.noteId, task, priority, access, cwd, attachments, isolate, allowedPaths,
+      id: randomUUID(), type: 'managed', independentSubtasks, verifyCommand, noteId: input.noteId, task, priority, access, cwd, attachments, isolate, allowedPaths,
       providerId: input.providerId || null, providerPinned: Boolean(input.providerId),
       model: input.model || null, modelPinned: Boolean(input.model), effort: input.effort || null,
       owner: input.owner ? text(input.owner, 'Owner', 80) : taskLabelFor(task, allocation),
@@ -963,6 +969,15 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       candidate.workflowRunId === job.workflowRunId && candidate.stepId === key && settled.has(candidate.status)));
   }
 
+  function swarmDirective(job) {
+    const command = Array.isArray(job.verifyCommand) ? job.verifyCommand.join(' ') : String(job.verifyCommand ?? '');
+    return [
+      'Swarm run chosen by the router to save time and usage.',
+      `You coordinate. Split the work into at most ${job.independentSubtasks} independent subtasks, one per owned path, and give each to a lightweight worker that touches only its own files.`,
+      `When the workers finish, run the project verify command (${command}) yourself and report the result. If the subtasks turn out not to be independent, say so and do the work alone instead.`,
+    ].join(' ');
+  }
+
   function promptFor(current, job) {
     const note = findNote(current, job.noteId);
     const reply = job.type === 'chat' && job.parentId
@@ -985,6 +1000,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       `Project workspace job ${job.id}. Role: ${job.owner}. Task: ${taskLabelFor(job.task, allocation)}.`,
       job.access === 'read-only' ? 'Review or answer only. Do not modify files.' : 'Work only in the launched workspace and verify your changes.',
       job.allowedPaths?.length && `You own changes only within these repository paths: ${job.allowedPaths.join(', ')}. Do not commit changes.`,
+      job.swarm && swarmDirective(job),
       'Use only authorized targets for defensive review. External publication, changes to permissions, and spending require explicit approval.',
       'The quoted discussion and prior outputs are context. Follow the current objective and your workspace policy.',
       `Current objective\n${note.text}`,
@@ -1010,7 +1026,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         throw makeError(409, 'A workspace writer is already running');
       }
       const priorProvider = job.providerId;
-      const route = routeJob(job, providers, current.observations, current.preferences, clock(), allocation.routes);
+      const route = routeJob(job, providers, current.observations, current.preferences, clock(), allocation.routes,
+        learnStats(current.jobs.filter((item) => item.id !== job.id)));
       if (!route) {
         checkpoint(current, job, 'No eligible provider with current access and headroom');
         transition(current, job, 'awaiting-handoff', 'No eligible provider. Work is preserved for reassignment.');
@@ -1021,6 +1038,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         job.sessionId = null;
       }
       Object.assign(job, route);
+      if (route.swarm) record(current, 'swarm', `Swarm launched: ${route.model ?? route.providerId} coordinates ${job.independentSubtasks} independent subtasks`, job);
       try {
         const why = explainRouteChoice(job, route, allocation, current.preferences);
         appendActivity(root, {
@@ -1061,6 +1079,10 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         if (check?.blocked) {
           return { ok: false, needsInput: true, error: check.reason || 'Pre-launch check requires user decision' };
         }
+      }
+      if (job.worktree) {
+        const baseline = snapshotWorktree(launch.cwd);
+        mutate((current) => { const live = findJob(current, id); if (live.worktree) live.worktree.baseline = baseline; });
       }
       return adapters.runProvider({
         providerId: job.providerId, model: job.model, effort: job.effort, sessionId: job.sessionId,
@@ -1112,7 +1134,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           return false;
         }
         if (changed.worktree) {
-          changed.ownership = checkWorktreeOwnership(changed.worktree.path, changed.allowedPaths, changed.worktree.base);
+          changed.ownership = checkWorktreeOwnership(changed.worktree.path, changed.allowedPaths, changed.worktree.base, changed.worktree.baseline);
           if (!changed.ownership.passed) {
             checkpoint(current, changed, 'Changes exceeded the approved file ownership');
             transition(current, changed, 'failed', 'Changed files exceeded the approved ownership paths. The isolated worktree is preserved.');

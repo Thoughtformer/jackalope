@@ -1,3 +1,5 @@
+import { learnedPick } from './learning.mjs';
+
 export const taskRoutes = {
   requirements: ['codex', 'gemini'],
   research: ['gemini-deep-research', 'gemini', 'codex', 'chatgpt-web'],
@@ -124,7 +126,7 @@ export function providerUsageBlocked(id, observation, preferences, now) {
   return usageBlocked(observation, thresholds?.length ? [0, ...thresholds] : [5], now);
 }
 
-export function routeJob(job, providers, quotas, preferences, now = Date.now(), routes = taskRoutes) {
+export function routeJob(job, providers, quotas, preferences, now = Date.now(), routes = taskRoutes, learned = null) {
   const resolved = resolveTaskRoute(job.task, preferences, job.providerId, routes);
   // Saved agents come first; built-in defaults are only a last resort when none of them is usable.
   const userOrdered = resolved?.source === 'task';
@@ -157,15 +159,25 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
       return reset > now && reset - now <= SPEND_BEFORE_RESET_MINUTES * 60_000;
     });
   };
+  const learnedPicks = [];
   if (!userOrdered && !job.providerPinned && !(job.sessionId && job.providerId) && eligible.length > 1) {
-    eligible = [
-      ...eligible.filter((entry) => spendable(entry.id)),
-      ...eligible.filter((entry) => !spendable(entry.id) && !tight(entry.id)),
-      ...eligible.filter((entry) => !spendable(entry.id) && tight(entry.id)),
-    ];
+    // Within each group, past results break the tie: an agent that has clearly done this kind of
+    // task better here moves to the front of its group. Quota still decides which group goes first.
+    const groups = [
+      eligible.filter((entry) => spendable(entry.id)),
+      eligible.filter((entry) => !spendable(entry.id) && !tight(entry.id)),
+      eligible.filter((entry) => !spendable(entry.id) && tight(entry.id)),
+    ].map((group) => {
+      const pick = learnedPick(group, job.task, learned);
+      if (!pick) return group;
+      learnedPicks.push(pick);
+      return [group.find((entry) => entry.id === pick.id), ...group.filter((entry) => entry.id !== pick.id)];
+    });
+    eligible = groups.flat();
   }
   const provider = eligible[0];
   if (!provider) return null;
+  const learnedNote = learnedPicks.find((pick) => pick.id === provider.id)?.note ?? null;
   const constrained = tight(provider.id);
   const trivial = job.priority === 'low' || ['conversation', 'testing', 'scaffold'].includes(job.task);
   let model = job.modelPinned ? job.model : null;
@@ -196,8 +208,11 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
   // Recommend a swarm (Neon coordinates, Hydrogen workers) only when it pays for itself: independent
   // subtasks, a machine-checkable verify command, and enough quota to absorb the extra workers.
   const swarm = mode !== 'saver' && ['gemini', 'agy'].includes(provider.id)
+    && job.access === 'workspace' && job.isolate === true
     && Number(job.independentSubtasks) >= SWARM_MIN_SUBTASKS && Boolean(job.verifyCommand)
     && left >= SWARM_MIN_HEADROOM;
+  // The coordinator needs the stronger tier; workers are chosen by the agent itself.
+  if (swarm && !job.modelPinned) model = provider.models.find((choice) => /neon-high$/i.test(choice)) ?? provider.models.find((choice) => /neon-medium$/i.test(choice)) ?? model;
   return {
     providerId: provider.id,
     model: model ?? null,
@@ -210,7 +225,7 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
       : job.sessionId && job.providerId === provider.id
         ? 'Continued existing provider session'
         : `First eligible provider in the ${job.task} preference order${provider.mode === 'manual' ? ' (manual handoff)' : ''}`)
-      + (tierNote ? `; ${tierNote}` : '') + (warning ? `; warning: ${warning}` : '') + (swarm ? '; swarm recommended' : ''),
+      + (tierNote ? `; ${tierNote}` : '') + (warning ? `; warning: ${warning}` : '') + (learnedNote ? `; learned: ${learnedNote}` : '') + (swarm ? '; swarm launched' : ''),
   };
 }
 
@@ -225,16 +240,15 @@ export function buildRoutingExplanation({ allocation = null, preferences = {}, p
 
   const steps = [
     `1. Your explicit assignments first: pinned agent, saved in-app task routes (${savedTaskCount} configured), then [routes] in allocation.toml (${explicitRouteCount} configured).`,
-    `2. Roles and provisional ratings (${ratedTaskCount} tasks currently ranked by ratings): TOP > STRONG > FAIR > WEAK, with subscription headroom, paid-before-free tier, and file order as tie-breaks. Ratings are provisional until measured on your own tasks (measured ratings are not yet implemented).`,
-    `3. Availability and remaining usage (${readyCount} helper${readyCount === 1 ? '' : 's'} currently ready): skips helpers that are unavailable, cannot edit files for write tasks, or have hit their usage block threshold (default 5% left). Remaining usage above that threshold does not yet re-rank helpers.`,
+    `2. Roles and provisional ratings (${ratedTaskCount} tasks currently ranked by ratings): TOP > STRONG > FAIR > WEAK, with subscription headroom, paid-before-free tier, and file order as tie-breaks. Ratings are only a starting point: once an agent has at least 5 finished jobs of a kind, its real success rate and speed on your project can move it ahead of an agent that is otherwise equal, if it is clearly better (20% or more).`,
+    `3. Availability and remaining usage (${readyCount} helper${readyCount === 1 ? '' : 's'} currently ready): skips helpers that are unavailable, cannot edit files for write tasks, or have hit their usage block threshold (default 5% left). Beyond that, an agent running low on usage is placed behind agents with comfortable headroom, and your usage mode (Saver, Balanced or Max) sets how early that happens.`,
   ];
   steps.push('Project roles (Planner, Builder, Explorer, Reviewer) resolve in this order: 1. a pane assignment in the app; 2. [team] in the project jackalope.toml; 3. [routes] in ~/.mux/allocation.toml; 4. role/rating defaults and the project agents list. The Project team panel shows which rule chose each role.');
   return {
     title: 'How Jackalope chooses a helper',
     paragraphs: steps,
     notYetImplemented: [
-      'Measured ratings from your own past task outcomes (ratings are provisional).',
-      'Dynamic re-ranking by remaining usage above the block threshold.',
+      'Learning from agents that were never tried on a kind of task (an agent with fewer than 5 finished jobs keeps its default place).',
     ],
     counts: { savedTaskCount, explicitRouteCount, ratedTaskCount, readyCount },
   };

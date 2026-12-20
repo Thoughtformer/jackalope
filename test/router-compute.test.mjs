@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { learnStats } from '../src/learning.mjs';
 import { initialPreferences, routeJob, usageHeadroom } from '../src/workflows.mjs';
 
 const now = Date.now();
@@ -84,10 +85,41 @@ test('modes, spend-before-reset, early warning and swarm recommendation', () => 
   const warned = routeJob({ ...job, task: 'architecture' }, [providers[1]], { gemini: reading(10) }, initialPreferences, now);
   assert.match(warned.warning, /10%/);
   // Swarm needs subtasks, a verify command, headroom, and a non-Saver mode.
-  const big = { ...job, independentSubtasks: 4, verifyCommand: ['node', '--test'] };
+  const big = { ...job, access: 'workspace', isolate: true, independentSubtasks: 4, verifyCommand: ['node', '--test'] };
   assert.equal(routeJob(big, [providers[1]], {}, initialPreferences, now).swarm, true);
   assert.equal(routeJob(big, [providers[1]], { gemini: reading(35) }, initialPreferences, now).swarm, false);
   assert.equal(routeJob(big, [providers[1]], {}, { ...initialPreferences, routingMode: 'saver' }, now).swarm, false);
   assert.equal(routeJob({ ...big, independentSubtasks: 2 }, [providers[1]], {}, initialPreferences, now).swarm, false);
   assert.equal(routeJob(big, [providers[0]], {}, initialPreferences, now).swarm, false);
+  // A swarm is only for isolated workspace jobs, and it gets the coordinator tier.
+  assert.equal(routeJob({ ...big, isolate: false }, [providers[1]], {}, initialPreferences, now).swarm, false);
+  assert.equal(routeJob({ ...big, access: 'read-only' }, [providers[1]], {}, initialPreferences, now).swarm, false);
+  assert.equal(routeJob(big, [providers[1]], {}, initialPreferences, now).model, 'gemini-neon-high');
 });
+
+const history = (task, provider, outcomes, minutes) => outcomes.map((pass, index) => ({
+  id: provider + index, type: 'managed', task, status: pass ? 'completed' : 'failed',
+  attempts: [{ providerId: provider, startedAt: '2026-01-01T00:00:00.000Z', endedAt: new Date(Date.parse('2026-01-01T00:00:00.000Z') + minutes * 60_000).toISOString() }],
+}));
+
+test('past results break ties between agents with similar quota, but never override a pin or a thin record', () => {
+  const task = { ...job, task: 'implementation' };
+  // Codex is first by default; Gemini has finished the same work reliably and quickly.
+  const jobs = [...history('implementation', 'codex', [true, false, false, true, false, false], 8),
+    ...history('implementation', 'gemini', [true, true, true, true, true, true], 3)];
+  const stats = learnStats(jobs);
+  const learned = routeJob(task, providers, {}, initialPreferences, now, undefined, stats);
+  assert.equal(learned.providerId, 'gemini');
+  assert.match(learned.routeReason, /learned: gemini has done implementation work better here/);
+  // Without history the default order stands.
+  assert.equal(routeJob(task, providers, {}, initialPreferences, now).providerId, 'codex');
+  // A pinned provider and an explicit user order are never overridden.
+  assert.equal(routeJob({ ...task, providerId: 'codex', providerPinned: true }, providers, {}, initialPreferences, now, undefined, stats).providerId, 'codex');
+  const saved = { ...initialPreferences, routes: { implementation: ['codex', 'gemini'] } };
+  assert.equal(routeJob(task, providers, {}, saved, now, undefined, stats).providerId, 'codex');
+  // Fewer than five outcomes is not a track record.
+  assert.equal(routeJob(task, providers, {}, initialPreferences, now, undefined, learnStats(jobs.slice(0, 4).concat(jobs.slice(6, 9)))).providerId, 'codex');
+  // Quota still wins: a tight learned favourite is not chosen over a comfortable agent.
+  assert.equal(routeJob(task, providers, { gemini: reading(20) }, initialPreferences, now, undefined, stats).providerId, 'codex');
+});
+

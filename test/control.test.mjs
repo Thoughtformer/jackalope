@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
 import { routeJob, initialPreferences, workflows } from '../src/workflows.mjs';
-import { checkWorktreeOwnership, createJobWorktree, initVersionHistory, normalizeAllowedPaths } from '../src/git-workspace.mjs';
+import { checkWorktreeOwnership, snapshotWorktree, createJobWorktree, initVersionHistory, normalizeAllowedPaths } from '../src/git-workspace.mjs';
 import { readAllocation } from '../src/allocation.mjs';
 
 const providers = [
@@ -278,4 +278,57 @@ test('job.verify loads jackalope.toml from trusted repo root, labels project che
   await bareFx.control.handle('job.run', { jobId: bareJob.id });
   await waitFor(bareFx.control, bareJob.id, 'completed');
   await assert.rejects(bareFx.control.handle('job.verify', { jobId: bareJob.id }), { statusCode: 400 });
+});
+
+test('owning three disjoint paths with a project verify command launches a swarm with the coordinator tier', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'jackalope-swarm-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true, maxRetries: 4 }));
+  for (const area of ['a', 'b', 'c']) { mkdirSync(join(repo, area)); writeFileSync(join(repo, area, 'x.txt'), area); }
+  writeFileSync(join(repo, 'jackalope.toml'), `verify_command = [${JSON.stringify(process.execPath)}, "--version"]\n`, 'utf8');
+  initVersionHistory(repo);
+  const requests = [];
+  const { control, note } = await fixture(t, async (request) => { requests.push(request); return result(); }, { root: repo });
+
+  const swarm = await control.handle('job.create', { noteId: note.id, providerId: 'gemini', access: 'workspace', isolate: true, allowedPaths: ['a', 'b', 'c'], requireSignoff: false });
+  assert.equal(swarm.independentSubtasks, 3);
+  assert.deepEqual(swarm.verifyCommand, [process.execPath, '--version']);
+  await control.handle('job.approve', { jobId: swarm.id });
+  await control.handle('job.run', { jobId: swarm.id });
+  const done = await waitFor(control, swarm.id, 'completed');
+  assert.equal(done.swarm, true);
+  assert.equal(done.model, 'gemini-neon-high');
+  assert.match(done.routeReason, /swarm launched/);
+  assert.match(requests[0].prompt, /Swarm run chosen by the router/);
+  assert.match(requests[0].prompt, /at most 3 independent subtasks/);
+
+  // Two owned paths is not enough to pay for a swarm, and a bad count is refused.
+  const small = await control.handle('job.create', { noteId: note.id, providerId: 'gemini', access: 'workspace', isolate: true, allowedPaths: ['a', 'b'], requireSignoff: false });
+  await control.handle('job.approve', { jobId: small.id });
+  await control.handle('job.run', { jobId: small.id });
+  assert.equal((await waitFor(control, small.id, 'completed')).swarm, false);
+  await assert.rejects(control.handle('job.create', { noteId: note.id, independentSubtasks: 99 }), { statusCode: 400 });
+});
+
+test('files the app wrote before launch are not blamed on the agent, but any later change to them is', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'jackalope-baseline-'));
+  try {
+    mkdirSync(join(repo, 'a'));
+    writeFileSync(join(repo, 'a', 'x.txt'), 'x');
+    initVersionHistory(repo);
+    writeFileSync(join(repo, 'AGENTS.md'), 'kit v1');
+    const baseline = snapshotWorktree(repo);
+    assert.deepEqual(Object.keys(baseline), ['AGENTS.md']);
+    const check = () => checkWorktreeOwnership(repo, ['a'], null, baseline);
+    assert.equal(check().passed, true);
+    writeFileSync(join(repo, 'a', 'x.txt'), 'changed by the agent');
+    assert.equal(check().passed, true);
+    writeFileSync(join(repo, 'AGENTS.md'), 'kit v1 plus agent edit');
+    assert.deepEqual(check().disallowed, ['AGENTS.md']);
+    writeFileSync(join(repo, 'AGENTS.md'), 'kit v1');
+    writeFileSync(join(repo, 'other.txt'), 'outside');
+    assert.deepEqual(check().disallowed, ['other.txt']);
+    assert.deepEqual(checkWorktreeOwnership(repo, ['a'], null).disallowed.sort(), ['AGENTS.md', 'other.txt']);
+  } finally {
+    rmSync(repo, { recursive: true, force: true, maxRetries: 4 });
+  }
 });
