@@ -1,4 +1,5 @@
 import { learnedPick } from './learning.mjs';
+import { readGuard } from './run-guard.mjs';
 
 export const taskRoutes = {
   requirements: ['codex', 'gemini'],
@@ -207,7 +208,7 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
     : null;
   // Recommend a swarm (Neon coordinates, Hydrogen workers) only when it pays for itself: independent
   // subtasks, a machine-checkable verify command, and enough quota to absorb the extra workers.
-  const swarm = mode !== 'saver' && ['gemini', 'agy'].includes(provider.id)
+  const swarm = mode !== 'saver' && readGuard(preferences).swarm && ['gemini', 'agy'].includes(provider.id)
     && job.access === 'workspace' && job.isolate === true
     && Number(job.independentSubtasks) >= SWARM_MIN_SUBTASKS && Boolean(job.verifyCommand)
     && left >= SWARM_MIN_HEADROOM;

@@ -48,6 +48,8 @@ button:disabled { opacity: .54; cursor: default; }
 .primary { color: var(--phosphor-ink); background: var(--phosphor); border-color: var(--phosphor); font-weight: 700; }
 .primary:not(:disabled):hover { background: var(--phosphor-bright); }
 .quiet { color: var(--muted); background: transparent; }
+.danger { color: #fff; background: #b3261e; border-color: #b3261e; font-weight: 700; }
+.danger:not(:disabled):hover { background: #d0382e; }
 .btn {
   display: inline-flex;
   align-items: center;

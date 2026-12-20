@@ -20,10 +20,10 @@ const providers = [
 
 const result = (text = 'Fixture output') => ({ ok: true, text, exitCode: 0, usage: { inputTokens: 2, outputTokens: 3 }, sessionId: 'fixture-session' });
 
-async function fixture(t, runProvider = async () => result(), { root = process.cwd() } = {}) {
+async function fixture(t, runProvider = async () => result(), { root = process.cwd(), ...extra } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-control-'));
   const base = openStore(':memory:');
-  const control = createControl({ root, base, stateDirectory: dir,
+  const control = createControl({ root, base, stateDirectory: dir, ...extra,
     adapters: { discoverProviders: async () => providers, runProvider,
       // Keep the suite independent of the developer's real Claude Code files.
       readClaudeRateLimits: () => null, readClaudeLocalUsage: () => null,
@@ -331,4 +331,65 @@ test('files the app wrote before launch are not blamed on the agent, but any lat
   } finally {
     rmSync(repo, { recursive: true, force: true, maxRetries: 4 });
   }
+});
+
+test('the run guard pauses dispatch, enforces limits, stops runaway jobs and the kill switch aborts running work', async (t) => {
+  let release;
+  const aborted = [];
+  const { control, note } = await fixture(t, (request) => new Promise((resolve) => {
+    request.signal.addEventListener('abort', () => { aborted.push(true); resolve({ ok: false, error: 'aborted' }); });
+    release = () => resolve(result('finished'));
+  }));
+  const make = async () => control.handle('job.create', { noteId: note.id, task: 'implementation', requireSignoff: false });
+
+  // Paused: nothing starts, and resuming allows it again.
+  await control.handle('preference.save', { preferences: { guard: { paused: true } } });
+  const first = await make();
+  await assert.rejects(control.handle('job.run', { jobId: first.id }), /paused/);
+  await control.handle('runs.resume', {});
+  // Concurrency limit of 1.
+  await control.handle('preference.save', { preferences: { guard: { maxConcurrent: 1 } } });
+  await control.handle('job.run', { jobId: first.id });
+  const second = await make();
+  await assert.rejects(control.handle('job.run', { jobId: second.id }), /already running \(limit 1\)/);
+  await assert.rejects(control.handle('preference.save', { preferences: { guard: { maxConcurrent: 500 } } }), { statusCode: 400 });
+
+  // The kill switch pauses, aborts the running job and reports what it did.
+  const stopped = await control.handle('runs.stopAll', {});
+  assert.deepEqual(stopped, { paused: true, stopped: 1 });
+  assert.equal(control.snapshot().jobs.find((job) => job.id === first.id).status, 'cancelled');
+  await delay(300);
+  // Either the provider had not started yet (and never will) or it was told to stop.
+  assert.ok(aborted.length === 1 || release === undefined);
+  assert.equal(control.snapshot().preferences.guard.paused, true);
+  await assert.rejects(control.handle('job.run', { jobId: second.id }), /paused/);
+  release?.();
+});
+
+test('a job that runs past the time limit is stopped and keeps its work', async (t) => {
+  const { control, note } = await fixture(t, (request) => new Promise((resolve) => {
+    request.signal.addEventListener('abort', () => resolve({ ok: false, error: 'aborted' }));
+  }), { jobLimitMs: 40 });
+  const job = await control.handle('job.create', { noteId: note.id, task: 'implementation', requireSignoff: false });
+  await control.handle('job.run', { jobId: job.id });
+  const ended = await waitFor(control, job.id, 'failed');
+  assert.equal(ended.timedOut, true);
+  assert.match(JSON.stringify(control.snapshot().events), /run limit/);
+});
+
+test('the snapshot recommends a model switch from the work in flight and the model the person says is running', async (t) => {
+  const { control, note } = await fixture(t, async () => ({ ok: false, error: 'boom' }));
+  assert.equal(control.snapshot().modelAdvice.switch, false);
+  await control.handle('preference.save', { preferences: { orchestratorModel: 'Sonnet' } });
+  for (let index = 0; index < 2; index += 1) {
+    const job = await control.handle('job.create', { noteId: note.id, task: 'implementation', requireSignoff: false });
+    await control.handle('job.run', { jobId: job.id });
+    await waitFor(control, job.id, 'failed');
+  }
+  const advice = control.snapshot().modelAdvice;
+  assert.deepEqual([advice.recommended, advice.switch, advice.direction], ['deep', true, 'up']);
+  assert.match(advice.reasons[0], /2 recent implementation jobs failed/);
+  await control.handle('preference.save', { preferences: { orchestratorModel: 'Opus' } });
+  assert.equal(control.snapshot().modelAdvice.switch, false);
+  await assert.rejects(control.handle('preference.save', { preferences: { orchestratorModel: 'x'.repeat(200) } }), { statusCode: 400 });
 });

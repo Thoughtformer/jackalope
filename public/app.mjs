@@ -1823,7 +1823,27 @@ modeSelect.title = 'How aggressively Jackalope spares your usage when choosing a
 modeSelect.addEventListener('change', () => perform('preference.save', { preferences: { routingMode: modeSelect.value } }));
 const modeLabel = item('label', null, 'check');
 modeLabel.append('Usage mode ', modeSelect);
-routingForm.after(routeChips, modeLabel, askLabel);
+// Kill switch: one click pauses everything and stops running jobs; one click resumes.
+const runsState = item('span', '', 'usage-chip');
+const stopRuns = button('Stop all runs', async () => {
+  if (state.preferences.guard?.paused) await perform('runs.resume', {}, { success: 'Runs resumed.' });
+  else if (window.confirm('Stop every running job and pause new work until you resume?')) await perform('runs.stopAll', {}, { success: 'All runs stopped and paused.' });
+}, { variant: 'danger' });
+stopRuns.title = 'Stops running jobs and pauses new ones. Work is preserved.';
+const runsRow = item('div', null, 'check');
+runsRow.append(stopRuns, runsState);
+// Which model is orchestrating, and whether Jackalope thinks it is time to change.
+const orchestratorSelect = item('select');
+orchestratorSelect.setAttribute('aria-label', 'Orchestrating model');
+for (const [value, label] of [['', 'Not set'], ['Haiku', 'Haiku'], ['Sonnet', 'Sonnet'], ['Opus', 'Opus']]) {
+  const option = item('option', label); option.value = value; orchestratorSelect.append(option);
+}
+orchestratorSelect.addEventListener('change', () => perform('preference.save', { preferences: { orchestratorModel: orchestratorSelect.value } }));
+const orchestratorLabel = item('label', null, 'check');
+orchestratorLabel.append('Orchestrating model ', orchestratorSelect);
+const adviceChip = item('p', '', 'usage-chip');
+adviceChip.setAttribute('role', 'status');
+routingForm.after(routeChips, modeLabel, orchestratorLabel, adviceChip, askLabel, runsRow);
 
 const routingEditor = item('dialog', null, 'routing-editor');
 document.body.append(routingEditor);
@@ -1932,6 +1952,17 @@ function renderRoutingChips() {
   const { routes = {} } = state.preferences;
   askToggle.checked = Boolean(state.preferences.askBeforeSwitching);
   modeSelect.value = state.preferences.routingMode || 'balanced';
+  orchestratorSelect.value = state.preferences.orchestratorModel || '';
+  const advice = state.modelAdvice;
+  const tierName = { fast: 'a lighter model (Haiku)', balanced: 'a balanced model (Sonnet)', deep: 'a deeper model (Opus)' };
+  adviceChip.hidden = !advice?.switch;
+  adviceChip.textContent = advice?.switch ? `Switch recommended: ${tierName[advice.recommended]}. ${advice.reasons[0]}.` : '';
+  adviceChip.title = advice ? [...advice.reasons, advice.note].filter(Boolean).join('\n') : '';
+  const paused = Boolean(state.preferences.guard?.paused);
+  stopRuns.textContent = paused ? 'Resume runs' : 'Stop all runs';
+  stopRuns.classList.toggle('danger', !paused);
+  runsState.textContent = paused ? 'Paused: nothing new will start' : '';
+  runsState.hidden = !paused;
   const names = new Map(getProviders().map(({ id, label }) => [id, label]));
   const label = (id) => names.get(id) ?? id;
   const chip = (text, title) => {

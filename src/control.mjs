@@ -15,13 +15,15 @@ import { loadProjectProfile } from './project-profile.mjs';
 import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { learnStats } from './learning.mjs';
+import { adviseModel } from './model-advice.mjs';
+import { dispatchBlock, mergeGuard, readGuard, startsInLastHour } from './run-guard.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { canWrite, listConfigBackups, loadAllocation, restoreConfigBackup, saveAllocationRoutes, updateAgentAllocation } from './allocation-config.mjs';
 import { disableAgent, isPrerequisiteAvailable, loadAgentCatalog, onboardAgent, probeAgentSignInStatus, redactAndCap } from './onboard.mjs';
 import { writeInstallLog } from './install-log.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
-import { buildRoutingExplanation, currentUsage, explainRouteChoice, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, taskRoutes, ROUTING_MODES, usageBlocked, workflows } from './workflows.mjs';
+import { buildRoutingExplanation, usageHeadroom, currentUsage, explainRouteChoice, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, taskRoutes, ROUTING_MODES, usageBlocked, workflows } from './workflows.mjs';
 import { seedStarterTemplates } from './starter-templates.mjs';
 import { computeWorkflowRequirements, formatRequirementsPrompt } from './workflow-requirements.mjs';
 import { appendActivity } from './activity-record.mjs';
@@ -194,7 +196,7 @@ export function detectedSkillAgents(root, running) {
 
 export const CONTROL_SCHEMA_VERSION = 1;
 
-export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff, openSignInTerminal, quotaPollMs = 120_000 }) {
+export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff, openSignInTerminal, quotaPollMs = 120_000, jobLimitMs = null }) {
   const db = new DatabaseSync(join(stateDirectory, 'control.db'), { timeout: 10_000 });
   const currentVersion = db.prepare('PRAGMA user_version').get()?.user_version ?? 0;
   if (currentVersion > CONTROL_SCHEMA_VERSION) {
@@ -1021,6 +1023,11 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       const job = findJob(current, id);
       if (job.status !== 'queued') throw makeError(409, 'Job must be queued');
       if (!ready(current, job)) throw makeError(409, 'Finish the required workflow steps first');
+      const blocked = dispatchBlock(readGuard(current.preferences), { running: active.size, startsLastHour: startsInLastHour(current.jobs, clock()) });
+      if (blocked) {
+        if (fromWorkflow) return null;
+        throw makeError(409, blocked);
+      }
       if (job.access === 'workspace' && !job.isolate && [...active.values()].some((item) => item.access === 'workspace' && !item.isolate)) {
         if (fromWorkflow) return null;
         throw makeError(409, 'A workspace writer is already running');
@@ -1063,6 +1070,19 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
 
     const controller = new AbortController();
     const { job } = launch;
+    const limitMs = jobLimitMs ?? readGuard(state().preferences).maxJobMinutes * 60_000;
+    const timer = setTimeout(() => {
+      if (closing) return;
+      mutate((current) => {
+        const live = findJob(current, id);
+        if (live.status !== 'running') return;
+        live.timedOut = true;
+        checkpoint(current, live, 'Time limit reached');
+        transition(current, live, 'failed', `Stopped after ${limitMs < 60_000 ? `${Math.round(limitMs / 1000)} seconds` : `${Math.round(limitMs / 60_000)} minutes`} (the run limit). Work was preserved.`);
+      });
+      controller.abort();
+    }, limitMs);
+    timer.unref?.();
     const promise = Promise.resolve().then(async () => {
       if (prelaunch !== false) {
         const check = typeof prelaunch === 'function'
@@ -1084,6 +1104,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         const baseline = snapshotWorktree(launch.cwd);
         mutate((current) => { const live = findJob(current, id); if (live.worktree) live.worktree.baseline = baseline; });
       }
+      if (controller.signal.aborted) return { ok: false, error: 'Run was stopped before the provider started' };
       return adapters.runProvider({
         providerId: job.providerId, model: job.model, effort: job.effort, sessionId: job.sessionId,
         prompt: launch.prompt, cwd: launch.cwd, signal: controller.signal,
@@ -1108,7 +1129,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         const output = counts.outputTokens ?? counts.output_tokens;
         const total = counts.totalTokens ?? counts.total_tokens;
         attempt.tokens = total ?? (Number.isFinite(input) && Number.isFinite(output) ? input + output : null);
-        if (changed.status === 'cancelled') return false;
+        if (changed.status === 'cancelled' || changed.timedOut) return false;
         changed.output = redact(result.text || result.error).slice(-30000);
         changed.exitCode = result.exitCode ?? null;
         changed.sessionId = result.sessionId ?? changed.sessionId;
@@ -1163,6 +1184,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         transition(current, currentJob, 'failed', 'Could not record the provider outcome. Review the evidence.');
       });
     }).finally(() => {
+      clearTimeout(timer);
       if (active.get(id)?.controller === controller) active.delete(id);
       if (fromWorkflow && !closing) pump();
     });
@@ -1351,6 +1373,24 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         });
       case 'job.run':
         return dispatch(input.jobId, Boolean(state().jobs.find((item) => item.id === input.jobId)?.workflowRunId));
+      case 'runs.stopAll': {
+        // Kill switch: pause first so nothing new starts, then cancel everything that is running.
+        const stopped = mutate((current) => {
+          current.preferences.guard = { ...readGuard(current.preferences), paused: true };
+          const running = current.jobs.filter((job) => job.status === 'running');
+          for (const job of running) transition(current, job, 'cancelled', 'Stopped by the Stop all runs switch');
+          record(current, 'guard', `Runs paused. ${running.length} running job(s) stopped.`);
+          return running.map((job) => job.id);
+        });
+        for (const jobId of stopped) active.get(jobId)?.controller.abort();
+        return { paused: true, stopped: stopped.length };
+      }
+      case 'runs.resume':
+        return mutate((current) => {
+          current.preferences.guard = { ...readGuard(current.preferences), paused: false };
+          record(current, 'guard', 'Runs resumed.');
+          return { paused: false };
+        });
       case 'job.cancel': {
         const result = mutate((current) => {
           const job = findJob(current, input.jobId);
@@ -2407,6 +2447,13 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             }
             current.preferences.keybindings = clean;
           }
+          if (values.orchestratorModel !== undefined) {
+            if (typeof values.orchestratorModel !== 'string' || values.orchestratorModel.length > 80) throw makeError(400, 'Invalid model name');
+            current.preferences.orchestratorModel = values.orchestratorModel.trim();
+          }
+          if (values.guard !== undefined) {
+            try { current.preferences.guard = mergeGuard(current.preferences, values.guard); } catch (error) { throw makeError(400, error.message); }
+          }
           if (values.routingMode !== undefined) {
             if (!Object.hasOwn(ROUTING_MODES, values.routingMode)) throw makeError(400, 'Choose Saver, Balanced or Max');
             current.preferences.routingMode = values.routingMode;
@@ -2508,6 +2555,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           .sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
         jobs: [...legacy.jobs.map((job) => ({ ...job, type: 'baseline' })), ...current.jobs],
         providers, workflows: workflowFiles, tasks: taskLabels, skills: current.skills, preferences: { ...current.preferences, workflowsFolder: folder },
+        modelAdvice: adviseModel({ jobs: current.jobs, current: current.preferences.orchestratorModel || null,
+          headroom: usageHeadroom(current.observations[providers.find((provider) => isClaudeProviderId(provider.id))?.id], clock()) }),
         usage: providers.map((provider) => {
           const nowMs = clock();
           const manifest = agentRegistry.byProviderId.get(provider.id) ?? agentRegistry.byId.get(provider.id);
