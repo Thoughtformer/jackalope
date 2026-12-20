@@ -57,3 +57,14 @@ test('doctor keeps checking other agents when one agent can no longer be reached
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('every npm install in the shipped agent catalog is pinned to an exact version', async () => {
+  const { loadAgentCatalog } = await import('../src/onboard.mjs');
+  const { entries } = await loadAgentCatalog();
+  const npmInstalls = entries.filter((entry) => entry.shipped).flatMap((entry) =>
+    Object.entries(entry.install).filter(([, command]) => /^npm\s+/i.test(command)).map(([platform, command]) => ({ id: entry.id, platform, command })));
+  assert.ok(npmInstalls.length > 0, 'expected at least one npm-based install (Codex)');
+  for (const { id, platform, command } of npmInstalls) {
+    assert.match(command, /(?:^|\s)(?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+(?:-[\w.]+)?\s*$/, `${id} (${platform}) must pin an exact version: ${command}`);
+  }
+});

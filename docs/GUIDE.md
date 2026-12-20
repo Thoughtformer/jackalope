@@ -143,7 +143,7 @@ Manage agents in **Accounts → CLI providers** (grouped under **Your agents**, 
 | Agent | How it installs (Windows) | How it signs in | Status command |
 |---|---|---|---|
 | **Claude Code** (`claude`) | `irm https://claude.ai/install.ps1 \| iex` | Opens documented browser sign-in (`claude auth login`) | `claude auth status` |
-| **Codex** (`codex`) | `npm install -g --prefix "$env:LOCALAPPDATA\Jackalope\tools" @openai/codex` (uses bundled `npm.cmd`) | Opens documented browser sign-in (`codex login`) | `codex login status` |
+| **Codex** (`codex`) | `npm install -g --prefix "$env:LOCALAPPDATA\Jackalope\tools" @openai/codex@0.179.0` (uses bundled `npm.cmd`) | Opens documented browser sign-in (`codex login`) | `codex login status` |
 | **Antigravity** (`agy`) | `irm https://antigravity.google/cli/install.ps1 \| iex` | Opens a visible terminal pane running `agy login` (OAuth cached in OS keyring; signs in inside the terminal, never a browser-wait dialog) | `agy login --status` |
 
 **Gemini CLI** (`gemini`, enterprise accounts only) and **Aider** (`aider`) are listed under **More agents** as manual-install entries with links to their official install pages. Neither has a documented sign-in status command in Jackalope, so they show **Installed** once detected.
