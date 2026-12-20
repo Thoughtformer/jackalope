@@ -293,6 +293,8 @@ sealed class WorkbenchHost : Form
             ? info.EnvironmentVariables["PATH"]
             : Environment.GetEnvironmentVariable("PATH");
         info.EnvironmentVariables["PATH"] = NodeRuntime.BuildProcessPath(currentPath, nodeResolution.BundledDir, toolsDir);
+        // Lets the server notice if this window process disappears without a clean shutdown.
+        info.EnvironmentVariables["JACKALOPE_HOST_PID"] = Process.GetCurrentProcess().Id.ToString();
 
         var proc = Process.Start(info);
         if (proc != null) {

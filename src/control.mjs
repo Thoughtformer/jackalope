@@ -2597,6 +2597,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         git: getGitCapability(),
       };
     },
+    // Jobs still running inside this server; the host watchdog waits for these before exiting.
+    activeJobCount: () => active.size,
     async close() {
       closing = true;
       for (const run of active.values()) run.controller.abort();

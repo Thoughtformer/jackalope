@@ -347,6 +347,12 @@ export async function startWorkspace({
   dataDir = process.env.JACKALOPE_SHOWCASE_DATA_DIR,
   showcaseProject = process.env.JACKALOPE_SHOWCASE_PROJECT,
   resetShowcase = process.env.JACKALOPE_RESET_SHOWCASE === '1',
+  // The desktop host's process id. If it disappears (crash, force-quit) this server
+  // would otherwise run on unseen, holding the instance lock and its port.
+  hostPid = Number(process.env.JACKALOPE_HOST_PID),
+  hostWatchMs = 5_000,
+  hostDrainMaxMs = 2 * 60 * 60 * 1000,
+  onHostGone,
 } = {}) {
   const showcaseMode = Boolean(showcase);
   if (showcaseMode) {
@@ -776,17 +782,19 @@ export async function startWorkspace({
     throw error;
   }
 
-  return {
+  let hostTimer;
+  const workspace = {
     origin,
     token: apiToken,
     bootstrapUrl: `${origin}/auth?n=${bootstrapNonce}`,
-    close() {
+    close({ keepTerminals = false } = {}) {
+      clearInterval(hostTimer);
       closePromise ??= (async () => {
         const closed = new Promise((resolveClose) => server.close(resolveClose));
         const checks = [...running.values()];
         for (const { child } of checks) child.kill();
         await Promise.all(checks.map(({ finished }) => finished));
-        await Promise.allSettled([control.close(), workbench.close()]);
+        await Promise.allSettled([control.close(), workbench.close({ keepTerminals })]);
         await closed;
         store.close();
         instanceLock.release();
@@ -794,6 +802,30 @@ export async function startWorkspace({
       return closePromise;
     },
   };
+
+  if (Number.isSafeInteger(hostPid) && hostPid > 0 && hostPid !== process.pid) {
+    const hostAlive = () => {
+      try { process.kill(hostPid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+    };
+    let goneSince = null;
+    hostTimer = setInterval(async () => {
+      if (closePromise) return;
+      if (hostAlive()) { goneSince = null; return; }
+      goneSince ??= Date.now();
+      // Jobs run inside this server; let them finish rather than lose their results.
+      const busy = control.activeJobCount() + running.size;
+      if (busy > 0 && Date.now() - goneSince < hostDrainMaxMs) return;
+      clearInterval(hostTimer);
+      // Terminals live in the herdr daemon and are deliberately left running.
+      if (onHostGone) await onHostGone(workspace);
+      else {
+        await workspace.close({ keepTerminals: true }).catch(() => {});
+        process.exit(0);
+      }
+    }, hostWatchMs);
+    hostTimer.unref?.();
+  }
+  return workspace;
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

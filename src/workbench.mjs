@@ -1784,10 +1784,11 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       if (!Object.hasOwn(actions, action)) throw fault(404, 'Unknown workbench action.');
       return actions[action](input);
     },
-    async close() {
+    // keepTerminals: leave terminals running in the herdr daemon (used when the window is already gone).
+    async close({ keepTerminals = false } = {}) {
       closing = true;
       await Promise.allSettled([
-        shutdown ??= stopTerminals(),
+        ...(keepTerminals ? [] : [shutdown ??= stopTerminals()]),
         ...[...previews.values()].map((preview) => preview.stop()),
       ]);
       sessions.clear();
