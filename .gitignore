@@ -11,3 +11,11 @@
 
 # Local agent scratchpads
 /.agent/
+
+# Build artifacts and key material must never be committed (see AGENTS.md)
+*.exe
+*.dll
+*.zip
+*.pfx
+*.p12
+*.pem

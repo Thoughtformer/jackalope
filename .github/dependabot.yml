@@ -1,0 +1,13 @@
+# The app has no runtime npm dependencies, so the only thing to keep current is the
+# GitHub Actions used by CI. Updates arrive as pull requests that CI itself vets.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: 'ci'
