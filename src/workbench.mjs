@@ -17,7 +17,7 @@ import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } 
 import { inspectProjectSetup, runProjectSetup } from './project-setup.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
-import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, ROSTER_FILE, buildMusterRoster, buildRolePreamble, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
+import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, buildRolePreamble, prepareProjectTeam, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { loadAllocation } from './allocation-config.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
@@ -738,14 +738,9 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     setTimeout(tick, 500).unref?.();
   }
 
-  /** Writes the roster only when the team changed, so every muster and role send sees the same file. */
-  function ensureRoster(root, snap) {
-    const text = buildMusterRoster({ roles: snap.roles, project: basename(root), profile: snap.profile });
-    const file = join(root, ROSTER_FILE);
-    let current = null;
-    try { current = readFileSync(file, 'utf8'); } catch {}
-    if (current !== text) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text, 'utf8'); }
-    return ROSTER_FILE;
+  /** Charters and roster on disk for this project, so an agent finds them before its first prompt. */
+  function prepareTeamFiles(root) {
+    try { const snap = teamSnapshot(root); return prepareProjectTeam(root, snap, { libraryDir: join(stateDirectory, 'roles') }); } catch { return { prepared: false, files: [], roster: null }; }
   }
 
   function sendRoleToSession(session, { update = false, wait = true } = {}) {
@@ -755,7 +750,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     const roles = rolesForAgent(snap.roles, session.agent);
     session.profileVersion = profileVersion(session.projectRoot);
     if (!roles.length) return false;
-    try { ensureRoleFiles(session.projectRoot, roles, { libraryDir: join(stateDirectory, 'roles') }); ensureRoster(session.projectRoot, snap); } catch {}
+    prepareTeamFiles(session.projectRoot);
     const text = buildRolePreamble({ roles, project: basename(session.projectRoot), profile: snap.profile, update });
     const logSent = () => {
       try {
@@ -1424,12 +1419,15 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     },
     'tool.projectSetupRun': async ({ rangeId, consent, createInitialCommit = false, createStarterProfile = false, readyAgents = [] }) => {
       const root = rangeRoot(rangeId);
-      return runProjectSetup(root, {
+      const outcome = await runProjectSetup(root, {
         consent: consent === true,
         createInitialCommit: createInitialCommit === true,
         createStarterProfile: createStarterProfile === true,
         readyAgents: Array.isArray(readyAgents) ? readyAgents : [],
       });
+      // A starter team may have just been written: put the charters in place and brief any agent already open.
+      try { prepareTeamFiles(root); syncOpenPanes(root); } catch {}
+      return outcome;
     },
     'tool.teamGet': ({ rangeId, paneAssignments = {} }) => {
       const root = rangeRoot(rangeId);
@@ -1457,6 +1455,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       const registry = loadTrustedRegistry({ stateDir: stateDirectory });
       try {
         const result = saveProjectProfile(root, edits, { registry });
+        if (result.changed.length) prepareTeamFiles(root);
         const updated = result.changed.length ? syncOpenPanes(root) : 0;
         return { ...result, panesUpdated: updated };
       } catch (error) { throw fault(400, error.message); }
@@ -1471,7 +1470,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       if (!snap.profile.found || !snap.profile.team) throw fault(400, 'No team is set for this project yet. Open Project team and press "Use recommended team", then Save.');
       const assigned = TEAM_ROLES.filter((r) => snap.roles[r]?.agent);
       ensureRoleFiles(root, assigned, { libraryDir: join(stateDirectory, 'roles') });
-      const roster = ensureRoster(root, snap);
+      const roster = writeRoster(root, snap);
       const open = [...sessions.values()].filter((s) => s.active && s.projectRoot === root && s.agent);
       const briefed = [];
       for (const session of open) {
@@ -1496,11 +1495,20 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       const profile = loadProjectProfile(root);
       if (profile.team?.enabled === false) throw fault(409, 'Orchestration is off for this project. Turn it on at the top of Project team.');
       ensureRoleFiles(root, [roleKey], { libraryDir: join(stateDirectory, 'roles') });
+      // Assigning a role is a decision, so keep it: later sessions in this project are then briefed automatically.
+      let saved = false;
+      try {
+        if (profile.team?.[roleKey] !== session.agent) {
+          saveProjectProfile(root, { team: { [roleKey]: session.agent } }, { registry: loadTrustedRegistry({ stateDir: stateDirectory }) });
+          saved = true;
+        }
+      } catch {}
+      prepareTeamFiles(root);
       const text = buildRolePreamble({ roles: [roleKey], project: basename(root), profile });
       session.lastInputAt = Date.now();
       session.input(`${text}\r`);
       try { appendActivity(root, { agentId: session.agent, paneName: session.terminalName ?? '', eventType: 'role.injected', detail: `Sent role preamble (${ROLE_LABELS[roleKey]}) from the Roles library` }); } catch {}
-      return { sent: true, charter: ROLE_FILES[roleKey] };
+      return { sent: true, charter: ROLE_FILES[roleKey], saved };
     },
     'tool.teamVerify': async ({ rangeId }) => {
       const root = rangeRoot(rangeId);
@@ -1583,6 +1591,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
           profileVersion: profileVersion(folder.path),
         }));
         if (manifest && !closing && session.active) {
+          prepareTeamFiles(folder.path);
           const launchLine = buildAgentLaunchLine(manifest, effectiveMode);
           session.input(`${launchLine}\r`);
           try { sendRoleToSession(session); } catch {}

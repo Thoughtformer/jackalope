@@ -252,3 +252,51 @@ test('the orchestration switch is per project, defaults to on, survives saves, a
     } finally { rmSync(bare, { recursive: true, force: true }); }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('an orchestrator is briefed automatically: charters and roster are on disk before launch, and the typed message carries its standing orders', async () => {
+  const { prepareProjectTeam, buildMusterRoster } = await import('../src/project-team.mjs');
+  const { loadProjectProfile } = await import('../src/project-profile.mjs');
+  const root = temp();
+  try {
+    writeFileSync(join(root, 'jackalope.toml'), buildStarterProfileToml({ agents: ['claude', 'codex', 'agy'], ownedPaths: ['src/**'] }));
+    const profile = loadProjectProfile(root);
+    const roles = resolveTeam({ profile });
+    const done = prepareProjectTeam(root, { roles, profile });
+    assert.equal(done.prepared, true);
+    assert.equal(existsSync(join(root, '.agent', 'roles', 'orchestrator.md')), true);
+    const roster = readFileSync(join(root, '.agent', 'muster.md'), 'utf8');
+    assert.match(roster, /## Who is who\n- claude: Orchestrator \(`\.agent\/roles\/orchestrator\.md`\), Planner[^\n]*Reviewer/);
+    assert.match(roster, /- codex: Builder/);
+    assert.equal(prepareProjectTeam(root, { roles, profile }).files.length, 0, 'second call changes nothing');
+
+    // The one-line message an orchestrator gets with its first prompt.
+    const brief = buildRolePreamble({ roles: ['orchestrator'], project: 'demo', profile });
+    for (const rule of [/You lead; you do not build/, /Read the project guides before anything else/, /mux task/, /never `hc run --bg`/, /3\+ independent paths/, /Stop all runs/, /Retry once per tier/, /Only you and the user can waive a lean limit/, /Never touch another project/, /Do not start building until the user says go/, /Muster procedure/]) assert.match(brief, rule);
+    assert.equal(/[\r\n]/.test(brief), false);
+    assert.doesNotMatch(buildRolePreamble({ roles: ['builder'], project: 'demo', profile }), /You lead; you do not build/);
+
+    // Off, or no team, prepares nothing.
+    writeFileSync(join(root, 'jackalope.toml'), `${readFileSync(join(root, 'jackalope.toml'), 'utf8').replace('[team]', '[team]\nenabled = false')}`);
+    const offProfile = loadProjectProfile(root);
+    assert.equal(prepareProjectTeam(root, { roles, profile: offProfile }).prepared, false);
+    assert.equal(prepareProjectTeam(root, { roles, profile: { found: false } }).prepared, false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the rule files every agent reads at startup tell it to find its role and follow its charter from the first prompt', () => {
+  for (const name of ['AGENTS.md', 'GEMINI.md']) {
+    const text = readFileSync(new URL(`../kit/${name}`, import.meta.url), 'utf8');
+    assert.match(text, /Your role, from your first reply: if `\.agent\/muster\.md` exists, find your agent in its "Who is who" list/, name);
+    assert.match(text, /only the Orchestrator or the user can waive a lean limit/, name);
+    assert.ok(text.indexOf('mux:managed') < text.indexOf('Your role, from your first reply'), `${name}: inside the managed block`);
+  }
+});
+
+test('assigning a role from the Library is saved to the project, even in a project with no jackalope.toml yet', () => {
+  const root = temp();
+  try {
+    const saved = saveProjectProfile(root, { team: { orchestrator: 'claude' } });
+    assert.deepEqual(saved.changed, ['team.orchestrator']);
+    assert.equal(parseProjectProfile(readFileSync(join(root, 'jackalope.toml'), 'utf8')).team.orchestrator, 'claude');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

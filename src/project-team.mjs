@@ -316,11 +316,45 @@ export function saveProjectProfile(root, edits = {}, { registry = null, actor = 
 
 export const ROSTER_FILE = '.agent/muster.md';
 
+// The Orchestrator's standing orders, typed with its first message so they reach it even before it opens its charter.
+const ORCHESTRATOR_BRIEF = ' You lead; you do not build. Read the project guides before anything else. Delegate by cost with `mux task` (use --dry-run first), never `hc run --bg`. Swarm only for 3+ independent paths on disjoint files with a proving command. Watch usage and honor Stop all runs and the run limits. Retry once per tier, only from a failure report. Only you and the user can waive a lean limit, in the task file. Never touch another project. Say when a different model would help. Do not start building until the user says go. When the user says "muster", run the Muster procedure in your charter.';
+
 /**
  * The project's team roster, read by every agent at muster. It records who holds which role and how
  * to reach them, never who is online (that changes constantly; `hc ls` answers it). Pure and
  * deterministic so it is rewritten only when the team really changes.
  */
+/** One line per agent listing every role it holds, so an agent finds itself by its own name. */
+function whoIsWho(roles) {
+  const byAgent = new Map();
+  for (const role of TEAM_ROLES) {
+    const agent = roles[role]?.agent;
+    if (agent) byAgent.set(agent, [...(byAgent.get(agent) ?? []), role]);
+  }
+  return [...byAgent].map(([agent, held]) => `- ${agent}: ${held.map((r) => `${ROLE_LABELS[r]} (\`${ROLE_FILES[r]}\`)`).join(', ')}`);
+}
+
+/** Writes the roster only when the team changed. Returns its project-relative path. */
+export function writeRoster(root, { roles, profile }) {
+  const text = buildMusterRoster({ roles, project: basename(root), profile });
+  const file = join(root, ROSTER_FILE);
+  let current = null;
+  try { current = readFileSync(file, 'utf8'); } catch {}
+  if (current !== text) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text, 'utf8'); }
+  return ROSTER_FILE;
+}
+
+/**
+ * Everything an agent needs on disk before its first prompt: a charter for every assigned role and the
+ * roster. Does nothing when the project has no team or orchestration is switched off.
+ */
+export function prepareProjectTeam(root, { roles, profile }, { libraryDir = null } = {}) {
+  if (!profile?.found || !profile.team || profile.team.enabled === false) return { prepared: false, files: [], roster: null };
+  const assigned = TEAM_ROLES.filter((r) => roles[r]?.agent);
+  const files = ensureRoleFiles(root, assigned, { libraryDir });
+  return { prepared: true, files, roster: writeRoster(root, { roles, profile }) };
+}
+
 export function buildMusterRoster({ roles, project, profile }) {
   const row = (role) => {
     const r = roles[role] ?? {};
@@ -335,6 +369,9 @@ export function buildMusterRoster({ roles, project, profile }) {
     '| Role | Agent | Backup | Charter |',
     '|---|---|---|---|',
     ...TEAM_ROLES.map(row),
+    '',
+    '## Who is who',
+    ...whoIsWho(roles),
     '',
     `- Verify: ${profile?.verifyCommand?.length ? profile.verifyCommand.join(' ') : '(none set)'}`,
     `- Owned paths: ${list(profile?.ownedPaths)}`,
@@ -351,7 +388,7 @@ export function buildRolePreamble({ role, roles, project, profile, update = fals
   const verify = profile?.verifyCommand?.length ? profile.verifyCommand.join(' ') : '(none set)';
   const names = list.map((r) => ROLE_LABELS[r]).join(' and ');
   const head = update ? `Settings changed. You are now the ${names} for ${project}.` : `You are the ${names} for ${project}.`;
-  return `${head} Read your charter now and follow it: ${list.map((r) => ROLE_FILES[r]).join(', ')}. Work lean: the smallest change that meets the task, nothing extra. Only the Orchestrator or the user can waive a lean limit, and only by naming it in the task; your role's scope always comes first. Team roster: ${ROSTER_FILE}.${list.includes('orchestrator') ? ` When the user says "muster", run the Muster procedure in your charter.` : ''} Owned paths: ${owned}. Verify: ${verify}. Reply "ready" and wait for a task.`
+  return `${head} Read your charter now and follow it: ${list.map((r) => ROLE_FILES[r]).join(', ')}. Work lean: the smallest change that meets the task, nothing extra. Only the Orchestrator or the user can waive a lean limit, and only by naming it in the task; your role's scope always comes first. Team roster: ${ROSTER_FILE}.${list.includes('orchestrator') ? ORCHESTRATOR_BRIEF : ''} Owned paths: ${owned}. Verify: ${verify}. Reply "ready" and wait for a task.`
     .replace(/[\r\n]+/g, ' ');
 }
 

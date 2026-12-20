@@ -5,6 +5,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Automatic orchestrator briefing: charters and the roster are written before an agent launches, `AGENTS.md`/`GEMINI.md` tell every agent to follow its charter from the first prompt, the launch message carries the Orchestrator's standing orders, and Library role assignments are saved to the project.
 - Orchestration on/off switch at the top of Project team (per project, `[team] enabled`). Off sends no role instructions and disables muster; settings are kept.
 - Muster: one click briefs every open agent and writes the team roster; the Orchestrator's `muster` command confirms readiness and reports.
 - Role charters name the professional occupations each role holds, with deliverables and named methods.
