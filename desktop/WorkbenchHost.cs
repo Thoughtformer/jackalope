@@ -388,6 +388,18 @@ sealed class WorkbenchHost : Form
                 if (!nativeFrame) {
                     try { workbench.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = true; } catch {}
                 }
+                // Hardening: the page is Jackalope's own UI, so it needs no browser tooling and asks for no
+                // device permissions. Set JACKALOPE_DEVTOOLS=1 to bring the developer tools back.
+                try {
+                    var browserSettings = workbench.CoreWebView2.Settings;
+                    browserSettings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("JACKALOPE_DEVTOOLS") == "1";
+                    browserSettings.IsPasswordAutosaveEnabled = false;
+                    browserSettings.IsGeneralAutofillEnabled = false;
+                } catch {}
+                workbench.CoreWebView2.PermissionRequested += (view, permission) => {
+                    permission.State = Microsoft.Web.WebView2.Core.CoreWebView2PermissionState.Deny;
+                    permission.Handled = true;
+                };
                 workbench.CoreWebView2.NavigationStarting += (view, navigation) => {
                     if (!SameOrigin(navigation.Uri) || IsApiUri(navigation.Uri)) navigation.Cancel = true;
                 };
@@ -1269,7 +1281,10 @@ sealed class WorkbenchHost : Form
                         profileCache[pid] = profileMatches;
                     }
                 }
-                if (!pidMatches && !exeMatches && !profileMatches) continue;
+                // A window of the same browser that belongs to another profile (the person's own browsing, say)
+                // must never be docked. The executable name alone only counts when no profile was reported.
+                var identified = pidMatches || profileMatches || (String.IsNullOrEmpty(profile) && exeMatches);
+                if (!identified) continue;
                 var title = WindowTitle(candidate);
                 if (trace != null && loggedWindows.Add(candidate) && trace.Candidates.Count < 40) {
                     trace.Candidates.Add(

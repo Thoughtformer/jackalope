@@ -8,10 +8,47 @@ export { readAccountsSafe as listAccounts };
 
 const fileLocks = new Map();
 
+const LOCK_STALE_MS = 15_000;
+const LOCK_WAIT_MS = 8_000;
+
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
+
+// Two Jackalope windows are separate processes, so the in-process queue below is not enough:
+// a read-modify-write from each could silently drop the other's change. An exclusive lock file
+// serializes them, and a lock left behind by a crashed process is detected and removed.
+export async function withProcessLock(file, fn, { staleMs = LOCK_STALE_MS, waitMs = LOCK_WAIT_MS } = {}) {
+  const lockFile = `${file}.lock`;
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      const handle = await fs.open(lockFile, 'wx');
+      try { await handle.writeFile(JSON.stringify({ pid: process.pid, at: Date.now() })); } finally { await handle.close(); }
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      let holder = null;
+      try { holder = JSON.parse(await fs.readFile(lockFile, 'utf8')); } catch { /* being written, or unreadable */ }
+      let age = Date.now() - (holder?.at ?? 0);
+      if (!holder) { try { age = Date.now() - (await fs.stat(lockFile)).mtimeMs; } catch { continue; } }
+      if (age > staleMs || (holder?.pid && holder.pid !== process.pid && !pidAlive(holder.pid))) {
+        await fs.rm(lockFile, { force: true });
+        continue;
+      }
+      if (Date.now() > deadline) throw new Error('Another Jackalope window is updating accounts. Try again in a moment.');
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  try { return await fn(); } finally { await fs.rm(lockFile, { force: true }); }
+}
+
 function withFileLock(file, fn) {
   const key = path.resolve(file).toLowerCase();
   const prev = fileLocks.get(key) ?? Promise.resolve();
-  const next = prev.then(fn, fn);
+  const locked = () => withProcessLock(file, fn);
+  const next = prev.then(locked, locked);
   const tail = next.then(() => { if (fileLocks.get(key) === tail) fileLocks.delete(key); }, () => { if (fileLocks.get(key) === tail) fileLocks.delete(key); });
   fileLocks.set(key, tail);
   return next;

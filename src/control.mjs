@@ -15,6 +15,7 @@ import { loadProjectProfile } from './project-profile.mjs';
 import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { learnStats } from './learning.mjs';
+import { assertThemeFile } from './theme-file.mjs';
 import { adviseModel } from './model-advice.mjs';
 import { dispatchBlock, mergeGuard, readGuard, startsInLastHour } from './run-guard.mjs';
 import { runVerifyCommand } from './verify.mjs';
@@ -195,6 +196,8 @@ export function detectedSkillAgents(root, running) {
 }
 
 export const CONTROL_SCHEMA_VERSION = 1;
+
+const SIGN_IN_DEBOUNCE_MS = 15_000;
 
 export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff, openSignInTerminal, quotaPollMs = 120_000, jobLimitMs = null }) {
   const db = new DatabaseSync(join(stateDirectory, 'control.db'), { timeout: 10_000 });
@@ -645,6 +648,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   let quotaPromise;
   const usageErrors = new Map();
   let closing = false;
+  const signInStarted = new Map();
   // Observations expire at the provider's next reset, so keep re-reading them while running.
   // A sign-in check can time out while the machine is busy (for example right after reopening), which
   // leaves an installed agent marked unavailable and therefore never polled. Re-run discovery then,
@@ -2151,6 +2155,16 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         const loginArgs = Array.isArray(catalogEntry?.signIn?.login) && catalogEntry.signIn.login.length
           ? catalogEntry.signIn.login
           : [];
+        // The login arguments are typed into a terminal as one command line, so they must be plain
+        // words: no separators, quotes, redirects or line breaks that a shell could act on.
+        if (loginArgs.length > 6 || loginArgs.some((arg) => typeof arg !== 'string' || !/^[A-Za-z0-9._:=\/-]{1,64}$/.test(arg))) {
+          throw makeError(400, 'This agent declares sign-in arguments Jackalope will not run.');
+        }
+        const lastSignIn = signInStarted.get(id);
+        if (lastSignIn && clock() - lastSignIn < SIGN_IN_DEBOUNCE_MS) {
+          return { ok: true, id, mode: 'already-started', commandText: null, terminalId: null };
+        }
+        signInStarted.set(id, clock());
         const providerId = catalogEntry?.providerId || manifest?.providerId || id;
         // Claude Code and Codex use their documented browser sign-in commands;
         // Antigravity (agy) and terminal-session agents open a visible terminal pane.
@@ -2500,7 +2514,9 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         }
         const info = statSync(input.path);
         if (!info.isFile() || info.size > 100000) throw makeError(400, 'Theme file must be under 100 KB');
-        return readFileSync(input.path, 'utf8');
+        const content = readFileSync(input.path, 'utf8');
+        try { assertThemeFile(extname(input.path), content); } catch (error) { throw makeError(400, error.message); }
+        return content;
       }
       case 'allocation.backups': {
         const targetFile = join(process.env.MUX_HOME || join(homedir(), '.mux'), 'allocation.toml');

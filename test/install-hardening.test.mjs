@@ -68,3 +68,39 @@ test('every npm install in the shipped agent catalog is pinned to an exact versi
     assert.match(command, /(?:^|\s)(?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+(?:-[\w.]+)?\s*$/, `${id} (${platform}) must pin an exact version: ${command}`);
   }
 });
+
+test('sign-in refuses unsafe login arguments from a custom agent and ignores a repeat click', async () => {
+  const { readFileSync, mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createControl } = await import('../src/control.mjs');
+  const { openStore } = await import('../src/store.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'jk-signin-'));
+  const prior = process.env.MUX_HOME;
+  process.env.MUX_HOME = dir;
+  const shipped = JSON.parse(readFileSync(new URL('../kit/AGENT_CATALOG.json', import.meta.url), 'utf8'));
+  const template = shipped.find((entry) => entry.id === 'agy') ?? shipped[0];
+  const custom = (id, login) => ({ ...structuredClone(template), id, providerId: id, binary: id, label: id, recipe: null, signIn: { login } });
+  writeFileSync(join(dir, 'agent-catalog.json'), JSON.stringify([custom('evil-one', ['login', '; calc.exe']), custom('evil-two', ['login\nrm']), custom('tidy-one', ['auth', 'login'])]));
+  const store = openStore(join(dir, 'workspace.db'));
+  const opened = [];
+  const control = createControl({ root: dir, stateDirectory: dir, base: store,
+    openSignInTerminal: async (options) => { opened.push(options); return { id: 'term' }; },
+    adapters: { discoverProviders: async () => [], resolveProviderCommand: () => ({ command: null }) } });
+  try {
+    await assert.rejects(control.handle('agents.signIn', { id: 'evil-one' }), { statusCode: 400 });
+    await assert.rejects(control.handle('agents.signIn', { id: 'evil-two' }), { statusCode: 400 });
+    assert.equal(opened.length, 0);
+    const first = await control.handle('agents.signIn', { id: 'tidy-one' });
+    assert.equal(first.mode, 'terminal');
+    assert.equal(first.commandText, 'tidy-one auth login');
+    const again = await control.handle('agents.signIn', { id: 'tidy-one' });
+    assert.equal(again.mode, 'already-started');
+    assert.equal(opened.length, 1);
+  } finally {
+    await control.close();
+    store.close();
+    if (prior === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = prior;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
