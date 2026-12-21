@@ -187,8 +187,24 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
   let tierNote = '';
   // A job delegated to a team role takes its model and effort from the role policy, which weighs the
   // role, priority, earlier failures and the usage left. Without a role the task-based rules below apply.
+  const providerHeadroom = headroom(provider.id);
+  const burnPctPerHour = Number.isFinite(job.burnPctPerHour) ? job.burnPctPerHour : Math.max(0, 100 - providerHeadroom);
+  const peerDrains = providers
+    .filter((entry) => entry.id !== provider.id && entry.available && quotas[entry.id])
+    .map((entry) => Math.max(0, 100 - headroom(entry.id)))
+    .filter((used) => used > 0);
+  const otherBurnPctPerHour = Number.isFinite(job.otherBurnPctPerHour)
+    ? job.otherBurnPctPerHour
+    : (peerDrains.length ? peerDrains.reduce((sum, used) => sum + used, 0) / peerDrains.length : 0);
   const rolePolicy = job.role && !job.modelPinned && provider.mode === 'cli'
-    ? roleModelPolicy(job.role, { priority: job.priority, failures: job.priorFailures ?? 0, headroom: headroom(provider.id), mode })
+    ? roleModelPolicy(job.role, {
+      priority: job.priority,
+      failures: job.priorFailures ?? 0,
+      headroom: providerHeadroom,
+      mode,
+      burnPctPerHour,
+      otherBurnPctPerHour,
+    })
     : null;
   const roleModel = rolePolicy ? modelForTier(provider.id, rolePolicy.tier, provider.models) : null;
   if (roleModel) {

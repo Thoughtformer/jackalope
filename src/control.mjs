@@ -16,7 +16,7 @@ import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { learnStats } from './learning.mjs';
 import { assertThemeFile } from './theme-file.mjs';
-import { adviseModel } from './model-advice.mjs';
+import { adviseModel, estimateBurnRatePctPerHour } from './model-advice.mjs';
 import { dispatchBlock, mergeGuard, readGuard, startsInLastHour } from './run-guard.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
@@ -2588,8 +2588,25 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           .sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
         jobs: [...legacy.jobs.map((job) => ({ ...job, type: 'baseline' })), ...current.jobs],
         providers, workflows: workflowFiles, tasks: taskLabels, skills: current.skills, preferences: { ...current.preferences, workflowsFolder: folder },
-        modelAdvice: adviseModel({ jobs: current.jobs, current: current.preferences.orchestratorModel || null,
-          headroom: usageHeadroom(current.observations[providers.find((provider) => isClaudeProviderId(provider.id))?.id], clock()) }),
+        modelAdvice: (() => {
+          const nowMs = clock();
+          const orchProvider = providers.find((provider) => isClaudeProviderId(provider.id));
+          const headroom = usageHeadroom(current.observations[orchProvider?.id], nowMs);
+          const burnPctPerHour = orchProvider
+            ? estimateBurnRatePctPerHour({ headroomPct: headroom, jobs: current.jobs, providerId: orchProvider.id, now: nowMs })
+            : 0;
+          const peerBurns = providers
+            .filter((provider) => provider.id !== orchProvider?.id)
+            .map((provider) => estimateBurnRatePctPerHour({
+              headroomPct: usageHeadroom(current.observations[provider.id], nowMs),
+              jobs: current.jobs,
+              providerId: provider.id,
+              now: nowMs,
+            }))
+            .filter((rate) => rate > 0);
+          const otherBurnPctPerHour = peerBurns.length ? peerBurns.reduce((sum, rate) => sum + rate, 0) / peerBurns.length : 0;
+          return adviseModel({ jobs: current.jobs, current: current.preferences.orchestratorModel || null, headroom, burnPctPerHour, otherBurnPctPerHour });
+        })(),
         usage: providers.map((provider) => {
           const nowMs = clock();
           const manifest = agentRegistry.byProviderId.get(provider.id) ?? agentRegistry.byId.get(provider.id);

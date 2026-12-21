@@ -2346,7 +2346,16 @@ testToolsToggle.addEventListener('change', () => {
   testToolsProviders.hidden = !testToolsEnabled;
 });
 $('preferences-form').append(testToolsSection);
-$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
+$('preferences-form').addEventListener('input', (event) => {
+  if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true;
+  if (event.target.name === 'showDogieRunTime') {
+    localStorage.setItem('jackalope-show-dogie-runtime', String(event.target.checked));
+    workbenchPanes.refreshTimers();
+  } else if (event.target.name === 'showAgentHoursCounter') {
+    localStorage.setItem('jackalope-show-agent-hours', String(event.target.checked));
+    workbenchPanes.refreshTimers();
+  }
+});
 $('preferences-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;

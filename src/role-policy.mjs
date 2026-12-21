@@ -21,10 +21,10 @@ const step = (tier, by) => TIERS[Math.min(TIERS.length - 1, Math.max(0, TIERS.in
 
 /**
  * @param {string} role one of the team roles
- * @param {{ priority?: string, failures?: number, headroom?: number, mode?: string }} [context]
+ * @param {{ priority?: string, failures?: number, headroom?: number, mode?: string, burnPctPerHour?: number, otherBurnPctPerHour?: number }} [context]
  * @returns {{ tier: string, effort: string, reasons: string[] } | null} null for an unknown role
  */
-export function roleModelPolicy(role, { priority = 'normal', failures = 0, headroom = 100, mode = 'balanced' } = {}) {
+export function roleModelPolicy(role, { priority = 'normal', failures = 0, headroom = 100, mode = 'balanced', burnPctPerHour = 0, otherBurnPctPerHour = 0 } = {}) {
   const base = ROLE_POLICY[role];
   if (!base) return null;
   let tier = base.tier;
@@ -37,10 +37,15 @@ export function roleModelPolicy(role, { priority = 'normal', failures = 0, headr
     reasons.push('the work is low priority, so it moves down');
   }
   const tight = headroom <= (MODE_TIGHT[mode] ?? MODE_TIGHT.balanced);
-  if (tight && failures < 2) {
+  const highBurn = Number.isFinite(burnPctPerHour) && Number.isFinite(otherBurnPctPerHour)
+    && otherBurnPctPerHour > 0 && burnPctPerHour > otherBurnPctPerHour * 2;
+  if ((tight || highBurn) && failures < 2) {
     const floor = FLOOR[role] ?? 'fast';
     const lowered = TIERS.indexOf(step(tier, -1)) >= TIERS.indexOf(floor) ? step(tier, -1) : tier;
-    if (lowered !== tier) reasons.push(`only ${Math.round(headroom)}% of this agent's usage is left, so it moves down`);
+    if (lowered !== tier) {
+      if (tight) reasons.push(`only ${Math.round(headroom)}% of this agent's usage is left, so it moves down`);
+      if (highBurn) reasons.push(`burn rate (${Math.round(burnPctPerHour)}%/hr) exceeds 2x peer average (${Math.round(otherBurnPctPerHour)}%/hr), so it moves down`);
+    }
     tier = lowered;
   }
   let effort = base.effort;

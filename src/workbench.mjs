@@ -1023,7 +1023,11 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     },
     'tool.terminalAgent': ({ id, agent }) => {
       if (agent !== null && !Object.hasOwn(agentExit, agent)) throw fault(400, 'Unknown agent.');
-      item(sessions, id, 'Terminal').agent = agent ?? undefined;
+      const session = item(sessions, id, 'Terminal');
+      if (session.active && session.agent && agent !== null && session.agent !== agent) {
+        throw fault(409, `Terminal session is already locked to agent "${session.agent}". Clear it first before switching.`);
+      }
+      session.agent = agent ?? undefined;
       return { detected: true };
     },
     'tool.terminalAgents': ({ rangeId }) => {
@@ -1435,9 +1439,12 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       const paths = [...new Set([...profile.ownedPaths, ...profile.protectedPaths])];
       const counts = matchCounts(root, paths);
       const open = [...sessions.values()].filter((x) => x.active && x.projectRoot === root && x.agent);
+      const recentJobs = getJobs();
       for (const role of Object.values(roles)) {
         const pane = open.find((x) => x.agent === role.agent);
-        role.policy = roleModelPolicy(role.role) ?? null;
+        const failures = recentJobs.filter((job) => job.status === 'failed' && job.providerId === role.agent).length;
+        const headroom = typeof unavailable[role.agent] === 'string' && /usage/i.test(unavailable[role.agent]) ? 10 : 100;
+        role.policy = roleModelPolicy(role.role, { headroom, failures }) ?? null;
         role.pane = pane ? { id: pane.id, name: pane.terminalName ?? '', state: terminalState(pane), settingsStale: pane.profileVersion !== profileVersion(root) } : null;
       }
       return {
