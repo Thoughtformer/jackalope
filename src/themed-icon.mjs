@@ -223,6 +223,8 @@ export function renderThemedIconPng({ size = 64, theme = DEFAULT_THEME, chroma =
   const [ar, ag, ab] = parseRgb(accentHex);
   const [wr, wg, wb] = parseRgb(wellHex);
   const targetLum = 0.2126 * ar + 0.7152 * ag + 0.0722 * ab;
+  const wellLum = 0.2126 * wr + 0.7152 * wg + 0.0722 * wb;
+  const isLightWell = wellLum > 128;
   const themeKey = sanitizeThemeId(theme);
   let themeHash = 0;
   for (let i = 0; i < themeKey.length; i += 1) themeHash = ((themeHash * 31) + themeKey.charCodeAt(i)) & 0xff;
@@ -271,9 +273,11 @@ export function renderThemedIconPng({ size = 64, theme = DEFAULT_THEME, chroma =
         const { light, alpha } = sampleLogoBox(logo, sx0, sy0, sx1, sy1);
         if (alpha > 0) {
           const a = alpha / 255;
-          const tint = (ch) => (light <= targetLum && targetLum > 0
-            ? ch * light / targetLum
-            : ch + (255 - ch) * (light - targetLum) / (255 - targetLum || 1));
+          const tint = isLightWell
+            ? (ch) => ch * (0.35 + 0.65 * (light / 255))
+            : (ch) => (light <= targetLum && targetLum > 0
+              ? ch * light / targetLum
+              : ch + (255 - ch) * (light - targetLum) / (255 - targetLum || 1));
           const fgR = Math.max(0, Math.min(255, tint(ar)));
           const fgG = Math.max(0, Math.min(255, tint(ag)));
           const fgB = Math.max(0, Math.min(255, tint(ab)));

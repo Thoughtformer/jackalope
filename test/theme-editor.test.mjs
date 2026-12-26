@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_LOGO_CHROMA, normalizeTheme, parsePalette, presets, tokenNames } from '../public/theme-editor.mjs';
+import { DEFAULT_LOGO_CHROMA, isLightColor, normalizeTheme, parsePalette, presets, tokenNames } from '../public/theme-editor.mjs';
 
 test('theme presets cover all tokens with lowercase 6-digit hex colors', () => {
-  assert.ok(Object.keys(presets).length >= 10);
+  assert.ok(Object.keys(presets).length >= 15);
+  assert.equal(isLightColor(presets.daylight.colors.background), true);
+  assert.equal(isLightColor(presets['default-dark'].colors.background), false);
   for (const [id, preset] of Object.entries(presets)) {
     assert.equal(typeof preset.name, 'string', `${id} name`);
     assert.match(preset.logo, /^#[0-9a-f]{6}$/, `${id} logo`);
