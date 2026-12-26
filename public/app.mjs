@@ -2286,6 +2286,7 @@ function loadAppearance(prefs) {
   localStorage.setItem('jackalope-show-dogie-runtime', String(prefs.showDogieRunTime ?? (localStorage.getItem('jackalope-show-dogie-runtime') === 'true')));
   localStorage.setItem('jackalope-show-agent-hours', String(prefs.showAgentHoursCounter ?? (localStorage.getItem('jackalope-show-agent-hours') === 'true')));
   workbenchPanes.refreshTimers();
+  workbenchPanes.loadAgentHours(prefs.agentHours);
   localStorage.setItem('jackalope-desktop-notifications', String(prefs.desktopNotifications ?? (localStorage.getItem('jackalope-desktop-notifications') !== 'false')));
   const splash = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
   localStorage.setItem('jackalope-splash', String(splash));
@@ -2351,9 +2352,11 @@ $('preferences-form').addEventListener('input', (event) => {
   if (event.target.name === 'showDogieRunTime') {
     localStorage.setItem('jackalope-show-dogie-runtime', String(event.target.checked));
     workbenchPanes.refreshTimers();
+    post('preference.save', { preferences: { showDogieRunTime: event.target.checked } }).catch((error) => tell(error.message, true));
   } else if (event.target.name === 'showAgentHoursCounter') {
     localStorage.setItem('jackalope-show-agent-hours', String(event.target.checked));
     workbenchPanes.refreshTimers();
+    post('preference.save', { preferences: { showAgentHoursCounter: event.target.checked } }).catch((error) => tell(error.message, true));
   }
 });
 $('preferences-form').addEventListener('submit', async (event) => {

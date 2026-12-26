@@ -269,3 +269,38 @@ export function stallDecision({
   if (now - lastOutputAt >= thresholdMs) return 'nudge';
   return 'none';
 }
+
+export const BUSY_STREAK_MS = 2000;
+export const BUSY_GAP_MS = 1500;
+export const BUSY_INDICATOR_FRESH_MS = 3000;
+export const REALERT_QUIET_MS = 30_000;
+
+/**
+ * Extend or restart the run of back-to-back output. A lone redraw (resize, focus, status line) never becomes a run.
+ * @param {{ start: number, last: number }} streak
+ * @param {number} outputAt
+ */
+export function nextOutputStreak(streak, outputAt) {
+  if (!(outputAt > streak.last)) return streak;
+  return { start: outputAt - streak.last > BUSY_GAP_MS ? outputAt : streak.start, last: outputAt };
+}
+
+/**
+ * Processing means fresh output plus a busy indicator, or output sustained long enough to be real work.
+ * An indicator left on a silent screen does not count.
+ * @param {{ now: number, streak: { start: number, last: number }, indicator: boolean }} input
+ */
+export function isAgentProcessing({ now, streak, indicator }) {
+  if (!streak.last) return false;
+  const quiet = now - streak.last;
+  if (indicator) return quiet < BUSY_INDICATOR_FRESH_MS;
+  return quiet < BUSY_GAP_MS && streak.last - streak.start >= BUSY_STREAK_MS;
+}
+
+/**
+ * A prompt that flickers out and back during a redraw must not flash again.
+ * @param {{ now: number, alertedAt: number, lastInputAt: number }} input
+ */
+export function shouldAlertNeedsYou({ now, alertedAt, lastInputAt }) {
+  return !alertedAt || lastInputAt > alertedAt || now - alertedAt >= REALERT_QUIET_MS;
+}

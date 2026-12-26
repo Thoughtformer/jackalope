@@ -267,9 +267,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const agentManifestMap = new Map();
   const attentionPattern = /(\[y\/n\]|\(y\/n\)|press enter)/i;
   const processingPattern = /([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|esc to interrupt|ctrl\+c to (?:cancel|interrupt)|\b(?:thinking|working|processing|searching|running|analyzing|planning)\b(?:\.{2,3}|…))/i;
-  const agentBusy = (state) => Boolean(state?.agent && !state.attention && (
-    state.processing || (state.working && state.activity > Date.now() - 900 && (!state.lastTypingAt || state.activity - state.lastTypingAt > 400))
-  ));
+  const agentBusy = (state) => Boolean(state?.agent && !state.attention && state.working);
   const activeRange = () => data.ranges.find((range) => range.id === data.activeRange);
   let layout = activeRange().layout ?? newPane('empty');
   let focused = null;
@@ -779,7 +777,34 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     else leaf.section.focus();
   }
 
+  const orchestrationRow = element('label', '', 'dogie-orchestration');
+  const orchestrationBox = element('input');
+  orchestrationBox.type = 'checkbox';
+  orchestrationBox.setAttribute('role', 'switch');
+  orchestrationRow.append(orchestrationBox, element('span', 'Orchestration'));
+  orchestrationRow.hidden = true;
+  dogies.before?.(orchestrationRow);
+  let orchestrationRange;
+  async function syncOrchestration() {
+    const rangeId = data.activeRange;
+    orchestrationRange = rangeId;
+    let team = null;
+    try { team = await post('tool.teamGet', { rangeId }); } catch {}
+    if (rangeId !== data.activeRange) return;
+    orchestrationRow.hidden = !(team?.found && Object.values(team.roles ?? {}).some((role) => role.teamValue));
+    orchestrationBox.checked = team?.enabled !== false;
+  }
+  orchestrationBox.addEventListener('change', async () => {
+    try {
+      await post('tool.teamSave', { rangeId: data.activeRange, edits: { team: { enabled: orchestrationBox.checked } } });
+      tell(orchestrationBox.checked ? 'Orchestration is on.' : 'Orchestration is off. Your team settings are kept.');
+    } catch (error) { tell(error.message, true); }
+    await syncOrchestration();
+  });
+  window.addEventListener?.('focus', () => { if (ready) void syncOrchestration(); });
+
   function renderDogies() {
+    if (ready && orchestrationRange !== data.activeRange) void syncOrchestration();
     const entries = dogieEntries().map((entry) => ({
       ...entry,
       isConnected: Boolean(leaves.get(entry.pane.id)?.section.isConnected),
@@ -913,14 +938,20 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (!agentHoursEl) {
       agentHoursEl = element('span', '', 'agent-hours-counter');
       agentHoursEl.id = 'agent-hours-counter';
-      const masthead = document.querySelector('.masthead');
-      if (masthead) masthead.append(agentHoursEl);
+      document.querySelector('.dogies .sidebar-heading')?.append(agentHoursEl);
     }
     if (agentHoursEl.textContent !== display.text) agentHoursEl.textContent = display.text;
     agentHoursEl.dataset.tip = display.tooltip;
     agentHoursEl.title = display.tooltip;
   }
   syncAgentHoursDisplay();
+  let hoursSavedAt = 0;
+  let hoursUnsaved = false;
+  function loadAgentHours(saved) {
+    for (const [day, ms] of Object.entries(saved ?? {})) agentHoursDays[day] = Math.max(agentHoursDays[day] ?? 0, Number(ms) || 0);
+    writeAgentHours(agentHoursDays);
+    syncAgentHoursDisplay();
+  }
   setInterval(() => {
     const now = Date.now();
     if (document.hidden) { lastRuntimeTick = now; return; }
@@ -935,6 +966,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (busyCount > 0) {
       agentHoursDays = accumulateAgentTime(agentHoursDays, { now, lastTickAt: lastRuntimeTick, busyCount });
       writeAgentHours(agentHoursDays);
+      hoursUnsaved = true;
+    }
+    if (hoursUnsaved && (busyCount === 0 || now - hoursSavedAt >= 30_000)) {
+      hoursSavedAt = now;
+      hoursUnsaved = false;
+      post('preference.save', { preferences: { agentHours: agentHoursDays } }).catch(() => {});
     }
     lastRuntimeTick = now;
     syncAgentHoursDisplay(now);
@@ -988,7 +1025,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         })));
         menu.append(button('Project team', () => {
           if (data.activeRange !== range.id) selectRange(range);
-          return showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell, paneAssignments: () => paneRoleAssignments(range.id) });
+          return showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell, paneAssignments: () => paneRoleAssignments(range.id) })
+            .then(() => document.getElementById('jackalope-team-dialog')?.addEventListener('close', () => void syncOrchestration(), { once: true }));
         }));
         menu.append(button('Rename', async () => {
           const name = window.prompt('Range name', range.name)?.trim();
@@ -2749,6 +2787,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     },
     refreshRoles() { for (const leaf of leaves.values()) leaf.updateRole?.(); },
     refreshTimers() { renderDogies(); syncAgentHoursDisplay(); },
+    loadAgentHours,
     add(kind) { addPane(newPane(kind)); }, openChatAccount(id) {
     showWorkbench();
     let firstChat;

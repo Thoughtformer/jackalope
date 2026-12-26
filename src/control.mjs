@@ -2442,6 +2442,10 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           for (const key of ['audible', 'autoSwitch', 'askBeforeSwitching', 'checkForUpdates', 'desktopNotifications', 'requireSignoff', 'splash', 'splashSeen', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter']) {
             if (typeof values[key] === 'boolean') current.preferences[key] = values[key];
           }
+          if (values.agentHours && typeof values.agentHours === 'object') {
+            const days = Object.entries(values.agentHours).filter(([day, ms]) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(ms) && ms >= 0);
+            current.preferences.agentHours = Object.fromEntries(days.sort().slice(-14));
+          }
           if (Number.isInteger(values.riskyPasteLineThreshold) && values.riskyPasteLineThreshold >= 2 && values.riskyPasteLineThreshold <= 100) {
             current.preferences.riskyPasteLineThreshold = values.riskyPasteLineThreshold;
           }

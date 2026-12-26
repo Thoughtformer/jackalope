@@ -5,7 +5,11 @@ import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
 import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, normalizeTerminalCandidate, normalizeTerminalUrl, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
 import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
-import { detectCommandAgentHint, detectNeedsPaneMarker, matchesNeedsYouPrompt, resolvePaneAgent, stallDecision } from './pane-terminal-detect.mjs';
+import { detectCommandAgentHint, detectNeedsPaneMarker, matchesNeedsYouPrompt, resolvePaneAgent, stallDecision,
+  isAgentProcessing,
+  nextOutputStreak,
+  shouldAlertNeedsYou,
+} from './pane-terminal-detect.mjs';
 
 /**
  * @param {{
@@ -94,6 +98,7 @@ export function mountTerminalPane({
   let consecutiveShellPrompts = 0;
   let clearedPrompt = '';
   let taskOpen = false;
+  let outputStreak = { start: 0, last: 0 };
   let nudgedAt = 0;
   let stalledAlerted = false;
   let lastSeenOutputAt = 0;
@@ -346,11 +351,11 @@ export function mountTerminalPane({
       }
       state.activity = result.lastOutputAt;
       const typingEcho = Boolean(state.lastTypingAt && result.lastOutputAt - state.lastTypingAt <= 400);
-      const working = !typingEcho && result.lastOutputAt > now - 900;
-      const processing = Boolean(state.agent && !state.attention && processingPattern.test(promptText()));
-      if (state.working !== working || state.processing !== processing) {
+      if (!typingEcho) outputStreak = nextOutputStreak(outputStreak, result.lastOutputAt ?? 0);
+      const indicator = processingPattern.test(needsYouTail());
+      const working = Boolean(state.agent && !state.attention) && isAgentProcessing({ now, streak: outputStreak, indicator });
+      if (state.working !== working) {
         state.working = working;
-        state.processing = processing;
         if (state.agent) { renderAgent(leaf); renderDogies(); }
       }
       if (result.active && state.agent) {
@@ -362,19 +367,16 @@ export function mountTerminalPane({
           nudgedAt,
         });
         if (decision === 'nudge') {
+          // Never type into an agent terminal: quiet often means finished, and Enter accepts an open menu.
           nudgedAt = now;
-          inputQueue = inputQueue.then(async () => {
-            if (pane.session === id) {
-              await post('tool.terminalInput', { id, text: 'continue', submit: true });
-            }
-          }).catch(() => {});
-        } else if (decision === 'stalled' && !stalledAlerted) {
+        } else if (decision === 'stalled' && !stalledAlerted && indicator) {
+          // Silent with no busy indicator means finished, so only a frozen spinner is worth a flash.
           stalledAlerted = true;
           state.stalled = true;
           section.dataset.stalled = 'true';
           renderAgent(leaf);
           renderDogies();
-          notifyDesktop(`${agentLabels[state.agent] ?? state.agent} stalled`, 'Agent terminal has been silent after nudge.', 'warning');
+          notifyDesktop(`${agentLabels[state.agent] ?? state.agent} stalled`, 'Agent terminal has been silent for a while. It may be finished, or waiting for you.', 'warning');
           onTerminalAlert?.('attention', pane.session, pane.id);
         }
       }
@@ -625,7 +627,6 @@ export function mountTerminalPane({
       lastNeedsPaneMarker = null;
     }
 
-    const prompt = promptText(rows);
     const fullScreenTail = needsYouTail(rows);
     const agentPatterns = state?.agent ? (agentNeedsYouPatterns[state.agent] ?? []) : [];
     const needsYou = Boolean(state?.agent) && matchesNeedsYouPrompt(fullScreenTail, {
@@ -638,7 +639,8 @@ export function mountTerminalPane({
         if (fullScreenTail !== clearedPrompt) {
           const wasAttention = state.attention;
           state.attention = true;
-          if (!wasAttention) {
+          if (!wasAttention && shouldAlertNeedsYou({ now: Date.now(), alertedAt: state.alertedAt ?? 0, lastInputAt: state.lastInputAt ?? 0 })) {
+            state.alertedAt = Date.now();
             notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
             onTerminalAlert?.('attention', pane.session, pane.id);
             onNeedsYouEvent?.('shown', state.agent, pane.terminalName || agentLabels[state.agent] || 'Terminal');
@@ -648,7 +650,6 @@ export function mountTerminalPane({
         clearedPrompt = '';
         if (state.attention) state.attention = false;
       }
-      state.processing = Boolean(state.agent && !state.attention && processingPattern.test(prompt));
     }
   };
   leaf.find = {

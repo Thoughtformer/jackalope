@@ -90,6 +90,25 @@ sealed class WorkbenchHost : Form
 
     const string AppUserModelId = "Thoughtformer.Jackalope.Desktop";
 
+    static Mutex instanceMutex;
+
+    // One main window per user data folder. Tests and showcase runs use their own folder
+    // (JACKALOPE_USER_DATA_DIR), so they can still run beside the everyday app.
+    static bool ClaimInstance()
+    {
+        var dir = Path.GetFullPath(ThemedIcon.GetUserDataDir(Environment.GetEnvironmentVariable("JACKALOPE_USER_DATA_DIR"), null));
+        string key;
+        using (var sha = SHA256.Create())
+            key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(dir.TrimEnd('\\').ToUpperInvariant()))).Replace("-", "");
+        var name = "Local\\" + AppUserModelId + "." + key;
+        bool first;
+        instanceMutex = new Mutex(true, name, out first);
+        if (!first)
+            MessageBox.Show("J.A.C.K.A.L.O.P.E. is already running. Close the existing window before opening another.",
+                "J.A.C.K.A.L.O.P.E.", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return first;
+    }
+
     [STAThread] static void Main(string[] args)
     {
         try { SetCurrentProcessExplicitAppUserModelID(AppUserModelId); } catch {}
@@ -102,6 +121,7 @@ sealed class WorkbenchHost : Form
             Uri directOrigin;
             if (!Uri.TryCreate(args[0], UriKind.Absolute, out directOrigin) ||
                 directOrigin.Scheme != "http" || directOrigin.Host != "127.0.0.1" || directOrigin.AbsolutePath != "/") return;
+            if (!viewer && !ClaimInstance()) return;
             Application.Run(new WorkbenchHost(directOrigin, Path.GetFullPath(args[1]), viewer));
             return;
         }
@@ -133,6 +153,8 @@ sealed class WorkbenchHost : Form
             if (resetShowcase) Environment.SetEnvironmentVariable("JACKALOPE_RESET_SHOWCASE", "1");
             Environment.SetEnvironmentVariable("JACKALOPE_USER_DATA_DIR", resolvedShowcaseDir);
         }
+
+        if (!ClaimInstance()) return;
 
         var startupUserDataDir = ThemedIcon.GetUserDataDir(Environment.GetEnvironmentVariable("JACKALOPE_USER_DATA_DIR"), null);
         var startupLogPath = NodeRuntime.GetStartupLogPath(startupUserDataDir);

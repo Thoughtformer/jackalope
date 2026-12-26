@@ -332,7 +332,9 @@ body[data-native-frame="true"] .window-controls { display: none; }
 .dogie-name { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dogie-folder { flex: 0 1 auto; min-width: 0; color: var(--muted); font-size: 11px; }
 .dogie-runtime { flex: 0 0 auto; color: var(--muted); font-size: 10px; white-space: nowrap; }
-.agent-hours-counter { margin-left: 8px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.agent-hours-counter { margin-left: 8px; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dogie-orchestration { display: flex; align-items: center; gap: 6px; padding: 2px 6px 4px; font-size: 12px; }
+.dogie-orchestration[hidden] { display: none; }
 .dogie-age { flex: none; min-width: 24px; text-align: right; color: var(--muted); font-size: 11px; }
 .dogie-state { flex: none; width: 7px; height: 7px; margin: 0 3px 0 2px; border: 1px solid var(--muted); border-radius: 50%; }
 .dogie-state[data-attention] { border-color: var(--attention); background: var(--attention); }
