@@ -88,12 +88,13 @@ $themedIconSource = Join-Path $PSScriptRoot 'ThemedIcon.cs'
 $nodeRuntimeSource = Join-Path $PSScriptRoot 'NodeRuntime.cs'
 $icon = Join-Path $PSScriptRoot 'jackalope.ico'
 $iconArg = if (Test-Path -LiteralPath $icon) { "/win32icon:$icon" } else { $null }
-$cscArgs = @('/nologo', '/target:winexe', '/platform:x64', "/out:$program", "/reference:$core", "/reference:$forms", '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/reference:System.Management.dll', '/reference:System.Web.Extensions.dll', '/reference:Microsoft.CSharp.dll')
+$cscArgs = @('/nologo', '/target:winexe', '/platform:x64', '/main:DesktopEntry', "/out:$program", "/reference:$core", "/reference:$forms", '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/reference:System.Management.dll', '/reference:System.Web.Extensions.dll', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', '/reference:Microsoft.CSharp.dll')
 if ($iconArg) { $cscArgs += $iconArg }
 $cscArgs += $source
 $cscArgs += $hitTestSource
 $cscArgs += $themedIconSource
 $cscArgs += $nodeRuntimeSource
+$cscArgs += (Join-Path $PSScriptRoot 'UpdateApply.cs')
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile the JACKALOPE desktop host.' }
 

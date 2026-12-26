@@ -65,6 +65,12 @@ jobs:
         with:
           subject-path: output/release/jackalope-v*-win-x64.zip
 
+      - name: Sign checksums when update signing is configured
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: node scripts/sign-release.mjs
+
       - name: Keep the build as a workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -72,6 +78,7 @@ jobs:
           path: |
             output/release/jackalope-v*-win-x64.zip
             output/release/SHA256SUMS.txt
+            output/release/SHA256SUMS.sig
           if-no-files-found: error
 
       - name: Publish GitHub release
@@ -80,7 +87,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            output/release/jackalope-v*-win-x64.zip output/release/SHA256SUMS.txt \
+          assets=(output/release/jackalope-v*-win-x64.zip output/release/SHA256SUMS.txt)
+          if [ -f output/release/SHA256SUMS.sig ]; then assets+=(output/release/SHA256SUMS.sig); fi
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             --notes "This build is not Authenticode-signed, so Windows SmartScreen may warn on first run. Verify the download with SHA256SUMS.txt or 'gh attestation verify'; see SECURITY.md."

@@ -89,6 +89,14 @@ $resolvedNodeConfig = if ($NodeRuntimeConfig) { $NodeRuntimeConfig } else { Join
 $nodeArchive = Get-NodeRuntimeArchive -ConfigPath $resolvedNodeConfig -CacheDir $NodeCacheDir -LocalArchivePath $NodeArchivePath
 Expand-NodeRuntime -ArchivePath $nodeArchive -DestinationDir (Join-Path $stage 'runtime\node')
 
+$stagePrefix = [IO.Path]::GetFullPath($stage).TrimEnd('\') + '\'
+$files = @(Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object {
+    $_.FullName.Substring($stagePrefix.Length).Replace('\', '/')
+} | Sort-Object)
+if ($files | Where-Object { $_ -match '(^|/)\.jackalope(/|$)' }) { throw 'Release bundle must not contain .jackalope.' }
+$manifest = @{ version = $version; files = $files } | ConvertTo-Json -Depth 3
+[IO.File]::WriteAllText((Join-Path $stage 'release-manifest.json'), $manifest, [Text.UTF8Encoding]::new($false))
+
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -CompressionLevel Optimal
 $info = Get-Item -LiteralPath $zipPath
 Write-Output ("Release bundle ready: " + $info.FullName + " (" + [Math]::Round($info.Length / 1MB, 2) + " MB)")

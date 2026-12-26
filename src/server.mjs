@@ -16,6 +16,8 @@ import { defaultAccountsFile } from './mux/router.mjs';
 import * as providerAdapters from './providers.mjs';
 import { openStore } from './store.mjs';
 import { createUpdateChecker, defaultUpdateCachePath } from './update-check.mjs';
+import { downloadAndStageUpdate, isSelfUpdateEligible } from './update-download.mjs';
+import { UPDATE_PUBLIC_KEY } from './update-public-key.mjs';
 import { APP_VERSION, detectInstallInfo, formatAboutDetails, formatGitUpdateCommands, resolveAgentHandbookPath, userDataDir } from './version.mjs';
 import { getGitCapability } from './git-workspace.mjs';
 import { createWorkbench } from './workbench.mjs';
@@ -344,7 +346,8 @@ function runBaselineCheck() {
 export async function startWorkspace({
   port = 4177, stateDirectory = join(root, '.jackalope'), workspaceRoot = root, adapters = providerAdapters,
   muxAccountsFile = defaultAccountsFile(), openChatProfile = openBrowserProfile,
-  appRoot = root, updateFetch, updateCacheFile, quotaPollMs,
+  appRoot = root, updateFetch, updateDownloadFetch, updateCacheFile, updatePublicKey = UPDATE_PUBLIC_KEY,
+  updateUserDataDir, currentVersion = APP_VERSION, quotaPollMs,
   showcase = process.env.JACKALOPE_SHOWCASE === '1',
   dataDir = process.env.JACKALOPE_SHOWCASE_DATA_DIR,
   showcaseProject = process.env.JACKALOPE_SHOWCASE_PROJECT,
@@ -368,10 +371,21 @@ export async function startWorkspace({
   const instanceLock = acquireInstanceLock(stateDirectory);
   const store = openStore(join(stateDirectory, 'workspace.db'));
   const updateChecker = createUpdateChecker({
-    currentVersion: APP_VERSION,
+    currentVersion,
     cacheFile: updateCacheFile ?? defaultUpdateCachePath(),
     ...(updateFetch ? { fetchFn: updateFetch } : {}),
   });
+  let updateDownloadState = {
+    state: 'idle',
+    version: null,
+    stage: null,
+    bytesDownloaded: 0,
+    totalBytes: null,
+    percent: null,
+    error: null,
+    pending: null,
+  };
+  let updateDownloadPromise = null;
   let installInfoPromise = null;
   const getInstallInfo = () => {
     installInfoPromise ??= detectInstallInfo(appRoot);
@@ -499,11 +513,17 @@ export async function startWorkspace({
           getInstallInfo(),
           workbench.handle('tool.herdrVersion', {}).catch(() => ({ version: null })),
         ]);
-        const appUserDataDir = userDataDir();
+        const appUserDataDir = updateUserDataDir ?? userDataDir();
         const backupsDir = dirname(muxAccountsFile);
+        const selfUpdateAvailable = isSelfUpdateEligible({
+          installType: install.type,
+          publicKey: updatePublicKey,
+          hostPid,
+        });
         const about = {
-          version: APP_VERSION,
+          version: currentVersion,
           install,
+          selfUpdateAvailable,
           nodeVersion: process.version,
           gitVersion: getGitCapability().version || null,
           herdrVersion: herdr?.version || null,
@@ -714,6 +734,91 @@ export async function startWorkspace({
           }
           const result = await importReply(workspaceRoot, file, input.reply);
           return send(response, 200, { offer: result.offer, needsHuman: result.needsHuman });
+        }
+        if (pathname === '/api/update/status') {
+          const install = await getInstallInfo();
+          const selfUpdateAvailable = isSelfUpdateEligible({
+            installType: install.type,
+            publicKey: updatePublicKey,
+            hostPid,
+          });
+          const runningJobs = (control.snapshot().jobs || [])
+            .filter((j) => j.status === 'running' || j.status === 'queued')
+            .map((j) => ({ id: j.id, task: j.task, owner: j.owner || j.provider || 'agent', status: j.status }));
+          return send(response, 200, { ...updateDownloadState, selfUpdateAvailable, runningJobs });
+        }
+        if (pathname === '/api/update/download') {
+          const install = await getInstallInfo();
+          if (!isSelfUpdateEligible({ installType: install.type, publicKey: updatePublicKey, hostPid })) {
+            const reason = install.type !== 'zip'
+              ? 'One-click update is only available for release ZIP installs. Use git pull for a git clone.'
+              : !updatePublicKey?.trim()
+                ? 'One-click updates are not enabled in this build.'
+                : 'One-click update is only available from the Jackalope desktop app.';
+            return send(response, 403, { error: reason });
+          }
+          if (updateDownloadPromise) {
+            return send(response, 202, { ...updateDownloadState });
+          }
+          const targetVersion = (typeof input.version === 'string' && input.version.trim())
+            ? input.version.trim()
+            : updateChecker.status().latestVersion;
+          if (!targetVersion) {
+            return send(response, 400, { error: 'No newer release version is available to download.' });
+          }
+          updateDownloadState = {
+            state: 'downloading',
+            version: targetVersion,
+            stage: 'verifying',
+            bytesDownloaded: 0,
+            totalBytes: null,
+            percent: 0,
+            error: null,
+            pending: null,
+          };
+          updateDownloadPromise = downloadAndStageUpdate({
+            version: targetVersion,
+            currentVersion,
+            appDir: appRoot,
+            userDataDirectory: updateUserDataDir ?? userDataDir(),
+            publicKey: updatePublicKey,
+            ...(updateDownloadFetch ? { fetchFn: updateDownloadFetch } : {}),
+            onProgress: (progress) => {
+              updateDownloadState = {
+                ...updateDownloadState,
+                state: progress.stage === 'verifying' ? 'verifying' : 'downloading',
+                stage: progress.stage,
+                bytesDownloaded: progress.bytesDownloaded ?? updateDownloadState.bytesDownloaded,
+                totalBytes: progress.totalBytes ?? updateDownloadState.totalBytes,
+                percent: progress.percent ?? updateDownloadState.percent,
+              };
+            },
+          }).then((pending) => {
+            updateDownloadState = {
+              state: 'ready',
+              version: pending.version,
+              stage: 'ready',
+              bytesDownloaded: updateDownloadState.bytesDownloaded,
+              totalBytes: updateDownloadState.totalBytes,
+              percent: 100,
+              error: null,
+              pending,
+            };
+          }).catch((error) => {
+            updateDownloadState = {
+              state: 'error',
+              version: targetVersion,
+              stage: 'error',
+              bytesDownloaded: 0,
+              totalBytes: null,
+              percent: null,
+              error: error instanceof Error ? error.message : String(error),
+              pending: null,
+            };
+          }).finally(() => {
+            updateDownloadPromise = null;
+          });
+          return send(response, 202, { ...updateDownloadState });
         }
         if (pathname === '/api/control') {
           if (typeof input.action !== 'string') return send(response, 400, { error: 'Action is required' });

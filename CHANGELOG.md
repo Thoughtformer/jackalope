@@ -4,6 +4,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- One-click verified update download and restart confirmation for Windows ZIP desktop installs (`src/update-download.mjs`, `src/update-public-key.mjs`, `POST /api/update/download`, `POST /api/update/status`, **Update now** → **Restart to update** in the update dialog): verifies Ed25519 `SHA256SUMS.sig` and ZIP SHA-256 over HTTPS from allowlisted GitHub release hosts, enforces a 300 MB cap, deletes partial/failed files, and lists running jobs and open agent terminals before restarting. Starts with updates after `v0.5.0` once the signing public key is configured (`v0.4.0` users update by hand or reinstall).
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

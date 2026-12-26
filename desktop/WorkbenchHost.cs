@@ -109,7 +109,7 @@ sealed class WorkbenchHost : Form
         return first;
     }
 
-    [STAThread] static void Main(string[] args)
+    [STAThread] static void Start(string[] args)
     {
         try { SetCurrentProcessExplicitAppUserModelID(AppUserModelId); } catch {}
         EnableDpiAwareness();
@@ -131,12 +131,14 @@ sealed class WorkbenchHost : Form
         string showcaseDataDirArg = null;
         string showcaseProjectArg = null;
         string positionalWorkspaceArg = null;
+        string updateMarker = null;
         for (int i = 0; i < args.Length; i++) {
             var a = args[i];
             if (a == "--showcase") { showcaseMode = true; }
             else if (a == "--reset-showcase") { resetShowcase = true; }
             else if (a == "--data-dir" && i + 1 < args.Length) { showcaseDataDirArg = args[++i]; }
             else if (a == "--showcase-project" && i + 1 < args.Length) { showcaseProjectArg = args[++i]; }
+            else if (a == "--update-marker" && i + 1 < args.Length) { updateMarker = args[++i]; if (!UpdateApply.IsMarkerPath(updateMarker)) return; }
             else if (!a.StartsWith("--", StringComparison.Ordinal) && positionalWorkspaceArg == null) { positionalWorkspaceArg = a; }
             else { return; }
         }
@@ -250,6 +252,7 @@ sealed class WorkbenchHost : Form
                     startupLogPath);
                 return;
             }
+            if (updateMarker != null) File.WriteAllText(updateMarker, "ready");
             Application.Run(new WorkbenchHost(origin, workspaceRoot));
         } catch (Exception error) {
             NodeRuntime.AppendStartupLog(startupLogPath, "Startup exception (" + error.GetType().Name + "): " + error.Message);
@@ -262,7 +265,7 @@ sealed class WorkbenchHost : Form
         } finally {
             if (server != null) {
                 try {
-                    if (!server.HasExited && !server.WaitForExit(1500)) server.Kill();
+                    if (!server.HasExited && !server.WaitForExit(1500)) { server.Kill(); server.WaitForExit(); }
                 } catch {}
                 server.Dispose();
             }
@@ -909,6 +912,15 @@ sealed class WorkbenchHost : Form
                 var paths = dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileNames : new string[0];
                 workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { id = TextValue(message, "id"), paths }));
             }
+        } else if (action == "update.apply") {
+            try {
+                if (viewerOnly) throw new InvalidOperationException("Updates require the desktop host.");
+                string pending = UpdateApply.PendingPath();
+                string app = AppDomain.CurrentDomain.BaseDirectory;
+                UpdateApply.ValidatePending(pending, app);
+                UpdateApply.StartHelper(pending, Process.GetCurrentProcess().Id, app, false);
+                Close();
+            } catch (Exception error) { Report(false, "Could not start the update: " + error.Message); }
         } else if (action == "window.minimize") {
             PostMessage(Handle, 0x0112, (IntPtr)0xF020, IntPtr.Zero); // WM_SYSCOMMAND SC_MINIMIZE
         } else if (action == "window.maximize") {
