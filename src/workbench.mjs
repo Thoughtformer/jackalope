@@ -17,6 +17,7 @@ import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } 
 import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runProjectSetup } from './project-setup.mjs';
 import { approveGateConfirmed, listGateTasks } from './gate.mjs';
 import { detectMattPocockSkillVersions } from './skill-status.mjs';
+import { installSkills, skillStatus } from './skill-install.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
 import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, buildRolePreamble, prepareProjectTeam, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
@@ -602,7 +603,7 @@ async function createPreview(path, directory, mode, entry) {
 
 const STAGE_SKILLS = ['grill-with-docs', 'to-spec', 'to-tickets', 'handoff', 'improve-codebase-architecture'];
 
-export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null }) {
+export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {} }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -1458,9 +1459,26 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     'tool.workflowUpgradeApply': async ({ rangeId, choice }) => {
       const root = rangeRoot(rangeId);
       const registry = loadTrustedRegistry({ stateDir: stateDirectory });
-      const res = await applyWorkflowUpgrade(root, { choice, libraryDir: join(stateDirectory, 'roles'), registry });
-      if (res.applied) syncOpenPanes(root);
+      let unavailable = {};
+      try { unavailable = getUnavailable() ?? {}; } catch {}
+      const readyAgents = registry.agents.filter((a) => a.source !== 'project' && !unavailable[a.id]).map((a) => a.id);
+      const res = await applyWorkflowUpgrade(root, { choice, libraryDir: join(stateDirectory, 'roles'), registry, readyAgents });
+      if (res.applied) { prepareTeamFiles(root); syncOpenPanes(root); }
       return res;
+    },
+    'tool.skillsStatus': () => {
+      const agents = skillStatus({ homeDir, ...skillTools });
+      const offered = existsSync(join(stateDirectory, 'skills-offer.json'));
+      return { agents, offer: !offered && agents.some((a) => a.installed && !a.version) };
+    },
+    'tool.skillsDismiss': () => {
+      mkdirSync(stateDirectory, { recursive: true });
+      writeFileSync(join(stateDirectory, 'skills-offer.json'), `${JSON.stringify({ dismissedAt: new Date().toISOString() })}\n`, 'utf8');
+      return { offer: false };
+    },
+    'tool.skillsInstall': async ({ confirmed }) => {
+      if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
+      return { results: await installSkills({ homeDir, ...skillTools }) };
     },
     'tool.stageViewGet': ({ rangeId }) => {
       const root = rangeRoot(rangeId);

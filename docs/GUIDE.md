@@ -467,7 +467,7 @@ Jackalope ships an `engineering-loop` workflow preset (`kit/workflows/engineerin
 
 ### Enrolment, upgrade and rollback
 - **New projects:** Starter `jackalope.toml` files set `[team] workflow = "engineering-loop"`. When the team is prepared, Jackalope copies the Library preset (fallback `kit/workflows/engineering-loop.md`) to `.agent/workflow.md` without overwriting user edits, and adds one short pointer line to role preambles and `.agent/muster.md`.
-- **Existing projects:** Opening a project that has `[team]`, Orchestration on, and no `workflow` key shows a non-blocking banner listing what will change with **Use engineering loop**, **Keep lean workflow**, and **Not now**. Dismissing writes nothing. Accepting backs up `jackalope.toml`, writes `workflow = "engineering-loop"`, creates `.agent/workflow.md`, updates outdated unmodified managed rule blocks (with backup), and reports user-edited blocks without overwriting them. Declining writes `workflow = "plan-build-verify-review"` so the prompt does not reappear. Off projects, projects without `[team]`, and projects that already set a workflow are never asked or changed.
+- **Existing projects:** Opening a project that has a `jackalope.toml`, Orchestration on, and no `workflow` key shows a non-blocking banner listing what will change with **Use engineering loop**, **Keep lean workflow**, and **Not now**. Projects without `[team]` are also offered a team from their ready agents. Dismissing writes nothing. Accepting backs up `jackalope.toml`, writes `workflow = "engineering-loop"`, creates `.agent/workflow.md`, updates outdated unmodified managed rule blocks (with backup), and reports user-edited blocks without overwriting them. Declining writes `workflow = "plan-build-verify-review"` so the prompt does not reappear. Off projects, projects without a `jackalope.toml`, and projects that already set a workflow are never asked or changed.
 - **Rollback:** Pick `plan-build-verify-review` (or another workflow) in **Project team** and save. `jackalope.toml` is backed up and existing `.agent/tasks/` files stay untouched.
 
 ### Task stages and `jackalope gate`
@@ -483,7 +483,8 @@ Commands (records live in `.jackalope/gate/<id>.json`):
 - `jackalope gate verify <id>`: runs `verify_command` from `jackalope.toml` and records pass/fail + diff hash.
 - `jackalope gate approve <id> <stage>`: records user approval for `spec` or `tickets` (requires an interactive terminal and typed `approve`).
 - `jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail`: records independent review + diff hash.
-- `jackalope gate <id>`: checks blockers, required stages (`done` needs detail, `skipped` needs a reason), `Builder:` line, full-path `spec`/`tickets` approvals, passing current verify, passing current non-Builder review, and a learning line for `<id>` in `.agent/learnings.md` (`none` allowed). Diff hash covers `HEAD`, tracked diff, and untracked files under `Owned paths` (ignoring `.agent/`, `.jackalope/`, `.git/`). Passing records `accepted` idempotently.
+- One-agent teams: when one agent holds every role and backup, review in a fresh session and add `--self`. It shows as `(self-review)`. Jackalope cannot check that the session is fresh. Teams with two or more agents still need a different reviewer.
+- `jackalope gate <id>`: checks blockers, required stages (`done` needs detail, `skipped` needs a reason), `Builder:` line, full-path `spec`/`tickets` approvals, passing current verify, passing current non-Builder review (or a one-agent self-review), and a learning line for `<id>` in `.agent/learnings.md` (`none` allowed). Diff hash covers `HEAD`, tracked diff, and untracked files under `Owned paths` (ignoring `.agent/`, `.jackalope/`, `.git/`). Passing records `accepted` idempotently.
 
 ### Tasks dialog and per-agent support
 For `engineering-loop` projects, a compact **Tasks** button sits beside the **Orchestration** switch in the Dogies sidebar. Viewing is read-only and never records acceptance. It shows each task with `Stage:` lines, blockers, gate reasons, confirmed **Approve spec** / **Approve tickets** buttons (the dialog itself sends nothing to agent terminals; the `gate approve` command asks for typed confirmation but cannot prove a person typed it), detected `mattpocock-skills` versions, and user-only stage skill buttons (`grill-with-docs`, `to-spec`, `to-tickets`, `handoff`, `improve-codebase-architecture`).
@@ -494,7 +495,9 @@ For `engineering-loop` projects, a compact **Tasks** button sits beside the **Or
 | Codex (`codex`) | `~/.codex/plugins/cache/mattpocock/mattpocock-skills/*` | Copy command only (`$<skill>`); live CLI command form unverified |
 | Antigravity (`agy`) | `~/.gemini/config/plugins/mattpocock-skills/` | Copy command only (`/<skill>`); live CLI command form unverified |
 
-Missing manifests show `not found`. Clicking a stage button or sending a command never marks a stage done or records evidence.
+Missing manifests show `not found`.
+
+**Installing the skills:** Jackalope offers once to install [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) for each installed agent, using that agent's own plugin command. Nothing is installed until you click **Install skills**. From a terminal: `jackalope skills` shows status and `jackalope skills install` installs. Clicking a stage button or sending a command never marks a stage done or records evidence.
 
 ### Orchestration Off contract
 The sliding **Orchestration** switch (Dogies row and **Project team**, stored as `[team] enabled`) is per project and disables while a save is pending; a failed save restores the real saved state. When **Off**:

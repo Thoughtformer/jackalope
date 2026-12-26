@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { git, hasOwnRepository } from './git-workspace.mjs';
 import { loadProjectProfile, normalizeAgentId } from './project-profile.mjs';
-import { globToRegExp, listProjectFiles } from './project-team.mjs';
+import { globToRegExp, listProjectFiles, resolveTeam } from './project-team.mjs';
 import { runProjectVerify } from './verify.mjs';
 
 const TASK_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -47,6 +47,18 @@ function isOrchestrationOff(root) {
     return loadProjectProfile(root).team?.enabled === false;
   } catch {
     return false;
+  }
+}
+
+/** The one agent holding every role and backup, or null when the team has two or more. */
+function soloAgent(root) {
+  try {
+    const profile = loadProjectProfile(root);
+    if (!profile.team) return null;
+    const ids = new Set(Object.values(resolveTeam({ profile })).flatMap((r) => [r.agent, r.backup]).filter(Boolean));
+    return ids.size === 1 ? [...ids][0] : null;
+  } catch {
+    return null;
   }
 }
 
@@ -229,7 +241,7 @@ export function approveGateConfirmed(root, id, stage, { confirmed = false } = {}
   return { ok: true, exitCode: 0, status: 'approved', id, stage: stageName };
 }
 
-export function reviewGate(root, id, { by, standards, spec } = {}) {
+export function reviewGate(root, id, { by, standards, spec, selfReview = false } = {}) {
   assertValidTaskId(id);
   if (isOrchestrationOff(root)) {
     return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
@@ -241,9 +253,13 @@ export function reviewGate(root, id, { by, standards, spec } = {}) {
   if (!['pass', 'fail'].includes(std)) throw new Error('Review requires --standards pass|fail.');
   if (!['pass', 'fail'].includes(sp)) throw new Error('Review requires --spec pass|fail.');
 
+  if (selfReview && soloAgent(root) !== reviewer) {
+    throw new Error('--self is only for a team where one agent holds every role. Ask a different agent to review.');
+  }
+
   const diffHash = computeDiffHash(root, readTaskOwnedPaths(root, id));
   const record = readGateRecord(root, id);
-  record.review = { by: reviewer, standards: std, spec: sp, diffHash, at: new Date().toISOString() };
+  record.review = { by: reviewer, standards: std, spec: sp, ...(selfReview ? { selfReview: true } : {}), diffHash, at: new Date().toISOString() };
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'recorded', id, review: record.review };
 }
@@ -309,6 +325,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
   }
 
   // 5. Review record: present, standards+spec pass, matches current diff, reviewer != Builder
+  let selfReviewed = false;
   if (!record.review) {
     reasons.push('Missing review record (run `jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail`).');
   } else {
@@ -316,7 +333,10 @@ export function checkGate(root, id, { readOnly = false } = {}) {
     if (record.review.spec !== 'pass') reasons.push('Review spec check did not pass.');
     if (record.review.diffHash !== currentDiffHash) reasons.push('Review record is stale (diff changed since review).');
     if (task.builder && record.review.by === task.builder) {
-      reasons.push(`Review cannot be performed by the Builder ("${task.builder}").`);
+      selfReviewed = record.review.selfReview === true && soloAgent(root) === task.builder;
+      if (!selfReviewed) {
+        reasons.push(`Review cannot be performed by the Builder ("${task.builder}"). With a one-agent team, review in a fresh session and add --self.`);
+      }
     }
   }
 
@@ -335,6 +355,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
       ok: true,
       exitCode: 0,
       status: alreadyAccepted ? 'accepted' : 'ready',
+      selfReview: selfReviewed,
       id,
       diffHash: currentDiffHash,
       acceptedAt: alreadyAccepted ? record.accepted.at : null,
@@ -347,7 +368,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
     record.accepted = { at: new Date().toISOString(), diffHash: currentDiffHash };
     writeGateRecord(root, id, record);
   }
-  return { ok: true, exitCode: 0, status: 'accepted', id, diffHash: currentDiffHash, acceptedAt: record.accepted.at, reasons: [] };
+  return { ok: true, exitCode: 0, status: 'accepted', selfReview: selfReviewed, id, diffHash: currentDiffHash, acceptedAt: record.accepted.at, reasons: [] };
 }
 
 export function listGateTasks(root) {

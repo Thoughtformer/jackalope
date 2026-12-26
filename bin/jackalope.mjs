@@ -13,6 +13,7 @@ import { approveGate, checkGate, reviewGate, verifyGate } from '../src/gate.mjs'
 import { addAgent, doctorAgents } from '../src/onboard.mjs';
 import { writeClaudeRateLimitsSnapshot } from '../src/claude-usage.mjs';
 import { APP_VERSION } from '../src/version.mjs';
+import { installSkills, skillStatus } from '../src/skill-install.mjs';
 
 function parseFlags(argv) {
   const flags = {};
@@ -49,7 +50,8 @@ function usage() {
     '  jackalope gate <id> [--cwd <dir>]            Check task evidence gate (records accepted on pass)',
     '  jackalope gate verify <id> [--cwd <dir>]     Run verify_command and record result + diff hash',
     '  jackalope gate approve <id> <stage>          Record user approval (interactive confirmation required)',
-    '  jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail',
+    '  jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail [--self]',
+    '  jackalope skills [install]                   Show or install the mattpocock skills for your agents',
     '  jackalope handoff <file> [--out <path>]      Produce a secret-redacted handoff packet',
     '  jackalope guide [--json]                     Print the path to docs/GUIDE.md',
     '  jackalope claude-statusline                  Read Claude Code statusLine JSON from stdin and cache rate_limits',
@@ -204,10 +206,22 @@ async function main() {
     return;
   }
 
+  if (command === 'skills') {
+    if (positional[0] === 'install') {
+      const results = await installSkills();
+      for (const r of results) console.log(`${r.agent}: ${r.status}${r.detail ? ` (${r.detail})` : ''}`);
+      if (!results.length) console.log('No supported agent (claude, codex, agy) is installed.');
+      process.exitCode = results.some((r) => r.status === 'failed') ? 1 : 0;
+      return;
+    }
+    for (const s of skillStatus()) console.log(`${s.agent}: ${s.installed ? (s.version ?? 'skills not installed') : 'agent not installed'}`);
+    return;
+  }
+
   if (command === 'gate') {
     const sub = positional[0];
     if (!sub) {
-      console.error('Usage: jackalope gate <id> | verify <id> | approve <id> <stage> | review <id> --by <agent> --standards pass|fail --spec pass|fail');
+      console.error('Usage: jackalope gate <id> | verify <id> | approve <id> <stage> | review <id> --by <agent> --standards pass|fail --spec pass|fail [--self]');
       process.exitCode = 1;
       return;
     }
@@ -218,7 +232,7 @@ async function main() {
     } else if (sub === 'approve') {
       res = await approveGate(cwd, positional[1], positional[2]);
     } else if (sub === 'review') {
-      res = reviewGate(cwd, positional[1], { by: flags.by, standards: flags.standards, spec: flags.spec });
+      res = reviewGate(cwd, positional[1], { by: flags.by, standards: flags.standards, spec: flags.spec, selfReview: flags.self === true });
     } else {
       res = checkGate(cwd, sub);
     }
@@ -227,7 +241,7 @@ async function main() {
     } else if (res.skipped) {
       console.log(`not checked: ${res.reasons.join(' ')}`);
     } else if (res.ok) {
-      console.log(`${res.status.toUpperCase()}: ${res.id}`);
+      console.log(`${res.status.toUpperCase()}: ${res.id}${res.selfReview ? ' (self-review)' : ''}`);
     } else {
       for (const reason of res.reasons ?? []) console.error(`FAIL: ${reason}`);
     }

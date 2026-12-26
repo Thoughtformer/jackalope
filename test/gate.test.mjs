@@ -341,3 +341,26 @@ test('review fixes: HEAD commit invalidates clean-tree verify; missing Builder f
   const nonGitRes = checkGate(nonGit, 't4');
   assert.equal(nonGitRes.ok, true, `expected .agent/ write not to stale verify/review: ${nonGitRes.reasons.join('; ')}`);
 });
+
+test('one-agent team passes with --self review; teams with two agents cannot use it', async (t) => {
+  const root = makeRepo(t);
+  writeTask(root, 't1', fullTaskLines({ path: 'small', builder: 'claude', stages: ['scope', 'build', 'verify', 'review'].map((s) => `Stage: ${s} | done | ok`) }));
+  writeLearnings(root, ['- t1: none']);
+  await verifyGate(root, 't1');
+  assert.throws(() => reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass', selfReview: true }), /one agent holds every role/);
+
+  writeFileSync(join(root, 'jackalope.toml'), [
+    'verify_command = ["node", "-e", "process.exit(0)"]',
+    '[team]',
+    'workflow = "engineering-loop"',
+    ...['orchestrator', 'planner', 'builder', 'explorer', 'reviewer'].map((r) => `${r} = "claude"`),
+    '',
+  ].join('\n'), 'utf8');
+  await verifyGate(root, 't1');
+  reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass' });
+  assert.ok(checkGate(root, 't1').reasons.some((r) => /add --self/.test(r)));
+  reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass', selfReview: true });
+  const res = checkGate(root, 't1');
+  assert.equal(res.status, 'accepted', res.reasons.join(' '));
+  assert.equal(res.selfReview, true);
+});

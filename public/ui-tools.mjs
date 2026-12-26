@@ -841,6 +841,46 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     upgradeBanner.hidden = false;
   }
 
+  const skillBanner = element('div', '', 'workflow-upgrade-banner');
+  skillBanner.hidden = true;
+  skillBanner.setAttribute('role', 'region');
+  skillBanner.setAttribute('aria-label', 'Skill install offer');
+  document.getElementById('view-workbench')?.before?.(skillBanner);
+  let skillsChecked = false;
+  async function syncSkillOffer() {
+    if (!ready || skillsChecked) return;
+    skillsChecked = true;
+    let status = null;
+    try { status = await post('tool.skillsStatus', {}); } catch {}
+    if (!status?.offer) return;
+    const missing = status.agents.filter((a) => a.installed && !a.version).map((a) => a.agent);
+    const text = element('div', '', 'workflow-upgrade-text');
+    text.append(element('strong', 'Install the mattpocock skills?'),
+      element('span', ` Adds the free planning, testing and review skills to ${missing.join(', ')} using each agent's own plugin installer. Downloads from github.com/mattpocock/skills.`, 'workflow-upgrade-changes'));
+    const actions = element('div', '', 'workflow-upgrade-actions');
+    const installBtn = button('Install skills', async () => {
+      for (const b of actions.querySelectorAll('button')) b.disabled = true;
+      tell('Installing skills. This can take a few minutes.');
+      try {
+        const { results } = await post('tool.skillsInstall', { confirmed: true });
+        const failed = results.filter((r) => r.status === 'failed');
+        if (failed.length) tell(`Skill install failed for ${failed.map((r) => `${r.agent}: ${r.detail}`).join('; ')}`, true);
+        else tell('Skills installed. Restart open agents to load them.');
+        skillBanner.hidden = true;
+      } catch (error) {
+        for (const b of actions.querySelectorAll('button')) b.disabled = false;
+        tell(error instanceof Error ? error.message : String(error), true);
+      }
+    }, 'btn btn-compact primary');
+    const skipBtn = button('No thanks', async () => {
+      skillBanner.hidden = true;
+      try { await post('tool.skillsDismiss', {}); } catch {}
+    }, 'btn btn-compact quiet');
+    actions.append(installBtn, skipBtn);
+    skillBanner.append(text, actions);
+    skillBanner.hidden = false;
+  }
+
   let orchestrationRange;
   let orchestrationPending = false;
   let orchestrationSyncSeq = 0;
@@ -857,6 +897,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     tasksBtn.hidden = !(showRow && team?.workflow === 'engineering-loop');
     orchestrationBox.checked = team?.enabled !== false;
     void syncWorkflowUpgrade(rangeId);
+    void syncSkillOffer();
   }
   orchestrationBox.addEventListener('change', async () => {
     if (orchestrationPending) return;

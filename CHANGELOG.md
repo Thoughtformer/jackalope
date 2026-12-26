@@ -5,6 +5,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- One-time offer to install the mattpocock skills for Claude Code, Codex and Antigravity, and `jackalope skills [install]`.
+- One-agent teams can pass the evidence gate with a fresh-session review (`gate review --self`), shown as `(self-review)`.
+- Existing projects without a team are now offered one along with the engineering loop.
 - Engineering loop workflow (`engineering-loop`) and evidence gate:
   - Shipped `kit/workflows/engineering-loop.md` (default for new starter `jackalope.toml` files; non-blocking ask-once upgrade banner for eligible existing projects with backup, unmodified managed-block updates, edited-block preservation, and rollback via Project team) and `.agent/workflow.md` delivery with preamble/roster pointers.
   - Added `jackalope gate <id>`, `gate verify`, `gate approve` (interactive confirmation), and `gate review` (`src/gate.mjs`, `.jackalope/gate/<id>.json`) checking blockers, stage lines, `Builder:`, full-path approvals, current diff hash (`HEAD` + tracked diff + untracked owned files, excluding `.agent/`/`.jackalope/`), independent review, and `.agent/learnings.md`.

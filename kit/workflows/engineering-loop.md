@@ -35,7 +35,7 @@ step = { id = "verify", name = "Verify", description = "Run configured project v
 ```
 
 ```toml
-step = { id = "review", name = "Review", description = "Independent Reviewer (not Builder) checks pinned diff against standards and spec separately. Entry: passing verify. Exit: ranked findings (<=8) or accept; findings loop back to Build. Skill: code-review.", task = "review", access = "read-only", requires = ["verify"] }
+step = { id = "review", name = "Review", description = "Independent Reviewer checks pinned diff against standards and spec separately. Entry: passing verify. Exit: ranked findings (<=8) or accept; findings loop to Build. Solo: fresh session, --self. Skill: code-review.", task = "review", access = "read-only", requires = ["verify"] }
 ```
 
 ```toml

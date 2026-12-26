@@ -126,7 +126,7 @@ export async function showStageViewDialog({
       for (const task of tasks) {
         const card = el('article', '', 'stage-task-card');
         const top = el('div', '', 'stage-task-head');
-        const gateStatus = !data.enabled ? 'not checked' : (task.gate?.status ?? 'failed');
+        const gateStatus = !data.enabled ? 'not checked' : `${task.gate?.status ?? 'failed'}${task.gate?.selfReview ? ' (self-review)' : ''}`;
         const badgeCls = !data.enabled
           ? 'stage-badge stage-badge-muted'
           : (task.gate?.ok ? 'stage-badge stage-badge-ok' : 'stage-badge stage-badge-fail');

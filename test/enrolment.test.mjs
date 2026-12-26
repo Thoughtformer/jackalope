@@ -131,27 +131,26 @@ test('3. decline writes plan-build-verify-review so it is not asked again; rollb
   assert.equal(readFileSync(join(dir, '.agent', 'tasks', 't1.md'), 'utf8'), '# Task t1\nPath: small\n');
 });
 
-test('4. never asked or changed: Off projects, projects with any workflow, projects without [team]', async (t) => {
+test('4. never asked or changed: Off projects, projects with any workflow, projects without a jackalope.toml', async (t) => {
   const root = makeTemp(t);
   const offDir = join(root, 'off');
   const setDir = join(root, 'has-wf');
-  const noTeamDir = join(root, 'no-team');
-  for (const d of [offDir, setDir, noTeamDir]) mkdirSync(d, { recursive: true });
+  const noTomlDir = join(root, 'no-toml');
+  for (const d of [offDir, setDir, noTomlDir]) mkdirSync(d, { recursive: true });
 
   const offToml = '[team]\nenabled = false\nbuilder = "codex"\n';
   const setToml = '[team]\nworkflow = "build-only"\nbuilder = "codex"\n';
-  const noTeamToml = 'agents = ["codex"]\n';
   writeFileSync(join(offDir, 'jackalope.toml'), offToml, 'utf8');
   writeFileSync(join(setDir, 'jackalope.toml'), setToml, 'utf8');
-  writeFileSync(join(noTeamDir, 'jackalope.toml'), noTeamToml, 'utf8');
 
-  for (const [d, raw] of [[offDir, offToml], [setDir, setToml], [noTeamDir, noTeamToml]]) {
+  for (const [d, raw] of [[offDir, offToml], [setDir, setToml]]) {
     assert.equal((await inspectWorkflowUpgrade(d)).eligible, false);
     const res = await applyWorkflowUpgrade(d, { choice: 'accept' });
     assert.equal(res.applied, false);
     assert.equal(readFileSync(join(d, 'jackalope.toml'), 'utf8'), raw);
     assert.equal(existsSync(join(d, WORKFLOW_FILE)), false);
   }
+  assert.equal((await inspectWorkflowUpgrade(noTomlDir)).eligible, false);
 });
 
 test('5. teamDoctor reports selected workflow and whether .agent/workflow.md is present (plus workbench handlers)', async (t) => {
@@ -205,4 +204,18 @@ test('6. existing project with owned_paths set: accepting upgrade with outdated 
   const lock = await readLock(dir);
   const info = await inspectManagedFile(dir, 'AGENTS.md', { lock });
   assert.equal(info.state, 'clean', 'AGENTS.md with owned_paths must report clean, not drifted');
+});
+
+test('7. a project without [team] is offered one; accept writes a one-agent team and the workflow', async (t) => {
+  const dir = makeTemp(t);
+  writeFileSync(join(dir, 'jackalope.toml'), 'agents = ["claude"]\n', 'utf8');
+  const status = await inspectWorkflowUpgrade(dir);
+  assert.equal(status.eligible, true);
+  assert.equal(status.hasTeam, false);
+  assert.match(status.changes[0], /Add a team/);
+  await applyWorkflowUpgrade(dir, { choice: 'accept', readyAgents: ['claude', 'codex'] });
+  const { team } = loadProjectProfile(dir);
+  assert.equal(team.workflow, ENGINEERING_LOOP_ID);
+  assert.equal(team.builder, 'claude');
+  assert.equal(team.reviewer, 'claude');
 });

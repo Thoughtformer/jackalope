@@ -377,7 +377,8 @@ export async function runProjectSetup(projectDir, {
 
 /**
  * Inspect whether an existing project is eligible for the ask-once workflow upgrade offer.
- * Read-only: writes nothing. Eligible only when jackalope.toml has [team], enabled !== false, and no workflow key.
+ * Read-only: writes nothing. Eligible when a project has a jackalope.toml, Orchestration is not Off,
+ * and no workflow key. Projects without [team] are offered a team along with the workflow.
  */
 export async function inspectWorkflowUpgrade(projectDir, { kitDir = defaultRepoKitDir() } = {}) {
   let profile;
@@ -387,7 +388,7 @@ export async function inspectWorkflowUpgrade(projectDir, { kitDir = defaultRepoK
   const hasTeam = Boolean(profile.found && profile.team);
   const enabled = profile.team?.enabled !== false;
   const workflow = profile.team?.workflow ?? null;
-  if (!hasTeam || !enabled || workflow) {
+  if (!profile.found || !enabled || workflow) {
     return { eligible: false, workflow, enabled, hasTeam, changes: [], outdatedManagedFiles: [], editedManagedFiles: [] };
   }
 
@@ -403,17 +404,18 @@ export async function inspectWorkflowUpgrade(projectDir, { kitDir = defaultRepoK
   }
 
   const changes = [
+    ...(hasTeam ? [] : ['Add a team from your ready agents; Jackalope then briefs open agents']),
     `Set [team] workflow = "${ENGINEERING_LOOP_ID}" in jackalope.toml (backup kept)`,
     `Write ${WORKFLOW_FILE}`,
     ...outdatedManagedFiles.map((f) => `Update unmodified managed block in ${f} (backup kept)`),
     ...editedManagedFiles.map((f) => `Keep edited managed block in ${f} (not overwritten)`),
   ];
-  return { eligible: true, workflow: null, enabled: true, hasTeam: true, changes, outdatedManagedFiles, editedManagedFiles };
+  return { eligible: true, workflow: null, enabled: true, hasTeam, changes, outdatedManagedFiles, editedManagedFiles };
 }
 
 /**
  * Apply the user's explicit choice ('accept' | 'decline') for the ask-once workflow upgrade.
- * Never mutates Off projects, projects without [team], or projects that already set [team] workflow.
+ * Never mutates Off projects, projects without a jackalope.toml, or projects that already set [team] workflow.
  */
 export async function applyWorkflowUpgrade(projectDir, {
   choice,
@@ -421,6 +423,7 @@ export async function applyWorkflowUpgrade(projectDir, {
   libraryDir = null,
   libraryWorkflowsDir = null,
   registry = null,
+  readyAgents = [],
 } = {}) {
   if (choice !== 'accept' && choice !== 'decline') {
     const err = new Error('Explicit choice ("accept" or "decline") is required.');
@@ -437,7 +440,15 @@ export async function applyWorkflowUpgrade(projectDir, {
     return { applied: true, choice, workflow: 'plan-build-verify-review', updatedManagedFiles: [], editedManagedFiles: [] };
   }
 
-  saveProjectProfile(projectDir, { team: { workflow: ENGINEERING_LOOP_ID } }, { registry });
+  let team = { workflow: ENGINEERING_LOOP_ID };
+  if (!status.hasTeam) {
+    // Prefer the agents this project already lists; fall back to whatever is ready.
+    const listed = loadProjectProfile(projectDir, { registry }).agents ?? [];
+    const preferred = readyAgents.filter((id) => listed.includes(id));
+    const recommended = recommendTeam(preferred.length ? preferred : readyAgents);
+    team = { ...recommended.team, backup: recommended.backup, ...team };
+  }
+  saveProjectProfile(projectDir, { team }, { registry });
   const profile = loadProjectProfile(projectDir, { registry });
   const roles = resolveTeam({ profile, registry });
   prepareProjectTeam(projectDir, { roles, profile }, { libraryDir, libraryWorkflowsDir });
