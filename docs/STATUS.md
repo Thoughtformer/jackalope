@@ -1,8 +1,10 @@
 # J.A.C.K.A.L.O.P.E. — Product Status
 
-Snapshot: 2026-12-11. For chronological change history, see git log (`git log --oneline`).
+Snapshot: 2026-12-26 (released ZIP: `v0.3.2`; newer items below are on `main` and coming in the next release). For chronological change history, see `CHANGELOG.md` and `git log --oneline`.
 
-## 1. Core v1 (Shipped & Verified)
+J.A.C.K.A.L.O.P.E. is a local **meta-harness** (control room) that runs, coordinates, and checks AI coding agent harnesses (Claude Code, Codex, Antigravity, Gemini CLI, Grok, and local models via Codex).
+
+## 1. Core v1 (Shipped in `v0.3.2` & Verified)
 | Feature | Implementation | Verification |
 |---|---|---|
 | Loopback server + session auth | `src/server.mjs` (`127.0.0.1`, Host/Origin checks, `HttpOnly; SameSite=Strict` cookie + `X-Jackalope-Token`, single-use `/auth` bootstrap) | `test/workspace.test.mjs`, `npm run test:ui` |
@@ -26,18 +28,29 @@ Snapshot: 2026-12-11. For chronological change history, see git log (`git log --
 | Inline terminal image/GIF strip + lightbox | `src/server.mjs` (`/api/terminal-image`), `public/terminal-media.mjs` | `test/workspace.test.mjs` (token, `nosniff`, CSP, SVG attachment, `tmpdir` escape) |
 | Cross-platform CI workflow | `.github/workflows/ci.yml` (`windows-latest` full suite + `ubuntu-latest` `linux-core` headless/CLI suite, Node 24); macOS is not covered by CI | CI results are reported by the workflow; local Windows `npm test` passed 158 with 5 skipped on 2026-12-11. |
 
-## 2. Power-User / Experimental
+## 2. In `main` (Coming in Next Release — Not in `v0.3.2` ZIP)
+| Feature | Implementation | Verification |
+|---|---|---|
+| Engineering loop workflow & local evidence gate (`jackalope gate`, **Tasks** dialog) | `kit/workflows/engineering-loop.md`, `src/gate.mjs`, `public/stage-view.mjs` (advisory; no git hooks; local self-reported records) | `test/gate.test.mjs`, `test/stage-view.test.mjs` |
+| Two-pack skill setup (`mattpocock/skills` MIT + `Thoughtformer/jackalope-skills` 8 skills) | `src/skill-install.mjs`, `src/skill-status.mjs`, `bin/jackalope.mjs` (third-party pack checked for popularity/license/hooks, not a security audit; skill test results in [evals/RESULTS.md](https://github.com/Thoughtformer/jackalope-skills/blob/main/evals/RESULTS.md)) | `test/skill-install.test.mjs` |
+| New project button & read-only next-step recommendation card | `src/project-recommend.mjs`, `src/workbench.mjs` (`tool.projectCreate`, `tool.projectRecommend`), `public/ui-tools.mjs` | `test/project-recommend.test.mjs` |
+| Secret files kept out of the first commit; commit guard | `src/git-workspace.mjs`, `public/pane-changes.mjs` | `test/version-history.test.mjs`, `test/guards.test.mjs` |
+| 15 contrast-checked themes (dark & light, terminals, icons) | `public/theme-editor.mjs`, `public/terminal-theme.mjs`, `src/themed-icon.mjs`, `public/style.css` | `test/theme-contrast.test.mjs`, `test/theme-editor.test.mjs`, `test/themed-icon.test.mjs` |
+| Per-agent alert sounds & Orchestration switch | `public/alerts.mjs`, `public/ui-tools.mjs`, `src/project-team.mjs` | `test/agent-sounds.test.mjs`, `test/orchestration-off.test.mjs` |
+| Local model agents (Ollama, LM Studio via Codex) | `agents/ollama.json`, `agents/lmstudio.json` | `test/skill-install.test.mjs` |
+
+## 3. Power-User / Experimental
 - **Docked Web Chat Accounts & Compact Skins**: `desktop/WorkbenchHost.cs` + `browser-skin/` — docks managed Chrome/Edge profiles into chat panes. Provider DOM selectors in `browser-skin/` are subject to upstream web-UI changes; Original (unskinned) toggle is provided as fail-closed fallback.
 - **Mux Orchestration & Task Envelopes**: `src/mux/*` (`envelope.mjs`, `router.mjs`, `ledger.mjs`, `handoff.mjs`) — covered by unit tests (`npm test`), intended for advanced multi-agent workflows.
 - **Quota Tracking & Task Routing**: `src/control.mjs`, `src/providers.mjs`, `src/allocation-config.mjs` — tracks per-provider windows and uses allocation-configured routes and ratings with quota-aware selection and manual handoffs; users are responsible for complying with each provider's Terms of Service.
 
-## 3. Legacy / Compatibility (Retained for Test Coverage)
+## 4. Legacy / Compatibility (Retained for Test Coverage)
 - **`/api/notes` and `/api/jobs` HTTP routes** (`src/server.mjs`): UI entry points were retired in favor of the tiling workbench; endpoints remain for backward compatibility and `test/workspace.test.mjs`.
 - **Runtime integrity checker** (`src/check-baseline.mjs`): verifies zero-npm-dependency `package.json`, `src/allocation-data.json`, `kit/VERSION`, and vendored xterm (`npm run check:baseline`).
 
-## 4. Known Non-Goals (Current Release)
+## 5. Known Non-Goals (Current Release)
 - Full IDE language-server / AST code editor (Editor pane is intentionally a fast plain-text editor).
 - Code-signed MSI installer (currently distributed via `desktop/package-release.ps1` ZIP bundle).
 
-## 5. Roadmap (Planned, Not Yet Built)
+## 6. Roadmap (Planned, Not Yet Built)
 - Native desktop apps for Linux and macOS with a native window, docked chat panes, notifications and installers. The Windows-only native shell will be rebuilt in a cross-platform language; there is no committed date.

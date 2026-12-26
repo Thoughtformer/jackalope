@@ -1,6 +1,8 @@
 # Starter Team Template & Delegation Protocol
 
-A lightweight, role-based team setup shipped with J.A.C.K.A.L.O.P.E. Fresh installs automatically seed four roles and one workflow into **Library** (without overwriting user edits), and `mux init` (or in-app project setup) writes the matching team rules into `AGENTS.md`.
+J.A.C.K.A.L.O.P.E. acts as a local **meta-harness** — each CLI agent (Claude Code, Codex, Antigravity, Gemini CLI, Grok) is a harness around a model, and Jackalope coordinates those harnesses with shared role charters, workflows, and local checks. Fresh installs automatically seed roles and workflows into **Library** (without overwriting user edits), and `mux init` (or in-app project setup) writes the matching team rules into `AGENTS.md`.
+
+> **Note:** The Engineering loop, `jackalope gate`, and two-pack skill setup (`mattpocock/skills` + `Thoughtformer/jackalope-skills`) are on `main` and coming in the next release (not in the `v0.3.2` ZIP).
 
 ## Roles
 
@@ -30,7 +32,8 @@ Default for newly created starter `jackalope.toml` files; existing projects with
 
 - **Paths:** Full (`Align > [Explore] > [Prototype+handoff] > Spec > Tickets > Build > Verify > Review > Learn > Accept`) or small fully specified (`Scope > Build > Verify > Review > Learn > Accept`). Any skipped stage needs a written reason; any `done` stage needs evidence detail.
 - **Task file & gate:** Add `Path: full|small`, `Builder: <agent>`, `Blocked by: <ids>`, `Owned paths: <paths>`, and `Stage: <name> | done|skipped | <evidence or reason>` to `.agent/tasks/<id>.md`, plus a learning line in `.agent/learnings.md` (`none` allowed). Run `jackalope gate verify <id>`, `jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail`, `jackalope gate approve <id> spec|tickets` (interactive confirmation, or via the **Tasks** dialog), and `jackalope gate <id>` before committing.
-- **Limits & Sandcastle:** The gate does not install git hooks and cannot stop raw `git commit` or `hc`; agent IDs are self-reported and local gate records are forgeable. Sandcastle is optional and not integrated.
+- **Limits & Sandcastle:** Guardrails are advisory: the gate does not install git hooks and cannot stop raw `git commit` or `hc`; agent IDs and gate/activity records are local and self-reported (forgeable by any local process). Sandcastle is optional and not integrated.
+- **Skill packs:** Setup can optionally install [mattpocock/skills](https://github.com/mattpocock/skills) (third-party, MIT — vetted for popularity, license, and hooks, not a security audit) and the eight-skill [Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills) suite (see [evals/RESULTS.md](https://github.com/Thoughtformer/jackalope-skills/blob/main/evals/RESULTS.md) for test results).
 
 ## Workflow: Plan > Explore > Build > Verify > Review > Accept
 
