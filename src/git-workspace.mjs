@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { delimiter, dirname, join, relative } from 'node:path';
-import { checkMergeGuards } from './guards.mjs';
+import { checkMergeGuards, scanSecrets } from './guards.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 
 const nullHooks = process.platform === 'win32' ? 'NUL' : '/dev/null';
@@ -183,19 +183,56 @@ function gitFailure(message, result) {
 }
 
 export function initVersionHistory(root) {
-  if (hasOwnRepository(root, { requireGit: true })) return { initialized: true };
-  for (const [message, args] of [
-    ['Could not initialize version history', ['init']],
-    ['Could not stage the initial files', ['add', '--all']],
-    ['Could not create the initial commit', [
-      '-c', 'user.name=J.A.C.K.A.L.O.P.E.', '-c', 'user.email=jackalope@localhost',
-      'commit', '--allow-empty', '-m', 'Initial commit',
-    ]],
-  ]) {
-    const result = git(root, args);
-    if (result.status !== 0) throw gitFailure(message, result);
+  if (hasOwnRepository(root, { requireGit: true })) return { initialized: true, excluded: [] };
+  const run = (message, args, options) => {
+    const result = git(root, args, options);
+    if (result.status !== 0 || result.error) throw gitFailure(message, result);
+    return result;
+  };
+  run('Could not initialize version history', ['init']);
+  const excludeFile = join(root, '.git', 'info', 'exclude');
+  const patterns = ['.env', '.env.*', '!.env.example', '!.env.sample', '*.pem', '*.key', '*.pfx', '*.p12', 'id_rsa*', 'id_ed25519*', 'credentials.json', 'node_modules/'];
+  const caseInsensitivePatterns = patterns.map((pattern) => pattern.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`));
+  appendFileSync(excludeFile, `\n${caseInsensitivePatterns.join('\n')}\n`);
+  const excluded = [];
+  function collect(dir, prefix = '') {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!prefix && entry.name === '.git') continue;
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const name = entry.name.toLowerCase();
+      const blocked = name === '.env' || (name.startsWith('.env.') && name !== '.env.example' && name !== '.env.sample') || /\.(pem|key|pfx|p12)$/.test(name) || /^(id_rsa|id_ed25519)/.test(name) || name === 'credentials.json' || (entry.isDirectory() && name === 'node_modules');
+      if (entry.isDirectory()) {
+        if (blocked) excluded.push(`${path}/`);
+        else collect(join(dir, name), path);
+      } else if (blocked) excluded.push(path);
+    }
   }
-  return { initialized: true };
+  collect(root);
+  run('Could not stage the initial files', ['add', '--all']);
+  const staged = run('Could not list staged files', ['diff', '--cached', '--name-only', '-z', '--no-renames'], { maxBuffer: 10 * 1024 * 1024 }).stdout.split('\0').filter(Boolean);
+  for (const path of staged) {
+    let unsafe = excluded.some((item) => item === path || (item.endsWith('/') && path.startsWith(item)));
+    if (!unsafe) {
+      try {
+        const file = join(root, path);
+        const stat = lstatSync(file);
+        unsafe = !stat.isFile() || stat.size > 10 * 1024 * 1024 || scanSecrets(readFileSync(file, 'utf8')).length > 0;
+      } catch {
+        unsafe = true;
+      }
+    }
+    if (unsafe) {
+      run('Could not unstage a potentially sensitive file', ['rm', '--cached', '--', `:(literal)${path}`]);
+      const escaped = path.replaceAll('\\', '\\\\').replace(/([*?\[\] ])/g, '\\$1');
+      appendFileSync(excludeFile, `/${escaped}\n`);
+      if (!excluded.includes(path)) excluded.push(path);
+    }
+  }
+  run('Could not create the initial commit', [
+    '-c', 'user.name=J.A.C.K.A.L.O.P.E.', '-c', 'user.email=jackalope@localhost',
+    'commit', '--allow-empty', '-m', 'Initial commit',
+  ]);
+  return { initialized: true, excluded };
 }
 
 export function commitWorkspaceFiles(root, paths, message) {
