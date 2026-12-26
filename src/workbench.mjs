@@ -14,7 +14,7 @@ import { GIT_MISSING_MESSAGE, getGitCapability, git, hasOwnRepository, initVersi
 import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mjs';
 import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts } from './starter-templates.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
-import { inspectProjectSetup, runProjectSetup } from './project-setup.mjs';
+import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runProjectSetup } from './project-setup.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
 import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, buildRolePreamble, prepareProjectTeam, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
@@ -1447,6 +1447,16 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       // A starter team may have just been written: put the charters in place and brief any agent already open.
       try { prepareTeamFiles(root); syncOpenPanes(root); } catch {}
       return outcome;
+    },
+    'tool.workflowUpgradeStatus': async ({ rangeId }) => {
+      return inspectWorkflowUpgrade(rangeRoot(rangeId));
+    },
+    'tool.workflowUpgradeApply': async ({ rangeId, choice }) => {
+      const root = rangeRoot(rangeId);
+      const registry = loadTrustedRegistry({ stateDir: stateDirectory });
+      const res = await applyWorkflowUpgrade(root, { choice, libraryDir: join(stateDirectory, 'roles'), registry });
+      if (res.applied) syncOpenPanes(root);
+      return res;
     },
     'tool.teamGet': ({ rangeId, paneAssignments = {} }) => {
       const root = rangeRoot(rangeId);

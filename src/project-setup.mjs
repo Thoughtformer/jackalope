@@ -11,12 +11,15 @@ import {
   inspectManagedFile,
   readKitVersion,
   readLock,
+  replaceManagedBlock,
+  sha256,
   updateGitExclude,
   writeLock,
 } from './mux/kit.mjs';
+import { backupConfigFile } from './allocation-config.mjs';
 import { getGitCapability, git, hasOwnRepository } from './git-workspace.mjs';
 import { loadProjectProfile, parseProjectProfile } from './project-profile.mjs';
-import { recommendTeam } from './project-team.mjs';
+import { ENGINEERING_LOOP_ID, WORKFLOW_FILE, prepareProjectTeam, recommendTeam, resolveTeam, saveProjectProfile } from './project-team.mjs';
 import { appendActivity } from './activity-record.mjs';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.jackalope', '.agent', 'dist', 'build', 'target', 'vendor']);
@@ -145,6 +148,7 @@ export function buildStarterProfileToml({ verifyCommand = null, agents = [], own
   if (cleanAgents.length) {
     const { team, backup } = recommendTeam(cleanAgents);
     lines.push('', '# Recommended team (change anytime in Project team, or edit here).', '[team]');
+    lines.push(`workflow = ${JSON.stringify(ENGINEERING_LOOP_ID)}`);
     for (const [role, agent] of Object.entries(team)) if (agent) lines.push(`${role} = ${JSON.stringify(agent)}`);
     const backups = Object.entries(backup).filter(([, agent]) => agent);
     if (backups.length) {
@@ -368,5 +372,106 @@ export async function runProjectSetup(projectDir, {
     gitExclude,
     initialCommit,
     starterProfile,
+  };
+}
+
+/**
+ * Inspect whether an existing project is eligible for the ask-once workflow upgrade offer.
+ * Read-only: writes nothing. Eligible only when jackalope.toml has [team], enabled !== false, and no workflow key.
+ */
+export async function inspectWorkflowUpgrade(projectDir, { kitDir = defaultRepoKitDir() } = {}) {
+  let profile;
+  try { profile = loadProjectProfile(projectDir); }
+  catch { return { eligible: false, workflow: null, enabled: false, hasTeam: false, changes: [], outdatedManagedFiles: [], editedManagedFiles: [] }; }
+
+  const hasTeam = Boolean(profile.found && profile.team);
+  const enabled = profile.team?.enabled !== false;
+  const workflow = profile.team?.workflow ?? null;
+  if (!hasTeam || !enabled || workflow) {
+    return { eligible: false, workflow, enabled, hasTeam, changes: [], outdatedManagedFiles: [], editedManagedFiles: [] };
+  }
+
+  const lock = await readLock(projectDir);
+  const outdatedManagedFiles = [];
+  const editedManagedFiles = [];
+  for (const filename of MANAGED_FILES) {
+    try {
+      const info = await inspectManagedFile(projectDir, filename, { kitDir, lock });
+      if (info.state === 'clean' && info.outdated) outdatedManagedFiles.push(filename);
+      else if (info.state === 'drifted') editedManagedFiles.push(filename);
+    } catch {}
+  }
+
+  const changes = [
+    `Set [team] workflow = "${ENGINEERING_LOOP_ID}" in jackalope.toml (backup kept)`,
+    `Write ${WORKFLOW_FILE}`,
+    ...outdatedManagedFiles.map((f) => `Update unmodified managed block in ${f} (backup kept)`),
+    ...editedManagedFiles.map((f) => `Keep edited managed block in ${f} (not overwritten)`),
+  ];
+  return { eligible: true, workflow: null, enabled: true, hasTeam: true, changes, outdatedManagedFiles, editedManagedFiles };
+}
+
+/**
+ * Apply the user's explicit choice ('accept' | 'decline') for the ask-once workflow upgrade.
+ * Never mutates Off projects, projects without [team], or projects that already set [team] workflow.
+ */
+export async function applyWorkflowUpgrade(projectDir, {
+  choice,
+  kitDir = defaultRepoKitDir(),
+  libraryDir = null,
+  libraryWorkflowsDir = null,
+  registry = null,
+} = {}) {
+  if (choice !== 'accept' && choice !== 'decline') {
+    const err = new Error('Explicit choice ("accept" or "decline") is required.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const status = await inspectWorkflowUpgrade(projectDir, { kitDir });
+  if (!status.eligible) {
+    return { applied: false, reason: 'not-eligible', workflow: status.workflow, updatedManagedFiles: [], editedManagedFiles: [] };
+  }
+
+  if (choice === 'decline') {
+    saveProjectProfile(projectDir, { team: { workflow: 'plan-build-verify-review' } }, { registry });
+    return { applied: true, choice, workflow: 'plan-build-verify-review', updatedManagedFiles: [], editedManagedFiles: [] };
+  }
+
+  saveProjectProfile(projectDir, { team: { workflow: ENGINEERING_LOOP_ID } }, { registry });
+  const profile = loadProjectProfile(projectDir, { registry });
+  const roles = resolveTeam({ profile, registry });
+  prepareProjectTeam(projectDir, { roles, profile }, { libraryDir, libraryWorkflowsDir });
+
+  const kitVersion = await readKitVersion(kitDir);
+  const existingLock = await readLock(projectDir);
+  const lock = { kit_version: existingLock?.kit_version || kitVersion, files: { ...(existingLock?.files || {}) } };
+  const updatedManagedFiles = [];
+  const editedManagedFiles = [];
+
+  for (const filename of MANAGED_FILES) {
+    const info = await inspectManagedFile(projectDir, filename, { kitDir, lock: existingLock });
+    const targetPath = join(projectDir, filename);
+    if (info.state === 'clean' && info.outdated) {
+      backupConfigFile(targetPath);
+      const current = readFileSync(targetPath, 'utf8');
+      let nextBlock = info.templateBlock;
+      if (filename === 'AGENTS.md') nextBlock = applyProjectOwnedPaths(nextBlock, projectDir);
+      atomicWriteFileSync(targetPath, replaceManagedBlock(current, nextBlock));
+      lock.files[filename] = { block_sha256: sha256(nextBlock) };
+      lock.kit_version = kitVersion;
+      updatedManagedFiles.push(filename);
+    } else if (info.state === 'drifted') {
+      editedManagedFiles.push(filename);
+    }
+  }
+  if (updatedManagedFiles.length) await writeLock(projectDir, lock);
+
+  return {
+    applied: true,
+    choice,
+    workflow: ENGINEERING_LOOP_ID,
+    workflowFile: WORKFLOW_FILE,
+    updatedManagedFiles,
+    editedManagedFiles,
   };
 }

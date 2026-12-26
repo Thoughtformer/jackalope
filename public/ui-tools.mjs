@@ -785,6 +785,51 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   orchestrationRow.append(orchestrationBox, element('span', 'Orchestration'));
   orchestrationRow.hidden = true;
   dogies.before?.(orchestrationRow);
+  const upgradeBanner = element('div', '', 'workflow-upgrade-banner');
+  upgradeBanner.hidden = true;
+  upgradeBanner.setAttribute('role', 'region');
+  upgradeBanner.setAttribute('aria-label', 'Workflow upgrade offer');
+  document.getElementById('view-workbench')?.before?.(upgradeBanner);
+  const dismissedUpgradeRanges = new Set();
+  let upgradeSeq = 0;
+  async function syncWorkflowUpgrade(rangeId) {
+    const seq = ++upgradeSeq;
+    if (!ready || !rangeId || dismissedUpgradeRanges.has(rangeId)) { upgradeBanner.hidden = true; return; }
+    let status = null;
+    try { status = await post('tool.workflowUpgradeStatus', { rangeId }); } catch {}
+    if (seq !== upgradeSeq || rangeId !== data.activeRange) return;
+    if (!status?.eligible) { upgradeBanner.hidden = true; return; }
+    upgradeBanner.replaceChildren();
+    const text = element('div', '', 'workflow-upgrade-text');
+    const title = element('strong', 'Upgrade this project to the Engineering loop?');
+    const list = element('span', ` ${status.changes.join(' · ')}`, 'workflow-upgrade-changes');
+    text.append(title, list);
+    const actions = element('div', '', 'workflow-upgrade-actions');
+    const choose = async (choice) => {
+      for (const b of actions.querySelectorAll('button')) b.disabled = true;
+      try {
+        const res = await post('tool.workflowUpgradeApply', { rangeId, choice });
+        upgradeBanner.hidden = true;
+        if (choice === 'accept') {
+          const editedNote = res.editedManagedFiles?.length ? ` Kept edited: ${res.editedManagedFiles.join(', ')}.` : '';
+          tell(`Engineering loop enabled for this project.${editedNote}`);
+        } else {
+          tell('Kept lean workflow for this project.');
+        }
+        await syncOrchestration();
+      } catch (error) {
+        for (const b of actions.querySelectorAll('button')) b.disabled = false;
+        tell(error instanceof Error ? error.message : String(error), true);
+      }
+    };
+    const acceptBtn = button('Use engineering loop', () => choose('accept'), 'btn btn-compact primary');
+    const declineBtn = button('Keep lean workflow', () => choose('decline'), 'btn btn-compact');
+    const dismissBtn = button('Not now', () => { dismissedUpgradeRanges.add(rangeId); upgradeBanner.hidden = true; }, 'btn btn-compact quiet');
+    actions.append(acceptBtn, declineBtn, dismissBtn);
+    upgradeBanner.append(text, actions);
+    upgradeBanner.hidden = false;
+  }
+
   let orchestrationRange;
   let orchestrationPending = false;
   let orchestrationSyncSeq = 0;
@@ -797,6 +842,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (seq !== orchestrationSyncSeq || rangeId !== data.activeRange || orchestrationPending) return;
     orchestrationRow.hidden = !(team?.found && Object.values(team.roles ?? {}).some((role) => role.teamValue));
     orchestrationBox.checked = team?.enabled !== false;
+    void syncWorkflowUpgrade(rangeId);
   }
   orchestrationBox.addEventListener('change', async () => {
     if (orchestrationPending) return;

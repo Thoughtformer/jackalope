@@ -341,6 +341,13 @@ body[data-native-frame="true"] .window-controls { display: none; }
 .dogie-state[data-attention] { border-color: var(--attention); background: var(--attention); }
 .pane-attention { flex: none; margin-left: auto; padding: 1px 6px; border-radius: 999px; color: var(--attention); background: var(--surface-raised); font-size: 11px; }
 .away-digest-banner:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 14px; background: var(--surface-raised); border-bottom: 1px solid var(--line-strong); font-size: 12px; color: var(--attention); }
+.workflow-upgrade-banner:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; background: var(--surface-raised); border-bottom: 1px solid var(--line-strong); font-size: 12px; color: var(--ink); }
+.workflow-upgrade-text { flex: 1 1 280px; min-width: 0; }
+.workflow-upgrade-changes { color: var(--muted); }
+.workflow-upgrade-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#workspace:has(> .workflow-upgrade-banner:not([hidden])) { display: flex; flex-direction: column; overflow: hidden; }
+#workspace:has(> .workflow-upgrade-banner:not([hidden])) > .workflow-upgrade-banner { flex: none; }
+#workspace:has(> .workflow-upgrade-banner:not([hidden])) > #view-workbench { flex: 1 1 0; min-height: 0; height: auto; }
 .away-digest-text { background: transparent; border: 0; color: inherit; font: inherit; padding: 2px 4px; cursor: pointer; text-align: left; }
 .away-digest-text:hover { text-decoration: underline; }
 .away-digest-close { width: 22px; height: 22px; }

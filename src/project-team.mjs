@@ -484,5 +484,10 @@ export async function doctorProfile(root, { registry = null, openAgents = null, 
       } catch {}
     }
   } catch {}
-  return { root, ok: !findings.some((f) => f.level === 'error'), findings };
+  const workflow = profile?.team?.workflow ?? null;
+  const workflowFilePresent = existsSync(join(root, WORKFLOW_FILE));
+  if (profile) {
+    add('info', 'workflow', `Workflow: ${workflow ?? '(not set)'} (${WORKFLOW_FILE}: ${workflowFilePresent ? 'present' : 'absent'}).`);
+  }
+  return { root, ok: !findings.some((f) => f.level === 'error'), workflow, workflowFilePresent, findings };
 }
