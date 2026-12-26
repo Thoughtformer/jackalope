@@ -338,11 +338,12 @@ Open **Settings → About & Updates** to see:
 - **Copy details** copies a redacted diagnostics block (replacing your Windows user profile path with `%USERPROFILE%`).
 - **Check for updates (once a day):** Enabled by default; untick to turn it off completely. Click **Check now** to check on demand.
 - **What the update check sends:** A single HTTPS `GET` request to `https://api.github.com/repos/Thoughtformer/jackalope/releases/latest` with headers `User-Agent: Jackalope/0.4.0` and `Accept: application/vnd.github+json`. No machine ID, no username, no project data, and no analytics are sent.
-- **Manual updates only:** Jackalope **never** auto-updates. When a newer stable release is found, a dismissible top-bar **Jackalope** notice opens instructions for your install type:
-  - **Release ZIP:** Close Jackalope, back up the `.jackalope` folder inside your Jackalope folder, then extract the new ZIP **over that same folder** and replace files. Projects, layouts and chat sign-ins are stored in `.jackalope`; agent accounts stay in `~/.mux`.
+- **Updates (never automatic):** Jackalope **never** downloads or installs updates by itself. When a newer stable release is found, a dismissible top-bar **Jackalope** notice opens the update dialog:
+  - **One-click update (Release ZIP in the Windows desktop app, starting with updates after v0.5.0):** Click **Update now**. Jackalope downloads the release ZIP, `SHA256SUMS.txt`, and `SHA256SUMS.sig` from GitHub Releases into `%LOCALAPPDATA%\Jackalope\updates\`, verifies the Ed25519 signature and SHA-256 checksum, and then shows **Restart to update** with a list of any running jobs and open agent terminals (plus **Cancel**). Your `.jackalope` folder is backed up and never overwritten; if apply fails, the previous version is restored.
+  - **Updating from v0.4.0 (or manual ZIP update):** v0.4.0 does not include the one-click updater, so v0.4.0 users update to v0.5.0 by hand (close Jackalope, back up `.jackalope`, extract the new ZIP over the same folder and replace files) or reinstall cleanly.
   - **Git clone:** Run `git checkout main`, `git pull --ff-only origin main`, and `pwsh -NoProfile -File desktop\build.ps1`.
 
-> **Details (developers):** Version single source of truth is `package.json` read by `src/version.mjs`. Update checking lives in `src/update-check.mjs` with cache at `%LOCALAPPDATA%\Jackalope\update-check.json`.
+> **Details (developers):** Version single source of truth is `package.json` read by `src/version.mjs`. Update checking lives in `src/update-check.mjs` (cache at `%LOCALAPPDATA%\Jackalope\update-check.json`); verified download and staging live in `src/update-download.mjs` and `src/update-public-key.mjs`.
 
 ---
 

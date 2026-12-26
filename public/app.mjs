@@ -1563,7 +1563,172 @@ async function openJackalopeUpdateDialog() {
   if (title) title.textContent = `Jackalope update available (v${latest})`;
   body.replaceChildren();
 
-  if (info?.install?.type === 'git' && Array.isArray(info.gitUpdateCommands) && info.gitUpdateCommands.length) {
+  const canSelfUpdate = Boolean(info?.selfUpdateAvailable && jackalopeUpdateStatus?.updateAvailable);
+
+  if (canSelfUpdate) {
+    const lead = document.createElement('p');
+    lead.className = 'update-dialog-lead';
+    lead.textContent = `Download and verify v${latest}, then confirm when you are ready to restart. Your projects, layouts, and .jackalope folder are kept.`;
+
+    const actions = document.createElement('div');
+    actions.className = 'row about-actions';
+    const updateNowBtn = document.createElement('button');
+    updateNowBtn.type = 'button';
+    updateNowBtn.id = 'jackalope-update-now-btn';
+    updateNowBtn.className = 'btn btn-compact primary';
+    updateNowBtn.textContent = 'Update now';
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn btn-compact';
+    openBtn.textContent = 'Open release page';
+    openBtn.addEventListener('click', () => {
+      post('tool.openExternal', { url: releaseUrl }).catch(() => {});
+    });
+    actions.append(updateNowBtn, openBtn);
+
+    const progressEl = document.createElement('p');
+    progressEl.id = 'jackalope-update-progress';
+    progressEl.className = 'about-status';
+    progressEl.setAttribute('aria-live', 'polite');
+
+    const confirmBox = document.createElement('div');
+    confirmBox.id = 'jackalope-update-confirm';
+    confirmBox.hidden = true;
+
+    const formatMb = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+    const showRestartConfirm = (status) => {
+      confirmBox.replaceChildren();
+      const heading = document.createElement('p');
+      heading.className = 'update-dialog-lead';
+      heading.textContent = `v${latest} is verified and ready to install.`;
+      confirmBox.append(heading);
+
+      const runningJobs = Array.isArray(status?.runningJobs) ? status.runningJobs : [];
+      const openTerminals = typeof workbenchPanes?.getOpenAgentTerminals === 'function'
+        ? workbenchPanes.getOpenAgentTerminals()
+        : [];
+      const workItems = [
+        ...runningJobs.map((j) => `Running job: ${j.task || j.id} (${j.owner || 'agent'})`),
+        ...openTerminals.map((t) => `Open agent terminal: ${t.label || t.agent || 'agent'}`),
+      ];
+
+      if (workItems.length) {
+        const warn = document.createElement('p');
+        warn.className = 'about-status';
+        warn.textContent = 'Restarting will close Jackalope while these are active:';
+        const list = document.createElement('ul');
+        list.id = 'jackalope-update-running-list';
+        for (const text of workItems) {
+          const li = document.createElement('li');
+          li.textContent = text;
+          list.append(li);
+        }
+        confirmBox.append(warn, list);
+      } else {
+        const clear = document.createElement('p');
+        clear.className = 'about-status';
+        clear.textContent = 'No running jobs or open agent terminals.';
+        confirmBox.append(clear);
+      }
+
+      const confirmActions = document.createElement('div');
+      confirmActions.className = 'row about-actions';
+      const restartBtn = document.createElement('button');
+      restartBtn.type = 'button';
+      restartBtn.id = 'jackalope-update-restart-btn';
+      restartBtn.className = 'btn btn-compact primary';
+      restartBtn.textContent = 'Restart to update';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.id = 'jackalope-update-cancel-btn';
+      cancelBtn.className = 'btn btn-compact';
+      cancelBtn.textContent = 'Cancel';
+
+      restartBtn.addEventListener('click', () => {
+        restartBtn.disabled = true;
+        cancelBtn.disabled = true;
+        progressEl.textContent = 'Restarting to apply update...';
+        window.chrome?.webview?.postMessage({ action: 'update.apply' });
+      });
+      cancelBtn.addEventListener('click', () => {
+        if (dialog.open) dialog.close();
+      });
+
+      confirmActions.append(restartBtn, cancelBtn);
+      confirmBox.append(confirmActions);
+      confirmBox.hidden = false;
+      restartBtn.focus();
+    };
+
+    const pollProgress = async () => {
+      while (dialog.open) {
+        await new Promise((r) => setTimeout(r, 250));
+        if (!dialog.open) return;
+        let statusRes;
+        try {
+          const res = await fetch('/api/update/status', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          });
+          statusRes = await res.json();
+        } catch {
+          progressEl.textContent = 'Lost connection while checking update progress.';
+          updateNowBtn.disabled = false;
+          return;
+        }
+        if (statusRes.state === 'downloading') {
+          const pct = Number.isFinite(statusRes.percent) ? ` ${statusRes.percent}%` : '';
+          const bytes = statusRes.bytesDownloaded
+            ? statusRes.totalBytes
+              ? ` (${formatMb(statusRes.bytesDownloaded)} / ${formatMb(statusRes.totalBytes)})`
+              : ` (${formatMb(statusRes.bytesDownloaded)})`
+            : '';
+          progressEl.textContent = `Downloading v${latest}...${pct}${bytes}`;
+        } else if (statusRes.state === 'verifying') {
+          progressEl.textContent = `Verifying signature and checksum for v${latest}...`;
+        } else if (statusRes.state === 'ready') {
+          progressEl.textContent = '';
+          showRestartConfirm(statusRes);
+          return;
+        } else if (statusRes.state === 'error') {
+          progressEl.textContent = statusRes.error || 'Update download failed.';
+          updateNowBtn.disabled = false;
+          return;
+        } else {
+          updateNowBtn.disabled = false;
+          return;
+        }
+      }
+    };
+
+    updateNowBtn.addEventListener('click', async () => {
+      updateNowBtn.disabled = true;
+      confirmBox.hidden = true;
+      progressEl.textContent = `Starting download for v${latest}...`;
+      try {
+        const res = await fetch('/api/update/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ version: latest }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          progressEl.textContent = data.error || 'Could not start update download.';
+          updateNowBtn.disabled = false;
+          return;
+        }
+        void pollProgress();
+      } catch {
+        progressEl.textContent = 'Could not start update download.';
+        updateNowBtn.disabled = false;
+      }
+    });
+
+    body.append(lead, actions, progressEl, confirmBox);
+  } else if (info?.install?.type === 'git' && Array.isArray(info.gitUpdateCommands) && info.gitUpdateCommands.length) {
     const lead = document.createElement('p');
     lead.className = 'update-dialog-lead';
     lead.textContent = 'Close Jackalope first, then run these three commands:';

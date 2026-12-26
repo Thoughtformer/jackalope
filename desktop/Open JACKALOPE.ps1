@@ -8,8 +8,9 @@ $hostSource = Join-Path $PSScriptRoot 'WorkbenchHost.cs'
 $hitTestSource = Join-Path $PSScriptRoot 'WindowChromeHitTest.cs'
 $themedIconSource = Join-Path $PSScriptRoot 'ThemedIcon.cs'
 $nodeRuntimeSource = Join-Path $PSScriptRoot 'NodeRuntime.cs'
+$updateApplySource = Join-Path $PSScriptRoot 'UpdateApply.cs'
 $latestSourceUtc = (Get-Item -LiteralPath $hostSource).LastWriteTimeUtc
-foreach ($extra in @($hitTestSource, $themedIconSource, $nodeRuntimeSource)) {
+foreach ($extra in @($hitTestSource, $themedIconSource, $nodeRuntimeSource, $updateApplySource)) {
     if (Test-Path -LiteralPath $extra) {
         $u = (Get-Item -LiteralPath $extra).LastWriteTimeUtc
         if ($u -gt $latestSourceUtc) { $latestSourceUtc = $u }

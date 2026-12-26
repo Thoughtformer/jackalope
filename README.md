@@ -37,6 +37,7 @@ The default theme is dark: background `#111318`, well `#0c0e12`, and accent `#68
 2. Verify the checksum (`Get-FileHash .\jackalope-v*-win-x64.zip -Algorithm SHA256`) against `SHA256SUMS.txt`.
 3. Extract the ZIP and double-click `Jackalope.Desktop.exe` (Node.js is bundled). The build is unsigned, so SmartScreen may ask for **More info, Run anyway**.
 4. On the Welcome screen choose **I'm new - help me set up**.
+5. **Updating later:** One-click in-app updates (**Update now** → Ed25519 signature + SHA-256 verification → **Restart to update**) start with updates **after v0.5.0** on Windows ZIP installs (never automatic; git clones keep `git pull`). Users on **v0.4.0** update to v0.5.0 by hand (back up `.jackalope` and extract the new ZIP over the same folder) or reinstall.
 
 Already have Jackalope? See [Update an existing install](#update-an-existing-install).
 
