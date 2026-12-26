@@ -38,7 +38,29 @@ The default theme is dark: background `#111318`, well `#0c0e12`, and accent `#68
 3. Extract the ZIP and double-click `Jackalope.Desktop.exe` (Node.js is bundled). The build is unsigned, so SmartScreen may ask for **More info, Run anyway**.
 4. On the Welcome screen choose **I'm new - help me set up**.
 
-**Updating from an earlier ZIP:** close Jackalope, back up the `.jackalope` folder inside your Jackalope folder, then extract the new ZIP **over that same folder** and replace files. Your projects, layouts and chat sign-ins live in `.jackalope`, so extracting to a new folder starts empty unless you copy `.jackalope` across.
+Already have Jackalope? See [Update an existing install](#update-an-existing-install).
+
+## Update an existing install
+
+Jackalope has no installer or uninstaller. Update in place. **Do not delete your Jackalope folder or extract to a new one:** your projects, layouts and chat sign-ins are in its `.jackalope` folder.
+
+**Downloaded ZIP**
+1. Close Jackalope (check the tray icon).
+2. Copy the `.jackalope` folder somewhere safe.
+3. Download the new ZIP from the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest).
+4. Extract it **over your existing Jackalope folder** and choose to replace files.
+5. Run `Jackalope.Desktop.exe`.
+
+If you already extracted to a new folder, copy `.jackalope` from the old folder into the new one while Jackalope is closed.
+
+**Git clone**
+1. Close Jackalope.
+2. In the Jackalope folder, run:
+   ```powershell
+   git pull --ff-only origin main
+   pwsh -NoProfile -File desktop\build.ps1
+   ```
+3. Open Jackalope as usual.
 
 How it was designed, built and verified: [docs/HOW-IT-WAS-BUILT.md](docs/HOW-IT-WAS-BUILT.md).
 
