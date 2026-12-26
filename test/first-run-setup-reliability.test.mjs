@@ -206,7 +206,7 @@ test('onboarding lock exposes active owner, releases on cancel, and auto-expires
 
 test('buildInstallInvocation uses npm.cmd with bundled Node on PATH for Codex and preserves Antigravity script', () => {
   const codexWin = buildInstallInvocation(
-    'npm install -g --prefix "$env:LOCALAPPDATA\\Jackalope\\tools" @openai/codex',
+    'npm install -g --prefix "$env:LOCALAPPDATA\\Jackalope\\tools" @openai/codex@0.179.0',
     { platform: 'win32', env: { PATH: 'C:\\Windows\\System32' }, execPath: 'C:\\App\\runtime\\node\\node.exe' },
   );
   assert.equal(codexWin.cmd, 'powershell.exe');

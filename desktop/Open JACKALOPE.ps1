@@ -7,8 +7,9 @@ $app = Join-Path $desktop 'Jackalope.Desktop.exe'
 $hostSource = Join-Path $PSScriptRoot 'WorkbenchHost.cs'
 $hitTestSource = Join-Path $PSScriptRoot 'WindowChromeHitTest.cs'
 $themedIconSource = Join-Path $PSScriptRoot 'ThemedIcon.cs'
+$nodeRuntimeSource = Join-Path $PSScriptRoot 'NodeRuntime.cs'
 $latestSourceUtc = (Get-Item -LiteralPath $hostSource).LastWriteTimeUtc
-foreach ($extra in @($hitTestSource, $themedIconSource)) {
+foreach ($extra in @($hitTestSource, $themedIconSource, $nodeRuntimeSource)) {
     if (Test-Path -LiteralPath $extra) {
         $u = (Get-Item -LiteralPath $extra).LastWriteTimeUtc
         if ($u -gt $latestSourceUtc) { $latestSourceUtc = $u }
@@ -49,7 +50,7 @@ try {
     $server.BeginOutputReadLine()
     $server.BeginErrorReadLine()
     $status = $null
-    for ($attempt = 0; $attempt -lt 20 -and -not $status; $attempt++) {
+    for ($attempt = 0; $attempt -lt 80 -and -not $status; $attempt++) {
         if ($server.HasExited) { throw 'JACKALOPE server could not start.' }
         Start-Sleep -Milliseconds 250
         try { $status = Invoke-WebRequest -Uri $origin -TimeoutSec 2 } catch {}

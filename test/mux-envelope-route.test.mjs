@@ -334,3 +334,36 @@ test('CLI mux route explains choice and mux task refuses invalid envelope and la
     await fs.rm(projectDir, { recursive: true, force: true });
   }
 });
+
+test('a swarm envelope goes to the coordinator only when a swarm pays for itself, and the prompt never promises one it dropped', async () => {
+  const routing = await loadRoutingConfig();
+  const build = { type: 'Build', goal: 'three modules', own_only: ['src/a', 'src/b', 'src/c'], acceptance: ['node --test'], stop_when: 'tests pass', swarm: true };
+
+  const granted = selectRoute(build, routing);
+  assert.deepEqual([granted.spec, granted.swarm, granted.signal, granted.workerTier], ['agy:neon-high', true, 'swarm', 'hydrogen']);
+  assert.match(renderEnvelopeMessage({ ...build, swarm: granted.swarm }), /Swarm: yes/);
+
+  const cases = [
+    [{ ...build, own_only: ['src/a', 'src/b'] }, /owns 2 path/],
+    [{ ...build, type: 'Fix' }, /Fix work is never swarmed/],
+    [{ ...build, type: 'Explore', acceptance: undefined }, /Explore work is never swarmed/],
+    [{ ...build, route: 'codex:sol-high' }, /explicit route/],
+  ];
+  for (const [envelope, why] of cases) {
+    const route = selectRoute(envelope, routing);
+    assert.equal(route.swarm, false);
+    assert.match(route.swarmDropped, why);
+    assert.match(route.reason, /swarm dropped/);
+    assert.match(renderEnvelopeMessage({ ...envelope, swarm: route.swarm }), /Swarm: no/);
+  }
+
+  // A capped coordinator falls back to the normal route rather than queueing a swarm that cannot run.
+  const capped = selectRoute(build, routing, { cappedEngines: ['agy'] });
+  assert.equal(capped.swarm, false);
+  assert.match(capped.swarmDropped, /coordinator is marked capped/);
+  assert.equal(capped.spec, 'codex:sol-medium');
+
+  // Without the swarm flag nothing changes.
+  assert.equal(selectRoute({ ...build, swarm: false }, routing).swarm, false);
+  assert.equal(selectRoute({ ...build, swarm: false }, routing).spec, 'codex:sol-medium');
+});

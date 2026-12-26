@@ -45,6 +45,9 @@ Jackalope ships a compact technical handbook for AI coding agents (`JACKALOPE-AG
 20. [Troubleshooting](#20-troubleshooting)
 21. [Glossary](#21-glossary)
 22. [Where files live](#22-where-files-live)
+23. [Running a large build](#23-running-a-large-build)
+24. [Roles, backups and lean mode](#24-roles-backups-and-lean-mode)
+25. [Engineering loop and evidence gate](#25-engineering-loop-and-evidence-gate)
 
 ---
 
@@ -143,7 +146,7 @@ Manage agents in **Accounts → CLI providers** (grouped under **Your agents**, 
 | Agent | How it installs (Windows) | How it signs in | Status command |
 |---|---|---|---|
 | **Claude Code** (`claude`) | `irm https://claude.ai/install.ps1 \| iex` | Opens documented browser sign-in (`claude auth login`) | `claude auth status` |
-| **Codex** (`codex`) | `npm install -g --prefix "$env:LOCALAPPDATA\Jackalope\tools" @openai/codex` (uses bundled `npm.cmd`) | Opens documented browser sign-in (`codex login`) | `codex login status` |
+| **Codex** (`codex`) | `npm install -g --prefix "$env:LOCALAPPDATA\Jackalope\tools" @openai/codex@0.179.0` (uses bundled `npm.cmd`) | Opens documented browser sign-in (`codex login`) | `codex login status` |
 | **Antigravity** (`agy`) | `irm https://antigravity.google/cli/install.ps1 \| iex` | Opens a visible terminal pane running `agy login` (OAuth cached in OS keyring; signs in inside the terminal, never a browser-wait dialog) | `agy login --status` |
 
 **Gemini CLI** (`gemini`, enterprise accounts only) and **Aider** (`aider`) are listed under **More agents** as manual-install entries with links to their official install pages. Neither has a documented sign-in status command in Jackalope, so they show **Installed** once detected.
@@ -434,3 +437,98 @@ Run `pwsh -NoProfile -File desktop\launch-showcase.ps1` (or `Jackalope.Desktop.e
 | Per-project profile & activity log | `<project>\jackalope.toml`, `<project>\.jackalope\activity.jsonl` |
 
 > **Details (developers):** On Linux/macOS, user data defaults to `$XDG_DATA_HOME/jackalope` (`~/.local/share/jackalope`) and can be overridden with `JACKALOPE_USER_DATA_DIR`. See [docs/STORAGE.md](STORAGE.md) for full storage details and [docs/DECISIONS.md](DECISIONS.md) for architecture notes.
+
+## 23. Running a large build
+
+Jackalope can run a lot of work at once without running away with your usage. These controls are on by default.
+
+- **Stop all runs** (next to *Usage mode*): pauses new work and stops every running job. Work is preserved. The same button becomes **Resume runs**, and resuming starts whatever was waiting.
+- **Limits**: 4 jobs at once, 60 job starts per hour, 90 minutes per job. A job past its time limit is stopped and keeps its work. Change them with `preference.save` and a `guard` object (`maxConcurrent`, `maxJobsPerHour`, `maxJobMinutes`, `swarm`).
+- **Waiting your turn**: `job.run` with `whenReady: true` queues a job behind the limits and starts it by itself when a slot frees up, instead of failing.
+- **Learning from results**: after an agent has finished at least 5 jobs of a kind on your project, its real success rate and speed can put it ahead of an otherwise equal agent, if it is clearly better. Pins, saved routes and remaining usage always win.
+- **Swarms**: an isolated workspace job that owns 3 or more separate paths, in a project with a `verify_command`, runs as a swarm: Neon coordinates, one lightweight worker per path, and Jackalope runs the verify command afterwards. For the `mux` command line, `mux task --swarm` does the same for Build tasks with 3 or more `--own-only` paths and an acceptance check; otherwise it says why the swarm was dropped. Turn swarms off with the `swarm` limit.
+- **Which model should be orchestrating**: set *Orchestrating model* next to *Usage mode*. Jackalope then says when moving up (repeated failures, hard open work, a pending swarm, a large plan) or down (routine bulk work, low usage) is worthwhile, and why. It only advises; you choose.
+
+## 24. Roles, backups and lean mode
+Every agent you give a role is told to read that role's charter, a file copied into the project's own `.agent/roles/` folder (never shared between projects). Each role is a team of professionals: its charter lists the occupations it holds (for example the Reviewer is a code auditor, security engineer, reliability engineer and release gatekeeper), what each is accountable for, and the named methods it applies. Charters also hold the role's workflow, quality bar and report format, and end with a shared lean-execution block: do the smallest change that meets the task, nothing extra.
+
+- **On/off switch.** At the top of **Project team** is an **Orchestration** switch. Off, Jackalope sends no role instructions, muster is disabled, and your team settings are kept; on, everything resumes. It is stored per project in `jackalope.toml` (`[team] enabled = false`), so one project's setting never affects another. Projects without the line are on.
+- **One-click team.** A new project starts with the recommended team already in `jackalope.toml`: the Orchestrator, Planner and Reviewer on the strongest agents, the Builder on Codex, the Explorer on Antigravity, and a different backup for each. Open **Project team** to change any of it, or press **Use recommended team** to reset it.
+- **Backups.** If a role's agent is not installed, not signed in, or almost out of usage, its backup covers the role until it is available again. A pane you assigned yourself is never swapped.
+- **Assigning by hand.** Library, Roles, pick a role, **Assign**, then choose the running agent. The agent is sent a short message pointing at its charter.
+- **Lean waivers.** Only the Orchestrator or you can lift a lean limit, by naming it in the task (`Lean waivers: tests (src/billing/*), reason: touches payment totals`). A waiver covers what it names, for that task only. Edited Library copies of a charter are kept as you wrote them, so a newer built-in version appears beside yours rather than replacing it.
+- **Automatic briefing.** Whatever agent holds the Orchestrator role is briefed with no prompt from you. Before its terminal launches, Jackalope writes every charter and the team roster into the project; the rule files every agent reads at startup (`AGENTS.md`, `GEMINI.md`) tell it to find its role in `.agent/muster.md` and follow its charter from the first prompt; and the first message typed into its terminal carries its standing orders. Assigning a role from the Library is saved to the project, so new sessions are briefed too. Claude Code does not read `AGENTS.md`, so the typed message is its channel.
+- **Muster (start a new project).** Open the project in its own folder, open a terminal for each agent, then open **Project team** and press **Use recommended team**, **Save**, and **Muster team**. Jackalope briefs each open agent. Then type one word to the Orchestrator: `muster`. It reads the roster and the project guides, asks any missing agent to open (`NEEDS PANE: <agent>`), confirms each agent is ready, sends each a short brief, and reports a one-table status. Nothing is built until you say go.
+- **Model per role.** Jobs sent to a role pick a model tier from the role (judgment roles deep, builder balanced, explorer fast), moved up for urgent work or repeated failures and down when that agent's usage is low.
+
+## 25. Engineering loop and evidence gate
+
+Jackalope ships an `engineering-loop` workflow preset (`kit/workflows/engineering-loop.md`) paired with a local evidence gate (`jackalope gate`).
+
+### Enrolment, upgrade and rollback
+- **New projects:** Starter `jackalope.toml` files set `[team] workflow = "engineering-loop"`. When the team is prepared, Jackalope copies the Library preset (fallback `kit/workflows/engineering-loop.md`) to `.agent/workflow.md` without overwriting user edits, and adds one short pointer line to role preambles and `.agent/muster.md`.
+- **Existing projects:** Opening a project that has a `jackalope.toml`, Orchestration on, and no `workflow` key shows a non-blocking banner listing what will change with **Use engineering loop**, **Keep lean workflow**, and **Not now**. Projects without `[team]` are also offered a team from their ready agents. Dismissing writes nothing. Accepting backs up `jackalope.toml`, writes `workflow = "engineering-loop"`, creates `.agent/workflow.md`, updates outdated unmodified managed rule blocks (with backup), and reports user-edited blocks without overwriting them. Declining writes `workflow = "plan-build-verify-review"` so the prompt does not reappear. Off projects, projects without a `jackalope.toml`, and projects that already set a workflow are never asked or changed.
+- **Rollback:** Pick `plan-build-verify-review` (or another workflow) in **Project team** and save. `jackalope.toml` is backed up and existing `.agent/tasks/` files stay untouched.
+
+### Task stages and `jackalope gate`
+Task files under `.agent/tasks/<id>.md` record stage lines:
+```text
+Path: full|small
+Builder: <agent>
+Blocked by: <ids or none>
+Owned paths: <comma-separated paths>
+Stage: <name> | done|skipped | <evidence path or reason>
+```
+Commands (records live in `.jackalope/gate/<id>.json`):
+- `jackalope gate verify <id>`: runs `verify_command` from `jackalope.toml` and records pass/fail + diff hash.
+- `jackalope gate approve <id> <stage>`: records user approval for `spec` or `tickets` (requires an interactive terminal and typed `approve`).
+- `jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail`: records independent review + diff hash.
+- One-agent teams: when one agent holds every role and backup, review in a fresh session and add `--self`. It shows as `(self-review)`. Jackalope cannot check that the session is fresh. Teams with two or more agents still need a different reviewer.
+- `jackalope gate <id>`: checks blockers, required stages (`done` needs detail, `skipped` needs a reason), `Builder:` line, full-path `spec`/`tickets` approvals, passing current verify, passing current non-Builder review (or a one-agent self-review), and a learning line for `<id>` in `.agent/learnings.md` (`none` allowed). Diff hash covers `HEAD`, tracked diff, and untracked files under `Owned paths` (ignoring `.agent/`, `.jackalope/`, `.git/`). Passing records `accepted` idempotently.
+
+### Tasks dialog and per-agent support
+For `engineering-loop` projects, a compact **Tasks** button sits beside the **Orchestration** switch in the Dogies sidebar. Viewing is read-only and never records acceptance. It shows each task with `Stage:` lines, blockers, gate reasons, confirmed **Approve spec** / **Approve tickets** buttons (the dialog itself sends nothing to agent terminals; the `gate approve` command asks for typed confirmation but cannot prove a person typed it), detected `mattpocock-skills` versions, and user-only stage skill buttons (`grill-with-docs`, `to-spec`, `to-tickets`, `handoff`, `improve-codebase-architecture`).
+
+| Agent | Skill manifest checked | Stage button behavior |
+|---|---|---|
+| Claude Code (`claude`) | `~/.claude/plugins/installed_plugins.json` (cache fallback) | Sends `/mattpocock-skills:<skill>` to open, unblocked Claude planner pane; never types into a prompted pane |
+| Codex (`codex`) | `~/.codex/plugins/cache/mattpocock/mattpocock-skills/*` | Copy command only (`$<skill>`); live CLI command form unverified |
+| Antigravity (`agy`) | `~/.gemini/config/plugins/mattpocock-skills/` | Copy command only (`/<skill>`); live CLI command form unverified |
+
+Missing manifests show `not found`.
+
+**Installing the skills:** Jackalope offers once to install [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) and the Jackalope suite from [Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills) for each installed agent, using that agent's own command and installing only what is missing. Existing users who already have `mattpocock/skills` (or dismissed the earlier offer) see a **"What's new: Jackalope skills"** banner once.
+
+### New project, next-step recommendations, and the eight Jackalope skills
+- **New project:** Click **+** beside **Ranges** to choose **Open existing** or **New project** (project name plus parent folder picker). Creating a new project makes the folder, registers it as a Range, starts Git version history, and runs project onboarding. Names containing path separators, `..`, reserved Windows device names, or trailing dots/spaces are rejected, and non-empty existing folders are never reused.
+- **Version history leaves secrets out:** Starting version history and committing changes exclude private/secret files (such as `.env*`, private keys, and local agent state) instead of committing them to Git.
+- **Next-step recommendation card:** Right after onboarding, Jackalope inspects the folder read-only and shows one dismissible card naming what was found, the recommended skill, why, what you approve before it acts, and how to call it (`/jackalope:<skill>` in Claude Code, `$<skill>` in Codex, `/<skill>` in others). Nothing runs automatically.
+- **The eight Jackalope skills (`Thoughtformer/jackalope-skills`):**
+  - `trailhead`: finds where a project stands (when `.agent/journey.md` exists) and recommends one next step.
+  - `kindling`: turns a rough idea into a short brief for an empty project.
+  - `roundup`: asks focused clarifying questions before writing a spec or design.
+  - `corral`: proposes a clean folder layout for an unorganized folder without Git before moving files.
+  - `backtrail`: organizes untracked or uncommitted work into clean Git commits for your approval.
+  - `tuneup`: audits an existing clean Git repository and proposes targeted improvements with before/after proof.
+  - `antlers`: designs, critiques, and polishes user interfaces.
+  - `lean-execution`: carries out a tightly specified task with no unrequested extras.
+
+| Agent | Skills | Team roles | Tested |
+|---|---|---|---|
+| Claude Code, Codex, Antigravity | Installed by Jackalope | Yes | Install tested |
+| Gemini CLI | Installed by Jackalope | Yes | Install tested |
+| Grok Build | Installed by Jackalope (`--trust`), or read from Claude Code's plugins | Yes | Not tested: built from xAI's documentation |
+| Ollama, LM Studio | Shared with Codex, which runs them | Yes | Not tested: needs Codex plus `ollama` or `lms` |
+| Aider | No skill system; follows `.agent/workflow.md` as text | Yes | Not tested |
+
+Local models run as `codex --oss --local-provider ollama|lmstudio`. Small models may not follow the workflow well; the gate still applies. Nothing is installed until you click **Install skills**. From a terminal: `jackalope skills` shows status and `jackalope skills install` installs. Clicking a stage button or sending a command never marks a stage done or records evidence.
+
+### Orchestration Off contract
+The sliding **Orchestration** switch (Dogies row and **Project team**, stored as `[team] enabled`) is per project and disables while a save is pending; a failed save restores the real saved state. When **Off**:
+- **Stopped:** role preambles (including already-queued preambles, which mark the pane stale), `muster`, `roleSend`, `teamSync`, `workflow.start`, and live `mux task` (`--dry-run` still reports). Queued workflow jobs are held without cancelling or failing; running jobs finish alone. `jackalope gate` reports `not checked`, exits `2`, and writes nothing; the Tasks dialog shows `not checked` and disables approvals and sends.
+- **Kept working:** user-started chat, single jobs, `terminalInput`, manual skills, settings, and other projects. Running terminals are not reset; already-briefed sessions keep their instructions until restarted. Re-enabling resumes held workflow jobs once each and updates each unblocked open pane at most once (prompted panes are skipped and stay stale).
+
+### Limits, Sandcastle and unverified items
+- **Limits:** The gate blocks acceptance in Jackalope and the Planner's procedure, not raw `git commit` or `hc` commands (no git hooks are installed). Agent IDs and results are self-reported, and local `.jackalope/gate/*.json` / `.agent/learnings.md` files could be forged by any local process with file access. Already-briefed sessions need a restart to drop prior instructions.
+- **Sandcastle:** Optional and not integrated into the gated workflow; Jackalope does not start Sandcastle or unattended containers.
+- **Unverified:** Live CLI skill command forms for Codex and Antigravity; live Claude Code `/mattpocock-skills:<skill>` send; visual check of the sliding switch under a real Windows contrast theme (checked in headless Edge with a custom light theme, built-in High Contrast, and emulated `forced-colors`); custom `workflowsFolder` preference (not used for `.agent/workflow.md`, which reads `<stateDirectory>/workflows/` or `kit/workflows/`); and a full-path pilot with real user approvals.

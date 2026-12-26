@@ -9,9 +9,11 @@ import { redactSecrets, scanSecrets } from '../src/guards.mjs';
 import { loadProjectProfile } from '../src/project-profile.mjs';
 import { startWorkspace } from '../src/server.mjs';
 import { runProjectVerify } from '../src/verify.mjs';
+import { approveGate, checkGate, reviewGate, verifyGate } from '../src/gate.mjs';
 import { addAgent, doctorAgents } from '../src/onboard.mjs';
 import { writeClaudeRateLimitsSnapshot } from '../src/claude-usage.mjs';
 import { APP_VERSION } from '../src/version.mjs';
+import { installSkills, skillStatus } from '../src/skill-install.mjs';
 
 function parseFlags(argv) {
   const flags = {};
@@ -45,6 +47,11 @@ function usage() {
     '  jackalope agents doctor                       Check onboarded agents',
     '  jackalope routes [--json] [--allocation <f>] Show effective task routes and their source',
     '  jackalope verify [--cwd <dir>]               Run verify_command from jackalope.toml',
+    '  jackalope gate <id> [--cwd <dir>]            Check task evidence gate (records accepted on pass)',
+    '  jackalope gate verify <id> [--cwd <dir>]     Run verify_command and record result + diff hash',
+    '  jackalope gate approve <id> <stage>          Record user approval (interactive confirmation required)',
+    '  jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail [--self]',
+    '  jackalope skills [install]                   Show or install the mattpocock and Jackalope skills',
     '  jackalope handoff <file> [--out <path>]      Produce a secret-redacted handoff packet',
     '  jackalope guide [--json]                     Print the path to docs/GUIDE.md',
     '  jackalope claude-statusline                  Read Claude Code statusLine JSON from stdin and cache rate_limits',
@@ -196,6 +203,53 @@ async function main() {
     if (res.output) console.log(res.output);
     console.log(`${res.passed ? 'PASS' : 'FAIL'} (${res.durationMs}ms): ${res.command}`);
     process.exitCode = res.passed ? 0 : (res.exitCode || 1);
+    return;
+  }
+
+  if (command === 'skills') {
+    if (positional[0] === 'install') {
+      const results = await installSkills();
+      for (const r of results) console.log(`${r.agent}: ${r.status}${r.detail ? ` (${r.detail})` : ''}`);
+      if (!results.length) console.log('No supported agent (claude, codex, agy, grok, gemini) is installed.');
+      process.exitCode = results.some((r) => r.status === 'failed') ? 1 : 0;
+      return;
+    }
+    for (const s of skillStatus()) {
+      console.log(s.installed
+        ? `${s.agent}: mattpocock=${s.packs.mattpocock ?? 'not installed'}, jackalope=${s.packs.jackalope ?? 'not installed'}`
+        : `${s.agent}: agent not installed`);
+    }
+    return;
+  }
+
+  if (command === 'gate') {
+    const sub = positional[0];
+    if (!sub) {
+      console.error('Usage: jackalope gate <id> | verify <id> | approve <id> <stage> | review <id> --by <agent> --standards pass|fail --spec pass|fail [--self]');
+      process.exitCode = 1;
+      return;
+    }
+    let res;
+    if (sub === 'verify') {
+      res = await verifyGate(cwd, positional[1]);
+      if (res.output) console.log(res.output);
+    } else if (sub === 'approve') {
+      res = await approveGate(cwd, positional[1], positional[2]);
+    } else if (sub === 'review') {
+      res = reviewGate(cwd, positional[1], { by: flags.by, standards: flags.standards, spec: flags.spec, selfReview: flags.self === true });
+    } else {
+      res = checkGate(cwd, sub);
+    }
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2));
+    } else if (res.skipped) {
+      console.log(`not checked: ${res.reasons.join(' ')}`);
+    } else if (res.ok) {
+      console.log(`${res.status.toUpperCase()}: ${res.id}${res.selfReview ? ' (self-review)' : ''}`);
+    } else {
+      for (const reason of res.reasons ?? []) console.error(`FAIL: ${reason}`);
+    }
+    process.exitCode = res.exitCode ?? (res.ok ? 0 : 1);
     return;
   }
 

@@ -26,18 +26,36 @@ export const tokenNames = [
 /** @param {string[]} values */
 const palette = (values) => Object.fromEntries(tokenNames.map((key, i) => [key, values[i]]));
 
+/** @param {string} hex */
+export function relativeLuminance(hex) {
+  return [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+}
+
+/** @param {string} hex */
+export function isLightColor(hex) {
+  return relativeLuminance(hex) > 0.4;
+}
+
 /** @type {Record<string, ThemeEntry>} */
 export const presets = {
-  'green-crt': { name: 'Green CRT Theme', colors: palette(['#050806','#0a100c','#101913','#040705','#1f3b27','#2d593a','#d4f7dc','#7eb58c','#5de084','#46ff7c','#7aff9e','#102e1a','#041208','#b6ff2e','#ff8e80']), logo: '#46ff7c' },
-  'default-dark': { name: 'Default Dark', colors: palette(['#111318','#1a1d24','#252a34','#0c0e12','#384150','#536176','#e7edf5','#a6b3c5','#7fafd9','#68b8ff','#a5d6ff','#173047','#071521','#ffd166','#ff928a']), logo: DEFAULT_LOGO_CHROMA },
-  'high-contrast': { name: 'High Contrast', colors: palette(['#000000','#090909','#1c1c1c','#000000','#a0a0a0','#ffffff','#ffffff','#d0d0d0','#ffff00','#ffff00','#ffffff','#3d3d00','#000000','#ffff00','#ff8080']), logo: '#ffff00' },
-  midnight: { name: 'Midnight', colors: palette(['#090b1a','#11152b','#1c2240','#060818','#303a61','#4c5b91','#e1e7ff','#a2afd7','#9bafff','#8ea9ff','#c1cdff','#202b52','#090d20','#ffd080','#ff91a4']), logo: '#8ea9ff' },
-  'herdr-inspired': { name: 'Herdr-inspired', colors: palette(['#111821','#1b2530','#263442','#0b1118','#3b4c5e','#60758b','#eef2f5','#aab8c6','#8ab9df','#69b5f5','#a8d5ff','#183951','#071827','#ff7777','#ff9292']), logo: '#69b5f5' },
+  'green-crt': { name: 'Green CRT Theme', colors: palette(['#050806','#0a100c','#101913','#040705','#1f3b27','#3a6e4a','#d4f7dc','#7eb58c','#5de084','#46ff7c','#7aff9e','#102e1a','#041208','#b6ff2e','#ff8e80']), logo: '#46ff7c' },
+  'default-dark': { name: 'Default Dark', colors: palette(['#111318','#1a1d24','#252a34','#0c0e12','#384150','#5c6b82','#e7edf5','#a6b3c5','#7fafd9','#68b8ff','#a5d6ff','#173047','#071521','#ffd166','#ff928a']), logo: DEFAULT_LOGO_CHROMA },
+  'high-contrast': { name: 'High Contrast', colors: palette(['#000000','#090909','#1c1c1c','#000000','#a0a0a0','#ffffff','#ffffff','#d0d0d0','#00f0ff','#ffff00','#ffffff','#3d3d00','#000000','#00f0ff','#ff8080']), logo: '#ffff00' },
+  midnight: { name: 'Midnight', colors: palette(['#090b1a','#11152b','#1c2240','#060818','#303a61','#5667a3','#e1e7ff','#a2afd7','#9bafff','#8ea9ff','#c1cdff','#202b52','#090d20','#ffd080','#ff91a4']), logo: '#8ea9ff' },
+  'herdr-inspired': { name: 'Herdr-inspired', colors: palette(['#111821','#1b2530','#263442','#0b1118','#3b4c5e','#60758b','#eef2f5','#aab8c6','#8ab9df','#69b5f5','#a8d5ff','#183951','#071827','#f5c156','#ff7a85']), logo: '#69b5f5' },
   synthwave: { name: 'Synthwave', colors: palette(['#100b1d','#1b102c','#2a183e','#090611','#523665','#805099','#f7eafa','#bda7ce','#ff80d5','#ff4fd8','#ff9aeb','#4a1948','#16071a','#56e8f4','#ff8ca9']), logo: '#ff4fd8' },
-  'cyberpunk-neon': { name: 'Cyberpunk Neon', colors: palette(['#10110d','#1b1c17','#282920','#090a08','#51533b','#85855a','#f5f5e8','#bcbda2','#65e6e7','#f5e642','#fff38a','#484317','#171500','#ff65ce','#ff818f']), logo: '#f5e642' },
-  nord: { name: 'Nord', colors: palette(['#2e3440','#3b4252','#434c5e','#242933','#4c566a','#78869d','#eceff4','#b7c4d5','#88c0d0','#88c0d0','#8fbcbb','#354f5a','#182329','#ebcb8b','#bf616a']), logo: '#88c0d0' },
-  dracula: { name: 'Dracula', colors: palette(['#282a36','#343746','#44475a','#1e1f29','#627090','#8997b5','#f8f8f2','#b5bed4','#50fa7b','#bd93f9','#d6baff','#4d3b68','#21172d','#ffb86c','#ff7991']), logo: '#bd93f9' },
-  'tokyo-night': { name: 'Tokyo Night', colors: palette(['#1a1b26','#24283b','#292e42','#16161e','#414868','#565f89','#c0caf5','#9aa5ce','#73daca','#7aa2f7','#bb9af7','#283457','#101729','#e0af68','#f7768e']), logo: '#7aa2f7' },
+  'cyberpunk-neon': { name: 'Cyberpunk Neon', colors: palette(['#10110d','#1b1c17','#282920','#090a08','#51533b','#85855a','#f5f5e8','#bcbda2','#65e6e7','#f5e642','#fff38a','#484317','#171500','#4ce8f5','#ff7080']), logo: '#f5e642' },
+  nord: { name: 'Nord', colors: palette(['#2e3440','#3b4252','#434c5e','#242933','#4c566a','#78869d','#eceff4','#b7c4d5','#8fbcbb','#93ccdc','#b4dfe8','#2b424d','#141e24','#ebcb8b','#f07c86']), logo: '#93ccdc' },
+  dracula: { name: 'Dracula', colors: palette(['#282a36','#313444','#3d4052','#1e1f29','#586280','#8997b5','#f8f8f2','#b5bed4','#50fa7b','#c9a4ff','#e0c7ff','#463461','#1c1328','#ffb86c','#ff7991']), logo: '#c9a4ff' },
+  'tokyo-night': { name: 'Tokyo Night', colors: palette(['#1a1b26','#24283b','#292e42','#16161e','#414868','#636e9e','#c0caf5','#9aa5ce','#73daca','#7aa2f7','#bb9af7','#283457','#101729','#e0af68','#f7768e']), logo: '#7aa2f7' },
+  'field-notebook': { name: 'Field Notebook', colors: palette(['#f5f0e6','#fbf8f1','#ebe3d3','#ede6d8','#cdc3b0','#7a705e','#1c2430','#4d5561','#3b6647','#1b4f8c','#123a6b','#d4e2f2','#fbf8f1','#7d5600','#b51d29']), logo: '#1b4f8c' },
+  daylight: { name: 'Daylight', colors: palette(['#f7f8fa','#ffffff','#e9edf2','#eef1f5','#cdd4de','#6c7685','#11161f','#475161','#2d6a4f','#1652b8','#0f3d8f','#d6e4fa','#ffffff','#8a4f00','#b51f29']), logo: '#1652b8' },
+  'high-desert': { name: 'High Desert', colors: palette(['#1c1715','#261f1c','#312824','#14100e','#4a3d36','#7a655a','#f4ebe1','#c2b3a5','#98b896','#8cc29b','#b4dec0','#24382b','#121d15','#f5c84c','#ff7570']), logo: '#8cc29b' },
+  observatory: { name: 'Observatory', colors: palette(['#0d1021','#151a33','#1f2647','#080a17','#333d6b','#5a68a6','#eef1ff','#abb5db','#7cc4c0','#f2c16b','#ffe0a3','#3b311c','#171207','#6be3f5','#ff8599']), logo: '#f2c16b' },
+  risograph: { name: 'Risograph', colors: palette(['#f7f8fc','#ffffff','#ebeef7','#eef1f9','#c9d0e3','#687394','#0d2666','#3c4e7c','#006b5e','#b80f6b','#8f0a52','#f7d4e8','#ffffff','#735a00','#c41e18']), logo: '#b80f6b' },
 };
 
 /**
@@ -181,7 +199,11 @@ export function createThemeEditor({
     modified.hidden = !changed;
     chroma.value = themeLogo;
     document.documentElement.dataset.theme = themeId;
-    document.documentElement.style.colorScheme = 'dark';
+    const scheme = isLightColor(themeColors.background || presets[DEFAULT_THEME_ID].colors.background) ? 'light' : 'dark';
+    document.documentElement.dataset.colorScheme = scheme;
+    document.documentElement.style.colorScheme = scheme;
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) themeMeta.setAttribute('content', themeColors.background);
     for (const key of tokenNames) document.documentElement.style.setProperty('--' + key, themeColors[key]);
     const logoReady = setLogoChroma(themeLogo);
     syncTerminalTheme();
@@ -204,6 +226,11 @@ export function createThemeEditor({
         input.addEventListener('input', () => {
           themeColors[key] = input.value;
           document.documentElement.style.setProperty('--' + key, input.value);
+          if (key === 'background') {
+            const scheme = isLightColor(input.value) ? 'light' : 'dark';
+            document.documentElement.dataset.colorScheme = scheme;
+            document.documentElement.style.colorScheme = scheme;
+          }
           syncTerminalTheme();
           reset.hidden = input.value === baseline().colors[key];
           updateModified();

@@ -1,6 +1,8 @@
 # Starter Team Template & Delegation Protocol
 
-A lightweight, role-based team setup shipped with J.A.C.K.A.L.O.P.E. Fresh installs automatically seed four roles and one workflow into **Library** (without overwriting user edits), and `mux init` (or in-app project setup) writes the matching team rules into `AGENTS.md`.
+J.A.C.K.A.L.O.P.E. acts as a local **meta-harness** — each CLI agent (Claude Code, Codex, Antigravity, Gemini CLI, Grok) is a harness around a model, and Jackalope coordinates those harnesses with shared role charters, workflows, and local checks. Fresh installs automatically seed roles and workflows into **Library** (without overwriting user edits), and `mux init` (or in-app project setup) writes the matching team rules into `AGENTS.md`.
+
+> **Note:** The Engineering loop, `jackalope gate`, and two-pack skill setup (`mattpocock/skills` + `Thoughtformer/jackalope-skills`) are on `main` and coming in the next release (not in the `v0.3.2` ZIP).
 
 ## Roles
 
@@ -12,6 +14,26 @@ Keep each role's always-on skill set empty or minimal—every skill consumes con
 | **Explorer** | Answer codebase questions, research, propose wide refactors, write docs; edit only inside its `owned_paths` when assigned a docs/refactor task | Run any git write command (`switch`, `checkout -b`, `add`, `commit`, `merge`, `reset`, `stash`), edit outside `owned_paths`, or overlap Builder's `owned_paths` | Findings <= 1 page; result file <= 15 lines |
 | **Builder** | Implement well-specified features, bugfixes, and tests inside `owned_paths`, run verify, write `.agent/results/<id>.md` | Run any git write command (`switch`, `checkout -b`, `add`, `commit`, `merge`, `reset`, `stash`), edit outside `owned_paths`, expand scope, or spawn subagents unless told | Result file <= 15 lines (no transcripts) |
 | **Reviewer** | Independently read diffs, task specs, result files, and test output; check acceptance criteria (resolves to a different agent than Builder when >= 2 agents are configured) | Edit code, modify branches, or run destructive commands | Ranked findings, max 8 items (<= 20 lines) |
+
+## Switch and occupations
+Project team and the Dogies sidebar share a sliding **Orchestration** switch (`[team] enabled`, per project, default on; disabled while saving, restores real state on failure). Off stops role preambles (including queued ones), muster, role send, `teamSync`, `workflow.start`, and live `mux task` (`--dry-run` still reports), holds queued workflow jobs without cancelling them, and makes `jackalope gate` report `not checked` (exit 2). Running jobs, user chat, single jobs, `terminalInput`, and other projects keep working; already-briefed sessions keep their instructions until restarted. Every role holds several professional occupations (see its charter) and works as that team.
+
+## Automatic briefing
+The Orchestrator needs no setup prompt. Charters and the roster are written before its terminal launches, the rule files point it to its charter, and its first typed message carries its standing orders. Library assignments are saved to the project.
+
+## Muster
+Starting a project: open one terminal per agent, then Project team: Use recommended team, Save, Muster team. Tell the Orchestrator `muster`. It reads `.agent/muster.md`, confirms each agent with `hc read`, sends each a brief of 10 lines or fewer, and reports who is ready. It does not start work.
+
+Lean mode: every charter ends with the lean block. Only the Orchestrator or the user can waive a limit, by naming it on a `Lean waivers:` line in the task file. No other source can.
+
+## Workflow: Engineering loop (`engineering-loop`)
+
+Default for newly created starter `jackalope.toml` files; existing projects with a `jackalope.toml`, Orchestration on, and no `workflow` key are offered a one-time non-blocking upgrade banner when opened (Accept writes `workflow = "engineering-loop"`, prepares `.agent/workflow.md`, and updates unmodified managed blocks with backup; Decline writes `plan-build-verify-review`; dismiss writes nothing; roll back anytime in **Project team**).
+
+- **Paths:** Full (`Align > [Explore] > [Prototype+handoff] > Spec > Tickets > Build > Verify > Review > Learn > Accept`) or small fully specified (`Scope > Build > Verify > Review > Learn > Accept`). Any skipped stage needs a written reason; any `done` stage needs evidence detail.
+- **Task file & gate:** Add `Path: full|small`, `Builder: <agent>`, `Blocked by: <ids>`, `Owned paths: <paths>`, and `Stage: <name> | done|skipped | <evidence or reason>` to `.agent/tasks/<id>.md`, plus a learning line in `.agent/learnings.md` (`none` allowed). Run `jackalope gate verify <id>`, `jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail`, `jackalope gate approve <id> spec|tickets` (interactive confirmation, or via the **Tasks** dialog), and `jackalope gate <id>` before committing.
+- **Limits & Sandcastle:** Guardrails are advisory: the gate does not install git hooks and cannot stop raw `git commit` or `hc`; agent IDs and gate/activity records are local and self-reported (forgeable by any local process). Sandcastle is optional and not integrated.
+- **Skill packs:** Setup can optionally install [mattpocock/skills](https://github.com/mattpocock/skills) (third-party, MIT — vetted for popularity, license, and hooks, not a security audit) and the eight-skill [Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills) suite (see [evals/RESULTS.md](https://github.com/Thoughtformer/jackalope-skills/blob/main/evals/RESULTS.md) for test results).
 
 ## Workflow: Plan > Explore > Build > Verify > Review > Accept
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { loadProjectProfile } from '../project-profile.mjs';
 import { doctorProfile } from '../project-team.mjs';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -366,12 +367,6 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     }
 
     const routingConfig = await loadRoutingConfig({ kitDir, routingPath });
-    if (!fileArg && !flags['dry-run']) {
-      const written = await writeEnvelope(projectDir, envelope);
-      envelope = written.envelope;
-      savedPath = written.path;
-    }
-
     if (flags['dry-run']) {
       const accounts = await readAccountsSafe(accountsFile);
       const route = selectRoute(envelope, routingConfig, {
@@ -381,11 +376,24 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         exhaustedEngines: splitListFlag(flags.exhausted),
       });
       if (route.status === 'blocked') { stderr(`Blocked: ${route.reason}`); return 1; }
-      const caps = resolveEffectiveCaps(envelope, routingConfig);
+      const caps = resolveEffectiveCaps({ ...envelope, swarm: route.swarm === true }, routingConfig);
       stdout(`Route: ${route.spec} (${route.reason})`);
       stdout('---');
-      stdout(renderEnvelopeMessage(envelope, { caps }));
+      stdout(renderEnvelopeMessage({ ...envelope, swarm: route.swarm === true }, { caps }));
       return 0;
+    }
+
+    try {
+      if (loadProjectProfile(projectDir).team?.enabled === false) {
+        stderr('Blocked: Orchestration is off for this project. Turn it on in Project team to delegate tasks.');
+        return 1;
+      }
+    } catch {}
+
+    if (!fileArg) {
+      const written = await writeEnvelope(projectDir, envelope);
+      envelope = written.envelope;
+      savedPath = written.path;
     }
 
     const outcome = await launchTask(envelope, {

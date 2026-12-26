@@ -121,7 +121,7 @@ test('/api/terminal-image enforces token, nosniff+CSP headers, SVG attachment, a
   const boot = await fetch(bootstrapUrl, { redirect: 'manual' });
   assert.equal(boot.status, 302);
   const setCookie = boot.headers.get('set-cookie') || '';
-  assert.match(setCookie, /jackalope_session=.*HttpOnly.*SameSite=Strict/i);
+  assert.match(setCookie, /jackalope_session_\d+=.*HttpOnly.*SameSite=Strict/i);
   const secondBoot = await fetch(bootstrapUrl, { redirect: 'manual' });
   assert.equal(secondBoot.status, 403, 'bootstrap nonce must be single-use');
 

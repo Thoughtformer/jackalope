@@ -20,7 +20,7 @@ function requireId(id) {
 export const STORE_SCHEMA_VERSION = 1
 
 export function openStore(filename) {
-  const db = new DatabaseSync(filename, { timeout: 1000 })
+  const db = new DatabaseSync(filename, { timeout: 10_000 })
 
   try {
     const currentVersion = db.prepare('PRAGMA user_version').get()?.user_version ?? 0

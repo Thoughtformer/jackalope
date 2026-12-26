@@ -65,7 +65,8 @@ if (-not $exe) {
   throw 'Jackalope.Desktop.exe was not found. Build it first with: pwsh -NoProfile -File desktop\build.ps1'
 }
 
-$launchArgs = @('--showcase', '--data-dir', $DataDir, '--showcase-project', $ShowcaseProject)
+# Start-Process joins the array with spaces, so paths must carry their own quotes.
+$launchArgs = @('--showcase', '--data-dir', ('"' + $DataDir + '"'), '--showcase-project', ('"' + $ShowcaseProject + '"'))
 if ($ResetShowcase) { $launchArgs += '--reset-showcase' }
 
 Start-Process -FilePath $exe -ArgumentList $launchArgs -WorkingDirectory $repoRoot

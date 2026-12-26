@@ -31,26 +31,31 @@ export function ansiColor(index, theme) {
 /** @type {Set<{ terminal: any, output: HTMLElement, applyAnsi: () => void }>} */
 const activeTerminals = new Set();
 
-export function buildTerminalTheme() {
-  const css = getComputedStyle(document.documentElement);
-  /**
-   * @param {string} name
-   * @param {string} fallback
-   */
-  const tok = (name, fallback) => css.getPropertyValue('--' + name).trim() || fallback;
-  const well = tok('well', '#0c0e12');
-  const ink = tok('ink', '#e7edf5');
-  const muted = tok('muted', '#a6b3c5');
-  const olive = tok('olive', '#7fafd9');
-  const phosphor = tok('phosphor', '#68b8ff');
-  const bright = tok('phosphor-bright', '#a5d6ff');
-  const dim = tok('phosphor-dim', '#173047');
-  const lineStrong = tok('line-strong', '#536176');
-  const attention = tok('attention', '#ffd166');
-  const problem = tok('problem', '#ff928a');
-  if (document.documentElement.dataset.theme === 'green-crt') {
+/** @param {unknown} hex */
+function isLightHex(hex) {
+  if (typeof hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(hex)) return false;
+  const lum = [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  return lum > 0.4;
+}
+
+/** @param {Record<string, string>} tokens */
+export function buildTerminalThemeFromTokens(tokens, themeId = '') {
+  const well = tokens.well || '#0c0e12';
+  const ink = tokens.ink || '#e7edf5';
+  const muted = tokens.muted || '#a6b3c5';
+  const olive = tokens.olive || '#7fafd9';
+  const phosphor = tokens.phosphor || '#68b8ff';
+  const bright = tokens['phosphor-bright'] || '#a5d6ff';
+  const dim = tokens['phosphor-dim'] || '#173047';
+  const lineStrong = tokens['line-strong'] || '#5c6b82';
+  const attention = tokens.attention || '#ffd166';
+  const problem = tokens.problem || '#ff928a';
+  if (themeId === 'green-crt') {
     return {
-      background: well, foreground: ink, cursor: bright, selectionBackground: dim,
+      background: well, foreground: ink, cursor: bright, cursorAccent: well, selectionBackground: dim,
       black: lineStrong, brightBlack: muted,
       red: problem, brightRed: '#ffb0a6',
       green: phosphor, brightGreen: bright,
@@ -61,8 +66,21 @@ export function buildTerminalTheme() {
       white: ink, brightWhite: '#f0fff4',
     };
   }
+  if (isLightHex(well)) {
+    return {
+      background: well, foreground: ink, cursor: phosphor, cursorAccent: well, selectionBackground: dim,
+      black: ink, brightBlack: muted,
+      red: problem, brightRed: problem,
+      green: olive, brightGreen: olive,
+      yellow: attention, brightYellow: attention,
+      blue: phosphor, brightBlue: bright,
+      magenta: problem, brightMagenta: bright,
+      cyan: olive, brightCyan: phosphor,
+      white: lineStrong, brightWhite: ink,
+    };
+  }
   return {
-    background: well, foreground: ink, cursor: bright, selectionBackground: dim,
+    background: well, foreground: ink, cursor: bright, cursorAccent: well, selectionBackground: dim,
     black: lineStrong, brightBlack: muted,
     red: problem, brightRed: problem,
     green: olive, brightGreen: phosphor,
@@ -72,6 +90,27 @@ export function buildTerminalTheme() {
     cyan: phosphor, brightCyan: bright,
     white: ink, brightWhite: ink,
   };
+}
+
+export function buildTerminalTheme() {
+  const css = getComputedStyle(document.documentElement);
+  /**
+   * @param {string} name
+   * @param {string} fallback
+   */
+  const tok = (name, fallback) => css.getPropertyValue('--' + name).trim() || fallback;
+  return buildTerminalThemeFromTokens({
+    well: tok('well', '#0c0e12'),
+    ink: tok('ink', '#e7edf5'),
+    muted: tok('muted', '#a6b3c5'),
+    olive: tok('olive', '#7fafd9'),
+    phosphor: tok('phosphor', '#68b8ff'),
+    'phosphor-bright': tok('phosphor-bright', '#a5d6ff'),
+    'phosphor-dim': tok('phosphor-dim', '#173047'),
+    'line-strong': tok('line-strong', '#5c6b82'),
+    attention: tok('attention', '#ffd166'),
+    problem: tok('problem', '#ff928a'),
+  }, document.documentElement.dataset.theme || '');
 }
 
 export function syncTerminalTheme() {

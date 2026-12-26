@@ -1,3 +1,7 @@
+import { learnedPick } from './learning.mjs';
+import { readGuard } from './run-guard.mjs';
+import { modelForTier, roleModelPolicy } from './role-policy.mjs';
+
 export const taskRoutes = {
   requirements: ['codex', 'gemini'],
   research: ['gemini-deep-research', 'gemini', 'codex', 'chatgpt-web'],
@@ -67,31 +71,24 @@ export function taskLabelFor(task, allocation) {
 }
 
 export const initialPreferences = {
+  routingMode: 'balanced',
   audible: false,
   autoSwitch: true,
   requireSignoff: false,
   defaultPriority: 'normal',
   routes: {},
-  blankTaskRoutes: {},
-  agentFallbacks: {},
+  askBeforeSwitching: false,
 };
 
 export function resolveTaskRoute(task, preferences, providerId, routes = taskRoutes) {
   const knownTask = Object.hasOwn(taskRoutes, task) || Object.hasOwn(routes, task);
+  const promptForApproval = Boolean(preferences.askBeforeSwitching);
   const specific = knownTask ? preferences.routes?.[task] : undefined;
-  if (specific?.length) {
-    return { order: specific, source: 'task' };
-  }
-  const first = providerId || (knownTask ? (routes[task]?.[0] ?? taskRoutes[task]?.[0]) : undefined);
-  if (!first) return null;
-  if (Object.hasOwn(preferences.blankTaskRoutes ?? {}, first)) {
-    return { order: [first, preferences.blankTaskRoutes[first]].filter(Boolean), source: 'blank task' };
-  }
-  const routine = preferences.agentFallbacks?.[first];
-  if (routine?.fallback) {
-    return { order: [first, routine.fallback], source: 'per-agent routine', promptForApproval: routine.promptForApproval };
-  }
-  return null;
+  if (specific?.length) return { order: specific, source: 'task', promptForApproval };
+  const defaults = knownTask ? (routes[task] ?? taskRoutes[task] ?? []) : [];
+  const order = [...new Set([providerId, ...defaults])].filter(Boolean);
+  if (!order.length) return null;
+  return { order, source: 'default', promptForApproval };
 }
 
 export function currentUsage(observation, now) {
@@ -107,13 +104,34 @@ export function usageBlocked(observation, thresholds, now) {
       .some((remaining) => Number.isFinite(remaining) && thresholds.some((threshold) => remaining <= threshold)));
 }
 
+// At or below this percent remaining, an agent counts as "tight": the router prefers other agents
+// and lighter tiers for it, well before the hard block threshold (default 5%) stops it entirely.
+// Saver spares quota early, Balanced is the default, Max only protects agents that are almost empty.
+export const ROUTING_MODES = { saver: 50, balanced: 30, max: 15 };
+const WARN_HEADROOM = 15;
+const SWARM_MIN_HEADROOM = 40;
+const SWARM_MIN_SUBTASKS = 3;
+const SPEND_BEFORE_RESET_MINUTES = 60;
+const SPEND_BEFORE_RESET_HEADROOM = 60;
+const HEAVY_TASKS = ['architecture', 'analysis', 'defensive', 'design'];
+
+/** Lowest remaining percent across the current reading's windows; 100 when usage is unknown. */
+export function usageHeadroom(observation, now) {
+  if (!currentUsage(observation, now)) return 100;
+  const values = [observation.remaining, ...(observation.windows ?? []).map((window) => window.remainingPercent)]
+    .filter(Number.isFinite);
+  return values.length ? Math.min(...values) : 100;
+}
+
 export function providerUsageBlocked(id, observation, preferences, now) {
   const thresholds = preferences.usageSettings?.[id]?.thresholds;
   return usageBlocked(observation, thresholds?.length ? [0, ...thresholds] : [5], now);
 }
 
-export function routeJob(job, providers, quotas, preferences, now = Date.now(), routes = taskRoutes) {
+export function routeJob(job, providers, quotas, preferences, now = Date.now(), routes = taskRoutes, learned = null) {
   const resolved = resolveTaskRoute(job.task, preferences, job.providerId, routes);
+  // Saved agents come first; built-in defaults are only a last resort when none of them is usable.
+  const userOrdered = resolved?.source === 'task';
   const candidates = job.providerPinned && job.providerId
     ? [job.providerId]
     : [...new Set([...(resolved?.order ?? []), ...(routes[job.task] ?? [])])];
@@ -125,34 +143,117 @@ export function routeJob(job, providers, quotas, preferences, now = Date.now(), 
     if (job.modelPinned && !provider.models.includes(job.model)) return [];
     return [provider];
   });
-  const eligible = preferences?.autoSwitch === false
+  let eligible = preferences?.autoSwitch === false
     ? (available[0] && !providerUsageBlocked(available[0].id, quotas[available[0].id], preferences, now) ? [available[0]] : [])
     : available.filter((provider) => !providerUsageBlocked(provider.id, quotas[provider.id], preferences, now));
+  // Compute balancing: when the order was not set by the user or a pin, move agents that are nearly
+  // out of quota behind agents with comfortable headroom, so work drains the fullest pool first.
+  const headroom = (id) => usageHeadroom(quotas[id], now);
+  const mode = Object.hasOwn(ROUTING_MODES, preferences?.routingMode) ? preferences.routingMode : 'balanced';
+  const tight = (id) => headroom(id) <= ROUTING_MODES[mode];
+  // Quota that is about to reset is free to spend, so an agent with plenty left and a reset within the
+  // hour goes first; agents that are nearly empty go last.
+  const spendable = (id) => {
+    const quota = quotas[id];
+    if (!currentUsage(quota, now) || headroom(id) < SPEND_BEFORE_RESET_HEADROOM) return false;
+    return (quota.windows ?? []).some((window) => {
+      const reset = Date.parse(window.resetAt);
+      return reset > now && reset - now <= SPEND_BEFORE_RESET_MINUTES * 60_000;
+    });
+  };
+  const learnedPicks = [];
+  if (!userOrdered && !job.providerPinned && !(job.sessionId && job.providerId) && eligible.length > 1) {
+    // Within each group, past results break the tie: an agent that has clearly done this kind of
+    // task better here moves to the front of its group. Quota still decides which group goes first.
+    const groups = [
+      eligible.filter((entry) => spendable(entry.id)),
+      eligible.filter((entry) => !spendable(entry.id) && !tight(entry.id)),
+      eligible.filter((entry) => !spendable(entry.id) && tight(entry.id)),
+    ].map((group) => {
+      const pick = learnedPick(group, job.task, learned);
+      if (!pick) return group;
+      learnedPicks.push(pick);
+      return [group.find((entry) => entry.id === pick.id), ...group.filter((entry) => entry.id !== pick.id)];
+    });
+    eligible = groups.flat();
+  }
   const provider = eligible[0];
   if (!provider) return null;
+  const learnedNote = learnedPicks.find((pick) => pick.id === provider.id)?.note ?? null;
+  const constrained = tight(provider.id);
+  const trivial = job.priority === 'low' || ['conversation', 'testing', 'scaffold'].includes(job.task);
   let model = job.modelPinned ? job.model : null;
   let effort = job.effort;
-  if (!model && provider.mode === 'cli') {
+  let tierNote = '';
+  // A job delegated to a team role takes its model and effort from the role policy, which weighs the
+  // role, priority, earlier failures and the usage left. Without a role the task-based rules below apply.
+  const providerHeadroom = headroom(provider.id);
+  const burnPctPerHour = Number.isFinite(job.burnPctPerHour) ? job.burnPctPerHour : Math.max(0, 100 - providerHeadroom);
+  const peerDrains = providers
+    .filter((entry) => entry.id !== provider.id && entry.available && quotas[entry.id])
+    .map((entry) => Math.max(0, 100 - headroom(entry.id)))
+    .filter((used) => used > 0);
+  const otherBurnPctPerHour = Number.isFinite(job.otherBurnPctPerHour)
+    ? job.otherBurnPctPerHour
+    : (peerDrains.length ? peerDrains.reduce((sum, used) => sum + used, 0) / peerDrains.length : 0);
+  const rolePolicy = job.role && !job.modelPinned && provider.mode === 'cli'
+    ? roleModelPolicy(job.role, {
+      priority: job.priority,
+      failures: job.priorFailures ?? 0,
+      headroom: providerHeadroom,
+      mode,
+      burnPctPerHour,
+      otherBurnPctPerHour,
+    })
+    : null;
+  const roleModel = rolePolicy ? modelForTier(provider.id, rolePolicy.tier, provider.models) : null;
+  if (roleModel) {
+    model = roleModel;
+    effort ??= provider.id === 'codex' ? rolePolicy.effort : null;
+    tierNote = `role ${job.role}: ${rolePolicy.tier} tier${rolePolicy.reasons.length > 1 ? ` (${rolePolicy.reasons.slice(1).join('; ')})` : ''}`;
+  } else if (!model && provider.mode === 'cli') {
     const matches = (pattern) => provider.models.find((choice) => pattern.test(choice));
     if (provider.id === 'gemini') {
-      model = job.priority === 'urgent' || ['architecture', 'analysis', 'defensive', 'design'].includes(job.task)
-        ? matches(/neon-(high|medium)$/i)
+      const heavy = job.priority === 'urgent' || HEAVY_TASKS.includes(job.task);
+      // Heavy work keeps the stronger tier when quota is tight, but never the top effort.
+      model = heavy
+        ? (constrained && job.priority !== 'urgent' ? matches(/neon-medium$/i) ?? matches(/neon-(high|medium)$/i) : matches(/neon-(high|medium)$/i))
         : matches(/hydrogen-(low|medium)$/i) ?? matches(/carbon-(low|medium)$/i);
+      if (heavy && constrained && job.priority !== 'urgent') tierNote = 'quota is tight, so the middle tier was used';
     } else if (provider.id === 'codex') {
-      model = job.priority === 'urgent' ? matches(/astra/i) : matches(/sol/i);
-      effort ??= job.priority === 'urgent' ? 'high' : job.priority === 'low' ? 'low' : 'medium';
+      const urgentOk = job.priority === 'urgent' && !constrained;
+      model = urgentOk ? matches(/astra/i) : matches(/sol/i);
+      const saverLight = mode === 'saver' && job.priority !== 'urgent' && !HEAVY_TASKS.includes(job.task);
+      effort ??= urgentOk ? 'high' : (job.priority === 'low' || trivial || constrained || saverLight) ? 'low' : 'medium';
+      if (job.priority === 'urgent' && constrained) tierNote = 'quota is tight, so the premium model was skipped';
+      else if (!job.effort && effort === 'low' && job.priority !== 'low') tierNote = mode === 'saver' ? 'Saver mode, so low effort was used' : 'light task or tight quota, so low effort was used';
     }
   }
+  const left = headroom(provider.id);
+  const warning = left <= WARN_HEADROOM && (job.priority === 'urgent' || HEAVY_TASKS.includes(job.task) || job.access === 'workspace')
+    ? `only ${Math.round(left)}% of this agent's usage is left, so a long run may not finish`
+    : null;
+  // Recommend a swarm (Neon coordinates, Hydrogen workers) only when it pays for itself: independent
+  // subtasks, a machine-checkable verify command, and enough quota to absorb the extra workers.
+  const swarm = mode !== 'saver' && readGuard(preferences).swarm && ['gemini', 'agy'].includes(provider.id)
+    && job.access === 'workspace' && job.isolate === true
+    && Number(job.independentSubtasks) >= SWARM_MIN_SUBTASKS && Boolean(job.verifyCommand)
+    && left >= SWARM_MIN_HEADROOM;
+  // The coordinator needs the stronger tier; workers are chosen by the agent itself.
+  if (swarm && !job.modelPinned) model = provider.models.find((choice) => /neon-high$/i.test(choice)) ?? provider.models.find((choice) => /neon-medium$/i.test(choice)) ?? model;
   return {
     providerId: provider.id,
     model: model ?? null,
+    swarm,
+    warning,
     effort: effort ?? null,
     mode: provider.mode,
-    routeReason: job.providerPinned
+    routeReason: (job.providerPinned
       ? 'Pinned provider within current access and quota'
       : job.sessionId && job.providerId === provider.id
         ? 'Continued existing provider session'
-        : `First eligible provider in the ${job.task} preference order${provider.mode === 'manual' ? ' (manual handoff)' : ''}`,
+        : `First eligible provider in the ${job.task} preference order${provider.mode === 'manual' ? ' (manual handoff)' : ''}`)
+      + (tierNote ? `; ${tierNote}` : '') + (warning ? `; warning: ${warning}` : '') + (learnedNote ? `; learned: ${learnedNote}` : '') + (swarm ? '; swarm launched' : ''),
   };
 }
 
@@ -167,16 +268,15 @@ export function buildRoutingExplanation({ allocation = null, preferences = {}, p
 
   const steps = [
     `1. Your explicit assignments first: pinned agent, saved in-app task routes (${savedTaskCount} configured), then [routes] in allocation.toml (${explicitRouteCount} configured).`,
-    `2. Roles and provisional ratings (${ratedTaskCount} tasks currently ranked by ratings): TOP > STRONG > FAIR > WEAK, with subscription headroom, paid-before-free tier, and file order as tie-breaks. Ratings are provisional until measured on your own tasks (measured ratings are not yet implemented).`,
-    `3. Availability and remaining usage (${readyCount} helper${readyCount === 1 ? '' : 's'} currently ready): skips helpers that are unavailable, cannot edit files for write tasks, or have hit their usage block threshold (default 5% left). Remaining usage above that threshold does not yet re-rank helpers.`,
+    `2. Roles and provisional ratings (${ratedTaskCount} tasks currently ranked by ratings): TOP > STRONG > FAIR > WEAK, with subscription headroom, paid-before-free tier, and file order as tie-breaks. Ratings are only a starting point: once an agent has at least 5 finished jobs of a kind, its real success rate and speed on your project can move it ahead of an agent that is otherwise equal, if it is clearly better (20% or more).`,
+    `3. Availability and remaining usage (${readyCount} helper${readyCount === 1 ? '' : 's'} currently ready): skips helpers that are unavailable, cannot edit files for write tasks, or have hit their usage block threshold (default 5% left). Beyond that, an agent running low on usage is placed behind agents with comfortable headroom, and your usage mode (Saver, Balanced or Max) sets how early that happens.`,
   ];
   steps.push('Project roles (Planner, Builder, Explorer, Reviewer) resolve in this order: 1. a pane assignment in the app; 2. [team] in the project jackalope.toml; 3. [routes] in ~/.mux/allocation.toml; 4. role/rating defaults and the project agents list. The Project team panel shows which rule chose each role.');
   return {
     title: 'How Jackalope chooses a helper',
     paragraphs: steps,
     notYetImplemented: [
-      'Measured ratings from your own past task outcomes (ratings are provisional).',
-      'Dynamic re-ranking by remaining usage above the block threshold.',
+      'Learning from agents that were never tried on a kind of task (an agent with fewer than 5 finished jobs keeps its default place).',
     ],
     counts: { savedTaskCount, explicitRouteCount, ratedTaskCount, readyCount },
   };

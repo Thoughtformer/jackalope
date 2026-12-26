@@ -358,14 +358,19 @@ export async function doctorAgents({ launcher, resolver, print = console.log } =
   for (const name of names.filter((name) => name.endsWith('.json'))) {
     const file = join(globalDir(), name);
     if (registry.invalid.some((entry) => entry.path === file && entry.field === 'manifest')) continue;
-    const raw = JSON.parse(await readFile(file, 'utf8'));
-    const agent = validateAgentManifest(raw, { strict: false, source: 'user' });
-    if (!agent.headless?.enabled) continue;
-    const current = await fingerprintAgent(agent.binary, { launcher, resolver });
-    if (!agent.fingerprint || agent.fingerprint.version !== current.version || agent.fingerprint.helpSha256 !== current.helpSha256) {
-      raw.headless.verified = false;
-      await writeFile(file, `${JSON.stringify(raw, null, 2)}\n`);
-      print(`${agent.id} changed since onboarding (was ${agent.fingerprint?.version || 'unknown'}, now ${current.version}): run jackalope agents add ${agent.id} --force`);
+    // One unreadable or unreachable agent must not stop the check for the rest.
+    try {
+      const raw = JSON.parse(await readFile(file, 'utf8'));
+      const agent = validateAgentManifest(raw, { strict: false, source: 'user' });
+      if (!agent.headless?.enabled) continue;
+      const current = await fingerprintAgent(agent.binary, { launcher, resolver });
+      if (!agent.fingerprint || agent.fingerprint.version !== current.version || agent.fingerprint.helpSha256 !== current.helpSha256) {
+        raw.headless.verified = false;
+        await atomicWriteFile(file, `${JSON.stringify(raw, null, 2)}\n`);
+        print(`${agent.id} changed since onboarding (was ${agent.fingerprint?.version || 'unknown'}, now ${current.version}): run jackalope agents add ${agent.id} --force`);
+      }
+    } catch (error) {
+      print(`${name}: could not check this agent: ${redactAndCap(error?.message, 200)}`);
     }
   }
 }

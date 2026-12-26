@@ -1,0 +1,24 @@
+{
+  "id": "ollama",
+  "label": "Ollama (local)",
+  "providerId": "ollama",
+  "mode": "cli",
+  "protocol": "pty",
+  "binary": "codex",
+  "requires": "ollama",
+  "launchArgs": ["--oss", "--local-provider", "ollama"],
+  "exitCommand": "/exit",
+  "bannerPattern": "OpenAI Codex",
+  "url": "https://ollama.com/",
+  "autoApprove": {
+    "enabled": false,
+    "verified": false,
+    "args": [],
+    "reason": "Auto-approve is not offered for local models: it has not been verified with this backend."
+  },
+  "needsYouPatterns": [
+    "Do you trust the contents of this directory\\?",
+    "Would you like to run the following command\\?",
+    "Would you like to make the following edits\\?"
+  ]
+}

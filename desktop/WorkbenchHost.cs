@@ -24,6 +24,8 @@ sealed class WorkbenchHost : Form
     const uint RefreshFrame = 0x0020 | 0x0010 | 0x0004 | 0x0002 | 0x0001;
     readonly Uri origin;
     readonly string workspace;
+    // A popup window attached to another window's server must not shut that server down when it closes.
+    readonly bool viewerOnly;
     readonly WebView2 workbench = new WebView2 { Dock = DockStyle.Fill };
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     readonly Dictionary<string, DockedChat> chats = new Dictionary<string, DockedChat>();
@@ -88,6 +90,25 @@ sealed class WorkbenchHost : Form
 
     const string AppUserModelId = "Thoughtformer.Jackalope.Desktop";
 
+    static Mutex instanceMutex;
+
+    // One main window per user data folder. Tests and showcase runs use their own folder
+    // (JACKALOPE_USER_DATA_DIR), so they can still run beside the everyday app.
+    static bool ClaimInstance()
+    {
+        var dir = Path.GetFullPath(ThemedIcon.GetUserDataDir(Environment.GetEnvironmentVariable("JACKALOPE_USER_DATA_DIR"), null));
+        string key;
+        using (var sha = SHA256.Create())
+            key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(dir.TrimEnd('\\').ToUpperInvariant()))).Replace("-", "");
+        var name = "Local\\" + AppUserModelId + "." + key;
+        bool first;
+        instanceMutex = new Mutex(true, name, out first);
+        if (!first)
+            MessageBox.Show("J.A.C.K.A.L.O.P.E. is already running. Close the existing window before opening another.",
+                "J.A.C.K.A.L.O.P.E.", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return first;
+    }
+
     [STAThread] static void Main(string[] args)
     {
         try { SetCurrentProcessExplicitAppUserModelID(AppUserModelId); } catch {}
@@ -95,11 +116,13 @@ sealed class WorkbenchHost : Form
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        if (args.Length == 2 && !args[0].StartsWith("--", StringComparison.Ordinal)) {
+        bool viewer = args.Length == 3 && args[2] == "--viewer";
+        if ((args.Length == 2 || viewer) && !args[0].StartsWith("--", StringComparison.Ordinal)) {
             Uri directOrigin;
             if (!Uri.TryCreate(args[0], UriKind.Absolute, out directOrigin) ||
                 directOrigin.Scheme != "http" || directOrigin.Host != "127.0.0.1" || directOrigin.AbsolutePath != "/") return;
-            Application.Run(new WorkbenchHost(directOrigin, Path.GetFullPath(args[1])));
+            if (!viewer && !ClaimInstance()) return;
+            Application.Run(new WorkbenchHost(directOrigin, Path.GetFullPath(args[1]), viewer));
             return;
         }
 
@@ -130,6 +153,8 @@ sealed class WorkbenchHost : Form
             if (resetShowcase) Environment.SetEnvironmentVariable("JACKALOPE_RESET_SHOWCASE", "1");
             Environment.SetEnvironmentVariable("JACKALOPE_USER_DATA_DIR", resolvedShowcaseDir);
         }
+
+        if (!ClaimInstance()) return;
 
         var startupUserDataDir = ThemedIcon.GetUserDataDir(Environment.GetEnvironmentVariable("JACKALOPE_USER_DATA_DIR"), null);
         var startupLogPath = NodeRuntime.GetStartupLogPath(startupUserDataDir);
@@ -200,7 +225,7 @@ sealed class WorkbenchHost : Form
         Process server = null;
         try {
             server = StartHiddenNodeServer(projectRoot, port, nodeResolution, toolsDir, startupLogPath, serverLogs, serverLogLock);
-            if (!WaitForServerReady(origin, server, 12000)) {
+            if (!WaitForServerReady(origin, server, 20000)) {
                 var exitedEarly = server == null || server.HasExited;
                 int? exitCode = null;
                 if (server != null && server.HasExited) {
@@ -290,6 +315,8 @@ sealed class WorkbenchHost : Form
             ? info.EnvironmentVariables["PATH"]
             : Environment.GetEnvironmentVariable("PATH");
         info.EnvironmentVariables["PATH"] = NodeRuntime.BuildProcessPath(currentPath, nodeResolution.BundledDir, toolsDir);
+        // Lets the server notice if this window process disappears without a clean shutdown.
+        info.EnvironmentVariables["JACKALOPE_HOST_PID"] = Process.GetCurrentProcess().Id.ToString();
 
         var proc = Process.Start(info);
         if (proc != null) {
@@ -329,8 +356,9 @@ sealed class WorkbenchHost : Form
         return false;
     }
 
-    WorkbenchHost(Uri origin, string workspace)
+    WorkbenchHost(Uri origin, string workspace, bool viewerOnly = false)
     {
+        this.viewerOnly = viewerOnly;
         this.origin = origin;
         this.workspace = workspace;
         Text = Environment.GetEnvironmentVariable("JACKALOPE_SHOWCASE") == "1"
@@ -382,17 +410,38 @@ sealed class WorkbenchHost : Form
                 if (!nativeFrame) {
                     try { workbench.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = true; } catch {}
                 }
+                // Hardening: the page is Jackalope's own UI, so it needs no browser tooling and asks for no
+                // device permissions. Set JACKALOPE_DEVTOOLS=1 to bring the developer tools back.
+                try {
+                    var browserSettings = workbench.CoreWebView2.Settings;
+                    browserSettings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("JACKALOPE_DEVTOOLS") == "1";
+                    browserSettings.IsPasswordAutosaveEnabled = false;
+                    browserSettings.IsGeneralAutofillEnabled = false;
+                } catch {}
+                workbench.CoreWebView2.PermissionRequested += (view, permission) => {
+                    permission.State = Microsoft.Web.WebView2.Core.CoreWebView2PermissionState.Deny;
+                    permission.Handled = true;
+                };
                 workbench.CoreWebView2.NavigationStarting += (view, navigation) => {
                     if (!SameOrigin(navigation.Uri) || IsApiUri(navigation.Uri)) navigation.Cancel = true;
                 };
                 workbench.CoreWebView2.NavigationCompleted += (view, nav) => PostWindowState();
                 workbench.CoreWebView2.NewWindowRequested += (view, request) => {
                     request.Handled = true;
-                    if (SameOrigin(request.Uri) && !IsApiUri(request.Uri)) Process.Start(new ProcessStartInfo {
-                        FileName = Application.ExecutablePath,
-                        Arguments = Quote(request.Uri) + " " + Quote(workspace),
-                        UseShellExecute = false,
-                    });
+                    if (SameOrigin(request.Uri)) {
+                        if (!IsApiUri(request.Uri)) Process.Start(new ProcessStartInfo {
+                            FileName = Application.ExecutablePath,
+                            Arguments = Quote(request.Uri) + " " + Quote(workspace) + " --viewer",
+                            UseShellExecute = false,
+                        });
+                    } else {
+                        // Links to other sites open in the default browser; only web URLs, never file: or custom schemes.
+                        Uri external;
+                        if (Uri.TryCreate(request.Uri, UriKind.Absolute, out external) &&
+                            (external.Scheme == Uri.UriSchemeHttps || external.Scheme == Uri.UriSchemeHttp)) {
+                            try { Process.Start(new ProcessStartInfo { FileName = external.AbsoluteUri, UseShellExecute = true }); } catch {}
+                        }
+                    }
                 };
                 workbench.CoreWebView2.WebMessageReceived += async (view, message) => {
                     if (!SameOrigin(message.Source)) return;
@@ -401,7 +450,7 @@ sealed class WorkbenchHost : Form
                 };
                 var sessionToken = Environment.GetEnvironmentVariable("JACKALOPE_API_TOKEN");
                 if (!String.IsNullOrEmpty(sessionToken)) {
-                    var cookie = workbench.CoreWebView2.CookieManager.CreateCookie("jackalope_session", sessionToken, origin.Host, "/");
+                    var cookie = workbench.CoreWebView2.CookieManager.CreateCookie("jackalope_session_" + origin.Port, sessionToken, origin.Host, "/");
                     cookie.IsHttpOnly = true;
                     workbench.CoreWebView2.CookieManager.AddOrUpdateCookie(cookie);
                 }
@@ -426,7 +475,7 @@ sealed class WorkbenchHost : Form
             args.Cancel = true;
             if (closingForm) return;
             closingForm = true;
-            try { await RequestShutdown(); }
+            try { if (!viewerOnly) await RequestShutdown(); }
             finally { shutdownFinished = true; Close(); }
         };
         FormClosed += (sender, args) => {
@@ -1254,7 +1303,10 @@ sealed class WorkbenchHost : Form
                         profileCache[pid] = profileMatches;
                     }
                 }
-                if (!pidMatches && !exeMatches && !profileMatches) continue;
+                // A window of the same browser that belongs to another profile (the person's own browsing, say)
+                // must never be docked. The executable name alone only counts when no profile was reported.
+                var identified = pidMatches || profileMatches || (String.IsNullOrEmpty(profile) && exeMatches);
+                if (!identified) continue;
                 var title = WindowTitle(candidate);
                 if (trace != null && loggedWindows.Add(candidate) && trace.Candidates.Count < 40) {
                     trace.Candidates.Add(

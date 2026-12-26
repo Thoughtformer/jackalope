@@ -65,7 +65,7 @@ test('resolveTeam order: pane > [team] > allocation > defaults', (t) => {
   assert.equal(r2.reviewer.agent, 'agy');
   assert.equal(r2.planner.rule, 'default');
   assert.deepEqual(rolesForAgent(r2, 'codex'), ['builder']);
-  assert.match(buildRolePreamble({ roles: ['builder'], project: 'demo', profile }), /^You are the Builder for demo\. Charter: kit\/roles\/builder\.md\./);
+  assert.match(buildRolePreamble({ roles: ['builder'], project: 'demo', profile }), /^You are the Builder for demo\. Read your charter now and follow it: \.agent\/roles\/builder\.md\./);
 });
 
 test('doctor reports ignored keys, empty owned paths, missing verify and kit drift', async (t) => {

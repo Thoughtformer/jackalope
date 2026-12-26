@@ -59,7 +59,7 @@ test('shipped catalog enables verified autoInstall for Claude Code, Codex, and A
       assert.equal(claude?.autoInstall, true);
       assert.equal(codex?.autoInstall, true);
       assert.equal(codex?.prerequisite, 'npm');
-      assert.equal(codex?.install?.win32, 'npm install -g --prefix "$env:LOCALAPPDATA\\Jackalope\\tools" @openai/codex');
+      assert.equal(codex?.install?.win32, 'npm install -g --prefix "$env:LOCALAPPDATA\\Jackalope\\tools" @openai/codex@0.179.0');
       assert.equal(codex?.docsUrl, 'https://developers.openai.com/codex/cli/');
       assert.deepEqual(codex?.signIn, { login: ['login'], status: ['login', 'status'] });
 

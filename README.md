@@ -2,7 +2,7 @@
 
 # J.A.C.K.A.L.O.P.E.
 
-**One local control room for your AI coding agents, paid CLIs and free web chats side by side.**
+**A local meta-harness (control room) for your AI coding agents — paid CLIs and free web chats side by side.**
 
 [![Release](https://img.shields.io/github/v/release/Thoughtformer/jackalope)](https://github.com/Thoughtformer/jackalope/releases/latest)
 [![CI](https://github.com/Thoughtformer/jackalope/actions/workflows/ci.yml/badge.svg)](https://github.com/Thoughtformer/jackalope/actions/workflows/ci.yml)
@@ -14,20 +14,22 @@
 
 </div>
 
-J.A.C.K.A.L.O.P.E. is a local, Windows-first control room for running and coordinating AI coding agents side by side — terminals, docked web chats, files, diffs, parallel worktree comparisons, and quota-aware routing in one tiling desktop workbench built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2** host.
+Each AI coding agent (Claude Code, Codex, Antigravity, Gemini CLI, Grok) is a **harness** that runs a model. **J.A.C.K.A.L.O.P.E.** is a local, Windows-first **meta-harness** — one control room that runs, coordinates, and checks those harnesses side by side. Built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2** host.
 
-## Why Jackalope
+## What Jackalope Gives You
 
-- **One control room.** Paid CLI agents (Claude Code, Codex, Antigravity) and docked free web chats (ChatGPT, Claude, Gemini, Grok) live in one tiling window next to your files, changes and editor.
-- **Roles with backups and usage-aware routing.** Each role has backups; an agent under 5% remaining quota is skipped, and a Why line explains every routing choice.
-- **A ledger of who did what.** A searchable per-project timeline records which agent did what.
-- **Guided first-run setup.** The Welcome screen walks you through installing helpers, picking a starter layout and signing in.
-- **Zero-dependency local app.** No npm runtime dependencies, Node.js >= 24, loopback only, with a per-launch token.
-- **Built for agents too.** A technical agent handbook ([docs/AGENT-HANDBOOK.md](docs/AGENT-HANDBOOK.md)) and a blind-scored benchmark harness ([docs/BENCHMARK.md](docs/BENCHMARK.md)) let you measure your own agents.
+1. **Terminal multiplexer and workbench.** Paid CLI agents (Claude Code, Codex, Antigravity, Gemini CLI, Grok, plus local Ollama/LM Studio via Codex) and docked free web chats (ChatGPT, Claude, Gemini, Grok) live in one tiling window alongside Files, Editor, Changes, Log Editor, Parallel Compare, and Live Preview.
+2. **Orchestration.** Assign roles (Orchestrator, Planner, Builder, Explorer, Reviewer) with backups per role, usage-aware routing (agents under 5% remaining quota are skipped, with a plain-language *Why* line), tracked runs, per-agent alert sounds and desktop notifications, and a searchable per-project activity record.
+3. **Vetted workflows available from the start.** Ships the **Engineering loop** workflow (`Align > Spec > Tickets > Build > Verify > Review > Learn > Accept`) with its local evidence gate (`jackalope gate`), plus one-click opt-in setup for [mattpocock/skills](https://github.com/mattpocock/skills) (third-party, MIT) and the eight-skill Jackalope suite ([Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills): `trailhead`, `kindling`, `roundup`, `corral`, `backtrail`, `tuneup`, `antlers`, `lean-execution`). See [evals/RESULTS.md](https://github.com/Thoughtformer/jackalope-skills/blob/main/evals/RESULTS.md) for current skill test results.
+4. **Project setup and polish.** Ranges `+` offers **New project** (name + folder picker) alongside **Open existing**, a read-only post-onboarding **next-step recommendation** card (never auto-runs), per-agent alert sounds, **15 contrast-checked themes** (dark and light), and **safer version history** that keeps common secret files (`.env`, keys, credential files) out of the first commit.
+
+> **Release status (`v0.3.2` vs `main`):** The downloadable release ZIP is **v0.3.2** and does **not** yet include the newer features on `main` (engineering loop & evidence gate, `mattpocock/skills` and Jackalope skill setup, New project button & next-step recommendation card, per-agent alert sounds, the 15-theme overhaul with light themes, safer version history, and Ollama/LM Studio local model support). Those are in the source on `main` and coming in the next release.
+
+> **Honesty & limits:** The workflow and evidence gate are **advisory**, and local gate/activity records are **self-reported** — the gate does not install git hooks and cannot stop an agent from running `git` directly. For third-party skill packs (`mattpocock/skills`), **"vetted"** means checked for community popularity, license, and hooks, **not** a security audit.
 
 ## Layout and colors
 
-The default theme is dark: background `#0c0e12` and accent `#68b8ff` (defined in `public/style.css`). The default `flow-state` layout puts a terminal with agent tabs, docked chat slots, Files, Editor, Changes and Log Editor in one window; every pane can be dragged, linked and saved as a named layout. Ten theme presets are available in Settings.
+The default theme is dark: background `#111318`, well `#0c0e12`, and accent `#68b8ff` (defined in `public/style.css`). The default `flow-state` layout puts a terminal with agent tabs, docked chat slots, Files, Editor, Changes and Log Editor in one window; every pane can be dragged, linked and saved as a named layout. **15 theme presets** (including light themes *Field Notebook*, *Daylight*, and *Risograph*) are available on `main` in Settings (10 in `v0.3.2`).
 
 ## Install on Windows (ZIP)
 
@@ -56,7 +58,7 @@ How it was designed, built and verified: [docs/HOW-IT-WAS-BUILT.md](docs/HOW-IT-
   - **Dogie**: A live CLI agent or docked chat account row in the sidebar with activity age, quota bars, attention indicators, and native Windows toast notifications when backgrounded.
 - **Bring Your Own Subscriptions**: Coordinate CLI agents and dedicated managed Chrome/Edge chat profiles in one cockpit with quota-aware routing and fallback.
 - **Built-in Power-User Tools**:
-  - Per-theme Terminal ANSI color palettes + full Theme Editor (10 presets, palette import/export, live Logo Chroma tinting).
+  - Per-theme Terminal ANSI color palettes + full Theme Editor (15 contrast-checked dark & light presets on `main` / 10 in `v0.3.2`, palette import/export, live Logo Chroma tinting).
   - `Alt + F` deep pane finder (recursive whole-project file search, full xterm scrollback, Changes, Editor, and Log Editor diffs).
   - Inline terminal image/GIF preview strip with zoom lightbox and one-click download.
   - Save / Load / Reset named layouts (`.jackalope/saved-layouts.json`) and 20-step layout undo/redo.
@@ -163,4 +165,4 @@ J.A.C.K.A.L.O.P.E. launches official provider CLIs and docks your own local brow
 - [docs/TEAM.md](docs/TEAM.md) — Starter team roles, `Plan > Build > Verify > Review` workflow, and file-based / `hc` delegation protocol
 - [docs/STATUS.md](docs/STATUS.md), [docs/DECISIONS.md](docs/DECISIONS.md), [docs/STORAGE.md](docs/STORAGE.md)
 - [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [LICENSE](LICENSE)
-- Contact: **thoughtformerstudio@proton.me** (Thoughtformer Studio Commons)
+- Contact: **thoughtformerstudio@proton.me** (Thoughtformer Studio Commons) 

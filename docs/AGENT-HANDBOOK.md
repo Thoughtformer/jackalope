@@ -37,7 +37,7 @@
 | Claude rate-limit cache | `%USERPROFILE%\.mux\claude-rate-limits.json` | `$MUX_HOME/claude-rate-limits.json` |
 | Built-in agent catalog & manifests | `kit/AGENT_CATALOG.json`, `agents/*.json` | Same |
 | Starter roles, layouts, rules | `kit/roles/*.md`, `kit/layouts/*.json`, `kit/layouts/index.json`, `kit/AGENTS.md` | Same |
-| Per-project profile & activity | `<project>\jackalope.toml`, `<project>\.jackalope\activity.jsonl` | Same |
+| Per-project profile, gate & activity | `<project>\jackalope.toml`, `<project>\.jackalope\gate\<id>.json`, `<project>\.jackalope\activity.jsonl` | Same |
 
 Override the user data directory with `JACKALOPE_USER_DATA_DIR`; override the mux directory with `MUX_HOME`.
 
@@ -314,4 +314,5 @@ Ask a short, plain-language question before acting when:
 - **Console flash at launch?** Verify with `pwsh -NoProfile -File desktop\verify-no-console-flash.ps1`; all background probes use `windowsHide: true` and disable agent auto-updaters.
 - **Window snapping or custom frame issue?** Launch with `JACKALOPE_NATIVE_FRAME=1` to use the standard Windows title bar.
 - **Clean-machine verification:** Follow `docs/CLEAN-MACHINE-TEST.md` and run `pwsh -NoProfile -File desktop\make-clean-machine-test.ps1`.
-- **Not yet implemented:** Measured ratings from past task outcomes, dynamic re-ranking by remaining usage above the 5% threshold, and native Linux/macOS desktop shells.
+- **Not yet implemented:** Measured ratings from past task outcomes, dynamic re-ranking by remaining usage above the 5% threshold, Sandcastle unattended integration, and native Linux/macOS desktop shells.
+- **Engineering loop & gate (`src/gate.mjs`, `bin/jackalope.mjs`):** Projects with `[team] workflow = "engineering-loop"` receive `.agent/workflow.md` and use `jackalope gate <id>` (`gate verify`, `gate approve`, `gate review`; records in `.jackalope/gate/<id>.json`). Viewing in the **Tasks** dialog is read-only. Approvals ask for confirmation (typed `approve` in an interactive terminal, or the confirmed browser button); this is not proof a person did it, since an agent with an interactive shell could type it. Agents must never approve. When `[team] enabled = false`, gate exits `2` (`not checked`) and writes nothing. Limits: no git hooks (cannot block raw `git commit`/`hc`), self-reported IDs, forgeable local files, already-briefed sessions keep instructions until restarted. Unverified: Codex/Antigravity live skill command forms, live Claude `/mattpocock-skills:<skill>` send, light/`forced-colors` switch visuals, custom `workflowsFolder` for `.agent/workflow.md`, and a full-path pilot with real user approvals.

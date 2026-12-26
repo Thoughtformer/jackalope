@@ -154,7 +154,11 @@ export function mountChangesPane({
           if (!result.gitError) {
             const start = button('Start version history', async () => {
               start.disabled = true;
-              try { await startVersionHistory(post, rangeId); await refresh(); }
+              try {
+                const result = await startVersionHistory(post, rangeId);
+                await refresh();
+                if (result?.excluded?.length) tell(`Excluded from version history: ${result.excluded.slice(0, 5).join(', ')}${result.excluded.length > 5 ? ` and ${result.excluded.length - 5} more` : ''}`);
+              }
               finally { start.disabled = false; }
             });
             list.append(start);
@@ -380,8 +384,9 @@ export function mountLogEditorPane({
             const start = button('Start version history', async () => {
               start.disabled = true;
               try {
-                await startVersionHistory(post, rangeId);
+                const result = await startVersionHistory(post, rangeId);
                 await refresh();
+                if (result?.excluded?.length) onramp.prepend(element('p', `Excluded from version history: ${result.excluded.slice(0, 5).join(', ')}${result.excluded.length > 5 ? ` and ${result.excluded.length - 5} more` : ''}`));
               } finally {
                 start.disabled = false;
               }

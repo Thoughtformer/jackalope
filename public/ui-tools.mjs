@@ -1,3 +1,5 @@
+import { alertAgentId } from './alerts.mjs';
+
 const tooltip = document.getElementById('tooltip');
 let tipShow, tipHide, pointerX, pointerY;
 function hideTip() {
@@ -53,6 +55,7 @@ import {
   workflowRequirementsDialog,
 } from './agent-dialogs.mjs';
 import { showProjectTeamDialog } from './project-team-dialog.mjs';
+import { showStageViewDialog } from './stage-view.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
 import { createAwayDigestController } from './away-digest.mjs';
@@ -184,6 +187,35 @@ const predictionsEnabled = () => localStorage.getItem('jackalope-terminal-predic
 
 export const versionHistoryMessage = "Version history isn't set up for this project";
 
+export function buildDogiesRenderState({ groupId, folder, entries, showYolo, showRuntime, showAgentHours, focusedPane, visible = true, formatAge = () => '', now = Date.now() }) {
+  const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, approvalMode, startedAt, activity, isConnected = true }) => {
+    const effectiveStartedAt = !account && agent ? (startedAt || activity || now) : 0;
+    return {
+      pane,
+      account,
+      name,
+      agent,
+      model,
+      needs: Boolean(attention),
+      risky: Boolean(risky && showYolo),
+      autoApprove: approvalMode === 'auto',
+      startedAt: showRuntime && effectiveStartedAt ? effectiveStartedAt : 0,
+      runtimeLabel: showRuntime && effectiveStartedAt ? `running ${formatDuration(now - effectiveStartedAt)}` : '',
+      running: Boolean(working && activity > now - 3000 && visible && isConnected),
+      age: formatAge(activity),
+      current: focusedPane === pane && (!account || pane.account === account),
+    };
+  });
+  const signature = JSON.stringify([groupId, folder, Boolean(showRuntime), Boolean(showAgentHours), display.map(({ pane, runtimeLabel, ...entry }) => [pane.id, entry])]);
+  return { display, signature };
+}
+
+export function buildAgentHoursDisplay({ enabled, daysMap, now = Date.now() }) {
+  if (!enabled) return null;
+  const { todayMs, tooltip } = summarizeLast7Days(daysMap, now);
+  return { text: `Agent time today ${formatDuration(todayMs)}`, tooltip, todayMs };
+}
+
 export function startVersionHistory(post, rangeId) {
   return post('tool.initVersionHistory', { rangeId });
 }
@@ -232,15 +264,13 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const releasingChats = new Map();
   const openingChats = new Set();
   let chatAccounts;
-  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok' };
-  const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/ };
+  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
+  const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/, ollama: /OpenAI Codex \(v\d/, lmstudio: /OpenAI Codex \(v\d/ };
   const agentNeedsYouPatterns = {};
   const agentManifestMap = new Map();
-  const attentionPattern = /(approve|allow|confirm|\[y\/n\]|\(y\/n\)|press enter|needs? your|waiting for)/i;
+  const attentionPattern = /(\[y\/n\]|\(y\/n\)|press enter)/i;
   const processingPattern = /([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|esc to interrupt|ctrl\+c to (?:cancel|interrupt)|\b(?:thinking|working|processing|searching|running|analyzing|planning)\b(?:\.{2,3}|…))/i;
-  const agentBusy = (state) => Boolean(state?.agent && !state.attention && (
-    state.processing || (state.working && state.activity > Date.now() - 900 && (!state.lastTypingAt || state.activity - state.lastTypingAt > 400))
-  ));
+  const agentBusy = (state) => Boolean(state?.agent && !state.attention && state.working);
   const activeRange = () => data.ranges.find((range) => range.id === data.activeRange);
   let layout = activeRange().layout ?? newPane('empty');
   let focused = null;
@@ -256,6 +286,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }).observe(dogies, { childList: true, subtree: true });
   const addRange = document.getElementById('range-add');
   const rangeForm = document.getElementById('range-form');
+  const newProjectDialog = document.getElementById('new-project-dialog');
+  const newProjectForm = document.getElementById('new-project-form');
+  const newProjectPick = document.getElementById('new-project-pick');
+  const newProjectCancel = document.getElementById('new-project-cancel');
+  const newProjectError = document.getElementById('new-project-error');
   const parking = document.createElement('div');
   parking.hidden = true;
   document.body.append(parking);
@@ -673,10 +708,10 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   function terminalTarget(pane, range, name) {
-    return { target: { kind: 'terminal', paneId: pane.id }, rangeId: range.id, name, project: range.name };
+    return { target: { kind: 'terminal', paneId: pane.id }, rangeId: range.id, name, project: range.name, sessionId: paneSession(pane) };
   }
 
-  const TEAM_ROLE_BY_LIBRARY_ID = { planner: 'planner', 'planner-checker': 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' };
+  const TEAM_ROLE_BY_LIBRARY_ID = { orchestrator: 'orchestrator', planner: 'planner', 'planner-checker': 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' };
   /** Team role -> agent id for open agent panes in this range that have a Library role assigned. */
   function paneRoleAssignments(rangeId) {
     const out = {};
@@ -703,8 +738,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       const leaf = leaves.get(pane.id);
       const state = terminalAgents.get(paneSession(pane));
       const plannedAgent = !state && pane.kind === 'terminal' ? pane.startedAgent : null;
-      if (leaf && state && (state.agent || includeShells)) entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
-        model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
+      if (leaf && state && (state.agent || includeShells)) {
+        if (state.agent && !state.startedAt) state.startedAt = state.activity || Date.now();
+        entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
+          model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
+      }
       else if (leaf && plannedAgent) entries.push({ pane, agent: plannedAgent, name: agentLabels[plannedAgent] ?? pane.label ?? plannedAgent,
         model: '', attention: false, working: false, risky: false, approvalMode: 'ask', startedAt: 0, activity: 0 });
       for (const account of leaf?.accounts?.() ?? []) {
@@ -747,20 +785,218 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     else leaf.section.focus();
   }
 
+  const orchestrationBar = element('div', '', 'dogie-orchestration-bar');
+  const orchestrationRow = element('label', '', 'dogie-orchestration');
+  const orchestrationBox = element('input', '', 'toggle-switch');
+  orchestrationBox.type = 'checkbox';
+  orchestrationBox.setAttribute('role', 'switch');
+  orchestrationBox.setAttribute('aria-label', 'Orchestration');
+  orchestrationRow.append(orchestrationBox, element('span', 'Orchestration'));
+  const tasksBtn = button('Tasks', () => {
+    const range = activeRange();
+    if (!range) return;
+    return showStageViewDialog({ folderName: range.name, rangeId: range.id, post, tell });
+  });
+  tasksBtn.className = 'btn btn-compact dogie-tasks-btn';
+  tasksBtn.hidden = true;
+  orchestrationBar.append(orchestrationRow, tasksBtn);
+  orchestrationBar.hidden = true;
+  orchestrationRow.hidden = true;
+  dogies.before?.(orchestrationBar);
+  const upgradeBanner = element('div', '', 'workflow-upgrade-banner');
+  upgradeBanner.hidden = true;
+  upgradeBanner.setAttribute('role', 'region');
+  upgradeBanner.setAttribute('aria-label', 'Workflow upgrade offer');
+  document.getElementById('view-workbench')?.before?.(upgradeBanner);
+  const dismissedUpgradeRanges = new Set();
+  let upgradeSeq = 0;
+  async function syncWorkflowUpgrade(rangeId) {
+    const seq = ++upgradeSeq;
+    if (!ready || !rangeId || dismissedUpgradeRanges.has(rangeId)) { upgradeBanner.hidden = true; return; }
+    let status = null;
+    try { status = await post('tool.workflowUpgradeStatus', { rangeId }); } catch {}
+    if (seq !== upgradeSeq || rangeId !== data.activeRange) return;
+    if (!status?.eligible) { upgradeBanner.hidden = true; return; }
+    upgradeBanner.replaceChildren();
+    const text = element('div', '', 'workflow-upgrade-text');
+    const title = element('strong', 'Upgrade this project to the Engineering loop?');
+    const list = element('span', ` ${status.changes.join(' · ')}`, 'workflow-upgrade-changes');
+    text.append(title, list);
+    const actions = element('div', '', 'workflow-upgrade-actions');
+    const choose = async (choice) => {
+      for (const b of actions.querySelectorAll('button')) b.disabled = true;
+      try {
+        const res = await post('tool.workflowUpgradeApply', { rangeId, choice });
+        upgradeBanner.hidden = true;
+        if (choice === 'accept') {
+          const editedNote = res.editedManagedFiles?.length ? ` Kept edited: ${res.editedManagedFiles.join(', ')}.` : '';
+          tell(`Engineering loop enabled for this project.${editedNote}`);
+        } else {
+          tell('Kept lean workflow for this project.');
+        }
+        await syncOrchestration();
+      } catch (error) {
+        for (const b of actions.querySelectorAll('button')) b.disabled = false;
+        tell(error instanceof Error ? error.message : String(error), true);
+      }
+    };
+    const acceptBtn = button('Use engineering loop', () => choose('accept'), 'btn btn-compact primary');
+    const declineBtn = button('Keep lean workflow', () => choose('decline'), 'btn btn-compact');
+    const dismissBtn = button('Not now', () => { dismissedUpgradeRanges.add(rangeId); upgradeBanner.hidden = true; }, 'btn btn-compact quiet');
+    actions.append(acceptBtn, declineBtn, dismissBtn);
+    upgradeBanner.append(text, actions);
+    upgradeBanner.hidden = false;
+  }
+
+  const skillBanner = element('div', '', 'workflow-upgrade-banner');
+  skillBanner.hidden = true;
+  skillBanner.setAttribute('role', 'region');
+  skillBanner.setAttribute('aria-label', 'Skill install offer');
+  document.getElementById('view-workbench')?.before?.(skillBanner);
+
+  const recommendBanner = element('div', '', 'workflow-upgrade-banner next-step-banner');
+  recommendBanner.id = 'next-step-banner';
+  recommendBanner.hidden = true;
+  recommendBanner.setAttribute('role', 'region');
+  recommendBanner.setAttribute('aria-label', 'Recommended next step');
+  document.getElementById('view-workbench')?.before?.(recommendBanner);
+  let recommendRangeId = null;
+
+  async function showNextStepRecommendation(range) {
+    if (!range) return;
+    let rec;
+    try {
+      rec = await post('tool.projectRecommend', { rangeId: range.id });
+    } catch {
+      return;
+    }
+    if (!rec?.skill || range.id !== data.activeRange) return;
+    recommendRangeId = range.id;
+    recommendBanner.replaceChildren();
+    const text = element('div', '', 'workflow-upgrade-text next-step-body');
+    const head = element('div', '', 'next-step-head');
+    head.append(
+      element('strong', rec.title),
+      element('span', ` · Recommended: ${rec.skill}`, 'next-step-skill'),
+    );
+    const why = element('div', rec.why, 'workflow-upgrade-changes');
+    const invoke = element('div', '', 'next-step-invoke');
+    invoke.append(
+      document.createTextNode('Run in your agent: '),
+      element('code', `/jackalope:${rec.skill}`),
+      document.createTextNode(' (Claude), '),
+      element('code', `$${rec.skill}`),
+      document.createTextNode(' (Codex), '),
+      element('code', `/${rec.skill}`),
+      document.createTextNode(' (others)'),
+    );
+    text.append(head, why, invoke);
+    const actions = element('div', '', 'workflow-upgrade-actions');
+    const dismissBtn = button('Dismiss', () => {
+      recommendBanner.hidden = true;
+      recommendRangeId = null;
+    });
+    dismissBtn.className = 'btn btn-compact quiet';
+    actions.append(dismissBtn);
+    recommendBanner.append(text, actions);
+    recommendBanner.hidden = false;
+  }
+  let skillsChecked = false;
+  async function syncSkillOffer() {
+    if (!ready || skillsChecked) return;
+    skillsChecked = true;
+    let status = null;
+    try { status = await post('tool.skillsStatus', {}); } catch {}
+    if (!status?.offer) return;
+    const missing = status.agents.filter((a) => a.installed && (a.missing?.length || !a.version)).map((a) => a.agent);
+    if (!missing.length) return;
+    const heading = status.whatsNew ? "What's new: Jackalope skills" : 'Install the Jackalope and mattpocock skills?';
+    const text = element('div', '', 'workflow-upgrade-text');
+    text.append(element('strong', heading),
+      element('span', ` Adds the free project, planning, testing and review skills to ${missing.join(', ')} using each agent's own plugin installer. Downloads from github.com/mattpocock/skills and github.com/Thoughtformer/jackalope-skills (only what each agent lacks).${missing.includes('grok') ? ' Grok installs plugins as trusted.' : ''}`, 'workflow-upgrade-changes'));
+    const actions = element('div', '', 'workflow-upgrade-actions');
+    const installBtn = button('Install skills', async () => {
+      for (const b of actions.querySelectorAll('button')) b.disabled = true;
+      tell('Installing skills. This can take a few minutes.');
+      try {
+        const { results } = await post('tool.skillsInstall', { confirmed: true });
+        const failed = results.filter((r) => r.status === 'failed');
+        if (failed.length) tell(`Skill install failed for ${failed.map((r) => `${r.agent}: ${r.detail}`).join('; ')}`, true);
+        else tell('Skills installed. Restart open agents to load them.');
+        skillBanner.hidden = true;
+      } catch (error) {
+        for (const b of actions.querySelectorAll('button')) b.disabled = false;
+        tell(error instanceof Error ? error.message : String(error), true);
+      }
+    }, 'btn btn-compact primary');
+    const skipBtn = button('No thanks', async () => {
+      skillBanner.hidden = true;
+      try { await post('tool.skillsDismiss', {}); } catch {}
+    }, 'btn btn-compact quiet');
+    actions.append(installBtn, skipBtn);
+    skillBanner.append(text, actions);
+    skillBanner.hidden = false;
+  }
+
+  let orchestrationRange;
+  let orchestrationPending = false;
+  let orchestrationSyncSeq = 0;
+  async function syncOrchestration() {
+    const rangeId = data.activeRange;
+    const seq = ++orchestrationSyncSeq;
+    orchestrationRange = rangeId;
+    let team = null;
+    try { team = await post('tool.teamGet', { rangeId }); } catch {}
+    if (seq !== orchestrationSyncSeq || rangeId !== data.activeRange || orchestrationPending) return;
+    const showRow = Boolean(team?.found && Object.values(team.roles ?? {}).some((role) => role.teamValue));
+    orchestrationBar.hidden = !showRow;
+    orchestrationRow.hidden = !showRow;
+    tasksBtn.hidden = !(showRow && team?.workflow === 'engineering-loop');
+    orchestrationBox.checked = team?.enabled !== false;
+    void syncWorkflowUpgrade(rangeId);
+    void syncSkillOffer();
+  }
+  orchestrationBox.addEventListener('change', async () => {
+    if (orchestrationPending) return;
+    const targetRange = data.activeRange;
+    const next = orchestrationBox.checked;
+    orchestrationPending = true;
+    orchestrationBox.disabled = true;
+    try {
+      await post('tool.teamSave', { rangeId: targetRange, edits: { team: { enabled: next } } });
+      if (next) post('workflow.resume', {}).catch(() => {});
+      tell(next ? 'Orchestration is on.' : 'Orchestration is off. Already briefed sessions keep their instructions until restarted; your team settings are kept.');
+    } catch (error) {
+      orchestrationBox.checked = !next;
+      tell(error.message, true);
+    } finally {
+      orchestrationPending = false;
+      orchestrationBox.disabled = false;
+      await syncOrchestration();
+    }
+  });
+  window.addEventListener?.('focus', () => { if (ready) void syncOrchestration(); });
+
   function renderDogies() {
-    const entries = dogieEntries();
+    if (ready && orchestrationRange !== data.activeRange) void syncOrchestration();
+    const entries = dogieEntries().map((entry) => ({
+      ...entry,
+      isConnected: Boolean(leaves.get(entry.pane.id)?.section.isConnected),
+    }));
     const group = activeRange();
     const visible = workbenchVisible();
     const folder = group.root.split(/[\\/]/).filter(Boolean).at(-1) ?? group.name;
-    const showYolo = showPermissionBypassBadge();
-    const showRuntime = showDogieRunTime();
-    const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, approvalMode, startedAt, activity }) => ({
-      pane, account, name, agent, model, needs: Boolean(attention), risky: Boolean(risky && showYolo), autoApprove: approvalMode === 'auto',
-      startedAt: showRuntime && !account && startedAt ? startedAt : 0,
-      running: Boolean(working && activity > Date.now() - 3000 && visible && leaves.get(pane.id).section.isConnected),
-      age: age(activity), current: focused === pane && (!account || pane.account === account),
-    }));
-    const signature = JSON.stringify([group.id, folder, display.map(({ pane, ...entry }) => [pane.id, entry])]);
+    const { display, signature } = buildDogiesRenderState({
+      groupId: group.id,
+      folder,
+      entries,
+      showYolo: showPermissionBypassBadge(),
+      showRuntime: showDogieRunTime(),
+      showAgentHours: showAgentHoursCounter(),
+      focusedPane: focused,
+      visible,
+      formatAge: age,
+    });
     if (signature === dogieSignature) return;
     dogieSignature = signature;
     dogies.replaceChildren();
@@ -794,7 +1030,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         }
         if (entry.model) label.append(element('span', entry.model, 'dogie-folder'));
         if (entry.startedAt) {
-          const rt = element('span', `running ${formatDuration(Date.now() - entry.startedAt)}`, 'dogie-runtime');
+          const rt = element('span', entry.runtimeLabel, 'dogie-runtime');
           rt.dataset.startedAt = String(entry.startedAt);
           label.append(rt);
         }
@@ -850,6 +1086,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   function renderAgentActivity() {
     for (const leaf of leaves.values()) if (leaf.kind === 'terminal') renderAgent(leaf);
     renderDogies();
+    syncAgentHoursDisplay();
   }
 
   function detectAgents() {
@@ -866,7 +1103,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   let lastRuntimeTick = Date.now();
   let agentHoursEl = null;
   function syncAgentHoursDisplay(now = Date.now()) {
-    if (!showAgentHoursCounter()) {
+    const display = buildAgentHoursDisplay({ enabled: showAgentHoursCounter(), daysMap: agentHoursDays, now });
+    if (!display) {
       agentHoursEl?.remove();
       agentHoursEl = null;
       return;
@@ -874,16 +1112,20 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (!agentHoursEl) {
       agentHoursEl = element('span', '', 'agent-hours-counter');
       agentHoursEl.id = 'agent-hours-counter';
-      const masthead = document.querySelector('.masthead');
-      if (masthead) masthead.append(agentHoursEl);
+      document.querySelector('.dogies .sidebar-heading')?.append(agentHoursEl);
     }
-    const { todayMs, tooltip } = summarizeLast7Days(agentHoursDays, now);
-    const nextText = `Agent time today ${formatDuration(todayMs)}`;
-    if (agentHoursEl.textContent !== nextText) agentHoursEl.textContent = nextText;
-    agentHoursEl.dataset.tip = tooltip;
-    agentHoursEl.title = tooltip;
+    if (agentHoursEl.textContent !== display.text) agentHoursEl.textContent = display.text;
+    agentHoursEl.dataset.tip = display.tooltip;
+    agentHoursEl.title = display.tooltip;
   }
   syncAgentHoursDisplay();
+  let hoursSavedAt = 0;
+  let hoursUnsaved = false;
+  function loadAgentHours(saved) {
+    for (const [day, ms] of Object.entries(saved ?? {})) agentHoursDays[day] = Math.max(agentHoursDays[day] ?? 0, Number(ms) || 0);
+    writeAgentHours(agentHoursDays);
+    syncAgentHoursDisplay();
+  }
   setInterval(() => {
     const now = Date.now();
     if (document.hidden) { lastRuntimeTick = now; return; }
@@ -898,6 +1140,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (busyCount > 0) {
       agentHoursDays = accumulateAgentTime(agentHoursDays, { now, lastTickAt: lastRuntimeTick, busyCount });
       writeAgentHours(agentHoursDays);
+      hoursUnsaved = true;
+    }
+    if (hoursUnsaved && (busyCount === 0 || now - hoursSavedAt >= 30_000)) {
+      hoursSavedAt = now;
+      hoursUnsaved = false;
+      post('preference.save', { preferences: { agentHours: agentHoursDays } }).catch(() => {});
     }
     lastRuntimeTick = now;
     syncAgentHoursDisplay(now);
@@ -907,6 +1155,10 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   function selectRange(range) {
     showWorkbench();
     if (range.id === data.activeRange) return;
+    if (recommendRangeId && recommendRangeId !== range.id) {
+      recommendBanner.hidden = true;
+      recommendRangeId = null;
+    }
     if (linkOrigin) selectLinkOrigin();
     data.activeRange = range.id;
     layout = range.layout ?? newPane('empty');
@@ -951,7 +1203,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         })));
         menu.append(button('Project team', () => {
           if (data.activeRange !== range.id) selectRange(range);
-          return showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell, paneAssignments: () => paneRoleAssignments(range.id) });
+          return showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell, paneAssignments: () => paneRoleAssignments(range.id) })
+            .then(() => document.getElementById('jackalope-team-dialog')?.addEventListener('close', () => void syncOrchestration(), { once: true }));
         }));
         menu.append(button('Rename', async () => {
           const name = window.prompt('Range name', range.name)?.trim();
@@ -982,7 +1235,38 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (open) rangeForm.elements.root.focus();
   }
 
-  addRange.addEventListener('click', () => toggleRangeForm(rangeForm.hidden));
+  function showNewProjectError(message) {
+    if (!newProjectError) return;
+    newProjectError.textContent = message || '';
+    newProjectError.hidden = !message;
+  }
+
+  function openNewProjectDialog() {
+    if (!newProjectDialog || !newProjectForm) return;
+    toggleRangeForm(false);
+    newProjectForm.reset();
+    showNewProjectError('');
+    newProjectDialog.showModal();
+    newProjectForm.elements.name?.focus();
+  }
+
+  addRange.addEventListener('click', (event) => {
+    if (!rangeForm.hidden) {
+      toggleRangeForm(false);
+      return;
+    }
+    beginMenu(event);
+    const openBtn = button('Open existing', () => {
+      dismissMenu();
+      toggleRangeForm(true);
+    });
+    const createBtn = button('New project', () => {
+      dismissMenu();
+      openNewProjectDialog();
+    });
+    menu.append(openBtn, createBtn);
+    presentMenu(event);
+  });
   rangeForm.addEventListener('submit', safe(async (event) => {
     event.preventDefault();
     if (!ready) return;
@@ -996,6 +1280,39 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     selectRange(range);
     await onboardRangeProject(range);
   }));
+  newProjectPick?.addEventListener('click', safe(async () => {
+    const chosen = (await pickFolder())?.[0];
+    if (chosen && newProjectForm?.elements.parent) {
+      newProjectForm.elements.parent.value = chosen;
+      showNewProjectError('');
+    }
+  }));
+  newProjectCancel?.addEventListener('click', () => {
+    if (newProjectDialog?.open) newProjectDialog.close();
+  });
+  newProjectForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!ready) return;
+    const name = newProjectForm.elements.name.value;
+    const parent = newProjectForm.elements.parent.value.trim();
+    const submitBtn = newProjectForm.querySelector('button[type="submit"]');
+    showNewProjectError('');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const range = await post('tool.projectCreate', { id: crypto.randomUUID(), name, parent });
+      if (newProjectDialog?.open) newProjectDialog.close();
+      newProjectForm.reset();
+      range.layout = null;
+      data.ranges.push(range);
+      selectRange(range);
+      if (range.gitInitialized === false && range.gitError) tell(range.gitError);
+      await onboardRangeProject(range);
+    } catch (error) {
+      showNewProjectError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
 
   async function disposePane(pane, rangeId = data.activeRange) {
     const session = paneSession(pane);
@@ -1823,6 +2140,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   function startShell(rangeId, resume, size, options = {}) {
+    if (options.adoptRef) return post('tool.terminalAdopt', { rangeId, terminalRef: options.adoptRef, ...size });
     return post('tool.terminalStart', { path: '', rangeId, predictions: predictionsEnabled(), resume, ...size, ...options });
   }
 
@@ -1884,7 +2202,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       notifyDesktop,
       onTerminalAlert: (type, sessionId, paneId) => {
         if (type === 'finished' || type === 'attention') awayDigest.record(type, sessionId, paneId);
-        onAlert?.(type, leaves.get(paneId)?.section ?? null);
+        const leaf = leaves.get(paneId);
+        const agent = terminalAgents.get(sessionId)?.agent ?? leaf?.pane?.startedAgent;
+        onAlert?.(type, leaf?.section ?? null, alertAgentId(agent));
       },
       onNeedsPane: (agentId) => {
         void promptMissingAgentPane(agentId);
@@ -2638,6 +2958,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       tell(error instanceof Error ? error.message : String(error), true);
     }
     await promptOpenAgentTerminals(range, { ignoreDontAsk: false });
+    await showNextStepRecommendation(range);
   }
 
   async function promptMissingAgentPane(agentId) {
@@ -2711,6 +3032,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     },
     refreshRoles() { for (const leaf of leaves.values()) leaf.updateRole?.(); },
     refreshTimers() { renderDogies(); syncAgentHoursDisplay(); },
+    loadAgentHours,
     add(kind) { addPane(newPane(kind)); }, openChatAccount(id) {
     showWorkbench();
     let firstChat;

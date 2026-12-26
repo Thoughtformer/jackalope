@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, closeSync, fstatSync, openSync } from 'node:fs';
 import { delimiter, dirname, join, relative } from 'node:path';
-import { checkMergeGuards } from './guards.mjs';
+import { checkMergeGuards, scanSecrets } from './guards.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 
 const nullHooks = process.platform === 'win32' ? 'NUL' : '/dev/null';
@@ -182,19 +183,61 @@ function gitFailure(message, result) {
 }
 
 export function initVersionHistory(root) {
-  if (hasOwnRepository(root, { requireGit: true })) return { initialized: true };
-  for (const [message, args] of [
-    ['Could not initialize version history', ['init']],
-    ['Could not stage the initial files', ['add', '--all']],
-    ['Could not create the initial commit', [
-      '-c', 'user.name=J.A.C.K.A.L.O.P.E.', '-c', 'user.email=jackalope@localhost',
-      'commit', '--allow-empty', '-m', 'Initial commit',
-    ]],
-  ]) {
-    const result = git(root, args);
-    if (result.status !== 0) throw gitFailure(message, result);
+  if (hasOwnRepository(root, { requireGit: true })) return { initialized: true, excluded: [] };
+  const run = (message, args, options) => {
+    const result = git(root, args, options);
+    if (result.status !== 0 || result.error) throw gitFailure(message, result);
+    return result;
+  };
+  run('Could not initialize version history', ['init']);
+  const excludeFile = join(root, '.git', 'info', 'exclude');
+  const patterns = ['.env', '.env.*', '!.env.example', '!.env.sample', '*.pem', '*.key', '*.pfx', '*.p12', 'id_rsa*', 'id_ed25519*', 'credentials.json', 'node_modules/'];
+  const caseInsensitivePatterns = patterns.map((pattern) => pattern.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`));
+  appendFileSync(excludeFile, `\n${caseInsensitivePatterns.join('\n')}\n`);
+  const excluded = [];
+  function collect(dir, prefix = '') {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!prefix && entry.name === '.git') continue;
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const name = entry.name.toLowerCase();
+      const blocked = name === '.env' || (name.startsWith('.env.') && name !== '.env.example' && name !== '.env.sample') || /\.(pem|key|pfx|p12)$/.test(name) || /^(id_rsa|id_ed25519)/.test(name) || name === 'credentials.json' || (entry.isDirectory() && name === 'node_modules');
+      if (entry.isDirectory()) {
+        if (blocked) excluded.push(`${path}/`);
+        else collect(join(dir, name), path);
+      } else if (blocked) excluded.push(path);
+    }
   }
-  return { initialized: true };
+  collect(root);
+  run('Could not stage the initial files', ['add', '--all']);
+  const staged = run('Could not list staged files', ['diff', '--cached', '--name-only', '-z', '--no-renames'], { maxBuffer: 10 * 1024 * 1024 }).stdout.split('\0').filter(Boolean);
+  for (const path of staged) {
+    let unsafe = excluded.some((item) => item === path || (item.endsWith('/') && path.startsWith(item)));
+    if (!unsafe) {
+      let fd;
+      try {
+        // Open first, then inspect and read the same handle, so the file cannot be swapped in between.
+        const file = join(root, path);
+        fd = openSync(file, 'r');
+        const stat = fstatSync(fd);
+        unsafe = lstatSync(file).isSymbolicLink() || !stat.isFile() || stat.size > 10 * 1024 * 1024 || scanSecrets(readFileSync(fd, 'utf8')).length > 0;
+      } catch {
+        unsafe = true;
+      } finally {
+        if (fd !== undefined) closeSync(fd);
+      }
+    }
+    if (unsafe) {
+      run('Could not unstage a potentially sensitive file', ['rm', '--cached', '--', `:(literal)${path}`]);
+      const escaped = path.replace(/([\\*?\[\] ])/g, '\\$1');
+      appendFileSync(excludeFile, `/${escaped}\n`);
+      if (!excluded.includes(path)) excluded.push(path);
+    }
+  }
+  run('Could not create the initial commit', [
+    '-c', 'user.name=J.A.C.K.A.L.O.P.E.', '-c', 'user.email=jackalope@localhost',
+    'commit', '--allow-empty', '-m', 'Initial commit',
+  ]);
+  return { initialized: true, excluded };
 }
 
 export function commitWorkspaceFiles(root, paths, message) {
@@ -268,8 +311,7 @@ export function normalizeAllowedPaths(value) {
   });
 }
 
-export function checkWorktreeOwnership(path, allowed, base) {
-  requireGitAvailable();
+function dirtyPaths(path) {
   const result = git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
   if (result.status !== 0) throw failure('Could not read changed files from the job worktree');
   const changes = result.stdout.split('\0').filter(Boolean);
@@ -279,6 +321,27 @@ export function checkWorktreeOwnership(path, allowed, base) {
     paths.push(row.slice(3));
     if (/^[RC]|^.[RC]/.test(row)) paths.push(changes[++index]);
   }
+  return paths;
+}
+
+const fileHash = (path, file) => {
+  try { return createHash('sha256').update(readFileSync(join(path, file))).digest('hex'); } catch { return null; }
+};
+
+/**
+ * Records every file that is already changed in the worktree, with a content hash. Taken after the
+ * app's own pre-launch step (which writes the agent kit files) and before the agent starts, so that
+ * work the app did is not blamed on the agent.
+ */
+export function snapshotWorktree(path) {
+  requireGitAvailable();
+  return Object.fromEntries(dirtyPaths(path).map((file) => [file, fileHash(path, file)]));
+}
+
+export function checkWorktreeOwnership(path, allowed, base, baseline = null) {
+  requireGitAvailable();
+  // A file is the app's own work only while it still has exactly the content the app left it with.
+  const paths = dirtyPaths(path).filter((file) => !(baseline && Object.hasOwn(baseline, file) && baseline[file] === fileHash(path, file)));
   if (base) {
     const committed = git(path, ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD']);
     if (committed.status !== 0) throw failure('Could not inspect job commits');

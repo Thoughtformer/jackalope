@@ -115,12 +115,12 @@ internal static class NodeRuntime
         };
         using (var proc = Process.Start(info)) {
             if (proc == null) return 0;
-            var output = proc.StandardOutput.ReadToEnd();
+            // Wait first: ReadToEnd() would block forever on a hung node.exe and defeat the timeout.
             if (!proc.WaitForExit(3000)) {
                 try { proc.Kill(); } catch {}
                 return 0;
             }
-            return ParseNodeMajorVersion(output);
+            return ParseNodeMajorVersion(proc.StandardOutput.ReadToEnd());
         }
     }
 

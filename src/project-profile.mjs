@@ -33,8 +33,8 @@ export const KNOWN_PROFILE_KEYS = [
   'verify_command', 'agents', 'owned_paths', 'protected_paths',
   'require_verify_before_merge', 'layout', 'team', 'project',
 ];
-export const TEAM_ROLES = ['planner', 'builder', 'explorer', 'reviewer'];
-const KNOWN_TEAM_KEYS = [...TEAM_ROLES, 'workflow', 'routes'];
+export const TEAM_ROLES = ['orchestrator', 'planner', 'builder', 'explorer', 'reviewer'];
+const KNOWN_TEAM_KEYS = [...TEAM_ROLES, 'workflow', 'routes', 'backup', 'enabled'];
 // Built-in spellings that name the same agent (profile says `agy`, routes say `gemini`).
 const AGENT_ALIASES = { gemini: 'agy' };
 
@@ -56,7 +56,11 @@ function parseTeam(rawTeam, agents, registry) {
   for (const key of Object.keys(rawTeam)) {
     if (!KNOWN_TEAM_KEYS.includes(key)) warnings.push(`jackalope.toml: unknown key "team.${key}" ignored.`);
   }
-  const team = { workflow: null, routes: {} };
+  const team = { workflow: null, routes: {}, enabled: true };
+  if (rawTeam.enabled !== undefined) {
+    if (typeof rawTeam.enabled !== 'boolean') throw new Error('Invalid team.enabled in jackalope.toml: expected true or false.');
+    team.enabled = rawTeam.enabled;
+  }
   for (const role of TEAM_ROLES) {
     const v = rawTeam[role];
     if (v === undefined) { team[role] = null; continue; }
@@ -66,6 +70,27 @@ function parseTeam(rawTeam, agents, registry) {
     team[role] = normalizeAgentId(v, registry);
     if (registry?.byId && !registry.byId.has(team[role])) {
       warnings.push(`jackalope.toml: team.${role} "${v.trim()}" is not a known agent.`);
+    }
+  }
+  // [team.backup]: the agent that takes a role over when the primary is unavailable or out of usage.
+  team.backup = {};
+  if (rawTeam.backup !== undefined) {
+    if (!rawTeam.backup || typeof rawTeam.backup !== 'object' || Array.isArray(rawTeam.backup)) {
+      throw new Error('Invalid team.backup in jackalope.toml: expected a table.');
+    }
+    for (const key of Object.keys(rawTeam.backup)) {
+      if (!TEAM_ROLES.includes(key)) warnings.push(`jackalope.toml: unknown key "team.backup.${key}" ignored.`);
+    }
+    for (const role of TEAM_ROLES) {
+      const v = rawTeam.backup[role];
+      if (v === undefined) continue;
+      if (typeof v !== 'string' || !v.trim() || v.length > 64) {
+        throw new Error(`Invalid team.backup.${role} in jackalope.toml: expected an agent id string.`);
+      }
+      const id = normalizeAgentId(v, registry);
+      if (id === team[role]) { warnings.push(`jackalope.toml: team.backup.${role} is the same agent as the primary and was ignored.`); continue; }
+      team.backup[role] = id;
+      if (registry?.byId && !registry.byId.has(id)) warnings.push(`jackalope.toml: team.backup.${role} "${v.trim()}" is not a known agent.`);
     }
   }
   if (typeof rawTeam.workflow === 'string' && rawTeam.workflow.trim()) team.workflow = rawTeam.workflow.trim().slice(0, 80);
