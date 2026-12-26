@@ -497,7 +497,17 @@ For `engineering-loop` projects, a compact **Tasks** button sits beside the **Or
 
 Missing manifests show `not found`.
 
-**Installing the skills:** Jackalope offers once to install [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) for each installed agent, using that agent's own plugin command. Nothing is installed until you click **Install skills**. From a terminal: `jackalope skills` shows status and `jackalope skills install` installs. Clicking a stage button or sending a command never marks a stage done or records evidence.
+**Installing the skills:** Jackalope offers once to install [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) for each installed agent, using that agent's own command.
+
+| Agent | Skills | Team roles | Tested |
+|---|---|---|---|
+| Claude Code, Codex, Antigravity | Installed by Jackalope | Yes | Install tested |
+| Gemini CLI | Installed by Jackalope | Yes | Install tested |
+| Grok Build | Installed by Jackalope (`--trust`), or read from Claude Code's plugins | Yes | Not tested: built from xAI's documentation |
+| Ollama, LM Studio | Shared with Codex, which runs them | Yes | Not tested: needs Codex plus `ollama` or `lms` |
+| Aider | No skill system; follows `.agent/workflow.md` as text | Yes | Not tested |
+
+Local models run as `codex --oss --local-provider ollama|lmstudio`. Small models may not follow the workflow well; the gate still applies. Nothing is installed until you click **Install skills**. From a terminal: `jackalope skills` shows status and `jackalope skills install` installs. Clicking a stage button or sending a command never marks a stage done or records evidence.
 
 ### Orchestration Off contract
 The sliding **Orchestration** switch (Dogies row and **Project team**, stored as `[team] enabled`) is per project and disables while a save is pending; a failed save restores the real saved state. When **Off**:

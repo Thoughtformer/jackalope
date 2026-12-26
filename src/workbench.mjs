@@ -17,7 +17,8 @@ import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } 
 import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runProjectSetup } from './project-setup.mjs';
 import { approveGateConfirmed, listGateTasks } from './gate.mjs';
 import { detectMattPocockSkillVersions } from './skill-status.mjs';
-import { installSkills, skillStatus } from './skill-install.mjs';
+import { SKILL_ALIASES, installSkills, skillStatus } from './skill-install.mjs';
+import { resolveAgentCommand } from './providers.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
 import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, buildRolePreamble, prepareProjectTeam, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
@@ -603,7 +604,7 @@ async function createPreview(path, directory, mode, entry) {
 
 const STAGE_SKILLS = ['grill-with-docs', 'to-spec', 'to-tickets', 'handoff', 'improve-codebase-architecture'];
 
-export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {} }) {
+export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -730,6 +731,12 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     try { unavailable = getUnavailable() ?? {}; } catch {}
     const roles = resolveTeam({ profile, allocation, registry, paneAssignments, unavailable });
     return { registry, profile, roles, error, unavailable };
+  }
+
+  // Only agents on this machine and not out of usage may be put on a team for someone.
+  function readyAgentIds(registry, unavailable) {
+    const present = agentInstalled ?? ((id) => Boolean(resolveAgentCommand(id, registry).command));
+    return registry.agents.filter((a) => a.source !== 'project' && !unavailable[a.id] && present(a.id)).map((a) => a.id);
   }
 
   function isOrchestrationEnabled(projectRoot) {
@@ -1461,7 +1468,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       const registry = loadTrustedRegistry({ stateDir: stateDirectory });
       let unavailable = {};
       try { unavailable = getUnavailable() ?? {}; } catch {}
-      const readyAgents = registry.agents.filter((a) => a.source !== 'project' && !unavailable[a.id]).map((a) => a.id);
+      const readyAgents = readyAgentIds(registry, unavailable);
       const res = await applyWorkflowUpgrade(root, { choice, libraryDir: join(stateDirectory, 'roles'), registry, readyAgents });
       if (res.applied) { prepareTeamFiles(root); syncOpenPanes(root); }
       return res;
@@ -1523,7 +1530,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       if (snap.profile.team?.enabled === false) throw fault(409, 'Orchestration is off for this project.');
       const plannerAgent = snap.roles.planner?.agent ?? null;
       if (plannerAgent !== 'claude') {
-        const command = plannerAgent === 'codex' ? `$${skill}` : `/${skill}`;
+        const command = (SKILL_ALIASES[plannerAgent] ?? plannerAgent) === 'codex' ? `$${skill}` : `/${skill}`;
         return { sent: false, mode: 'copy', command };
       }
       const pane = [...sessions.values()].find((s) => s.active && s.projectRoot === root && s.agent === 'claude');
@@ -1554,7 +1561,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
         verifyCommand: profile.verifyCommand, ownedPaths: profile.ownedPaths, protectedPaths: profile.protectedPaths,
         matchCounts: counts, warnings: profile.warnings ?? [], resolutionOrder: RESOLUTION_ORDER,
         agents: registry.agents.filter((a) => a.source !== 'project').map((a) => ({ id: a.id, label: a.label, unavailable: unavailable[a.id] ?? null })),
-        recommended: recommendTeam(registry.agents.filter((a) => a.source !== 'project' && !unavailable[a.id]).map((a) => a.id)),
+        recommended: recommendTeam(readyAgentIds(registry, unavailable)),
       };
     },
     'tool.teamSave': ({ rangeId, edits }) => {

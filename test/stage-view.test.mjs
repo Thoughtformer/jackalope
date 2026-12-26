@@ -69,7 +69,7 @@ test('1. detectMattPocockSkillVersions reads plugin manifests from injected home
   assert.deepEqual(detectMattPocockSkillVersions({ homeDir: dir }), {
     claude: 'not found',
     codex: 'not found',
-    agy: 'not found',
+    agy: 'not found', grok: 'not found', gemini: 'not found',
   });
 
   // Populate fake plugin manifests
@@ -85,7 +85,7 @@ test('1. detectMattPocockSkillVersions reads plugin manifests from injected home
   assert.deepEqual(detectMattPocockSkillVersions({ homeDir: dir }), {
     claude: '1.3.2',
     codex: '1.3.2',
-    agy: '1.3.1',
+    agy: '1.3.1', grok: '1.3.2', gemini: 'not found',
   });
 });
 

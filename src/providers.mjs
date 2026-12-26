@@ -162,6 +162,17 @@ export function resolveProviderCommand(providerId, registry = loadTrustedRegistr
   return { command: null, prefixArgs: [], installed: false, error: null };
 }
 
+/** How to run an agent, or no command when it (or the program it requires) is not on this machine. */
+export function resolveAgentCommand(agentId, registry = loadTrustedRegistry()) {
+  const manifest = registry.byId.get(agentId);
+  const missing = { command: null, prefixArgs: [], installed: false, error: null };
+  if (!manifest) return missing;
+  // The local model agents run the Codex program.
+  const resolved = resolveProviderCommand(manifest.binary === 'codex' ? 'codex' : manifest.providerId, registry);
+  if (manifest.requires && !findProviderBinary(manifest.requires, registry)) return missing;
+  return resolved;
+}
+
 export function filterProviderEnvironment(env) {
   return Object.fromEntries(Object.entries(env)
     .filter(([name]) => {

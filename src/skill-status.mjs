@@ -64,13 +64,41 @@ function detectAgyVersion(homeDir) {
     ?? readJsonVersion(join(base, 'package.json'));
 }
 
+// Grok's installed-plugin list has no documented file, so look for the plugin's own manifest.
+function findPlugin(dir, depth) {
+  let entries = [];
+  try { entries = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()); } catch { return null; }
+  for (const entry of entries) {
+    const child = join(dir, entry.name);
+    for (const file of [join(child, '.claude-plugin', 'plugin.json'), join(child, 'plugin.json')]) {
+      try {
+        const parsed = JSON.parse(readFileSync(file, 'utf8'));
+        if (parsed?.name === 'mattpocock-skills' && parsed.version) return String(parsed.version);
+      } catch {}
+    }
+    const nested = depth > 0 ? findPlugin(child, depth - 1) : null;
+    if (nested) return nested;
+  }
+  return null;
+}
+
+// Gemini CLI copies bare skills with no version.
+function detectGeminiVersion(homeDir) {
+  const skills = join(homeDir, '.gemini', 'skills');
+  return ['tdd', 'grilling'].every((name) => existsSync(join(skills, name, 'SKILL.md'))) ? 'installed' : null;
+}
+
 /**
  * Detect installed mattpocock-skills version per agent by reading only known plugin manifests.
  * Returns "not found" for any agent whose manifest is absent or unreadable.
  */
 export function detectMattPocockSkillVersions({ homeDir = homedir() } = {}) {
+  const claude = detectClaudeVersion(homeDir);
   return {
-    claude: detectClaudeVersion(homeDir) ?? 'not found',
+    claude: claude ?? 'not found',
+    // Grok reads Claude Code plugins on its own.
+    grok: claude ?? findPlugin(join(homeDir, '.grok', 'plugins'), 3) ?? 'not found',
+    gemini: detectGeminiVersion(homeDir) ?? 'not found',
     codex: detectCodexVersion(homeDir) ?? 'not found',
     agy: detectAgyVersion(homeDir) ?? 'not found',
   };

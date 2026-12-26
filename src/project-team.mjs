@@ -192,11 +192,11 @@ export function resolveTeam({ profile, allocation = null, registry = null, paneA
 // well-specified building to Codex, broad cheap reading to Antigravity (Gemini). Any other agent
 // is tried last, in the order given, so a custom agent can still fill a role.
 const ROLE_PREFERENCE = {
-  orchestrator: ['claude', 'codex', 'agy'],
-  planner: ['claude', 'codex', 'agy'],
-  builder: ['codex', 'agy', 'claude'],
-  explorer: ['agy', 'codex', 'claude'],
-  reviewer: ['claude', 'codex', 'agy'],
+  orchestrator: ['claude', 'codex', 'agy', 'grok', 'gemini'],
+  planner: ['claude', 'codex', 'agy', 'grok', 'gemini'],
+  builder: ['codex', 'agy', 'claude', 'grok', 'gemini'],
+  explorer: ['agy', 'codex', 'claude', 'grok', 'gemini'],
+  reviewer: ['claude', 'codex', 'agy', 'grok', 'gemini'],
 };
 
 /**

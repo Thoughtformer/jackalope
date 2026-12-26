@@ -174,6 +174,8 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
   const protocol = raw.protocol ?? (mode === 'manual' ? 'manual' : 'pty');
   if (!VALID_PROTOCOLS.has(protocol)) throw new Error(`Invalid protocol for "${id}": ${protocol}`);
   const binary = typeof raw.binary === 'string' && /^[a-zA-Z0-9._-]{1,64}$/.test(raw.binary) ? raw.binary : id;
+  // A second program the agent needs, e.g. the local model server behind Codex.
+  const requires = typeof raw.requires === 'string' && /^[a-zA-Z0-9._-]{1,64}$/.test(raw.requires) ? raw.requires : null;
   const launchArgs = Array.isArray(raw.launchArgs)
     ? raw.launchArgs.filter((a) => typeof a === 'string' && a.length <= 200)
     : [];
@@ -260,6 +262,7 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
     mode,
     protocol,
     binary,
+    requires,
     launchArgs,
     exitCommand,
     resumePattern: raw.resumePattern ?? null,

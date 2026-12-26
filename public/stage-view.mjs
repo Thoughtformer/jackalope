@@ -20,7 +20,7 @@ function btn(label, onClick, cls = 'btn btn-compact') {
 /** @param {string} agent @param {string} skill */
 export function commandForStageSkill(agent, skill) {
   if (agent === 'claude') return `/mattpocock-skills:${skill}`;
-  if (agent === 'codex') return `$${skill}`;
+  if (['codex', 'ollama', 'lmstudio'].includes(agent)) return `$${skill}`;
   return `/${skill}`;
 }
 
@@ -69,6 +69,8 @@ export async function showStageViewDialog({
       el('span', `Claude ${sv.claude ?? 'not found'}`),
       el('span', `Codex ${sv.codex ?? 'not found'}`),
       el('span', `Antigravity ${sv.agy ?? 'not found'}`),
+      el('span', `Grok ${sv.grok ?? 'not found'}`),
+      el('span', `Gemini ${sv.gemini ?? 'not found'}`),
     );
     root.append(skillsLine);
 

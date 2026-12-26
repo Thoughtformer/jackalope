@@ -1,0 +1,24 @@
+{
+  "id": "lmstudio",
+  "label": "LM Studio (local)",
+  "providerId": "lmstudio",
+  "mode": "cli",
+  "protocol": "pty",
+  "binary": "codex",
+  "requires": "lms",
+  "launchArgs": ["--oss", "--local-provider", "lmstudio"],
+  "exitCommand": "/exit",
+  "bannerPattern": "OpenAI Codex",
+  "url": "https://lmstudio.ai/",
+  "autoApprove": {
+    "enabled": false,
+    "verified": false,
+    "args": [],
+    "reason": "Auto-approve is not offered for local models: it has not been verified with this backend."
+  },
+  "needsYouPatterns": [
+    "Do you trust the contents of this directory\\?",
+    "Would you like to run the following command\\?",
+    "Would you like to make the following edits\\?"
+  ]
+}

@@ -262,8 +262,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const releasingChats = new Map();
   const openingChats = new Set();
   let chatAccounts;
-  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok' };
-  const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/ };
+  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
+  const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/, ollama: /OpenAI Codex \(v\d/, lmstudio: /OpenAI Codex \(v\d/ };
   const agentNeedsYouPatterns = {};
   const agentManifestMap = new Map();
   const attentionPattern = /(\[y\/n\]|\(y\/n\)|press enter)/i;
@@ -856,7 +856,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const missing = status.agents.filter((a) => a.installed && !a.version).map((a) => a.agent);
     const text = element('div', '', 'workflow-upgrade-text');
     text.append(element('strong', 'Install the mattpocock skills?'),
-      element('span', ` Adds the free planning, testing and review skills to ${missing.join(', ')} using each agent's own plugin installer. Downloads from github.com/mattpocock/skills.`, 'workflow-upgrade-changes'));
+      element('span', ` Adds the free planning, testing and review skills to ${missing.join(', ')} using each agent's own plugin installer. Downloads from github.com/mattpocock/skills.${missing.includes('grok') ? ' Grok installs it as a trusted plugin.' : ''}`, 'workflow-upgrade-changes'));
     const actions = element('div', '', 'workflow-upgrade-actions');
     const installBtn = button('Install skills', async () => {
       for (const b of actions.querySelectorAll('button')) b.disabled = true;

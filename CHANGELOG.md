@@ -5,7 +5,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
-- One-time offer to install the mattpocock skills for Claude Code, Codex and Antigravity, and `jackalope skills [install]`.
+- Local model agents **Ollama** and **LM Studio**, run through Codex.
+- The team offer and **Use recommended team** now pick only agents installed on this machine.
+- One-time offer to install the mattpocock skills for Claude Code, Codex, Antigravity, Grok Build and Gemini CLI, and `jackalope skills [install]`.
 - One-agent teams can pass the evidence gate with a fresh-session review (`gate review --self`), shown as `(self-review)`.
 - Existing projects without a team are now offered one along with the engineering loop.
 - Engineering loop workflow (`engineering-loop`) and evidence gate:
