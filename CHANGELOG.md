@@ -4,7 +4,11 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Added
+- A distinct needs-you sound for each agent.
+- 15 contrast-checked themes, including light ones; repaired color roles in the existing presets.
 - **New project** option under Ranges `+` (alongside **Open existing**) to create a folder, register it as a Range, initialize Git version history, and run onboarding, with validation against path separators, `..`, reserved Windows names, trailing dots/spaces, and non-empty existing folders.
 - Post-onboarding **next-step recommendation card** (`src/project-recommend.mjs`): read-only inspection recommending `trailhead`, `kindling`, `corral`, `backtrail`, or `tuneup` with agent invocation syntax and Dismiss (no auto-run).
 - Skill setup now installs both **mattpocock/skills** and the **Jackalope skills suite** (`Thoughtformer/jackalope-skills`), installing only what each agent lacks and offering **"What's new: Jackalope skills"** once to existing users (versioned `skills-offer.json`).
@@ -37,6 +41,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - Usage mode (Saver / Balanced / Max) next to routing: Saver spares usage early, Max keeps strong models until an agent is nearly empty. The router also spends quota that resets within the hour first, warns when a heavy job starts on an agent with under 15% left, and recommends a swarm (3+ independent subtasks, a verify command, 40%+ headroom).
 
 ### Fixed
+- Starting version history keeps common secret files out of the first commit.
 - Desktop: links to other sites (Install, docs, guide links) now open in your default browser instead of doing nothing; closing a pop-out window no longer shuts down the server of the window it came from; the Node version probe now honours its 3-second timeout; and the server gets 20 seconds instead of 12 to start.
 - Large-build support: `job.run` accepts `whenReady` to wait for a free slot and start automatically; resuming runs starts waiting jobs; `mux task --swarm` now actually routes to the swarm coordinator (Neon) when a swarm pays for itself (Build work, 3+ owned paths, an acceptance check, coordinator not capped) and says why when it does not, instead of ignoring the flag and telling Codex to swarm; a load test drives 40 queued jobs through the limits, usage-aware routing and the kill switch. See guide section 23.
 - Hardening: sign-in refuses login arguments that are not plain words (a custom agent could otherwise smuggle shell syntax into the sign-in terminal) and ignores repeat clicks for 15 seconds; theme and palette import now returns only files whose content is really a theme or palette; accounts.toml updates are serialized across Jackalope windows with a lock that recovers from crashes; the desktop window turns off developer tools (set JACKALOPE_DEVTOOLS=1 to re-enable) and denies all browser permission requests; and chat docking never grabs a browser window from a different profile.

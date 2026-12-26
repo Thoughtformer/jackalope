@@ -2,7 +2,7 @@
 
 J.A.C.K.A.L.O.P.E. acts as a local **meta-harness** — each CLI agent (Claude Code, Codex, Antigravity, Gemini CLI, Grok) is a harness around a model, and Jackalope coordinates those harnesses with shared role charters, workflows, and local checks. Fresh installs automatically seed roles and workflows into **Library** (without overwriting user edits), and `mux init` (or in-app project setup) writes the matching team rules into `AGENTS.md`.
 
-> **Note:** The Engineering loop, `jackalope gate`, and two-pack skill setup (`mattpocock/skills` + `Thoughtformer/jackalope-skills`) are on `main` and coming in the next release (not in the `v0.3.2` ZIP).
+> **Note:** The Engineering loop, `jackalope gate`, and two-pack skill setup (`mattpocock/skills` + `Thoughtformer/jackalope-skills`) ship from `v0.4.0`.
 
 ## Roles
 
