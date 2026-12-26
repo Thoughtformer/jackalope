@@ -24,6 +24,56 @@ Contributor and coding-agent guide for J.A.C.K.A.L.O.P.E.
 - Full user and agent documentation: `docs/GUIDE.md` (or run `jackalope guide`).
 - Architecture decisions: `docs/DECISIONS.md`.
 
+<!-- mux:managed v1 -->
+## Task envelope
+If a task envelope is given (Type, Goal, Own only, Do not touch, Acceptance, Stop when, Caps, Parallel, Swarm), follow it exactly. Type is one of Build, Fix, Explore, Review.
+- Build / Fix: stop when every Acceptance check passes.
+- Explore: write findings (one page max) to .agent/findings.md, change no code, then stop.
+- Review: return a ranked findings list (max 8), change no code, then stop.
+
+## Working rules
+- Make the smallest change that fully solves the task. No extra abstractions, fallbacks, defensive guards, refactors, or features unless strictly required. Only the envelope can waive this (for example: Refactor allowed: [scope]).
+- Touch only files named in Own only. If others need changes, stop and say which and why.
+- Do not explore the repo broadly. Start from the named files; use rg to find callers.
+- Prefer dedicated read, search, and patch tools over shell. Batch independent reads.
+- Run targeted tests, not the full suite, unless told. On success report pass/fail counts only; show full logs only on failure.
+- Run the Acceptance checks before declaring done. Then stop and summarize the diff in 10 lines or fewer. Do not keep improving.
+- Do not spawn subagents or parallel agents unless the envelope says Parallel: yes or Swarm: yes.
+- Respect Caps (max turns, tool calls, minutes). On reaching a cap, stop and write a failure report.
+
+## Always ask first
+Destructive commands (rm -rf, git reset --hard, force push, DB drops), new dependencies, expanding scope, security-sensitive changes, anything that spends money.
+
+## Failure report
+If the same check fails twice, or a cap is hit, stop and write .agent/tasks/<id>/failure.md:
+- Tried: what you did, in order (short)
+- Error: exact text of the last failure
+- Hypothesis: your best guess at the cause
+- Suggest: one next step
+Do not loop or retry beyond this.
+
+## Sessions
+- Plan in one session (write .agent/plan.md); implement in a fresh session that reads it.
+- Task-file rule: a Builder whose work comes from a task file `.agent/tasks/<id>.md` written by the Planner counts as planned and implements directly inside its `owned_paths`. Plan-first still applies when there is no task file.
+- At a phase boundary write .agent/checkpoint.md: diff summary, verified facts, next action.
+
+## Team & delegation
+- Your role, from your first reply: if `.agent/muster.md` exists, find your agent in its "Who is who" list and read each charter named there (in `.agent/roles/`) before you answer. An Orchestrator charter is binding from the first prompt; every role works lean, and only the Orchestrator or the user can waive a lean limit, in the task file. Never read or write another project.
+- Roles: **Planner/Checker** (plans tasks, writes acceptance criteria & `owned_paths`, owns all git write commands, does final acceptance check, tiny fixes <= 10 lines only; never implements features), **Explorer** (answers codebase questions, researches, proposes wide refactors, writes docs; read-heavy, writes only inside its `owned_paths`, never runs git writes), **Builder** (implements well-specified features, bugfixes, and tests inside `owned_paths`, never runs git writes), **Reviewer** (independent read-only diff review against acceptance criteria, max 8 findings; resolves to a different agent than Builder when >= 2 agents are configured). Keep always-on skills minimal.
+- Flow: `Plan (Planner) > Explore (Explorer, when plan asks questions) > Build (Builder, plus Explorer in parallel for docs/refactor tasks on separate owned_paths) > Verify > Review (independent Reviewer) > Accept (Planner)`.
+- Git ownership: **Builders and Explorers NEVER run git write commands** (`git switch`, `git checkout -b`, `git add`, `git commit`, `git merge`, `git reset`, `git stash`). They only edit files inside `owned_paths` and write `.agent/results/<id>.md`. **Planner owns git**: Planner creates the task branch before delegating, and after Reviewer accepts and verification passes, Planner stages ONLY the files inside the task's `owned_paths` and commits with trailers `Agent: <builder agent id>`, `Committed-by: <planner agent id>`, and `Reviewed-by-agent: <reviewer id>` (when applicable).
+- Delegation protocol: Planner writes `.agent/tasks/<id>.md` (goal, acceptance criteria, owned paths, verify command, max effort/size, branch name). Builder edits only inside `owned_paths` and writes `.agent/results/<id>.md` (<= 15 lines: what changed, test result, open issues, and `prompts:` listing any trust/permission prompt that appeared or `prompts: none`). Planner reads only `.agent/results/<id>.md` and `git diff --stat` (plus specific hunks if needed), then accepts or sends a short fix note.
+- Visible terminals (`hc`): Every agent works in its own visible terminal in the project folder; NEVER start hidden background sessions with `hc run --bg`.
+  1. Find the target agent's terminal with `hc ls` (by name `<project>-<agent>` or matching cwd + agent).
+  2. If the target terminal does not exist, print one line `NEEDS PANE: <agent>` and STOP (Jackalope will prompt the user to open it).
+  3. Delegate with `hc send <target> "<message>"`, then immediately run `hc read <target>` to confirm the agent actually started working (the note is no longer sitting unsent in its input box).
+  4. If the text is still sitting in the input box, send Enter via `hc keys <target> enter` and run `hc read <target>` again; after two attempts, STOP and tell the user.
+  5. If `hc read <target>` shows a trust or permission prompt, STOP and tell the user to answer it — never approve prompts yourself and never use `hc send --force`.
+  6. Wait for completion with `hc wait <target>` (never sleep-poll).
+- What stays local: `.agent/` (task and result notes) and `.jackalope/` (settings and the activity record) are scratch and local by design and are excluded from git; the work itself is committed by the Planner.
+- Communication: Reply to the user tersely. When writing a task or prompt for another agent, write it in full clear sentences.
+<!-- /mux:managed -->
+
 ## Agent skills
 
 ### Issue tracker

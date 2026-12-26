@@ -5,3 +5,17 @@ verify_command = ["node", "--test", "test/pane-tree.test.mjs", "test/keybindings
 agents = ["codex", "claude", "gemini", "agy"]
 protected_paths = [".github/", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "public/vendor/"]
 require_verify_before_merge = true
+
+[team]
+orchestrator = "claude"
+planner = "claude"
+builder = "agy"
+explorer = "agy"
+reviewer = "claude"
+
+[team.backup]
+orchestrator = "codex"
+planner = "codex"
+builder = "codex"
+explorer = "codex"
+reviewer = "agy"
