@@ -5,6 +5,11 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Engineering loop workflow (`engineering-loop`) and evidence gate:
+  - Shipped `kit/workflows/engineering-loop.md` (default for new starter `jackalope.toml` files; non-blocking ask-once upgrade banner for eligible existing projects with backup, unmodified managed-block updates, edited-block preservation, and rollback via Project team) and `.agent/workflow.md` delivery with preamble/roster pointers.
+  - Added `jackalope gate <id>`, `gate verify`, `gate approve` (interactive confirmation), and `gate review` (`src/gate.mjs`, `.jackalope/gate/<id>.json`) checking blockers, stage lines, `Builder:`, full-path approvals, current diff hash (`HEAD` + tracked diff + untracked owned files, excluding `.agent/`/`.jackalope/`), independent review, and `.agent/learnings.md`.
+  - Added compact **Tasks** dialog (`public/stage-view.mjs`) beside the Orchestration switch for `engineering-loop` projects: read-only gate status, confirmed `spec`/`tickets` approval buttons, per-agent `mattpocock-skills` manifest version detection (`src/skill-status.mjs`), and user-only stage skill buttons (send to unblocked Claude planner pane; copy-only for Codex/Antigravity).
+- Sliding **Orchestration** switch in the Dogies sidebar and Project team dialog (theme-tokenized pill track and knob, `forced-colors` support, pending-save disable and rollback on failure) and full Off contract (drops queued preambles and marks panes stale, blocks `workflow.start` and live `mux task`, holds queued workflow jobs without cancelling running jobs, skips prompted panes on re-enable, and makes `jackalope gate` report `not checked` with exit 2).
 - Automatic orchestrator briefing: charters and the roster are written before an agent launches, `AGENTS.md`/`GEMINI.md` tell every agent to follow its charter from the first prompt, the launch message carries the Orchestrator's standing orders, and Library role assignments are saved to the project.
 - Orchestration on/off switch at the top of Project team (per project, `[team] enabled`). Off sends no role instructions and disables muster; settings are kept.
 - Muster: one click briefs every open agent and writes the team roster; the Orchestrator's `muster` command confirms readiness and reports.

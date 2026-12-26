@@ -45,6 +45,9 @@ Jackalope ships a compact technical handbook for AI coding agents (`JACKALOPE-AG
 20. [Troubleshooting](#20-troubleshooting)
 21. [Glossary](#21-glossary)
 22. [Where files live](#22-where-files-live)
+23. [Running a large build](#23-running-a-large-build)
+24. [Roles, backups and lean mode](#24-roles-backups-and-lean-mode)
+25. [Engineering loop and evidence gate](#25-engineering-loop-and-evidence-gate)
 
 ---
 
@@ -457,3 +460,48 @@ Every agent you give a role is told to read that role's charter, a file copied i
 - **Automatic briefing.** Whatever agent holds the Orchestrator role is briefed with no prompt from you. Before its terminal launches, Jackalope writes every charter and the team roster into the project; the rule files every agent reads at startup (`AGENTS.md`, `GEMINI.md`) tell it to find its role in `.agent/muster.md` and follow its charter from the first prompt; and the first message typed into its terminal carries its standing orders. Assigning a role from the Library is saved to the project, so new sessions are briefed too. Claude Code does not read `AGENTS.md`, so the typed message is its channel.
 - **Muster (start a new project).** Open the project in its own folder, open a terminal for each agent, then open **Project team** and press **Use recommended team**, **Save**, and **Muster team**. Jackalope briefs each open agent. Then type one word to the Orchestrator: `muster`. It reads the roster and the project guides, asks any missing agent to open (`NEEDS PANE: <agent>`), confirms each agent is ready, sends each a short brief, and reports a one-table status. Nothing is built until you say go.
 - **Model per role.** Jobs sent to a role pick a model tier from the role (judgment roles deep, builder balanced, explorer fast), moved up for urgent work or repeated failures and down when that agent's usage is low.
+
+## 25. Engineering loop and evidence gate
+
+Jackalope ships an `engineering-loop` workflow preset (`kit/workflows/engineering-loop.md`) paired with a local evidence gate (`jackalope gate`).
+
+### Enrolment, upgrade and rollback
+- **New projects:** Starter `jackalope.toml` files set `[team] workflow = "engineering-loop"`. When the team is prepared, Jackalope copies the Library preset (fallback `kit/workflows/engineering-loop.md`) to `.agent/workflow.md` without overwriting user edits, and adds one short pointer line to role preambles and `.agent/muster.md`.
+- **Existing projects:** Opening a project that has `[team]`, Orchestration on, and no `workflow` key shows a non-blocking banner listing what will change with **Use engineering loop**, **Keep lean workflow**, and **Not now**. Dismissing writes nothing. Accepting backs up `jackalope.toml`, writes `workflow = "engineering-loop"`, creates `.agent/workflow.md`, updates outdated unmodified managed rule blocks (with backup), and reports user-edited blocks without overwriting them. Declining writes `workflow = "plan-build-verify-review"` so the prompt does not reappear. Off projects, projects without `[team]`, and projects that already set a workflow are never asked or changed.
+- **Rollback:** Pick `plan-build-verify-review` (or another workflow) in **Project team** and save. `jackalope.toml` is backed up and existing `.agent/tasks/` files stay untouched.
+
+### Task stages and `jackalope gate`
+Task files under `.agent/tasks/<id>.md` record stage lines:
+```text
+Path: full|small
+Builder: <agent>
+Blocked by: <ids or none>
+Owned paths: <comma-separated paths>
+Stage: <name> | done|skipped | <evidence path or reason>
+```
+Commands (records live in `.jackalope/gate/<id>.json`):
+- `jackalope gate verify <id>`: runs `verify_command` from `jackalope.toml` and records pass/fail + diff hash.
+- `jackalope gate approve <id> <stage>`: records user approval for `spec` or `tickets` (requires an interactive terminal and typed `approve`).
+- `jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail`: records independent review + diff hash.
+- `jackalope gate <id>`: checks blockers, required stages (`done` needs detail, `skipped` needs a reason), `Builder:` line, full-path `spec`/`tickets` approvals, passing current verify, passing current non-Builder review, and a learning line for `<id>` in `.agent/learnings.md` (`none` allowed). Diff hash covers `HEAD`, tracked diff, and untracked files under `Owned paths` (ignoring `.agent/`, `.jackalope/`, `.git/`). Passing records `accepted` idempotently.
+
+### Tasks dialog and per-agent support
+For `engineering-loop` projects, a compact **Tasks** button sits beside the **Orchestration** switch in the Dogies sidebar. Viewing is read-only and never records acceptance. It shows each task with `Stage:` lines, blockers, gate reasons, confirmed **Approve spec** / **Approve tickets** buttons (the dialog itself sends nothing to agent terminals; the `gate approve` command asks for typed confirmation but cannot prove a person typed it), detected `mattpocock-skills` versions, and user-only stage skill buttons (`grill-with-docs`, `to-spec`, `to-tickets`, `handoff`, `improve-codebase-architecture`).
+
+| Agent | Skill manifest checked | Stage button behavior |
+|---|---|---|
+| Claude Code (`claude`) | `~/.claude/plugins/installed_plugins.json` (cache fallback) | Sends `/mattpocock-skills:<skill>` to open, unblocked Claude planner pane; never types into a prompted pane |
+| Codex (`codex`) | `~/.codex/plugins/cache/mattpocock/mattpocock-skills/*` | Copy command only (`$<skill>`); live CLI command form unverified |
+| Antigravity (`agy`) | `~/.gemini/config/plugins/mattpocock-skills/` | Copy command only (`/<skill>`); live CLI command form unverified |
+
+Missing manifests show `not found`. Clicking a stage button or sending a command never marks a stage done or records evidence.
+
+### Orchestration Off contract
+The sliding **Orchestration** switch (Dogies row and **Project team**, stored as `[team] enabled`) is per project and disables while a save is pending; a failed save restores the real saved state. When **Off**:
+- **Stopped:** role preambles (including already-queued preambles, which mark the pane stale), `muster`, `roleSend`, `teamSync`, `workflow.start`, and live `mux task` (`--dry-run` still reports). Queued workflow jobs are held without cancelling or failing; running jobs finish alone. `jackalope gate` reports `not checked`, exits `2`, and writes nothing; the Tasks dialog shows `not checked` and disables approvals and sends.
+- **Kept working:** user-started chat, single jobs, `terminalInput`, manual skills, settings, and other projects. Running terminals are not reset; already-briefed sessions keep their instructions until restarted. Re-enabling resumes held workflow jobs once each and updates each unblocked open pane at most once (prompted panes are skipped and stay stale).
+
+### Limits, Sandcastle and unverified items
+- **Limits:** The gate blocks acceptance in Jackalope and the Planner's procedure, not raw `git commit` or `hc` commands (no git hooks are installed). Agent IDs and results are self-reported, and local `.jackalope/gate/*.json` / `.agent/learnings.md` files could be forged by any local process with file access. Already-briefed sessions need a restart to drop prior instructions.
+- **Sandcastle:** Optional and not integrated into the gated workflow; Jackalope does not start Sandcastle or unattended containers.
+- **Unverified:** Live CLI skill command forms for Codex and Antigravity; live Claude Code `/mattpocock-skills:<skill>` send; visual checks of the sliding switch in light and `forced-colors` themes; custom `workflowsFolder` preference (not used for `.agent/workflow.md`, which reads `<stateDirectory>/workflows/` or `kit/workflows/`); and a full-path pilot with real user approvals.
