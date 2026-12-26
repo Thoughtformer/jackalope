@@ -578,7 +578,8 @@ function createUsageHandoff(alert, optional = false) {
       if (handoffs.needsVersionHistory) {
         if (await askRouting(versionHistoryMessage, null, 'Start version history', 'Continue without version history')) {
           try {
-            await startVersionHistory(post, terminal.rangeId);
+            const result = await startVersionHistory(post, terminal.rangeId);
+            if (result?.excluded?.length) tell(`Excluded from version history: ${result.excluded.slice(0, 5).join(', ')}${result.excluded.length > 5 ? ` and ${result.excluded.length - 5} more` : ''}`);
           } catch (error) {
             tell(error.message, true);
           }
@@ -1377,7 +1378,7 @@ const workbenchPanes = createWorkbenchPanes({
   onFiles: workbenchTools.open, openFile: workbenchTools.openFile, onRange: workbenchTools.setRange, showWorkbench: () => showView('workbench'),
   pickFolder: () => pick('pickFolder', { description: 'Choose a Range folder' }),
   onAgentChange: (session, agent) => { post('provider.detected', { session, agent }).then(refresh).catch((error) => tell(error.message, true)); },
-  onAlert: (type, paneEl) => alertController.fireAlert(type, paneEl),
+  onAlert: (type, paneEl, agentId) => alertController.fireAlert(type, paneEl, agentId),
   getReadyAgents: () => getProviders().filter((p) => p.available && p.mode === 'cli').map((p) => ({
     id: p.id === 'gemini' ? 'agy' : p.id === 'gemini-cli' ? 'gemini' : p.id,
     label: p.label,

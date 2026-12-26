@@ -17,6 +17,30 @@ export const FLASH_TIMING = Object.freeze({
   reducedMotionMs: 1500,
 });
 
+export const AGENT_SOUNDS = Object.freeze({
+  claude: [{ wave: 'sine', start: 0, length: 0.23, frequency: 392, gain: 0.12 }, { wave: 'sine', start: 0.16, length: 0.3, frequency: 659.25, gain: 0.12 }],
+  codex: [{ wave: 'square', start: 0, length: 0.065, frequency: 1046.5, gain: 0.065, filter: 1500 }, { wave: 'square', start: 0.09, length: 0.065, frequency: 784, gain: 0.065, filter: 1500 }],
+  agy: [{ wave: 'sine', start: 0, length: 0.62, frequency: 440, glide: 1320, gain: 0.12, attack: 0.2 }],
+  gemini: [{ wave: 'sine', start: 0, length: 0.4, frequency: 659.25, gain: 0.065, detune: -4 }, { wave: 'sine', start: 0, length: 0.4, frequency: 987.77, gain: 0.065, detune: 4 }],
+  grok: [{ wave: 'sawtooth', start: 0, length: 0.18, frequency: 900, glide: 300, gain: 0.06, filter: 1800 }, { wave: 'sine', start: 0.2, length: 0.18, frequency: 1200, gain: 0.1 }],
+  aider: [{ wave: 'triangle', start: 0, length: 0.09, frequency: 220, gain: 0.12 }, { wave: 'triangle', start: 0.12, length: 0.09, frequency: 220, gain: 0.12 }, { wave: 'triangle', start: 0.25, length: 0.15, frequency: 440, gain: 0.1 }],
+  ollama: [{ wave: 'sine', start: 0, length: 0.21, frequency: 300, glide: 450, gain: 0.12 }, { wave: 'sine', start: 0.24, length: 0.21, frequency: 340, glide: 520, gain: 0.12 }],
+  lmstudio: [{ wave: 'triangle', start: 0, length: 0.2, frequency: 587.33, gain: 0.1, filter: 1600 }, { wave: 'triangle', start: 0.12, length: 0.2, frequency: 739.99, gain: 0.1, filter: 1600 }, { wave: 'triangle', start: 0.24, length: 0.25, frequency: 880, gain: 0.1, filter: 1600 }],
+});
+
+export function agentSound(agentId) {
+  return Object.hasOwn(AGENT_SOUNDS, agentId) ? AGENT_SOUNDS[agentId] : null;
+}
+
+export function alertAgentId(agentId) {
+  const aliases = { 'claude-code': 'claude', 'gemini-cli': 'gemini', antigravity: 'agy', 'lm-studio': 'lmstudio' };
+  const id = typeof agentId === 'string' ? agentId.toLowerCase() : '';
+  const normalized = Object.hasOwn(aliases, id) ? aliases[id] : id;
+  return agentSound(normalized) ? normalized : '';
+}
+
+const AGENT_SOUND_NAMES = { claude: 'Claude', codex: 'Codex', agy: 'Google Antigravity', gemini: 'Gemini', grok: 'Grok', aider: 'Aider', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
+
 export const MAX_ALERT_SOUND_BYTES = 512 * 1024;
 export const MAX_ALERT_SOUND_SECONDS = 10;
 
@@ -69,6 +93,8 @@ export function createAlertController({ post, tell }) {
   /** @type {Map<string, number>} */
   const lastPlayedAt = new Map();
   let activePlays = 0;
+  const attentionQueue = [];
+  let attentionPlaying = false;
 
   function ensureAudio() {
     const Ctx = window.AudioContext || /** @type {any} */ (window).webkitAudioContext;
@@ -83,9 +109,40 @@ export function createAlertController({ post, tell }) {
   window.addEventListener('keydown', unlock, { passive: true });
 
   /** @param {string} type @param {number} volume */
-  function playSynthesized(type, volume) {
+  function playSynthesized(type, volume, agentId, complete = () => {}) {
     const ctx = ensureAudio();
-    if (!ctx) return;
+    if (!ctx) { complete(); return; }
+    const notes = type === 'attention' ? agentSound(agentId) : null;
+    if (notes) {
+      const now = ctx.currentTime;
+      activePlays += 1;
+      const lastEnd = Math.max(...notes.map((note) => note.start + note.length));
+      const lastIndex = notes.findIndex((note) => note.start + note.length === lastEnd);
+      notes.forEach((note, index) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + note.start;
+        const end = start + note.length;
+        osc.type = note.wave;
+        osc.frequency.setValueAtTime(note.frequency, start);
+        if (note.glide) osc.frequency.exponentialRampToValueAtTime(note.glide, end);
+        if (note.detune) osc.detune.value = note.detune;
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(note.gain * Math.max(0, Math.min(1, volume)), start + (note.attack ?? 0.01));
+        gain.gain.linearRampToValueAtTime(0, end);
+        if (note.filter) {
+          const filter = ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.value = note.filter;
+          osc.connect(filter).connect(gain);
+        } else osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(end);
+        if (index === lastIndex) osc.onended = () => { activePlays = Math.max(0, activePlays - 1); complete(); };
+      });
+      return;
+    }
     const def = ALERT_TYPES[/** @type {keyof typeof ALERT_TYPES} */ (type)] ?? ALERT_TYPES.attention;
     const now = ctx.currentTime;
     activePlays += 1;
@@ -102,18 +159,18 @@ export function createAlertController({ post, tell }) {
       osc.start(start);
       osc.stop(start + 0.15);
       if (idx === def.tones.length - 1) {
-        osc.onended = () => { activePlays = Math.max(0, activePlays - 1); };
+        osc.onended = () => { activePlays = Math.max(0, activePlays - 1); complete(); };
       }
     });
   }
 
   /** @param {string} type @param {number} volume @param {boolean} [force] */
-  async function playSound(type, volume, force = false) {
-    if (!Object.hasOwn(ALERT_TYPES, type)) return;
+  async function playSound(type, volume, force = false, agentId = '', complete = () => {}) {
+    if (!Object.hasOwn(ALERT_TYPES, type)) { complete(); return; }
     const now = Date.now();
+    if (activePlays >= 3) { complete(); return; }
     if (!force) {
-      if (activePlays >= 3) return;
-      if (now - (lastPlayedAt.get(type) ?? 0) < 2000) return;
+      if (now - (lastPlayedAt.get(type) ?? 0) < 2000) { complete(); return; }
     }
     lastPlayedAt.set(type, now);
     const settings = readAlertSettings();
@@ -140,7 +197,7 @@ export function createAlertController({ post, tell }) {
             gain.gain.value = Math.max(0, Math.min(1, volume));
             src.connect(gain).connect(ctx.destination);
             activePlays += 1;
-            src.onended = () => { activePlays = Math.max(0, activePlays - 1); };
+            src.onended = () => { activePlays = Math.max(0, activePlays - 1); complete(); };
             src.start();
             return;
           }
@@ -149,7 +206,23 @@ export function createAlertController({ post, tell }) {
         }
       }
     }
-    playSynthesized(type, volume);
+    playSynthesized(type, volume, agentId, complete);
+  }
+
+  function queueAttention(volume, agentId, force = false) {
+    const key = `attention:${agentId}`;
+    const now = Date.now();
+    if (!force && now - (lastPlayedAt.get(key) ?? 0) < 2000) return;
+    if (!force && attentionQueue.some((item) => item.agentId === agentId)) return;
+    lastPlayedAt.set(key, now);
+    attentionQueue.push({ volume, agentId });
+    function next() {
+      if (attentionPlaying || !attentionQueue.length) return;
+      const item = attentionQueue.shift();
+      attentionPlaying = true;
+      void playSound('attention', item.volume, true, item.agentId, () => { attentionPlaying = false; next(); });
+    }
+    next();
   }
 
   /** @param {string} type @param {HTMLElement | null | undefined} element */
@@ -176,13 +249,14 @@ export function createAlertController({ post, tell }) {
    * @param {string} type
    * @param {HTMLElement | null} [paneElement]
    */
-  function fireAlert(type, paneElement = null) {
+  function fireAlert(type, paneElement = null, agentId = '') {
     if (!Object.hasOwn(ALERT_TYPES, type)) return;
     const settings = readAlertSettings();
     const cfg = settings.types[type];
     if (!cfg) return;
     if (settings.soundsEnabled && cfg.soundEnabled) {
-      void playSound(type, cfg.volume);
+      if (type === 'attention') queueAttention(cfg.volume, agentId);
+      else void playSound(type, cfg.volume);
     }
     if (settings.flashesEnabled && cfg.flashEnabled && paneElement) {
       flashElement(type, paneElement);
@@ -232,6 +306,29 @@ export function createAlertController({ post, tell }) {
     flashesLabel.append(flashesCheck, document.createTextNode(' Border flashes'));
     masterRow.append(soundsLabel, flashesLabel);
     section.append(masterRow);
+
+    const agentSounds = document.createElement('div');
+    agentSounds.className = 'alert-agent-sounds';
+    const agentSoundsTitle = document.createElement('p');
+    agentSoundsTitle.textContent = 'Agent attention sounds';
+    agentSounds.append(agentSoundsTitle);
+    for (const id of Object.keys(AGENT_SOUNDS)) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const label = document.createElement('span');
+      label.textContent = AGENT_SOUND_NAMES[id];
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'btn btn-compact';
+      play.textContent = 'Play';
+      play.setAttribute('aria-label', `Play ${AGENT_SOUND_NAMES[id]} attention sound`);
+      play.addEventListener('click', () => {
+        queueAttention(settings.types.attention.volume, id, true);
+      });
+      row.append(label, play);
+      agentSounds.append(row);
+    }
+    section.append(agentSounds);
 
     /** @type {Map<string, { nameEl: HTMLElement, removeBtn: HTMLButtonElement }>} */
     const rowRefs = new Map();
