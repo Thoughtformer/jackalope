@@ -14,6 +14,8 @@ Look, cheaply: `.agent/journey.md`, the file tree, git log and status, README, t
 |---|---|---|
 | `.agent/journey.md` | Resume | Its recorded next step |
 | Empty or near-empty folder | New idea | `kindling` |
+| Loose files, copies, no layout | Disordered folder | `corral`, then `backtrail` |
+| No git, or large uncommitted work | Unrecorded work | `backtrail` |
 | Code, no journey file | Unfamiliar project | `tuneup` |
 | User reports something broken | Fix | `diagnosing-bugs` |
 | User asks for a change | Change | Size it below |
