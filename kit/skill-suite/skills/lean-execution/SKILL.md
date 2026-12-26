@@ -1,19 +1,17 @@
 ---
 name: lean-execution
-description: Use when the user gives a fully-specified task (or a set of numbered items/batches) for a coding agent to implement, and wants it done efficiently without excessive testing, questions, or unrequested work. Apply this skill's constraints to how you execute any such task in this project. Does not apply when the user is asking for discussion, exploration, or explicitly wants tests written or run.
+description: Does exactly the task given, with no extra testing, questions or unrequested work. Use only when the user calls lean-execution or says "lean on".
 ---
 
 # Lean execution
 
 Apply these constraints whenever executing a scoped, already-specified task. This skill is a floor, not a ceiling: if the task itself (or a project's own instructions file) sets a stricter or more specific rule, follow that instead.
 
-## Turning this on or off per prompt or per session
-This skill is OFF by default. Check a message's triggers in this order, since `!shh+` and `!shh-` both contain `!shh` as a substring and must not also be read as the single-message trigger:
-1. If the message contains `!shh-`: turn standing mode off. This message itself is not lean unless it also separately contains plain `!shh` (checked next).
-2. Else if the message contains `!shh+`: turn standing mode on, starting with this message and continuing for every message after it, until a later message contains `!shh-`. Treat this as a standing instruction, not a one-time toggle.
-3. Else if the message contains `!shh` (and not `!shh+` or `!shh-`): apply this skill for that single message only. It reverts to whatever standing mode is currently set for the next message.
-4. Else: apply this skill only if standing mode is currently on; otherwise behave normally — free to test, explore, ask questions, add polish, exactly as if this skill were not installed.
-State in your first line whether lean-execution is active for that message ("lean: on, this message" or "lean: on, standing") — but say nothing about it when it's off, so normal replies stay normal.
+## On and off
+- Call it by name (`/jackalope:lean-execution` in Claude Code, `$lean-execution` in Codex, `/lean-execution` elsewhere): on for that task.
+- "lean on": on until "lean off".
+- Otherwise it is off.
+- When on, the first line of your reply says "lean: on".
 
 ## Before starting
 - If the task is genuinely ambiguous in a way that would change the outcome, make the most reasonable assumption, note it in one line in your final report, and proceed. Ask a clarifying question only when proceeding would very likely produce the wrong result entirely.

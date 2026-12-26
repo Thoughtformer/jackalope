@@ -7,7 +7,7 @@
 | roundup | Ask me the right questions | `/jackalope:roundup` | `$roundup` | `/roundup` |
 | antlers | UI/UX design and review | `/jackalope:antlers` | `$antlers` | `/antlers` |
 | tuneup | Clean up an existing project | `/jackalope:tuneup` | `$tuneup` | `/tuneup` |
-| lean-execution | Do exactly the task, no extras | `!shh` | `!shh` | `!shh` |
+| lean-execution | Do exactly the task, no extras | `/jackalope:lean-execution` | `$lean-execution` | `/lean-execution` |
 
 In any agent you can also just ask in words ("run trailhead"). Local models run through Codex. MIT.
 
