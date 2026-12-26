@@ -19,7 +19,7 @@ function compile(out, input, extra = []) {
 if (available) {
   const harness = join(root, 'Harness.cs');
   writeFileSync(harness, `using System; static class ThemedIcon { public static string GetUserDataDir(string value, string other) { return value; } } static class Harness { static void Main(string[] a) { UpdateApply.Run(a[0], 0, false); } }`);
-  execFileSync(csc, ['/nologo', '/target:exe', '/main:Harness', `/out:${helper}`, '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', source, harness]);
+  execFileSync(csc, ['/nologo', '/target:exe', '/main:Harness', `/out:${helper}`, '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', source, harness]);
   const lockSource = join(root, 'Locker.cs');
   writeFileSync(lockSource, 'using System.IO; using System.Threading; class Locker { static void Main(string[] a) { using (var x = new FileStream(a[0], FileMode.Open, FileAccess.Read, FileShare.Read)) using (var y = new FileStream(a[1], FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { File.WriteAllText(a[2], "ready"); Thread.Sleep(30000); } } }');
   compile(locker, lockSource);

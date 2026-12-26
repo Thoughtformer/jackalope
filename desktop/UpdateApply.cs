@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -11,6 +12,68 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+
+sealed class UpdateProgress : IDisposable
+{
+    const string Updating = "Updating Jackalope. This takes about a minute; it reopens by itself.";
+    const string Restoring = "Restoring the previous version...";
+    readonly Thread thread;
+    readonly ManualResetEvent ready = new ManualResetEvent(false);
+    Form form;
+    Label label;
+    bool allowClose;
+    bool closed;
+    volatile bool restoring;
+
+    internal UpdateProgress()
+    {
+        thread = new Thread(ShowWindow);
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+    void ShowWindow()
+    {
+        try {
+            using (form = new Form()) {
+                form.Text = "Jackalope update";
+                form.ClientSize = new Size(400, 100);
+                form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                form.ControlBox = false;
+                form.StartPosition = FormStartPosition.CenterScreen;
+                form.ShowInTaskbar = false;
+                form.TopMost = true;
+                label = new Label { Text = restoring ? Restoring : Updating, AutoSize = false, Location = new Point(16, 15), Size = new Size(368, 38) };
+                var progress = new ProgressBar { Location = new Point(16, 60), Size = new Size(368, 20), Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30 };
+                form.Controls.Add(label);
+                form.Controls.Add(progress);
+                form.FormClosing += (sender, args) => { if (!allowClose) args.Cancel = true; };
+                var handle = form.Handle;
+                ready.Set();
+                if (restoring) label.Text = Restoring;
+                Application.Run(form);
+            }
+        } catch { /* Update and recovery must still run if the window cannot be shown. */ }
+        finally { ready.Set(); }
+    }
+    internal void ShowRestoring()
+    {
+        restoring = true;
+        if (!ready.WaitOne(0)) return;
+        try { if (form != null && !form.IsDisposed) form.BeginInvoke((Action)(() => label.Text = Restoring)); }
+        catch (InvalidOperationException) { }
+    }
+    public void Dispose()
+    {
+        if (closed) return;
+        closed = true;
+        ready.WaitOne();
+        try { if (form != null && !form.IsDisposed) form.BeginInvoke((Action)(() => { allowClose = true; form.Close(); })); }
+        catch (InvalidOperationException) { }
+        thread.Join();
+        ready.Dispose();
+    }
+}
 
 static class DesktopEntry
 {
@@ -161,7 +224,9 @@ static class UpdateApply
             bool acquired;
             try { acquired = mutex.WaitOne(0); } catch (AbandonedMutexException) { acquired = true; }
             if (!acquired) return;
-            try { RunLocked(pendingPath, pid, showErrors); } finally { mutex.ReleaseMutex(); }
+            try {
+                using (var progress = showErrors ? new UpdateProgress() : null) RunLocked(pendingPath, pid, showErrors, progress);
+            } finally { mutex.ReleaseMutex(); }
         }
     }
     static void DeleteStage(string staging)
@@ -182,7 +247,7 @@ static class UpdateApply
             }
         }
     }
-    static void RunLocked(string pendingPath, int pid, bool showErrors)
+    static void RunLocked(string pendingPath, int pid, bool showErrors, UpdateProgress progress)
     {
         Directory.CreateDirectory(Updates);
         string app = null, staging = null;
@@ -190,6 +255,7 @@ static class UpdateApply
             if (pid > 0) { try { using (var old = Process.GetProcessById(pid)) { if (!old.WaitForExit(60000)) throw new IOException("The previous app did not close."); } } catch (ArgumentException) {} }
             foreach (var stale in Directory.GetDirectories(Updates, "stage-*")) DeleteStage(stale);
             if (HasJournal()) {
+                if (progress != null) progress.ShowRestoring();
                 var previous = ReadJson(Journal);
                 app = Text(previous, "appDir");
                 staging = Text(previous, "staging");
@@ -273,14 +339,16 @@ static class UpdateApply
                 throw new IOException("Updated app did not become ready within 60 seconds.");
             }
             File.Delete(Journal);
+            if (progress != null) progress.Dispose();
             WriteLog("Update completed: " + version);
             try { File.Delete(marker); File.Delete(zip); File.Delete(pendingPath); PruneBackups(backup); }
             catch (Exception cleanupError) { WriteLog("Cleanup failed: " + cleanupError); }
         } catch (Exception error) {
             try { WriteLog(error.ToString()); } catch {}
             bool restored = !HasJournal();
-            if (!restored) { try { var journal = ReadJson(Journal); app = Text(journal, "appDir"); Restore(journal); restored = true; } catch (Exception restoreError) { try { WriteLog("Recovery failed: " + restoreError); } catch {} } }
+            if (!restored) { try { if (progress != null) progress.ShowRestoring(); var journal = ReadJson(Journal); app = Text(journal, "appDir"); Restore(journal); restored = true; } catch (Exception restoreError) { try { WriteLog("Recovery failed: " + restoreError); } catch {} } }
             if (restored && !String.IsNullOrEmpty(app)) { try { StartApp(app, ""); } catch (Exception startError) { try { WriteLog("Restart failed: " + startError); } catch {} } }
+            if (progress != null) progress.Dispose();
             if (showErrors) MessageBox.Show("The update could not be completed. Details: " + Log, "Jackalope update", MessageBoxButtons.OK, MessageBoxIcon.Error);
         } finally {
             try { DeleteStage(staging); } catch (Exception cleanupError) { try { WriteLog("Stage cleanup failed: " + cleanupError); } catch {} }
