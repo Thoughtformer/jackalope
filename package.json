@@ -22,6 +22,10 @@
     "check:hygiene": "node scripts/check-repo-hygiene.mjs",
     "export:layout": "node scripts/export-layout.mjs",
     "test": "node --test test/*.test.mjs",
-    "test:ui": "node test/ui-features-proof.mjs"
+    "test:ui": "node test/ui-features-proof.mjs",
+    "sandcastle": "node .sandcastle/main.ts"
+  },
+  "devDependencies": {
+    "@ai-hero/sandcastle": "^0.20.0"
   }
 }

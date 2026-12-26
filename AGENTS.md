@@ -23,3 +23,17 @@ Contributor and coding-agent guide for J.A.C.K.A.L.O.P.E.
 ## Reference
 - Full user and agent documentation: `docs/GUIDE.md` (or run `jackalope guide`).
 - Architecture decisions: `docs/DECISIONS.md`.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in GitHub Issues on `Thoughtformer/jackalope` (public). External PRs are not a triage surface. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The default five: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context. Existing architecture decisions are in `docs/DECISIONS.md`. See `docs/agents/domain.md`.
