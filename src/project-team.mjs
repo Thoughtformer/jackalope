@@ -19,9 +19,13 @@ export const ROLE_FILES = {
   reviewer: '.agent/roles/reviewer.md',
 };
 const KIT_ROLES = fileURLToPath(new URL('../kit/roles', import.meta.url));
+const KIT_WORKFLOWS = fileURLToPath(new URL('../kit/workflows', import.meta.url));
 const KIT_COMMON = fileURLToPath(new URL('../kit/ROLE_COMMON.md', import.meta.url));
 const sha12 = (text) => createHash('sha256').update(text).digest('hex').slice(0, 12);
 const ROLE_MARKER = /^<!-- jackalope:role ([0-9a-f]{12}) -->\n/;
+const WORKFLOW_MARKER = /^<!-- jackalope:workflow ([0-9a-f]{12}) -->\n/;
+export const WORKFLOW_FILE = '.agent/workflow.md';
+export const ENGINEERING_LOOP_ID = 'engineering-loop';
 
 /**
  * Copies each role's charter into the project. The user's library copy wins over the shipped one.
@@ -54,9 +58,30 @@ export function ensureRoleFiles(root, roles, { libraryDir = null, kitRolesDir = 
   }
   return written;
 }
+export function ensureWorkflowFile(root, workflowId, { libraryWorkflowsDir = null, libraryDir = null, kitWorkflowsDir = KIT_WORKFLOWS } = {}) {
+  if (workflowId !== ENGINEERING_LOOP_ID) return null;
+  const workflowsDir = libraryWorkflowsDir ?? (libraryDir ? join(dirname(libraryDir), 'workflows') : null);
+  const name = `${workflowId}.md`;
+  const source = [workflowsDir && join(workflowsDir, name), join(kitWorkflowsDir, name)].find((file) => file && existsSync(file));
+  if (!source) return null;
+  const body = readFileSync(source, 'utf8').replace(/\r\n/g, '\n').replace(/\s*$/, '\n');
+  const sha = sha12(body);
+  const target = join(root, WORKFLOW_FILE);
+  if (existsSync(target)) {
+    const current = readFileSync(target, 'utf8').replace(/\r\n/g, '\n');
+    const marker = current.match(WORKFLOW_MARKER);
+    if (!marker || sha12(current.slice(marker[0].length)) !== marker[1] || marker[1] === sha) return null;
+  }
+  mkdirSync(dirname(target), { recursive: true });
+  const temp = `${target}.${process.pid}.tmp`;
+  writeFileSync(temp, `<!-- jackalope:workflow ${sha} -->\n${body}`, 'utf8');
+  renameSync(temp, target);
+  return WORKFLOW_FILE;
+}
+
 /** allocation.toml route names that stand in for each role when no [team] entry exists. */
 export const ROLE_TASKS = { orchestrator: 'strategy', planner: 'architecture', builder: 'implementation', explorer: 'research', reviewer: 'review' };
-export const WORKFLOWS = ['plan-build-verify-review', 'plan-build-verify', 'build-only'];
+export const WORKFLOWS = ['engineering-loop', 'plan-build-verify-review', 'plan-build-verify', 'build-only'];
 export const RESOLUTION_ORDER = [
   '1. Pane assignment in the app',
   '2. [team] in the project jackalope.toml',
@@ -348,10 +373,12 @@ export function writeRoster(root, { roles, profile }) {
  * Everything an agent needs on disk before its first prompt: a charter for every assigned role and the
  * roster. Does nothing when the project has no team or orchestration is switched off.
  */
-export function prepareProjectTeam(root, { roles, profile }, { libraryDir = null } = {}) {
+export function prepareProjectTeam(root, { roles, profile }, { libraryDir = null, libraryWorkflowsDir = null } = {}) {
   if (!profile?.found || !profile.team || profile.team.enabled === false) return { prepared: false, files: [], roster: null };
   const assigned = TEAM_ROLES.filter((r) => roles[r]?.agent);
   const files = ensureRoleFiles(root, assigned, { libraryDir });
+  const wf = ensureWorkflowFile(root, profile.team.workflow, { libraryWorkflowsDir, libraryDir });
+  if (wf) files.push(wf);
   return { prepared: true, files, roster: writeRoster(root, { roles, profile }) };
 }
 
@@ -376,6 +403,7 @@ export function buildMusterRoster({ roles, project, profile }) {
     `- Verify: ${profile?.verifyCommand?.length ? profile.verifyCommand.join(' ') : '(none set)'}`,
     `- Owned paths: ${list(profile?.ownedPaths)}`,
     `- Protected paths: ${list(profile?.protectedPaths)}`,
+    ...(profile?.team?.workflow === ENGINEERING_LOOP_ID ? [`- Workflow: ${ENGINEERING_LOOP_ID} (\`${WORKFLOW_FILE}\`; learnings in \`.agent/learnings.md\`)`] : []),
     '',
     'Reach a teammate with `hc ls`, `hc send <target> "<message>"`, then confirm with `hc read <target>`. Work for this project stays in this folder; never read or write another project.',
     '',
@@ -388,7 +416,10 @@ export function buildRolePreamble({ role, roles, project, profile, update = fals
   const verify = profile?.verifyCommand?.length ? profile.verifyCommand.join(' ') : '(none set)';
   const names = list.map((r) => ROLE_LABELS[r]).join(' and ');
   const head = update ? `Settings changed. You are now the ${names} for ${project}.` : `You are the ${names} for ${project}.`;
-  return `${head} Read your charter now and follow it: ${list.map((r) => ROLE_FILES[r]).join(', ')}. Work lean: the smallest change that meets the task, nothing extra. Only the Orchestrator or the user can waive a lean limit, and only by naming it in the task; your role's scope always comes first. Team roster: ${ROSTER_FILE}.${list.includes('orchestrator') ? ORCHESTRATOR_BRIEF : ''} Owned paths: ${owned}. Verify: ${verify}. Reply "ready" and wait for a task.`
+  const wfNote = profile?.team?.workflow === ENGINEERING_LOOP_ID
+    ? ` Workflow: ${WORKFLOW_FILE} (follow stages; user-only skills are started by the user; append learnings to .agent/learnings.md).`
+    : '';
+  return `${head} Read your charter now and follow it: ${list.map((r) => ROLE_FILES[r]).join(', ')}. Work lean: the smallest change that meets the task, nothing extra. Only the Orchestrator or the user can waive a lean limit, and only by naming it in the task; your role's scope always comes first. Team roster: ${ROSTER_FILE}.${wfNote}${list.includes('orchestrator') ? ORCHESTRATOR_BRIEF : ''} Owned paths: ${owned}. Verify: ${verify}. Reply "ready" and wait for a task.`
     .replace(/[\r\n]+/g, ' ');
 }
 

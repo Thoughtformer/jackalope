@@ -21,7 +21,7 @@ async function withTempDir(prefix, fn) {
 test('seedStarterTemplates seeds roles and workflow without overwriting user edits or re-creating deletions', async () => {
   await withTempDir('jackalope-seed-', async (dir) => {
     const first = seedStarterTemplates({ stateDirectory: dir });
-    assert.equal(first.results.filter((r) => r.action === 'seeded').length, 6);
+    assert.equal(first.results.filter((r) => r.action === 'seeded').length, 7);
 
     // Edit one seeded role and delete another
     const builderPath = path.join(dir, 'roles', 'builder.md');
