@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { delimiter, dirname, join, relative } from 'node:path';
 import { checkMergeGuards } from './guards.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
@@ -268,8 +269,7 @@ export function normalizeAllowedPaths(value) {
   });
 }
 
-export function checkWorktreeOwnership(path, allowed, base) {
-  requireGitAvailable();
+function dirtyPaths(path) {
   const result = git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
   if (result.status !== 0) throw failure('Could not read changed files from the job worktree');
   const changes = result.stdout.split('\0').filter(Boolean);
@@ -279,6 +279,27 @@ export function checkWorktreeOwnership(path, allowed, base) {
     paths.push(row.slice(3));
     if (/^[RC]|^.[RC]/.test(row)) paths.push(changes[++index]);
   }
+  return paths;
+}
+
+const fileHash = (path, file) => {
+  try { return createHash('sha256').update(readFileSync(join(path, file))).digest('hex'); } catch { return null; }
+};
+
+/**
+ * Records every file that is already changed in the worktree, with a content hash. Taken after the
+ * app's own pre-launch step (which writes the agent kit files) and before the agent starts, so that
+ * work the app did is not blamed on the agent.
+ */
+export function snapshotWorktree(path) {
+  requireGitAvailable();
+  return Object.fromEntries(dirtyPaths(path).map((file) => [file, fileHash(path, file)]));
+}
+
+export function checkWorktreeOwnership(path, allowed, base, baseline = null) {
+  requireGitAvailable();
+  // A file is the app's own work only while it still has exactly the content the app left it with.
+  const paths = dirtyPaths(path).filter((file) => !(baseline && Object.hasOwn(baseline, file) && baseline[file] === fileHash(path, file)));
   if (base) {
     const committed = git(path, ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD']);
     if (committed.status !== 0) throw failure('Could not inspect job commits');

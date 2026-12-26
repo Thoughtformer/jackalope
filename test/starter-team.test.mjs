@@ -21,7 +21,7 @@ async function withTempDir(prefix, fn) {
 test('seedStarterTemplates seeds roles and workflow without overwriting user edits or re-creating deletions', async () => {
   await withTempDir('jackalope-seed-', async (dir) => {
     const first = seedStarterTemplates({ stateDirectory: dir });
-    assert.equal(first.results.filter((r) => r.action === 'seeded').length, 5);
+    assert.equal(first.results.filter((r) => r.action === 'seeded').length, 6);
 
     // Edit one seeded role and delete another
     const builderPath = path.join(dir, 'roles', 'builder.md');
@@ -42,12 +42,12 @@ test('seedStarterTemplates seeds roles and workflow without overwriting user edi
     await fs.mkdir(v3Roles, { recursive: true });
     await fs.writeFile(
       path.join(v3Roles, 'planner-checker.md'),
-      '---\nname: "Planner / Checker"\ndescription: "v3"\nagents: []\nversion: 3\n---\nUpgraded v3 planner.\n',
+      '---\nname: "Planner / Checker"\ndescription: "v3"\nagents: []\nversion: 5\n---\nUpgraded v3 planner.\n',
       'utf8',
     );
     await fs.writeFile(
       path.join(v3Roles, 'builder.md'),
-      '---\nname: "Builder"\ndescription: "v3"\nagents: []\nversion: 3\n---\nUpgraded v3 builder.\n',
+      '---\nname: "Builder"\ndescription: "v3"\nagents: []\nversion: 5\n---\nUpgraded v3 builder.\n',
       'utf8',
     );
 
@@ -151,7 +151,7 @@ review = ["alpha-planner", "beta-builder"]
       const rolesData = await control.handle('roles.list');
       assert.deepEqual(
         rolesData.roles.map((r) => r.id).sort(),
-        ['builder', 'explorer', 'planner-checker', 'reviewer'],
+        ['builder', 'explorer', 'orchestrator', 'planner-checker', 'reviewer'],
       );
       const wf = control.snapshot().workflows.find((w) => w.id === 'plan-build-verify-review.md');
       assert.ok(wf, 'Starter workflow should be seeded in Library');

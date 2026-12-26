@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -8,6 +8,8 @@ import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { createControl } from './control.mjs';
+import { acquireInstanceLock } from './instance-lock.mjs';
+import { loadTrustedRegistry } from './agent-registry.mjs';
 import { addAccount, capAccount, listAccounts, removeAccount, renameAccount, setAccountFields } from './mux/accounts.mjs';
 import { importReply } from './mux/handoff.mjs';
 import { defaultAccountsFile } from './mux/router.mjs';
@@ -113,6 +115,12 @@ function resolveTerminalImage(rawPath, rangeRoot, allowedRoots) {
   const info = statSync(real);
   if (!info.isFile() || info.size > 25_000_000) return null;
   return { path: real, contentType, name: basename(real) };
+}
+
+function tokenMatches(candidate, expected) {
+  if (typeof candidate !== 'string' || typeof expected !== 'string') return false;
+  const left = createHash('sha256').update(candidate).digest();
+  return timingSafeEqual(left, createHash('sha256').update(expected).digest());
 }
 
 function chatError(message, statusCode = 400) {
@@ -340,6 +348,12 @@ export async function startWorkspace({
   dataDir = process.env.JACKALOPE_SHOWCASE_DATA_DIR,
   showcaseProject = process.env.JACKALOPE_SHOWCASE_PROJECT,
   resetShowcase = process.env.JACKALOPE_RESET_SHOWCASE === '1',
+  // The desktop host's process id. If it disappears (crash, force-quit) this server
+  // would otherwise run on unseen, holding the instance lock and its port.
+  hostPid = Number(process.env.JACKALOPE_HOST_PID),
+  hostWatchMs = 5_000,
+  hostDrainMaxMs = 2 * 60 * 60 * 1000,
+  onHostGone,
 } = {}) {
   const showcaseMode = Boolean(showcase);
   if (showcaseMode) {
@@ -350,6 +364,7 @@ export async function startWorkspace({
     updateCacheFile = isolated.updateCacheFile;
   }
   mkdirSync(stateDirectory, { recursive: true });
+  const instanceLock = acquireInstanceLock(stateDirectory);
   const store = openStore(join(stateDirectory, 'workspace.db'));
   const updateChecker = createUpdateChecker({
     currentVersion: APP_VERSION,
@@ -376,12 +391,24 @@ export async function startWorkspace({
       return started;
     },
   });
-  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, getJobs: () => control.snapshot().jobs, seedLayouts: true });
+  // Agent id -> why it is unavailable, so a role's backup can take over. Agents map to providers.
+  const unavailableAgents = () => {
+    const blocked = control.unavailableProviders();
+    const out = {};
+    for (const agent of loadTrustedRegistry({ stateDir: stateDirectory }).agents) {
+      if (blocked[agent.providerId]) out[agent.id] = blocked[agent.providerId];
+    }
+    return out;
+  };
+  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true });
   const running = new Map();
   const openingProfiles = new Set();
   let closePromise;
   let exitScheduled = false;
   let origin;
+  // Cookies ignore ports, and desktop windows share one WebView2 profile, so a
+  // fixed name lets a second instance overwrite the first one's session token.
+  let cookieName = 'jackalope_session';
   const apiToken = process.env.JACKALOPE_API_TOKEN || randomUUID();
   let bootstrapNonce = randomUUID();
   const readCookie = (request, name) => {
@@ -401,6 +428,8 @@ export async function startWorkspace({
       }
       const url = new URL(request.url, origin);
       const { pathname } = url;
+      // Requests that arrive while shutting down would hit closed databases.
+      if (closePromise && pathname.startsWith('/api/')) return send(response, 503, { error: 'Workspace is closing' });
       if (request.method === 'GET' && pathname === '/auth') {
         const nonce = url.searchParams.get('n');
         if (!bootstrapNonce || !nonce || nonce !== bootstrapNonce) {
@@ -409,7 +438,7 @@ export async function startWorkspace({
         bootstrapNonce = null;
         response.writeHead(302, {
           location: '/',
-          'set-cookie': `jackalope_session=${apiToken}; HttpOnly; SameSite=Strict; Path=/`,
+          'set-cookie': `${cookieName}=${apiToken}; HttpOnly; SameSite=Strict; Path=/`,
           'cache-control': 'no-store',
         });
         response.end();
@@ -422,8 +451,9 @@ export async function startWorkspace({
       }
       if (pathname.startsWith('/api/')) {
         const headerToken = request.headers['x-jackalope-token'];
-        const cookieToken = readCookie(request, 'jackalope_session');
-        if (headerToken !== apiToken && cookieToken !== apiToken) {
+        const cookieToken = readCookie(request, cookieName);
+        const legacyCookieToken = readCookie(request, 'jackalope_session');
+        if (!tokenMatches(headerToken, apiToken) && !tokenMatches(cookieToken, apiToken) && !tokenMatches(legacyCookieToken, apiToken)) {
           return send(response, 403, { error: 'Missing or invalid workspace token' });
         }
       }
@@ -461,7 +491,7 @@ export async function startWorkspace({
         const docName = pathname.endsWith('/welcome') ? 'WELCOME.md' : 'GUIDE.md';
         const docPath = join(root, 'docs', docName);
         const markdown = existsSync(docPath) ? readFileSync(docPath, 'utf8') : '';
-        return send(response, 200, { version: APP_VERSION, name: docName, path: docPath, markdown });
+        return send(response, 200, { version: APP_VERSION, name: docName, markdown });
       }
       if (request.method === 'GET' && pathname === '/api/about') {
         const [install, herdr] = await Promise.all([
@@ -746,33 +776,66 @@ export async function startWorkspace({
       server.once('error', reject);
       server.listen(port, '127.0.0.1', resolveListen);
     });
-    store.recoverInterrupted();
-    control.recover();
+    // Only the primary instance may recover: a second instance sharing this state
+    // directory would otherwise mark the first one's live jobs interrupted.
+    if (instanceLock.primary) {
+      store.recoverInterrupted();
+      control.recover();
+    }
     origin = `http://127.0.0.1:${server.address().port}`;
+    cookieName = `jackalope_session_${server.address().port}`;
   } catch (error) {
     if (server.listening) server.close();
     await Promise.allSettled([control.close(), workbench.close()]);
     store.close();
+    instanceLock.release();
     throw error;
   }
 
-  return {
+  let hostTimer;
+  const workspace = {
     origin,
     token: apiToken,
     bootstrapUrl: `${origin}/auth?n=${bootstrapNonce}`,
-    close() {
+    close({ keepTerminals = false } = {}) {
+      clearInterval(hostTimer);
       closePromise ??= (async () => {
         const closed = new Promise((resolveClose) => server.close(resolveClose));
         const checks = [...running.values()];
         for (const { child } of checks) child.kill();
         await Promise.all(checks.map(({ finished }) => finished));
-        await Promise.allSettled([control.close(), workbench.close()]);
+        await Promise.allSettled([control.close(), workbench.close({ keepTerminals })]);
         await closed;
         store.close();
+        instanceLock.release();
       })();
       return closePromise;
     },
   };
+
+  if (Number.isSafeInteger(hostPid) && hostPid > 0 && hostPid !== process.pid) {
+    const hostAlive = () => {
+      try { process.kill(hostPid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+    };
+    let goneSince = null;
+    hostTimer = setInterval(async () => {
+      if (closePromise) return;
+      if (hostAlive()) { goneSince = null; return; }
+      goneSince ??= Date.now();
+      // Jobs run inside this server; let them finish rather than lose their results.
+      const busy = control.activeJobCount() + running.size;
+      if (busy > 0 && Date.now() - goneSince < hostDrainMaxMs) return;
+      clearInterval(hostTimer);
+      // Terminals live in the herdr daemon and are deliberately left running.
+      if (onHostGone) await onHostGone(workspace);
+      else {
+        await workspace.close({ keepTerminals: true }).catch(() => {});
+        process.exit(0);
+      }
+    }, hostWatchMs);
+    hostTimer.unref?.();
+  }
+  return workspace;
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

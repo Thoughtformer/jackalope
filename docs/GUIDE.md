@@ -143,7 +143,7 @@ Manage agents in **Accounts → CLI providers** (grouped under **Your agents**, 
 | Agent | How it installs (Windows) | How it signs in | Status command |
 |---|---|---|---|
 | **Claude Code** (`claude`) | `irm https://claude.ai/install.ps1 \| iex` | Opens documented browser sign-in (`claude auth login`) | `claude auth status` |
-| **Codex** (`codex`) | `npm install -g --prefix "$env:LOCALAPPDATA\Jackalope\tools" @openai/codex` (uses bundled `npm.cmd`) | Opens documented browser sign-in (`codex login`) | `codex login status` |
+| **Codex** (`codex`) | `npm install -g --prefix "$env:LOCALAPPDATA\Jackalope\tools" @openai/codex@0.179.0` (uses bundled `npm.cmd`) | Opens documented browser sign-in (`codex login`) | `codex login status` |
 | **Antigravity** (`agy`) | `irm https://antigravity.google/cli/install.ps1 \| iex` | Opens a visible terminal pane running `agy login` (OAuth cached in OS keyring; signs in inside the terminal, never a browser-wait dialog) | `agy login --status` |
 
 **Gemini CLI** (`gemini`, enterprise accounts only) and **Aider** (`aider`) are listed under **More agents** as manual-install entries with links to their official install pages. Neither has a documented sign-in status command in Jackalope, so they show **Installed** once detected.
@@ -434,3 +434,26 @@ Run `pwsh -NoProfile -File desktop\launch-showcase.ps1` (or `Jackalope.Desktop.e
 | Per-project profile & activity log | `<project>\jackalope.toml`, `<project>\.jackalope\activity.jsonl` |
 
 > **Details (developers):** On Linux/macOS, user data defaults to `$XDG_DATA_HOME/jackalope` (`~/.local/share/jackalope`) and can be overridden with `JACKALOPE_USER_DATA_DIR`. See [docs/STORAGE.md](STORAGE.md) for full storage details and [docs/DECISIONS.md](DECISIONS.md) for architecture notes.
+
+## 23. Running a large build
+
+Jackalope can run a lot of work at once without running away with your usage. These controls are on by default.
+
+- **Stop all runs** (next to *Usage mode*): pauses new work and stops every running job. Work is preserved. The same button becomes **Resume runs**, and resuming starts whatever was waiting.
+- **Limits**: 4 jobs at once, 60 job starts per hour, 90 minutes per job. A job past its time limit is stopped and keeps its work. Change them with `preference.save` and a `guard` object (`maxConcurrent`, `maxJobsPerHour`, `maxJobMinutes`, `swarm`).
+- **Waiting your turn**: `job.run` with `whenReady: true` queues a job behind the limits and starts it by itself when a slot frees up, instead of failing.
+- **Learning from results**: after an agent has finished at least 5 jobs of a kind on your project, its real success rate and speed can put it ahead of an otherwise equal agent, if it is clearly better. Pins, saved routes and remaining usage always win.
+- **Swarms**: an isolated workspace job that owns 3 or more separate paths, in a project with a `verify_command`, runs as a swarm: Neon coordinates, one lightweight worker per path, and Jackalope runs the verify command afterwards. For the `mux` command line, `mux task --swarm` does the same for Build tasks with 3 or more `--own-only` paths and an acceptance check; otherwise it says why the swarm was dropped. Turn swarms off with the `swarm` limit.
+- **Which model should be orchestrating**: set *Orchestrating model* next to *Usage mode*. Jackalope then says when moving up (repeated failures, hard open work, a pending swarm, a large plan) or down (routine bulk work, low usage) is worthwhile, and why. It only advises; you choose.
+
+## 24. Roles, backups and lean mode
+Every agent you give a role is told to read that role's charter, a file copied into the project's own `.agent/roles/` folder (never shared between projects). Each role is a team of professionals: its charter lists the occupations it holds (for example the Reviewer is a code auditor, security engineer, reliability engineer and release gatekeeper), what each is accountable for, and the named methods it applies. Charters also hold the role's workflow, quality bar and report format, and end with a shared lean-execution block: do the smallest change that meets the task, nothing extra.
+
+- **On/off switch.** At the top of **Project team** is an **Orchestration** switch. Off, Jackalope sends no role instructions, muster is disabled, and your team settings are kept; on, everything resumes. It is stored per project in `jackalope.toml` (`[team] enabled = false`), so one project's setting never affects another. Projects without the line are on.
+- **One-click team.** A new project starts with the recommended team already in `jackalope.toml`: the Orchestrator, Planner and Reviewer on the strongest agents, the Builder on Codex, the Explorer on Antigravity, and a different backup for each. Open **Project team** to change any of it, or press **Use recommended team** to reset it.
+- **Backups.** If a role's agent is not installed, not signed in, or almost out of usage, its backup covers the role until it is available again. A pane you assigned yourself is never swapped.
+- **Assigning by hand.** Library, Roles, pick a role, **Assign**, then choose the running agent. The agent is sent a short message pointing at its charter.
+- **Lean waivers.** Only the Orchestrator or you can lift a lean limit, by naming it in the task (`Lean waivers: tests (src/billing/*), reason: touches payment totals`). A waiver covers what it names, for that task only. Edited Library copies of a charter are kept as you wrote them, so a newer built-in version appears beside yours rather than replacing it.
+- **Automatic briefing.** Whatever agent holds the Orchestrator role is briefed with no prompt from you. Before its terminal launches, Jackalope writes every charter and the team roster into the project; the rule files every agent reads at startup (`AGENTS.md`, `GEMINI.md`) tell it to find its role in `.agent/muster.md` and follow its charter from the first prompt; and the first message typed into its terminal carries its standing orders. Assigning a role from the Library is saved to the project, so new sessions are briefed too. Claude Code does not read `AGENTS.md`, so the typed message is its channel.
+- **Muster (start a new project).** Open the project in its own folder, open a terminal for each agent, then open **Project team** and press **Use recommended team**, **Save**, and **Muster team**. Jackalope briefs each open agent. Then type one word to the Orchestrator: `muster`. It reads the roster and the project guides, asks any missing agent to open (`NEEDS PANE: <agent>`), confirms each agent is ready, sends each a short brief, and reports a one-table status. Nothing is built until you say go.
+- **Model per role.** Jobs sent to a role pick a model tier from the role (judgment roles deep, builder balanced, explorer fast), moved up for urgent work or repeated failures and down when that agent's usage is low.

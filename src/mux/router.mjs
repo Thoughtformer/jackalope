@@ -445,7 +445,53 @@ function checkEngineCap(engine, {
   return { capped: false, reason: null };
 }
 
+/**
+ * Chooses the engine and tier for an envelope. A swarm envelope goes to the configured coordinator
+ * (agy:neon-high) only when a swarm would actually pay for itself: Build work, enough independent
+ * owned paths, acceptance criteria to prove it, and a coordinator that has usage left. Otherwise
+ * the normal route is used and the result says the swarm was dropped and why, so the prompt never
+ * tells an engine to swarm when it cannot.
+ */
 export function selectRoute(envelope, routingConfig, options = {}) {
+  assertValidEnvelope(envelope);
+  if (envelope.swarm !== true) return { ...selectBaseRoute(envelope, routingConfig, options), swarm: false };
+  const settings = routingConfig?.swarm ?? {};
+  const minimum = Number(settings.min_independent_subtasks ?? 3);
+  const ownOnly = Array.isArray(envelope.own_only) ? envelope.own_only : [];
+  const acceptance = Array.isArray(envelope.acceptance) ? envelope.acceptance : [];
+  let dropped = null;
+  if (envelope.route) dropped = 'an explicit route was given';
+  else if (envelope.type !== 'Build') dropped = `${envelope.type} work is never swarmed`;
+  else if (!settings.coordinator) dropped = 'no swarm coordinator is configured';
+  else if (ownOnly.length < minimum) dropped = `it owns ${ownOnly.length} path(s) and a swarm needs ${minimum} or more`;
+  else if (settings.requires_verify_command !== false && acceptance.length === 0) dropped = 'there is no acceptance check to verify the result';
+  if (!dropped) {
+    const parsed = parseRouteSpec(settings.coordinator);
+    const blocked = (() => {
+      try { mapEngineToProviderId(parsed.engine, options.registry ?? loadTrustedRegistry()); } catch (error) { return error.message; }
+      const cap = checkEngineCap(parsed.engine, options);
+      return cap.capped ? `the coordinator is ${cap.reason}` : null;
+    })();
+    if (blocked) dropped = blocked;
+    else {
+      const resolved = resolveTierSpec(routingConfig, parsed.engine, parsed.tier);
+      return {
+        ...resolved,
+        spec: `${resolved.engine}:${resolved.tier}`,
+        attempt: 1,
+        signal: 'swarm',
+        switched: false,
+        swarm: true,
+        workerTier: settings.worker_tier ?? null,
+        reason: `swarm: ${ownOnly.length} independent paths, coordinated by ${resolved.engine}:${resolved.tier}`,
+      };
+    }
+  }
+  const base = selectBaseRoute(envelope, routingConfig, options);
+  return { ...base, swarm: false, swarmDropped: dropped, reason: `${base.reason}; swarm dropped because ${dropped}` };
+}
+
+function selectBaseRoute(envelope, routingConfig, options = {}) {
   assertValidEnvelope(envelope);
   const registry = options.registry ?? loadTrustedRegistry();
   const checked = (route) => {
@@ -526,11 +572,18 @@ export function mapEngineToProviderId(engine, registry = loadTrustedRegistry()) 
   throw new Error(`Engine "${engine}" has no executable headless adapter; see GUIDE §5.2`);
 }
 
+// A swarm's tool calls and turns include its workers', so the default caps grow with the number of
+// workers. A cap the envelope sets explicitly is respected exactly as written.
+const SWARM_TURNS_PER_WORKER = 5;
+const SWARM_TOOL_CALLS_PER_WORKER = 15;
+
 export function resolveEffectiveCaps(envelope, routingConfig) {
   const defaults = routingConfig?.caps?.[envelope.type] || {};
+  const workers = envelope.swarm === true && Array.isArray(envelope.own_only) ? envelope.own_only.length : 0;
+  const grown = (value, extra) => (value === undefined || value === null ? null : value + extra * workers);
   return {
-    max_turns: envelope.caps?.max_turns ?? defaults.max_turns ?? null,
-    max_tool_calls: envelope.caps?.max_tool_calls ?? defaults.max_tool_calls ?? null,
+    max_turns: envelope.caps?.max_turns ?? grown(defaults.max_turns, SWARM_TURNS_PER_WORKER),
+    max_tool_calls: envelope.caps?.max_tool_calls ?? grown(defaults.max_tool_calls, SWARM_TOOL_CALLS_PER_WORKER),
     max_minutes: envelope.caps?.max_minutes ?? defaults.max_minutes ?? null,
   };
 }
@@ -657,11 +710,11 @@ export async function launchTask(envelope, {
     }
   }
 
-  const caps = resolveEffectiveCaps(envelope, config);
+  const caps = resolveEffectiveCaps({ ...envelope, swarm: route.swarm === true }, config);
   const priorFailure = envelope.parent
     ? path.relative(resolvedProjectDir, failureReportPath(resolvedProjectDir, envelope.parent))
     : null;
-  const prompt = renderEnvelopeMessage(envelope, { caps, priorFailurePath: priorFailure });
+  const prompt = renderEnvelopeMessage({ ...envelope, swarm: route.swarm === true }, { caps, priorFailurePath: priorFailure });
 
   if (route.engine === 'chat') {
     return {

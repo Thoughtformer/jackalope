@@ -74,7 +74,19 @@ function runWingetGitInstall({ env = process.env, timeoutMs = 300_000 } = {}) {
   });
 }
 
-export async function installGitWithWinget({
+// A second click while winget is still working must not start a second installer.
+let gitInstallInFlight = null;
+
+export function installGitWithWinget(options = {}) {
+  if (gitInstallInFlight) return gitInstallInFlight;
+  const run = installGitWithWingetOnce(options);
+  gitInstallInFlight = run;
+  const clear = () => { if (gitInstallInFlight === run) gitInstallInFlight = null; };
+  run.then(clear, clear);
+  return run;
+}
+
+async function installGitWithWingetOnce({
   consent = false,
   projectRoot = null,
   env = process.env,

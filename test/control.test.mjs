@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
 import { routeJob, initialPreferences, workflows } from '../src/workflows.mjs';
-import { checkWorktreeOwnership, createJobWorktree, initVersionHistory, normalizeAllowedPaths } from '../src/git-workspace.mjs';
+import { checkWorktreeOwnership, snapshotWorktree, createJobWorktree, initVersionHistory, normalizeAllowedPaths } from '../src/git-workspace.mjs';
 import { readAllocation } from '../src/allocation.mjs';
 
 const providers = [
@@ -20,14 +20,29 @@ const providers = [
 
 const result = (text = 'Fixture output') => ({ ok: true, text, exitCode: 0, usage: { inputTokens: 2, outputTokens: 3 }, sessionId: 'fixture-session' });
 
-async function fixture(t, runProvider = async () => result(), { root = process.cwd() } = {}) {
+// Removes only the worktrees and branches this fixture's jobs created.
+function removeJobWorktrees(root, stateDirectory) {
+  const worktrees = join(stateDirectory, 'worktrees');
+  // A temporary root that is already deleted took its worktree records with it.
+  if (!existsSync(worktrees) || !existsSync(root)) return;
+  for (const id of readdirSync(worktrees)) {
+    execFileSync('git', ['-C', root, 'worktree', 'remove', '--force', join(worktrees, id)]);
+    execFileSync('git', ['-C', root, 'branch', '-q', '-D', `jackalope/${id}`]);
+  }
+}
+
+async function fixture(t, runProvider = async () => result(), { root = process.cwd(), ...extra } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-control-'));
   const base = openStore(':memory:');
-  const control = createControl({ root, base, stateDirectory: dir,
-    adapters: { discoverProviders: async () => providers, runProvider } });
+  const control = createControl({ root, base, stateDirectory: dir, ...extra,
+    adapters: { discoverProviders: async () => providers, runProvider,
+      // Keep the suite independent of the developer's real Claude Code files.
+      readClaudeRateLimits: () => null, readClaudeLocalUsage: () => null,
+      inspectClaudeStatusLine: () => ({ kind: 'none', stale: false, command: null }) } });
   t.after(async () => {
     await control.close();
     base.close();
+    removeJobWorktrees(root, dir);
   });
   await control.refresh();
   const note = await control.handle('note.add', { text: 'Project decision and objective' });
@@ -275,4 +290,118 @@ test('job.verify loads jackalope.toml from trusted repo root, labels project che
   await bareFx.control.handle('job.run', { jobId: bareJob.id });
   await waitFor(bareFx.control, bareJob.id, 'completed');
   await assert.rejects(bareFx.control.handle('job.verify', { jobId: bareJob.id }), { statusCode: 400 });
+});
+
+test('owning three disjoint paths with a project verify command launches a swarm with the coordinator tier', async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'jackalope-swarm-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true, maxRetries: 4 }));
+  for (const area of ['a', 'b', 'c']) { mkdirSync(join(repo, area)); writeFileSync(join(repo, area, 'x.txt'), area); }
+  writeFileSync(join(repo, 'jackalope.toml'), `verify_command = [${JSON.stringify(process.execPath)}, "--version"]\n`, 'utf8');
+  initVersionHistory(repo);
+  const requests = [];
+  const { control, note } = await fixture(t, async (request) => { requests.push(request); return result(); }, { root: repo });
+
+  const swarm = await control.handle('job.create', { noteId: note.id, providerId: 'gemini', access: 'workspace', isolate: true, allowedPaths: ['a', 'b', 'c'], requireSignoff: false });
+  assert.equal(swarm.independentSubtasks, 3);
+  assert.deepEqual(swarm.verifyCommand, [process.execPath, '--version']);
+  await control.handle('job.approve', { jobId: swarm.id });
+  await control.handle('job.run', { jobId: swarm.id });
+  const done = await waitFor(control, swarm.id, 'completed');
+  assert.equal(done.swarm, true);
+  assert.equal(done.model, 'gemini-neon-high');
+  assert.match(done.routeReason, /swarm launched/);
+  assert.match(requests[0].prompt, /Swarm run chosen by the router/);
+  assert.match(requests[0].prompt, /at most 3 independent subtasks/);
+
+  // Two owned paths is not enough to pay for a swarm, and a bad count is refused.
+  const small = await control.handle('job.create', { noteId: note.id, providerId: 'gemini', access: 'workspace', isolate: true, allowedPaths: ['a', 'b'], requireSignoff: false });
+  await control.handle('job.approve', { jobId: small.id });
+  await control.handle('job.run', { jobId: small.id });
+  assert.equal((await waitFor(control, small.id, 'completed')).swarm, false);
+  await assert.rejects(control.handle('job.create', { noteId: note.id, independentSubtasks: 99 }), { statusCode: 400 });
+});
+
+test('files the app wrote before launch are not blamed on the agent, but any later change to them is', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'jackalope-baseline-'));
+  try {
+    mkdirSync(join(repo, 'a'));
+    writeFileSync(join(repo, 'a', 'x.txt'), 'x');
+    initVersionHistory(repo);
+    writeFileSync(join(repo, 'AGENTS.md'), 'kit v1');
+    const baseline = snapshotWorktree(repo);
+    assert.deepEqual(Object.keys(baseline), ['AGENTS.md']);
+    const check = () => checkWorktreeOwnership(repo, ['a'], null, baseline);
+    assert.equal(check().passed, true);
+    writeFileSync(join(repo, 'a', 'x.txt'), 'changed by the agent');
+    assert.equal(check().passed, true);
+    writeFileSync(join(repo, 'AGENTS.md'), 'kit v1 plus agent edit');
+    assert.deepEqual(check().disallowed, ['AGENTS.md']);
+    writeFileSync(join(repo, 'AGENTS.md'), 'kit v1');
+    writeFileSync(join(repo, 'other.txt'), 'outside');
+    assert.deepEqual(check().disallowed, ['other.txt']);
+    assert.deepEqual(checkWorktreeOwnership(repo, ['a'], null).disallowed.sort(), ['AGENTS.md', 'other.txt']);
+  } finally {
+    rmSync(repo, { recursive: true, force: true, maxRetries: 4 });
+  }
+});
+
+test('the run guard pauses dispatch, enforces limits, stops runaway jobs and the kill switch aborts running work', async (t) => {
+  let release;
+  const aborted = [];
+  const { control, note } = await fixture(t, (request) => new Promise((resolve) => {
+    request.signal.addEventListener('abort', () => { aborted.push(true); resolve({ ok: false, error: 'aborted' }); });
+    release = () => resolve(result('finished'));
+  }));
+  const make = async () => control.handle('job.create', { noteId: note.id, task: 'implementation', requireSignoff: false });
+
+  // Paused: nothing starts, and resuming allows it again.
+  await control.handle('preference.save', { preferences: { guard: { paused: true } } });
+  const first = await make();
+  await assert.rejects(control.handle('job.run', { jobId: first.id }), /paused/);
+  await control.handle('runs.resume', {});
+  // Concurrency limit of 1.
+  await control.handle('preference.save', { preferences: { guard: { maxConcurrent: 1 } } });
+  await control.handle('job.run', { jobId: first.id });
+  const second = await make();
+  await assert.rejects(control.handle('job.run', { jobId: second.id }), /already running \(limit 1\)/);
+  await assert.rejects(control.handle('preference.save', { preferences: { guard: { maxConcurrent: 500 } } }), { statusCode: 400 });
+
+  // The kill switch pauses, aborts the running job and reports what it did.
+  const stopped = await control.handle('runs.stopAll', {});
+  assert.deepEqual(stopped, { paused: true, stopped: 1 });
+  assert.equal(control.snapshot().jobs.find((job) => job.id === first.id).status, 'cancelled');
+  await delay(300);
+  // Either the provider had not started yet (and never will) or it was told to stop.
+  assert.ok(aborted.length === 1 || release === undefined);
+  assert.equal(control.snapshot().preferences.guard.paused, true);
+  await assert.rejects(control.handle('job.run', { jobId: second.id }), /paused/);
+  release?.();
+});
+
+test('a job that runs past the time limit is stopped and keeps its work', async (t) => {
+  const { control, note } = await fixture(t, (request) => new Promise((resolve) => {
+    request.signal.addEventListener('abort', () => resolve({ ok: false, error: 'aborted' }));
+  }), { jobLimitMs: 40 });
+  const job = await control.handle('job.create', { noteId: note.id, task: 'implementation', requireSignoff: false });
+  await control.handle('job.run', { jobId: job.id });
+  const ended = await waitFor(control, job.id, 'failed');
+  assert.equal(ended.timedOut, true);
+  assert.match(JSON.stringify(control.snapshot().events), /run limit/);
+});
+
+test('the snapshot recommends a model switch from the work in flight and the model the person says is running', async (t) => {
+  const { control, note } = await fixture(t, async () => ({ ok: false, error: 'boom' }));
+  assert.equal(control.snapshot().modelAdvice.switch, false);
+  await control.handle('preference.save', { preferences: { orchestratorModel: 'Sonnet' } });
+  for (let index = 0; index < 2; index += 1) {
+    const job = await control.handle('job.create', { noteId: note.id, task: 'implementation', requireSignoff: false });
+    await control.handle('job.run', { jobId: job.id });
+    await waitFor(control, job.id, 'failed');
+  }
+  const advice = control.snapshot().modelAdvice;
+  assert.deepEqual([advice.recommended, advice.switch, advice.direction], ['deep', true, 'up']);
+  assert.match(advice.reasons[0], /2 recent implementation jobs failed/);
+  await control.handle('preference.save', { preferences: { orchestratorModel: 'Opus' } });
+  assert.equal(control.snapshot().modelAdvice.switch, false);
+  await assert.rejects(control.handle('preference.save', { preferences: { orchestratorModel: 'x'.repeat(200) } }), { statusCode: 400 });
 });

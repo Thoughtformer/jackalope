@@ -1,20 +1,61 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { appendActivity } from './activity-record.mjs';
 import { backupConfigFile } from './allocation-config.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { inspectManagedFile, readLock } from './mux/kit.mjs';
 import { DEFAULT_PROTECTED_PATHS, TEAM_ROLES, loadProjectProfile, normalizeAgentId, parseProjectProfile } from './project-profile.mjs';
 
-export const ROLE_LABELS = { planner: 'Planner', builder: 'Builder', explorer: 'Explorer', reviewer: 'Reviewer' };
+export const ROLE_LABELS = { orchestrator: 'Orchestrator', planner: 'Planner', builder: 'Builder', explorer: 'Explorer', reviewer: 'Reviewer' };
+// Charters live inside the project (.agent/roles) so the agent can actually read them, and so one
+// project's copy can never leak into, or be changed by, another project.
 export const ROLE_FILES = {
-  planner: 'kit/roles/planner-checker.md',
-  builder: 'kit/roles/builder.md',
-  explorer: 'kit/roles/explorer.md',
-  reviewer: 'kit/roles/reviewer.md',
+  orchestrator: '.agent/roles/orchestrator.md',
+  planner: '.agent/roles/planner-checker.md',
+  builder: '.agent/roles/builder.md',
+  explorer: '.agent/roles/explorer.md',
+  reviewer: '.agent/roles/reviewer.md',
 };
+const KIT_ROLES = fileURLToPath(new URL('../kit/roles', import.meta.url));
+const KIT_COMMON = fileURLToPath(new URL('../kit/ROLE_COMMON.md', import.meta.url));
+const sha12 = (text) => createHash('sha256').update(text).digest('hex').slice(0, 12);
+const ROLE_MARKER = /^<!-- jackalope:role ([0-9a-f]{12}) -->\n/;
+
+/**
+ * Copies each role's charter into the project. The user's library copy wins over the shipped one.
+ * A copy Jackalope wrote is refreshed when the source changes; a file the user edited, or wrote
+ * themselves, is never overwritten. Returns the project-relative paths it wrote.
+ */
+export function ensureRoleFiles(root, roles, { libraryDir = null, kitRolesDir = KIT_ROLES, commonFile = KIT_COMMON } = {}) {
+  const written = [];
+  const common = existsSync(commonFile) ? readFileSync(commonFile, 'utf8').replace(/\r\n/g, '\n') : '';
+  for (const role of roles) {
+    const relative = ROLE_FILES[role];
+    if (!relative) continue;
+    const name = basename(relative);
+    const source = [libraryDir && join(libraryDir, name), join(kitRolesDir, name)].find((file) => file && existsSync(file));
+    if (!source) continue;
+    // Every charter ends with the same lean-execution block, so the rule and its override live in one place.
+    const body = readFileSync(source, 'utf8').replace(/\r\n/g, '\n').replace(/\s*$/, '\n') + (common ? `\n${common.trim()}\n` : '');
+    const sha = sha12(body);
+    const target = join(root, relative);
+    if (existsSync(target)) {
+      const current = readFileSync(target, 'utf8').replace(/\r\n/g, '\n');
+      const marker = current.match(ROLE_MARKER);
+      if (!marker || sha12(current.slice(marker[0].length)) !== marker[1] || marker[1] === sha) continue;
+    }
+    mkdirSync(dirname(target), { recursive: true });
+    const temp = `${target}.${process.pid}.tmp`;
+    writeFileSync(temp, `<!-- jackalope:role ${sha} -->\n${body}`, 'utf8');
+    renameSync(temp, target);
+    written.push(relative);
+  }
+  return written;
+}
 /** allocation.toml route names that stand in for each role when no [team] entry exists. */
-export const ROLE_TASKS = { planner: 'architecture', builder: 'implementation', explorer: 'research', reviewer: 'review' };
+export const ROLE_TASKS = { orchestrator: 'strategy', planner: 'architecture', builder: 'implementation', explorer: 'research', reviewer: 'review' };
 export const WORKFLOWS = ['plan-build-verify-review', 'plan-build-verify', 'build-only'];
 export const RESOLUTION_ORDER = [
   '1. Pane assignment in the app',
@@ -91,11 +132,11 @@ function allocationRouteFor(role, allocation, registry) {
  * Resolve who plays each role, and which rule decided it.
  * paneAssignments: { planner?: agentId, ... } from the app's open panes.
  */
-export function resolveTeam({ profile, allocation = null, registry = null, paneAssignments = {} } = {}) {
+export function resolveTeam({ profile, allocation = null, registry = null, paneAssignments = {}, unavailable = {} } = {}) {
   const team = profile?.team ?? null;
   const profileAgents = (profile?.agents ?? []).map((a) => normalizeAgentId(a, registry));
   const roles = {};
-  const defaults = { planner: profileAgents[0], builder: profileAgents[1] ?? profileAgents[0], explorer: profileAgents[2] ?? profileAgents[0] };
+  const defaults = { orchestrator: profileAgents[0], planner: profileAgents[0], builder: profileAgents[1] ?? profileAgents[0], explorer: profileAgents[2] ?? profileAgents[0] };
   defaults.reviewer = profileAgents.find((a) => a !== defaults.builder) ?? profileAgents[0];
   for (const role of TEAM_ROLES) {
     const pane = paneAssignments?.[role] ? normalizeAgentId(paneAssignments[role], registry) : null;
@@ -107,9 +148,49 @@ export function resolveTeam({ profile, allocation = null, registry = null, paneA
       if (routed) { agent = routed; rule = 'allocation'; why = `[routes] ${ROLE_TASKS[role]} in allocation.toml.`; }
       else if (defaults[role]) { agent = defaults[role]; rule = 'default'; why = 'Default from the project agents list.'; }
     }
-    roles[role] = { role, label: ROLE_LABELS[role], agent, rule, why, charter: ROLE_FILES[role], teamValue: team?.[role] ?? null };
+    // A backup takes over when the primary agent is unavailable or out of usage. A pane the person
+    // chose themselves is never swapped out from under them.
+    const backup = team?.backup?.[role] ?? null;
+    let usedBackup = false;
+    if (agent && rule !== 'pane' && unavailable[agent] && backup && !unavailable[backup]) {
+      why = `The primary (${agent}) is unavailable: ${unavailable[agent]}. The backup (${backup}) is covering.`;
+      agent = backup; rule = 'backup'; usedBackup = true;
+    }
+    roles[role] = { role, label: ROLE_LABELS[role], agent, rule, why, charter: ROLE_FILES[role], teamValue: team?.[role] ?? null, backup, usedBackup };
   }
   return roles;
+}
+
+// ---- recommended team -------------------------------------------------------------------
+
+// Who is best placed for each role when they are available: reasoning-heavy roles to Claude,
+// well-specified building to Codex, broad cheap reading to Antigravity (Gemini). Any other agent
+// is tried last, in the order given, so a custom agent can still fill a role.
+const ROLE_PREFERENCE = {
+  orchestrator: ['claude', 'codex', 'agy'],
+  planner: ['claude', 'codex', 'agy'],
+  builder: ['codex', 'agy', 'claude'],
+  explorer: ['agy', 'codex', 'claude'],
+  reviewer: ['claude', 'codex', 'agy'],
+};
+
+/**
+ * One-click team for whichever agents are ready: a primary and a backup per role. The reviewer
+ * differs from the builder whenever two agents exist, and a backup is never the primary itself.
+ * @param {string[]} available agent ids that are installed, signed in and not out of usage
+ */
+export function recommendTeam(available) {
+  const ids = [...new Set((available ?? []).map((id) => String(id).trim().toLowerCase()).filter(Boolean))];
+  const order = (role) => [...new Set([...ROLE_PREFERENCE[role].filter((id) => ids.includes(id)), ...ids])];
+  const team = {};
+  const backup = {};
+  for (const role of TEAM_ROLES) {
+    let candidates = order(role);
+    if (role === 'reviewer' && team.builder && ids.length >= 2) candidates = candidates.filter((id) => id !== team.builder);
+    team[role] = role === 'planner' && team.orchestrator ? team.orchestrator : (candidates[0] ?? null);
+    backup[role] = order(role).filter((id) => id !== team[role] && !(role === 'reviewer' && id === team.builder && ids.length >= 2))[0] ?? null;
+  }
+  return { team, backup };
 }
 
 // ---- jackalope.toml editing -------------------------------------------------------------
@@ -185,6 +266,19 @@ export function saveProjectProfile(root, edits = {}, { registry = null, actor = 
       if (v) set('team', role, q(normalizeAgentId(v, registry)), `team.${role}`);
       else unset('team', role, `team.${role}`);
     }
+    if (edits.team.backup && typeof edits.team.backup === 'object') {
+      for (const role of TEAM_ROLES) {
+        if (!(role in edits.team.backup)) continue;
+        const v = edits.team.backup[role];
+        const id = v ? normalizeAgentId(v, registry) : null;
+        if (same(id, current?.team?.backup?.[role])) continue;
+        if (id) set('team.backup', role, q(id), `team.backup.${role}`);
+        else unset('team.backup', role, `team.backup.${role}`);
+      }
+    }
+    if ('enabled' in edits.team && typeof edits.team.enabled === 'boolean' && edits.team.enabled !== (current?.team?.enabled !== false)) {
+      set('team', 'enabled', edits.team.enabled ? 'true' : 'false', 'team.enabled');
+    }
     if ('workflow' in edits.team && !same(edits.team.workflow || null, current?.team?.workflow)) {
       if (edits.team.workflow) set('team', 'workflow', q(String(edits.team.workflow).slice(0, 80)), 'team.workflow');
       else unset('team', 'workflow', 'team.workflow');
@@ -220,13 +314,81 @@ export function saveProjectProfile(root, edits = {}, { registry = null, actor = 
 
 // ---- role preamble ----------------------------------------------------------------------
 
+export const ROSTER_FILE = '.agent/muster.md';
+
+// The Orchestrator's standing orders, typed with its first message so they reach it even before it opens its charter.
+const ORCHESTRATOR_BRIEF = ' You lead; you do not build. Read the project guides before anything else. Delegate by cost with `mux task` (use --dry-run first), never `hc run --bg`. Swarm only for 3+ independent paths on disjoint files with a proving command. Watch usage and honor Stop all runs and the run limits. Retry once per tier, only from a failure report. Only you and the user can waive a lean limit, in the task file. Never touch another project. Say when a different model would help. Do not start building until the user says go. When the user says "muster", run the Muster procedure in your charter.';
+
+/**
+ * The project's team roster, read by every agent at muster. It records who holds which role and how
+ * to reach them, never who is online (that changes constantly; `hc ls` answers it). Pure and
+ * deterministic so it is rewritten only when the team really changes.
+ */
+/** One line per agent listing every role it holds, so an agent finds itself by its own name. */
+function whoIsWho(roles) {
+  const byAgent = new Map();
+  for (const role of TEAM_ROLES) {
+    const agent = roles[role]?.agent;
+    if (agent) byAgent.set(agent, [...(byAgent.get(agent) ?? []), role]);
+  }
+  return [...byAgent].map(([agent, held]) => `- ${agent}: ${held.map((r) => `${ROLE_LABELS[r]} (\`${ROLE_FILES[r]}\`)`).join(', ')}`);
+}
+
+/** Writes the roster only when the team changed. Returns its project-relative path. */
+export function writeRoster(root, { roles, profile }) {
+  const text = buildMusterRoster({ roles, project: basename(root), profile });
+  const file = join(root, ROSTER_FILE);
+  let current = null;
+  try { current = readFileSync(file, 'utf8'); } catch {}
+  if (current !== text) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text, 'utf8'); }
+  return ROSTER_FILE;
+}
+
+/**
+ * Everything an agent needs on disk before its first prompt: a charter for every assigned role and the
+ * roster. Does nothing when the project has no team or orchestration is switched off.
+ */
+export function prepareProjectTeam(root, { roles, profile }, { libraryDir = null } = {}) {
+  if (!profile?.found || !profile.team || profile.team.enabled === false) return { prepared: false, files: [], roster: null };
+  const assigned = TEAM_ROLES.filter((r) => roles[r]?.agent);
+  const files = ensureRoleFiles(root, assigned, { libraryDir });
+  return { prepared: true, files, roster: writeRoster(root, { roles, profile }) };
+}
+
+export function buildMusterRoster({ roles, project, profile }) {
+  const row = (role) => {
+    const r = roles[role] ?? {};
+    return `| ${ROLE_LABELS[role]} | ${r.agent ?? '(unassigned)'} | ${r.backup ?? '-'} | \`${ROLE_FILES[role]}\` |`;
+  };
+  const list = (v) => (v?.length ? v.join(', ') : '(none set)');
+  return [
+    `# Team roster: ${project}`,
+    '',
+    'Written by Jackalope for this project only. Do not edit; change the team in Project team.',
+    '',
+    '| Role | Agent | Backup | Charter |',
+    '|---|---|---|---|',
+    ...TEAM_ROLES.map(row),
+    '',
+    '## Who is who',
+    ...whoIsWho(roles),
+    '',
+    `- Verify: ${profile?.verifyCommand?.length ? profile.verifyCommand.join(' ') : '(none set)'}`,
+    `- Owned paths: ${list(profile?.ownedPaths)}`,
+    `- Protected paths: ${list(profile?.protectedPaths)}`,
+    '',
+    'Reach a teammate with `hc ls`, `hc send <target> "<message>"`, then confirm with `hc read <target>`. Work for this project stays in this folder; never read or write another project.',
+    '',
+  ].join('\n');
+}
+
 export function buildRolePreamble({ role, roles, project, profile, update = false }) {
   const list = (roles ?? [role]).filter(Boolean);
   const owned = profile?.ownedPaths?.length ? profile.ownedPaths.join(', ') : '(none set)';
   const verify = profile?.verifyCommand?.length ? profile.verifyCommand.join(' ') : '(none set)';
   const names = list.map((r) => ROLE_LABELS[r]).join(' and ');
   const head = update ? `Settings changed. You are now the ${names} for ${project}.` : `You are the ${names} for ${project}.`;
-  return `${head} Charter: ${list.map((r) => ROLE_FILES[r]).join(', ')}. Owned paths: ${owned}. Verify: ${verify}. Reply "ready" and wait for a task.`
+  return `${head} Read your charter now and follow it: ${list.map((r) => ROLE_FILES[r]).join(', ')}. Work lean: the smallest change that meets the task, nothing extra. Only the Orchestrator or the user can waive a lean limit, and only by naming it in the task; your role's scope always comes first. Team roster: ${ROSTER_FILE}.${list.includes('orchestrator') ? ORCHESTRATOR_BRIEF : ''} Owned paths: ${owned}. Verify: ${verify}. Reply "ready" and wait for a task.`
     .replace(/[\r\n]+/g, ' ');
 }
 

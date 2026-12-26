@@ -13,11 +13,40 @@ export function isShellPromptLine(line) {
   return /^PS .*?>\s*$/i.test(line) || /^[A-Z]:\\.*>\s*$/i.test(line);
 }
 
+const COMMAND_AGENT_RE = /^(codex|claude|gemini|agy|grok)(?:\.exe)?(?=\s|$)/i;
+
+/**
+ * Anchor a banner regex to the start of a trimmed terminal row so roster or
+ * log text mentioning an agent name mid-line cannot match.
+ * @param {RegExp} pattern
+ * @returns {RegExp}
+ */
+function anchorToRowStart(pattern) {
+  const source = pattern.source.startsWith('^') ? pattern.source : `^(?:${pattern.source})`;
+  const flags = pattern.flags.replace(/[gy]/g, '');
+  return new RegExp(source, flags);
+}
+
+/**
+ * Extract an agent-name hint from a submitted command line only when no agent
+ * identity is already established for the pane.
+ *
+ * @param {string} command
+ * @param {{ currentAgent?: string, startedAgent?: string }} [state]
+ * @returns {string | undefined}
+ */
+export function detectCommandAgentHint(command, { currentAgent, startedAgent } = {}) {
+  if (currentAgent || startedAgent) return undefined;
+  if (typeof command !== 'string') return undefined;
+  return command.trimStart().match(COMMAND_AGENT_RE)?.[1]?.toLowerCase();
+}
+
 /**
  * Resolve the active agent identity for a terminal pane.
  *
  * A pane keeps the identity of the agent the user (or Jackalope) started in it
- * until the terminal returns to a shell prompt. Output from `hc ls`, `hc read`,
+ * until the terminal returns to a shell prompt on consecutive polls with no
+ * banner for the current agent. Output from `hc ls`, `hc read`, roster text,
  * or delegation commands mentioning other agents must never rename the pane.
  *
  * @param {{
@@ -26,37 +55,104 @@ export function isShellPromptLine(line) {
  *   agentHint?: string,
  *   rows: string[],
  *   agentBanners: Record<string, RegExp>,
+ *   consecutiveShellPrompts?: number,
+ *   requiredShellPrompts?: number,
  * }} input
- * @returns {{ agent: string | undefined, shellPrompt: boolean, clearHint: boolean, clearStarted: boolean }}
+ * @returns {{ agent: string | undefined, shellPrompt: boolean, clearHint: boolean, clearStarted: boolean, consecutiveShellPrompts: number }}
  */
-export function resolvePaneAgent({ currentAgent, startedAgent, agentHint, rows, agentBanners }) {
+export function resolvePaneAgent({
+  currentAgent,
+  startedAgent,
+  agentHint,
+  rows,
+  agentBanners,
+  consecutiveShellPrompts = 0,
+  requiredShellPrompts = 2,
+}) {
   const last = [...rows].reverse().find((row) => row.trim()) ?? '';
-  const shellPrompt = isShellPromptLine(last);
-  if (shellPrompt) {
-    return { agent: undefined, shellPrompt: true, clearHint: true, clearStarted: true };
-  }
+  const hasShellPrompt = isShellPromptLine(last);
 
   // Once a pane has an established agent (either explicitly started or previously detected),
-  // keep that identity until the session returns to a shell prompt.
+  // keep that identity until a shell prompt appears as the last row on consecutive polls
+  // with no banner for the current agent visible.
   const locked = startedAgent || currentAgent;
   if (locked) {
-    return { agent: locked, shellPrompt: false, clearHint: true, clearStarted: false };
+    const lockedBanner = agentBanners[locked];
+    const hasCurrentBanner = Boolean(
+      lockedBanner && rows.some((row) => anchorToRowStart(lockedBanner).test(row.trimStart())),
+    );
+    if (hasShellPrompt && !hasCurrentBanner) {
+      const nextCount = consecutiveShellPrompts + 1;
+      if (nextCount >= requiredShellPrompts) {
+        return {
+          agent: undefined,
+          shellPrompt: true,
+          clearHint: true,
+          clearStarted: true,
+          consecutiveShellPrompts: nextCount,
+        };
+      }
+      return {
+        agent: locked,
+        shellPrompt: false,
+        clearHint: true,
+        clearStarted: false,
+        consecutiveShellPrompts: nextCount,
+      };
+    }
+    return {
+      agent: locked,
+      shellPrompt: false,
+      clearHint: true,
+      clearStarted: false,
+      consecutiveShellPrompts: 0,
+    };
+  }
+
+  if (hasShellPrompt) {
+    return {
+      agent: undefined,
+      shellPrompt: true,
+      clearHint: true,
+      clearStarted: true,
+      consecutiveShellPrompts: consecutiveShellPrompts + 1,
+    };
   }
 
   if (agentHint) {
-    return { agent: agentHint, shellPrompt: false, clearHint: false, clearStarted: false };
+    return {
+      agent: agentHint,
+      shellPrompt: false,
+      clearHint: false,
+      clearStarted: false,
+      consecutiveShellPrompts: 0,
+    };
   }
 
-  // Only scan banners when no agent identity has been established yet.
+  // Only scan row-start-anchored banners when no agent identity has been established yet.
   for (const row of rows) {
+    const trimmed = row.trimStart();
+    if (!trimmed) continue;
     for (const [agent, pattern] of Object.entries(agentBanners)) {
-      if (pattern.test(row)) {
-        return { agent, shellPrompt: false, clearHint: true, clearStarted: false };
+      if (anchorToRowStart(pattern).test(trimmed)) {
+        return {
+          agent,
+          shellPrompt: false,
+          clearHint: true,
+          clearStarted: false,
+          consecutiveShellPrompts: 0,
+        };
       }
     }
   }
 
-  return { agent: undefined, shellPrompt: false, clearHint: false, clearStarted: false };
+  return {
+    agent: undefined,
+    shellPrompt: false,
+    clearHint: false,
+    clearStarted: false,
+    consecutiveShellPrompts: 0,
+  };
 }
 
 const NEEDS_PANE_RE = /^\s*NEEDS PANE:\s*([a-z0-9][a-z0-9-]{0,47})\s*$/i;
@@ -74,14 +170,58 @@ export function detectNeedsPaneMarker(rows) {
   return null;
 }
 
+/** @type {RegExp[]} */
+export const DEFAULT_NEEDS_YOU_PATTERNS = [
+  /\[y\/n\]/i,
+  /\(y\/n\)/i,
+  /\bpress enter(?:\s+to\s+(?:continue|confirm|proceed))?/i,
+];
+
+/** @type {Record<string, RegExp[]>} */
+export const AGENT_NEEDS_YOU_PATTERNS = {
+  claude: [
+    /do you want to proceed\?/i,
+    /do you trust the files in this folder\?/i,
+    /is this a project you created or one you trust\?/i,
+  ],
+  'claude-code': [
+    /do you want to proceed\?/i,
+    /do you trust the files in this folder\?/i,
+    /is this a project you created or one you trust\?/i,
+  ],
+  codex: [
+    /would you like to (?:run the following command|make the following edits)\?/i,
+    /do you trust the contents of this directory\?/i,
+    /approve (?:this )?(?:command|patch|edit|action)\?/i,
+  ],
+  agy: [
+    /do you trust this workspace\?/i,
+    /approve tool call:/i,
+    /allow this command\?/i,
+  ],
+  gemini: [
+    /do you trust this (?:folder|workspace|directory)\?/i,
+    /allow execution of/i,
+  ],
+};
+
 /**
- * Check whether terminal prompt text matches generic or agent-specific needs-you patterns.
+ * Check whether terminal prompt text matches built-in approval/feedback prompts,
+ * per-agent prompts, or manifest-supplied needsYouPatterns.
  * @param {string} text
- * @param {{ attentionPattern?: RegExp | null, agentPatterns?: Array<RegExp | string> }} [options]
+ * @param {{ agent?: string, attentionPattern?: RegExp | null, agentPatterns?: Array<RegExp | string> }} [options]
  * @returns {boolean}
  */
-export function matchesNeedsYouPrompt(text, { attentionPattern = null, agentPatterns = [] } = {}) {
+export function matchesNeedsYouPrompt(text, { agent, attentionPattern = null, agentPatterns = [] } = {}) {
   if (typeof text !== 'string' || !text.trim()) return false;
+  for (const pattern of DEFAULT_NEEDS_YOU_PATTERNS) {
+    if (pattern.test(text)) return true;
+  }
+  if (agent && Object.hasOwn(AGENT_NEEDS_YOU_PATTERNS, agent)) {
+    for (const pattern of AGENT_NEEDS_YOU_PATTERNS[agent]) {
+      if (pattern.test(text)) return true;
+    }
+  }
   if (attentionPattern && attentionPattern.test(text)) return true;
   for (const entry of agentPatterns) {
     if (!entry) continue;
@@ -93,4 +233,74 @@ export function matchesNeedsYouPrompt(text, { attentionPattern = null, agentPatt
     }
   }
   return false;
+}
+
+export const DEFAULT_STALL_THRESHOLD_MS = 90_000;
+export const DEFAULT_STALL_AFTER_NUDGE_MS = 60_000;
+
+/**
+ * Decide whether a silent agent terminal pane needs a nudge or is stalled.
+ *
+ * @param {{
+ *   now: number,
+ *   lastOutputAt: number,
+ *   hasApprovalPrompt: boolean,
+ *   taskOpen: boolean,
+ *   nudgedAt: number,
+ *   thresholdMs?: number,
+ *   stalledAfterNudgeMs?: number,
+ * }} input
+ * @returns {'none' | 'nudge' | 'stalled'}
+ */
+export function stallDecision({
+  now,
+  lastOutputAt,
+  hasApprovalPrompt,
+  taskOpen,
+  nudgedAt,
+  thresholdMs = DEFAULT_STALL_THRESHOLD_MS,
+  stalledAfterNudgeMs = DEFAULT_STALL_AFTER_NUDGE_MS,
+}) {
+  if (hasApprovalPrompt || !taskOpen) return 'none';
+  if (!Number.isFinite(now) || !Number.isFinite(lastOutputAt) || lastOutputAt <= 0) return 'none';
+  if (nudgedAt && nudgedAt > lastOutputAt) {
+    return now - nudgedAt >= stalledAfterNudgeMs ? 'stalled' : 'none';
+  }
+  if (now - lastOutputAt >= thresholdMs) return 'nudge';
+  return 'none';
+}
+
+export const BUSY_STREAK_MS = 2000;
+export const BUSY_GAP_MS = 1500;
+export const BUSY_INDICATOR_FRESH_MS = 3000;
+export const REALERT_QUIET_MS = 30_000;
+
+/**
+ * Extend or restart the run of back-to-back output. A lone redraw (resize, focus, status line) never becomes a run.
+ * @param {{ start: number, last: number }} streak
+ * @param {number} outputAt
+ */
+export function nextOutputStreak(streak, outputAt) {
+  if (!(outputAt > streak.last)) return streak;
+  return { start: outputAt - streak.last > BUSY_GAP_MS ? outputAt : streak.start, last: outputAt };
+}
+
+/**
+ * Processing means fresh output plus a busy indicator, or output sustained long enough to be real work.
+ * An indicator left on a silent screen does not count.
+ * @param {{ now: number, streak: { start: number, last: number }, indicator: boolean }} input
+ */
+export function isAgentProcessing({ now, streak, indicator }) {
+  if (!streak.last) return false;
+  const quiet = now - streak.last;
+  if (indicator) return quiet < BUSY_INDICATOR_FRESH_MS;
+  return quiet < BUSY_GAP_MS && streak.last - streak.start >= BUSY_STREAK_MS;
+}
+
+/**
+ * A prompt that flickers out and back during a redraw must not flash again.
+ * @param {{ now: number, alertedAt: number, lastInputAt: number }} input
+ */
+export function shouldAlertNeedsYou({ now, alertedAt, lastInputAt }) {
+  return !alertedAt || lastInputAt > alertedAt || now - alertedAt >= REALERT_QUIET_MS;
 }

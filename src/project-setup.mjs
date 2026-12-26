@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   AGENT_SCAFFOLD_FILES,
@@ -16,6 +16,7 @@ import {
 } from './mux/kit.mjs';
 import { getGitCapability, git, hasOwnRepository } from './git-workspace.mjs';
 import { loadProjectProfile, parseProjectProfile } from './project-profile.mjs';
+import { recommendTeam } from './project-team.mjs';
 import { appendActivity } from './activity-record.mjs';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.jackalope', '.agent', 'dist', 'build', 'target', 'vendor']);
@@ -57,8 +58,13 @@ export function detectOwnedPaths(projectDir) {
 function atomicWriteFileSync(targetPath, content) {
   mkdirSync(dirname(targetPath), { recursive: true });
   const tempPath = `${targetPath}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(tempPath, content, 'utf8');
-  renameSync(tempPath, targetPath);
+  try {
+    writeFileSync(tempPath, content, 'utf8');
+    renameSync(tempPath, targetPath);
+  } catch (error) {
+    try { unlinkSync(tempPath); } catch {}
+    throw error;
+  }
 }
 
 function applyProjectOwnedPaths(content, projectDir) {
@@ -134,6 +140,18 @@ export function buildStarterProfileToml({ verifyCommand = null, agents = [], own
     lines.push('# owned_paths is unset: no source folders were detected yet.');
   }
   lines.push('require_verify_before_merge = true');
+  // A new project starts with the recommended team, a primary and a backup per role, so one click gets a
+  // working setup. It is plain TOML the person can change at any time in Project team or by editing the file.
+  if (cleanAgents.length) {
+    const { team, backup } = recommendTeam(cleanAgents);
+    lines.push('', '# Recommended team (change anytime in Project team, or edit here).', '[team]');
+    for (const [role, agent] of Object.entries(team)) if (agent) lines.push(`${role} = ${JSON.stringify(agent)}`);
+    const backups = Object.entries(backup).filter(([, agent]) => agent);
+    if (backups.length) {
+      lines.push('', '[team.backup]');
+      for (const [role, agent] of backups) lines.push(`${role} = ${JSON.stringify(agent)}`);
+    }
+  }
   lines.push('');
   const text = lines.join('\n');
   // Validate against the real schema parser before ever writing.

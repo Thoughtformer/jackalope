@@ -184,6 +184,35 @@ const predictionsEnabled = () => localStorage.getItem('jackalope-terminal-predic
 
 export const versionHistoryMessage = "Version history isn't set up for this project";
 
+export function buildDogiesRenderState({ groupId, folder, entries, showYolo, showRuntime, showAgentHours, focusedPane, visible = true, formatAge = () => '', now = Date.now() }) {
+  const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, approvalMode, startedAt, activity, isConnected = true }) => {
+    const effectiveStartedAt = !account && agent ? (startedAt || activity || now) : 0;
+    return {
+      pane,
+      account,
+      name,
+      agent,
+      model,
+      needs: Boolean(attention),
+      risky: Boolean(risky && showYolo),
+      autoApprove: approvalMode === 'auto',
+      startedAt: showRuntime && effectiveStartedAt ? effectiveStartedAt : 0,
+      runtimeLabel: showRuntime && effectiveStartedAt ? `running ${formatDuration(now - effectiveStartedAt)}` : '',
+      running: Boolean(working && activity > now - 3000 && visible && isConnected),
+      age: formatAge(activity),
+      current: focusedPane === pane && (!account || pane.account === account),
+    };
+  });
+  const signature = JSON.stringify([groupId, folder, Boolean(showRuntime), Boolean(showAgentHours), display.map(({ pane, runtimeLabel, ...entry }) => [pane.id, entry])]);
+  return { display, signature };
+}
+
+export function buildAgentHoursDisplay({ enabled, daysMap, now = Date.now() }) {
+  if (!enabled) return null;
+  const { todayMs, tooltip } = summarizeLast7Days(daysMap, now);
+  return { text: `Agent time today ${formatDuration(todayMs)}`, tooltip, todayMs };
+}
+
 export function startVersionHistory(post, rangeId) {
   return post('tool.initVersionHistory', { rangeId });
 }
@@ -236,11 +265,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/ };
   const agentNeedsYouPatterns = {};
   const agentManifestMap = new Map();
-  const attentionPattern = /(approve|allow|confirm|\[y\/n\]|\(y\/n\)|press enter|needs? your|waiting for)/i;
+  const attentionPattern = /(\[y\/n\]|\(y\/n\)|press enter)/i;
   const processingPattern = /([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|esc to interrupt|ctrl\+c to (?:cancel|interrupt)|\b(?:thinking|working|processing|searching|running|analyzing|planning)\b(?:\.{2,3}|…))/i;
-  const agentBusy = (state) => Boolean(state?.agent && !state.attention && (
-    state.processing || (state.working && state.activity > Date.now() - 900 && (!state.lastTypingAt || state.activity - state.lastTypingAt > 400))
-  ));
+  const agentBusy = (state) => Boolean(state?.agent && !state.attention && state.working);
   const activeRange = () => data.ranges.find((range) => range.id === data.activeRange);
   let layout = activeRange().layout ?? newPane('empty');
   let focused = null;
@@ -673,10 +700,10 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   function terminalTarget(pane, range, name) {
-    return { target: { kind: 'terminal', paneId: pane.id }, rangeId: range.id, name, project: range.name };
+    return { target: { kind: 'terminal', paneId: pane.id }, rangeId: range.id, name, project: range.name, sessionId: paneSession(pane) };
   }
 
-  const TEAM_ROLE_BY_LIBRARY_ID = { planner: 'planner', 'planner-checker': 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' };
+  const TEAM_ROLE_BY_LIBRARY_ID = { orchestrator: 'orchestrator', planner: 'planner', 'planner-checker': 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' };
   /** Team role -> agent id for open agent panes in this range that have a Library role assigned. */
   function paneRoleAssignments(rangeId) {
     const out = {};
@@ -703,8 +730,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       const leaf = leaves.get(pane.id);
       const state = terminalAgents.get(paneSession(pane));
       const plannedAgent = !state && pane.kind === 'terminal' ? pane.startedAgent : null;
-      if (leaf && state && (state.agent || includeShells)) entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
-        model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
+      if (leaf && state && (state.agent || includeShells)) {
+        if (state.agent && !state.startedAt) state.startedAt = state.activity || Date.now();
+        entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
+          model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
+      }
       else if (leaf && plannedAgent) entries.push({ pane, agent: plannedAgent, name: agentLabels[plannedAgent] ?? pane.label ?? plannedAgent,
         model: '', attention: false, working: false, risky: false, approvalMode: 'ask', startedAt: 0, activity: 0 });
       for (const account of leaf?.accounts?.() ?? []) {
@@ -747,20 +777,52 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     else leaf.section.focus();
   }
 
+  const orchestrationRow = element('label', '', 'dogie-orchestration');
+  const orchestrationBox = element('input');
+  orchestrationBox.type = 'checkbox';
+  orchestrationBox.setAttribute('role', 'switch');
+  orchestrationRow.append(orchestrationBox, element('span', 'Orchestration'));
+  orchestrationRow.hidden = true;
+  dogies.before?.(orchestrationRow);
+  let orchestrationRange;
+  async function syncOrchestration() {
+    const rangeId = data.activeRange;
+    orchestrationRange = rangeId;
+    let team = null;
+    try { team = await post('tool.teamGet', { rangeId }); } catch {}
+    if (rangeId !== data.activeRange) return;
+    orchestrationRow.hidden = !(team?.found && Object.values(team.roles ?? {}).some((role) => role.teamValue));
+    orchestrationBox.checked = team?.enabled !== false;
+  }
+  orchestrationBox.addEventListener('change', async () => {
+    try {
+      await post('tool.teamSave', { rangeId: data.activeRange, edits: { team: { enabled: orchestrationBox.checked } } });
+      tell(orchestrationBox.checked ? 'Orchestration is on.' : 'Orchestration is off. Your team settings are kept.');
+    } catch (error) { tell(error.message, true); }
+    await syncOrchestration();
+  });
+  window.addEventListener?.('focus', () => { if (ready) void syncOrchestration(); });
+
   function renderDogies() {
-    const entries = dogieEntries();
+    if (ready && orchestrationRange !== data.activeRange) void syncOrchestration();
+    const entries = dogieEntries().map((entry) => ({
+      ...entry,
+      isConnected: Boolean(leaves.get(entry.pane.id)?.section.isConnected),
+    }));
     const group = activeRange();
     const visible = workbenchVisible();
     const folder = group.root.split(/[\\/]/).filter(Boolean).at(-1) ?? group.name;
-    const showYolo = showPermissionBypassBadge();
-    const showRuntime = showDogieRunTime();
-    const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, approvalMode, startedAt, activity }) => ({
-      pane, account, name, agent, model, needs: Boolean(attention), risky: Boolean(risky && showYolo), autoApprove: approvalMode === 'auto',
-      startedAt: showRuntime && !account && startedAt ? startedAt : 0,
-      running: Boolean(working && activity > Date.now() - 3000 && visible && leaves.get(pane.id).section.isConnected),
-      age: age(activity), current: focused === pane && (!account || pane.account === account),
-    }));
-    const signature = JSON.stringify([group.id, folder, display.map(({ pane, ...entry }) => [pane.id, entry])]);
+    const { display, signature } = buildDogiesRenderState({
+      groupId: group.id,
+      folder,
+      entries,
+      showYolo: showPermissionBypassBadge(),
+      showRuntime: showDogieRunTime(),
+      showAgentHours: showAgentHoursCounter(),
+      focusedPane: focused,
+      visible,
+      formatAge: age,
+    });
     if (signature === dogieSignature) return;
     dogieSignature = signature;
     dogies.replaceChildren();
@@ -794,7 +856,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         }
         if (entry.model) label.append(element('span', entry.model, 'dogie-folder'));
         if (entry.startedAt) {
-          const rt = element('span', `running ${formatDuration(Date.now() - entry.startedAt)}`, 'dogie-runtime');
+          const rt = element('span', entry.runtimeLabel, 'dogie-runtime');
           rt.dataset.startedAt = String(entry.startedAt);
           label.append(rt);
         }
@@ -850,6 +912,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   function renderAgentActivity() {
     for (const leaf of leaves.values()) if (leaf.kind === 'terminal') renderAgent(leaf);
     renderDogies();
+    syncAgentHoursDisplay();
   }
 
   function detectAgents() {
@@ -866,7 +929,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   let lastRuntimeTick = Date.now();
   let agentHoursEl = null;
   function syncAgentHoursDisplay(now = Date.now()) {
-    if (!showAgentHoursCounter()) {
+    const display = buildAgentHoursDisplay({ enabled: showAgentHoursCounter(), daysMap: agentHoursDays, now });
+    if (!display) {
       agentHoursEl?.remove();
       agentHoursEl = null;
       return;
@@ -874,16 +938,20 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (!agentHoursEl) {
       agentHoursEl = element('span', '', 'agent-hours-counter');
       agentHoursEl.id = 'agent-hours-counter';
-      const masthead = document.querySelector('.masthead');
-      if (masthead) masthead.append(agentHoursEl);
+      document.querySelector('.dogies .sidebar-heading')?.append(agentHoursEl);
     }
-    const { todayMs, tooltip } = summarizeLast7Days(agentHoursDays, now);
-    const nextText = `Agent time today ${formatDuration(todayMs)}`;
-    if (agentHoursEl.textContent !== nextText) agentHoursEl.textContent = nextText;
-    agentHoursEl.dataset.tip = tooltip;
-    agentHoursEl.title = tooltip;
+    if (agentHoursEl.textContent !== display.text) agentHoursEl.textContent = display.text;
+    agentHoursEl.dataset.tip = display.tooltip;
+    agentHoursEl.title = display.tooltip;
   }
   syncAgentHoursDisplay();
+  let hoursSavedAt = 0;
+  let hoursUnsaved = false;
+  function loadAgentHours(saved) {
+    for (const [day, ms] of Object.entries(saved ?? {})) agentHoursDays[day] = Math.max(agentHoursDays[day] ?? 0, Number(ms) || 0);
+    writeAgentHours(agentHoursDays);
+    syncAgentHoursDisplay();
+  }
   setInterval(() => {
     const now = Date.now();
     if (document.hidden) { lastRuntimeTick = now; return; }
@@ -898,6 +966,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (busyCount > 0) {
       agentHoursDays = accumulateAgentTime(agentHoursDays, { now, lastTickAt: lastRuntimeTick, busyCount });
       writeAgentHours(agentHoursDays);
+      hoursUnsaved = true;
+    }
+    if (hoursUnsaved && (busyCount === 0 || now - hoursSavedAt >= 30_000)) {
+      hoursSavedAt = now;
+      hoursUnsaved = false;
+      post('preference.save', { preferences: { agentHours: agentHoursDays } }).catch(() => {});
     }
     lastRuntimeTick = now;
     syncAgentHoursDisplay(now);
@@ -951,7 +1025,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         })));
         menu.append(button('Project team', () => {
           if (data.activeRange !== range.id) selectRange(range);
-          return showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell, paneAssignments: () => paneRoleAssignments(range.id) });
+          return showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell, paneAssignments: () => paneRoleAssignments(range.id) })
+            .then(() => document.getElementById('jackalope-team-dialog')?.addEventListener('close', () => void syncOrchestration(), { once: true }));
         }));
         menu.append(button('Rename', async () => {
           const name = window.prompt('Range name', range.name)?.trim();
@@ -1823,6 +1898,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   function startShell(rangeId, resume, size, options = {}) {
+    if (options.adoptRef) return post('tool.terminalAdopt', { rangeId, terminalRef: options.adoptRef, ...size });
     return post('tool.terminalStart', { path: '', rangeId, predictions: predictionsEnabled(), resume, ...size, ...options });
   }
 
@@ -2711,6 +2787,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     },
     refreshRoles() { for (const leaf of leaves.values()) leaf.updateRole?.(); },
     refreshTimers() { renderDogies(); syncAgentHoursDisplay(); },
+    loadAgentHours,
     add(kind) { addPane(newPane(kind)); }, openChatAccount(id) {
     showWorkbench();
     let firstChat;

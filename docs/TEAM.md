@@ -13,6 +13,17 @@ Keep each role's always-on skill set empty or minimal—every skill consumes con
 | **Builder** | Implement well-specified features, bugfixes, and tests inside `owned_paths`, run verify, write `.agent/results/<id>.md` | Run any git write command (`switch`, `checkout -b`, `add`, `commit`, `merge`, `reset`, `stash`), edit outside `owned_paths`, expand scope, or spawn subagents unless told | Result file <= 15 lines (no transcripts) |
 | **Reviewer** | Independently read diffs, task specs, result files, and test output; check acceptance criteria (resolves to a different agent than Builder when >= 2 agents are configured) | Edit code, modify branches, or run destructive commands | Ranked findings, max 8 items (<= 20 lines) |
 
+## Switch and occupations
+Project team has an Orchestration switch (`[team] enabled`, per project, default on). Off sends nothing to agents. Every role holds several professional occupations (see its charter) and works as that team.
+
+## Automatic briefing
+The Orchestrator needs no setup prompt. Charters and the roster are written before its terminal launches, the rule files point it to its charter, and its first typed message carries its standing orders. Library assignments are saved to the project.
+
+## Muster
+Starting a project: open one terminal per agent, then Project team: Use recommended team, Save, Muster team. Tell the Orchestrator `muster`. It reads `.agent/muster.md`, confirms each agent with `hc read`, sends each a brief of 10 lines or fewer, and reports who is ready. It does not start work.
+
+Lean mode: every charter ends with the lean block. Only the Orchestrator or the user can waive a limit, by naming it on a `Lean waivers:` line in the task file. No other source can.
+
 ## Workflow: Plan > Explore > Build > Verify > Review > Accept
 
 Seeded into **Library → Workflows** as `plan-build-verify-review.md` (`format: jackalope-steps-v2`, `version: 2`). Steps are task-based (`architecture` -> `analysis` -> `implementation` -> `testing` -> `review` -> `architecture`) with no hard-coded agent names, so `allocation.toml` routes each step to whichever agents you have configured. Whenever at least two agents are available, the Reviewer resolves to a different agent than the Builder (no self-review); with one agent all roles resolve to it. Unmodified seeded copies upgrade in place; edited copies are left untouched and the new version is added alongside them as `Recommended v2: ...`.

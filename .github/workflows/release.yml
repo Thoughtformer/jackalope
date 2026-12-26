@@ -1,0 +1,86 @@
+name: Release
+
+# Builds the Windows release in CI so users can verify what they download:
+# a SHA-256 checksum file plus signed build provenance (GitHub artifact attestation).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Tag must match package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$expected" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version ($expected)."
+            exit 1
+          fi
+
+      - name: Runtime integrity check and tests
+        run: |
+          npm run check:baseline
+          npm run check:hygiene
+          npm test
+
+      - name: Package release
+        shell: pwsh
+        run: pwsh -NoProfile -File desktop/package-release.ps1
+
+      - name: Write checksums
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path output/release -Filter 'jackalope-v*-win-x64.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'Release zip was not produced.' }
+          $hash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath output/release/SHA256SUMS.txt -Value "$hash  $($zip.Name)" -Encoding ascii
+          Write-Host "$hash  $($zip.Name)"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: output/release/jackalope-v*-win-x64.zip
+
+      - name: Keep the build as a workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: jackalope-release
+          path: |
+            output/release/jackalope-v*-win-x64.zip
+            output/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            output/release/jackalope-v*-win-x64.zip output/release/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --notes "This build is not Authenticode-signed, so Windows SmartScreen may warn on first run. Verify the download with SHA256SUMS.txt or 'gh attestation verify'; see SECURITY.md."

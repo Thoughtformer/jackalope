@@ -106,9 +106,9 @@ test('buildRoutingExplanation and explainRouteChoice reflect live router data an
   assert.equal(explained.counts.readyCount, 2);
   const fullText = explained.paragraphs.join(' ');
   assert.match(fullText, /explicit assignments first/i);
-  assert.match(fullText, /provisional/i);
-  assert.match(fullText, /not yet implemented/i);
-  assert.match(fullText, /does not yet re-rank/i);
+  assert.match(fullText, /starting point/i);
+  assert.match(fullText, /at least 5 finished jobs/i);
+  assert.match(fullText, /usage mode/i);
 
   const job = { task: 'implementation', access: 'workspace', priority: 'normal' };
   const route = routeJob(job, providers, {}, preferences, Date.now(), allocation.routes);

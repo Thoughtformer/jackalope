@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, watch } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, watch } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -15,8 +15,9 @@ import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mj
 import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts } from './starter-templates.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { inspectProjectSetup, runProjectSetup } from './project-setup.mjs';
-import { loadProjectProfile } from './project-profile.mjs';
-import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, buildRolePreamble, doctorProfile, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
+import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
+import { roleModelPolicy } from './role-policy.mjs';
+import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, buildRolePreamble, prepareProjectTeam, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { loadAllocation } from './allocation-config.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
@@ -28,6 +29,7 @@ import { resolveAgentHandbookPath, userDataDir } from './version.mjs';
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
 const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview', 'compare', 'ledger']);
+const TERMINAL_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const validId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id);
 
 /**
@@ -80,6 +82,7 @@ export function validatePaneLayout(pane, { matchesResume = () => false, depth = 
     if (typeof pane.resume === 'string' && pane.resume.length <= 4096 && matchesResume(pane.resume)) shape.resume = pane.resume;
     if (typeof pane.startedAgent === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(pane.startedAgent)) shape.startedAgent = pane.startedAgent;
     if (pane.autoStart === true) shape.autoStart = true;
+    if (typeof pane.terminalRef === 'string' && TERMINAL_NAME.test(pane.terminalRef)) shape.terminalRef = pane.terminalRef;
   }
   return shape;
 }
@@ -278,14 +281,49 @@ function callHerdr(argv) {
     .then(({ stdout }) => JSON.parse(stdout));
 }
 
-async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminalName } = {}) {
-  const name = typeof terminalName === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(terminalName)
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
+
+const sameFolder = (a, b) => typeof a === 'string' && typeof b === 'string' &&
+  (windows ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
+
+// A terminal left running in the herdr daemon by a Jackalope window that has since died.
+// Safe to take over only if it is live, in this folder, was started by Jackalope (owner label),
+// and that owner process no longer exists.
+export async function findAdoptableTerminal(ref, root, { call = callHerdr, alive = pidAlive, self = process.pid } = {}) {
+  if (typeof ref !== 'string' || !TERMINAL_NAME.test(ref)) return null;
+  let record;
+  try { record = await call(['get', '--json', ref]); } catch { return null; }
+  if (!record || record.name !== ref || record.state !== 'live' || !sameFolder(record.cwd, root)) return null;
+  const owner = Number(record.labels?.jk_owner);
+  if (!Number.isSafeInteger(owner) || owner <= 0 || owner === self || alive(owner)) return null;
+  return record;
+}
+
+async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminalName, agentId, approvalMode } = {}) {
+  const name = typeof terminalName === 'string' && TERMINAL_NAME.test(terminalName)
     ? terminalName
     : `jk-${randomUUID().slice(0, 12)}`;
-  const target = await callHerdr(['run', '--bg', '--json', '--no-parent', '--no-notify', '--name', name, '--cwd', root, '--', shell, ...args]);
+  const labels = ['--label', `jk_owner=${process.pid}`, ...(agentId ? ['--label', `jk_agent=${agentId}`, '--label', `jk_mode=${approvalMode === 'auto' ? 'auto' : 'ask'}`] : [])];
+  const target = await callHerdr(['run', '--bg', '--json', '--no-parent', '--no-notify', '--name', name, ...labels, '--cwd', root, '--', shell, ...args]);
   const address = target.address;
   if (typeof address !== 'string' || !/^t[a-z0-9]+$/i.test(address)) throw new Error('Herdr did not return an owned local terminal.');
+  return attachHerdrSession({ name, address, target, log, cols, rows, adopted: false });
+}
 
+// Take over an orphaned terminal. Writing our pid into the owner label is what claims it;
+// reading it back makes a second window that raced us back off.
+async function adoptHerdrTerminal(record, log, cols, rows) {
+  await callHerdr(['label', '--json', record.address, `jk_owner=${process.pid}`]);
+  const check = await callHerdr(['get', '--json', record.address]);
+  if (check.name !== record.name || check.state !== 'live' || Number(check.labels?.jk_owner) !== process.pid) {
+    throw new Error('Another window took this terminal.');
+  }
+  return attachHerdrSession({ name: check.name, address: check.address, target: check, log, cols, rows, adopted: true });
+}
+
+async function attachHerdrSession({ name, address, target, log, cols, rows, adopted }) {
   async function killOwned() {
     const terminal = await callHerdr(['get', '--json', address]);
     if (terminal.name !== name) throw new Error('The terminal no longer belongs to this workspace.');
@@ -299,7 +337,7 @@ async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminal
   const identity = Number.isSafeInteger(shellPid) ? shellIdentity(shellPid) :
     callHerdr(['get', '--json', address]).then((record) =>
       record.name === name ? shellIdentity(record.shell_pid ?? record.pid) : null).catch(() => null);
-  const session = { transport: 'herdr', format: 'ansi', active: true, identity, log };
+  const session = { transport: 'herdr', format: 'ansi', active: true, identity, log, name, adopted, labels: target.labels ?? {} };
   let channel;
   function accept(message) {
     if (channel === undefined) {
@@ -327,7 +365,8 @@ async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminal
     connection.send(channel, kind.FOCUS, Buffer.from([1]));
   } catch (error) {
     connection.close();
-    await killOwned().catch(() => {});
+    // Never kill a terminal we were only trying to take over.
+    if (!adopted) await killOwned().catch(() => {});
     throw error;
   }
   session.input = (bytes) => connection.send(channel, kind.DATA, Buffer.from(bytes));
@@ -559,7 +598,7 @@ async function createPreview(path, directory, mode, entry) {
   };
 }
 
-export function createWorkbench({ root, stateDirectory, getJobs = () => [], seedLayouts = false }) {
+export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -662,7 +701,9 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     if (existsSync(path)) {
       try { copyFileSync(path, path + '.bak'); } catch {}
     }
-    const temp = path + '.tmp';
+    // Unique per writer: several instances can share this folder, and a shared temp name would let
+    // two simultaneous saves interleave into one corrupt file.
+    const temp = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
     const fd = openSync(temp, 'w');
     try {
       writeFileSync(fd, JSON.stringify(payload), 'utf8');
@@ -670,7 +711,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     } finally {
       closeSync(fd);
     }
-    renameSync(temp, path);
+    try { renameSync(temp, path); } catch (error) { try { unlinkSync(temp); } catch {} throw error; }
   }
 
   // ---- project team (roles, preamble, live apply) ----
@@ -680,8 +721,10 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     try { profile = loadProjectProfile(root, { registry }); } catch (e) { error = e.message; profile = loadProjectProfile(join(root, '.jackalope-no-profile')); }
     let allocation = null;
     try { allocation = loadAllocation(); } catch {}
-    const roles = resolveTeam({ profile, allocation, registry, paneAssignments });
-    return { registry, profile, roles, error };
+    let unavailable = {};
+    try { unavailable = getUnavailable() ?? {}; } catch {}
+    const roles = resolveTeam({ profile, allocation, registry, paneAssignments, unavailable });
+    return { registry, profile, roles, error, unavailable };
   }
 
   function deliverRoleText(session, text, onSent, { delayMs = 1500, maxWaitMs = 12000 } = {}) {
@@ -695,13 +738,19 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     setTimeout(tick, 500).unref?.();
   }
 
+  /** Charters and roster on disk for this project, so an agent finds them before its first prompt. */
+  function prepareTeamFiles(root) {
+    try { const snap = teamSnapshot(root); return prepareProjectTeam(root, snap, { libraryDir: join(stateDirectory, 'roles') }); } catch { return { prepared: false, files: [], roster: null }; }
+  }
+
   function sendRoleToSession(session, { update = false, wait = true } = {}) {
     if (!session.agent || !session.projectRoot) return false;
     const snap = teamSnapshot(session.projectRoot);
-    if (!snap.profile.found || !snap.profile.team) return false;
+    if (!snap.profile.found || !snap.profile.team || snap.profile.team.enabled === false) return false;
     const roles = rolesForAgent(snap.roles, session.agent);
     session.profileVersion = profileVersion(session.projectRoot);
     if (!roles.length) return false;
+    prepareTeamFiles(session.projectRoot);
     const text = buildRolePreamble({ roles, project: basename(session.projectRoot), profile: snap.profile, update });
     const logSent = () => {
       try {
@@ -974,7 +1023,11 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     },
     'tool.terminalAgent': ({ id, agent }) => {
       if (agent !== null && !Object.hasOwn(agentExit, agent)) throw fault(400, 'Unknown agent.');
-      item(sessions, id, 'Terminal').agent = agent ?? undefined;
+      const session = item(sessions, id, 'Terminal');
+      if (session.active && session.agent && agent !== null && session.agent !== agent) {
+        throw fault(409, `Terminal session is already locked to agent "${session.agent}". Clear it first before switching.`);
+      }
+      session.agent = agent ?? undefined;
       return { detected: true };
     },
     'tool.terminalAgents': ({ rangeId }) => {
@@ -1370,29 +1423,37 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
     },
     'tool.projectSetupRun': async ({ rangeId, consent, createInitialCommit = false, createStarterProfile = false, readyAgents = [] }) => {
       const root = rangeRoot(rangeId);
-      return runProjectSetup(root, {
+      const outcome = await runProjectSetup(root, {
         consent: consent === true,
         createInitialCommit: createInitialCommit === true,
         createStarterProfile: createStarterProfile === true,
         readyAgents: Array.isArray(readyAgents) ? readyAgents : [],
       });
+      // A starter team may have just been written: put the charters in place and brief any agent already open.
+      try { prepareTeamFiles(root); syncOpenPanes(root); } catch {}
+      return outcome;
     },
     'tool.teamGet': ({ rangeId, paneAssignments = {} }) => {
       const root = rangeRoot(rangeId);
-      const { registry, profile, roles, error } = teamSnapshot(root, paneAssignments && typeof paneAssignments === 'object' ? paneAssignments : {});
+      const { registry, profile, roles, error, unavailable } = teamSnapshot(root, paneAssignments && typeof paneAssignments === 'object' ? paneAssignments : {});
       const paths = [...new Set([...profile.ownedPaths, ...profile.protectedPaths])];
       const counts = matchCounts(root, paths);
       const open = [...sessions.values()].filter((x) => x.active && x.projectRoot === root && x.agent);
+      const recentJobs = getJobs();
       for (const role of Object.values(roles)) {
         const pane = open.find((x) => x.agent === role.agent);
+        const failures = recentJobs.filter((job) => job.status === 'failed' && job.providerId === role.agent).length;
+        const headroom = typeof unavailable[role.agent] === 'string' && /usage/i.test(unavailable[role.agent]) ? 10 : 100;
+        role.policy = roleModelPolicy(role.role, { headroom, failures }) ?? null;
         role.pane = pane ? { id: pane.id, name: pane.terminalName ?? '', state: terminalState(pane), settingsStale: pane.profileVersion !== profileVersion(root) } : null;
       }
       return {
-        root, found: profile.found, error, version: profileVersion(root),
+        root, found: profile.found, error, version: profileVersion(root), enabled: profile.team?.enabled !== false,
         roles, workflow: profile.team?.workflow ?? null, workflows: WORKFLOWS, layout: profile.layout,
         verifyCommand: profile.verifyCommand, ownedPaths: profile.ownedPaths, protectedPaths: profile.protectedPaths,
         matchCounts: counts, warnings: profile.warnings ?? [], resolutionOrder: RESOLUTION_ORDER,
-        agents: registry.agents.filter((a) => a.source !== 'project').map((a) => ({ id: a.id, label: a.label })),
+        agents: registry.agents.filter((a) => a.source !== 'project').map((a) => ({ id: a.id, label: a.label, unavailable: unavailable[a.id] ?? null })),
+        recommended: recommendTeam(registry.agents.filter((a) => a.source !== 'project' && !unavailable[a.id]).map((a) => a.id)),
       };
     },
     'tool.teamSave': ({ rangeId, edits }) => {
@@ -1401,11 +1462,61 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       const registry = loadTrustedRegistry({ stateDir: stateDirectory });
       try {
         const result = saveProjectProfile(root, edits, { registry });
+        if (result.changed.length) prepareTeamFiles(root);
         const updated = result.changed.length ? syncOpenPanes(root) : 0;
         return { ...result, panesUpdated: updated };
       } catch (error) { throw fault(400, error.message); }
     },
     'tool.teamSync': ({ rangeId }) => ({ panesUpdated: syncOpenPanes(rangeRoot(rangeId)) }),
+    // Muster: put every role's charter and the team roster in this project, then brief each open agent.
+    // The orchestrator then confirms readiness with its own muster procedure.
+    'tool.muster': ({ rangeId }) => {
+      const root = rangeRoot(rangeId);
+      const snap = teamSnapshot(root);
+      if (snap.profile.team?.enabled === false) throw fault(409, 'Orchestration is off for this project. Turn it on at the top of Project team.');
+      if (!snap.profile.found || !snap.profile.team) throw fault(400, 'No team is set for this project yet. Open Project team and press "Use recommended team", then Save.');
+      const assigned = TEAM_ROLES.filter((r) => snap.roles[r]?.agent);
+      ensureRoleFiles(root, assigned, { libraryDir: join(stateDirectory, 'roles') });
+      const roster = writeRoster(root, snap);
+      const open = [...sessions.values()].filter((s) => s.active && s.projectRoot === root && s.agent);
+      const briefed = [];
+      for (const session of open) {
+        if (briefed.some((b) => b.agent === session.agent)) continue;
+        const roles = rolesForAgent(snap.roles, session.agent);
+        if (roles.length && sendRoleToSession(session, { update: false, wait: false })) briefed.push({ agent: session.agent, roles: roles.map((r) => ROLE_LABELS[r]) });
+      }
+      const openIds = new Set(open.map((s) => s.agent));
+      const missing = assigned.filter((r) => !openIds.has(snap.roles[r].agent)).map((r) => ({ role: ROLE_LABELS[r], agent: snap.roles[r].agent, backup: snap.roles[r].backup ?? null }));
+      const orchestrator = snap.roles.orchestrator?.agent ?? null;
+      try { appendActivity(root, { agentId: orchestrator ?? '', paneName: '', eventType: 'team.muster', detail: `Muster: ${briefed.length} agent(s) briefed, ${missing.length} role(s) without an open pane` }); } catch {}
+      return { roster, briefed, missing, orchestrator, orchestratorOpen: orchestrator ? openIds.has(orchestrator) : false };
+    },
+    // The Roles library "R" button: put the role's charter in the project and tell the running agent to read it.
+    'tool.roleSend': ({ rangeId, sessionId, role }) => {
+      const session = sessions.get(sessionId);
+      const roleKey = { orchestrator: 'orchestrator', 'planner-checker': 'planner', planner: 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' }[role];
+      if (!session?.active || !session.agent) throw fault(404, 'That agent is not running in a terminal.');
+      if (!roleKey) return { sent: false, reason: 'This role has no built-in charter to deliver.' };
+      const root = rangeRoot(rangeId);
+      if (session.projectRoot !== root) throw fault(409, 'That agent belongs to a different project.');
+      const profile = loadProjectProfile(root);
+      if (profile.team?.enabled === false) throw fault(409, 'Orchestration is off for this project. Turn it on at the top of Project team.');
+      ensureRoleFiles(root, [roleKey], { libraryDir: join(stateDirectory, 'roles') });
+      // Assigning a role is a decision, so keep it: later sessions in this project are then briefed automatically.
+      let saved = false;
+      try {
+        if (profile.team?.[roleKey] !== session.agent) {
+          saveProjectProfile(root, { team: { [roleKey]: session.agent } }, { registry: loadTrustedRegistry({ stateDir: stateDirectory }) });
+          saved = true;
+        }
+      } catch {}
+      prepareTeamFiles(root);
+      const text = buildRolePreamble({ roles: [roleKey], project: basename(root), profile });
+      session.lastInputAt = Date.now();
+      session.input(`${text}\r`);
+      try { appendActivity(root, { agentId: session.agent, paneName: session.terminalName ?? '', eventType: 'role.injected', detail: `Sent role preamble (${ROLE_LABELS[roleKey]}) from the Roles library` }); } catch {}
+      return { sent: true, charter: ROLE_FILES[roleKey], saved };
+    },
     'tool.teamVerify': async ({ rangeId }) => {
       const root = rangeRoot(rangeId);
       const profile = loadProjectProfile(root);
@@ -1471,7 +1582,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
         : args;
       const log = sessionLog(true);
       const starting = (async () => {
-        const session = await startHerdrTerminal(folder.path, shell, interactiveArgs, log, cols, rows, { terminalName: resolvedName }).catch(() =>
+        const session = await startHerdrTerminal(folder.path, shell, interactiveArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode }).catch(() =>
           startPipeTerminal(folder.path, shell, args, log));
         const id = randomUUID();
         sessions.set(id, Object.assign(session, {
@@ -1487,6 +1598,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
           profileVersion: profileVersion(folder.path),
         }));
         if (manifest && !closing && session.active) {
+          prepareTeamFiles(folder.path);
           const launchLine = buildAgentLaunchLine(manifest, effectiveMode);
           session.input(`${launchLine}\r`);
           try { sendRoleToSession(session); } catch {}
@@ -1513,6 +1625,39 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
           transport: session.transport,
           format: session.format,
           state: 'idle',
+          terminalRef: session.name ?? null,
+        };
+      })();
+      pendingTerminals.add(starting);
+      try { return await starting; }
+      finally { pendingTerminals.delete(starting); }
+    },
+
+    // Reattach a pane to a terminal that outlived the window that started it (crash or force-quit).
+    'tool.terminalAdopt': async ({ rangeId, terminalRef, cols = 100, rows = 28 }) => {
+      validateTerminalSize(cols, rows);
+      const root = rangeRoot(rangeId);
+      if ([...sessions.values()].some((s) => s.active && s.name === terminalRef)) throw fault(409, 'This terminal is already open.');
+      const record = await findAdoptableTerminal(terminalRef, root);
+      if (!record) throw fault(404, 'There is no terminal to reattach.');
+      const starting = (async () => {
+        const session = await adoptHerdrTerminal(record, sessionLog(true), cols, rows).catch(() => null);
+        if (!session) throw fault(409, 'This terminal could not be reattached.');
+        const labelled = session.labels?.jk_agent;
+        const manifest = typeof labelled === 'string' ? loadTrustedRegistry({ stateDir: stateDirectory }).byId.get(labelled) : null;
+        const agent = manifest && manifest.source !== 'project' ? manifest.id : undefined;
+        const approvalMode = session.labels?.jk_mode === 'auto' ? 'auto' : 'ask';
+        const id = randomUUID();
+        sessions.set(id, Object.assign(session, {
+          id, rangeId, projectRoot: root, path: '', shell: record.argv?.[0] ?? (windows ? 'pwsh.exe' : '/bin/sh'),
+          agent, terminalName: undefined, approvalMode, lastInputAt: 0, profileVersion: profileVersion(root),
+        }));
+        try {
+          appendActivity(root, { agentId: agent ?? '', paneName: '', eventType: 'terminal.opened', detail: 'Reattached to a terminal that kept running after the window closed' });
+        } catch {}
+        return {
+          id, path: '', shell: session.shell, agent: agent ?? null, terminalName: null, approvalMode,
+          transport: session.transport, format: session.format, state: 'idle', terminalRef: session.name, adopted: true,
         };
       })();
       pendingTerminals.add(starting);
@@ -1782,10 +1927,11 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], seed
       if (!Object.hasOwn(actions, action)) throw fault(404, 'Unknown workbench action.');
       return actions[action](input);
     },
-    async close() {
+    // keepTerminals: leave terminals running in the herdr daemon (used when the window is already gone).
+    async close({ keepTerminals = false } = {}) {
       closing = true;
       await Promise.allSettled([
-        shutdown ??= stopTerminals(),
+        ...(keepTerminals ? [] : [shutdown ??= stopTerminals()]),
         ...[...previews.values()].map((preview) => preview.stop()),
       ]);
       sessions.clear();

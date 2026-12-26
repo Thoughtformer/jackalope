@@ -207,11 +207,9 @@ function providerOptions(onlyInteractive = false) {
 function renderSelections() {
   const tasks = Object.entries(state.tasks).map(([id, label]) => ({ id, label }));
   updateSelect($('skill-task'), tasks, { placeholder: 'Select a task' });
-  updateSelect(routingTask, tasks, { placeholder: '(Any task)' });
+  updateSelect(routingTask, tasks, { placeholder: 'Select a task' });
   updateSelect($('route-first'), getProviders(), { placeholder: 'First choice' });
   updateSelect($('route-fallback'), getProviders(), { placeholder: 'Fallback' });
-  updateSelect(routineAgent, getProviders(), { placeholder: 'Select agent' });
-  updateSelect(routineFallback, getProviders(), { placeholder: 'Select fallback' });
   renderRoutingChips();
 }
 
@@ -872,6 +870,11 @@ function renderRoles() {
   async function assign(target, roleId) {
     try {
       await post('roles.assign', { target: target.target, rangeId: target.rangeId, roleId });
+      // A running agent is told to read its charter now, so the role takes effect without a restart.
+      if (roleId && target.sessionId) {
+        const sent = await post('tool.roleSend', { rangeId: target.rangeId, sessionId: target.sessionId, role: roleId }).catch(() => null);
+        if (sent?.sent) tell('Role assigned. The agent was told to read its charter in .agent/roles.');
+      }
       pendingRole = undefined;
       await refreshRoles();
     } catch (error) { tell(error.message, true); }
@@ -1804,38 +1807,48 @@ const routingForm = $('routing-form');
 const routingTask = $('routing-task');
 const routeFirst = $('route-first');
 const routeFallback = $('route-fallback');
-routingTask.required = false;
+routingTask.required = true;
 routeFirst.required = true;
 const routeChips = item('div', null, 'usage-chips routing-chips');
 routeChips.setAttribute('role', 'group');
 routeChips.setAttribute('aria-label', 'Saved task routes');
-const routineChips = item('div', null, 'usage-chips routing-chips');
-routineChips.setAttribute('role', 'group');
-routineChips.setAttribute('aria-label', 'Saved per-agent fallback routines');
-const routineToggle = item('input');
-routineToggle.type = 'checkbox';
-const routineLabel = item('label', null, 'check');
-routineLabel.append(routineToggle, 'Set per-agent fallback routines');
-const routineSection = item('div');
-routineSection.hidden = true;
-const routineForm = item('form', null, 'routing-routine');
-routineToggle.addEventListener('change', () => { routineSection.hidden = !routineToggle.checked; });
-const routineAgent = item('select');
-const routineFallback = item('select');
-routineAgent.name = 'agent';
-routineFallback.name = 'fallback';
-routineAgent.setAttribute('aria-label', 'Select agent');
-routineFallback.setAttribute('aria-label', 'Select fallback');
-routineAgent.required = routineFallback.required = true;
-const routineApproval = item('input');
-routineApproval.type = 'checkbox';
-const approvalLabel = item('label', null, 'check');
-approvalLabel.append(routineApproval, 'Prompt for approval before routing');
-const routineSave = item('button', 'Save');
-routineSave.type = 'submit';
-routineForm.append(routineAgent, routineFallback, approvalLabel, routineSave);
-routineSection.append(routineForm, routineChips);
-routingForm.after(routeChips, routineLabel, routineSection);
+const askToggle = item('input');
+askToggle.type = 'checkbox';
+const askLabel = item('label', null, 'check');
+askLabel.append(askToggle, 'Ask me before switching agents');
+askToggle.addEventListener('change', () => perform('preference.save', { preferences: { askBeforeSwitching: askToggle.checked } }));
+const modeSelect = item('select');
+modeSelect.setAttribute('aria-label', 'Usage mode');
+for (const [value, label, tip] of [
+  ['saver', 'Saver', 'Spare usage early: lighter models and low effort for everyday work.'],
+  ['balanced', 'Balanced', 'Default: switch to lighter tiers when an agent is under 30% left.'],
+  ['max', 'Max', 'Use the strongest models until an agent is almost empty (under 15%).'],
+]) { const option = item('option', label); option.value = value; option.title = tip; modeSelect.append(option); }
+modeSelect.title = 'How aggressively Jackalope spares your usage when choosing agents and models';
+modeSelect.addEventListener('change', () => perform('preference.save', { preferences: { routingMode: modeSelect.value } }));
+const modeLabel = item('label', null, 'check');
+modeLabel.append('Usage mode ', modeSelect);
+// Kill switch: one click pauses everything and stops running jobs; one click resumes.
+const runsState = item('span', '', 'usage-chip');
+const stopRuns = button('Stop all runs', async () => {
+  if (state.preferences.guard?.paused) await perform('runs.resume', {}, { success: 'Runs resumed.' });
+  else if (window.confirm('Stop every running job and pause new work until you resume?')) await perform('runs.stopAll', {}, { success: 'All runs stopped and paused.' });
+}, { variant: 'danger' });
+stopRuns.title = 'Stops running jobs and pauses new ones. Work is preserved.';
+const runsRow = item('div', null, 'check');
+runsRow.append(stopRuns, runsState);
+// Which model is orchestrating, and whether Jackalope thinks it is time to change.
+const orchestratorSelect = item('select');
+orchestratorSelect.setAttribute('aria-label', 'Orchestrating model');
+for (const [value, label] of [['', 'Not set'], ['Haiku', 'Haiku'], ['Sonnet', 'Sonnet'], ['Opus', 'Opus']]) {
+  const option = item('option', label); option.value = value; orchestratorSelect.append(option);
+}
+orchestratorSelect.addEventListener('change', () => perform('preference.save', { preferences: { orchestratorModel: orchestratorSelect.value } }));
+const orchestratorLabel = item('label', null, 'check');
+orchestratorLabel.append('Orchestrating model ', orchestratorSelect);
+const adviceChip = item('p', '', 'usage-chip');
+adviceChip.setAttribute('role', 'status');
+routingForm.after(routeChips, modeLabel, orchestratorLabel, adviceChip, askLabel, runsRow);
 
 const routingEditor = item('dialog', null, 'routing-editor');
 document.body.append(routingEditor);
@@ -1849,34 +1862,23 @@ const showRoutes = button('Show all', () => {
   };
   const providers = getProviders();
   const tasks = Object.entries(state.tasks).map(([id, label]) => ({ id, label }));
-  const addRow = (kind, key, first, fallback, approval = false) => {
+  const addRow = (key, first, fallback) => {
     const row = item('div', null, 'routing-editor-row');
-    row.dataset.kind = kind;
-    const keySelect = select(kind === 'task' ? tasks : providers, key, undefined, kind === 'task' ? 'Task' : 'Agent');
-    const fallbackSelect = select(providers, fallback, kind === 'routine' ? 'Select fallback' : 'No fallback', 'Fallback');
-    row.append(item('span', kind === 'task' ? 'Task' : kind === 'blank' ? 'Any task' : 'Routine'), keySelect);
-    if (kind === 'task') row.append(select(providers, first, 'Select first choice', 'First choice'));
-    row.append(fallbackSelect);
-    if (kind === 'routine') {
-      const check = item('input'); check.type = 'checkbox'; check.checked = approval;
-      const label = item('label', null, 'check'); label.append(check, 'Prompt for approval before routing'); row.append(label);
-    }
+    const keySelect = select(tasks, key, undefined, 'Task');
+    const fallbackSelect = select(providers, fallback, 'No fallback', 'Fallback');
+    row.append(item('span', 'Task'), keySelect, select(providers, first, 'Select first choice', 'First choice'), fallbackSelect);
     row.append(button('Delete', () => row.remove()));
     entries.append(row);
   };
-  for (const [task, order] of Object.entries(state.preferences.routes ?? {})) addRow('task', task, order[0], order[1] ?? '');
-  for (const [first, fallback] of Object.entries(state.preferences.blankTaskRoutes ?? {})) addRow('blank', first, first, fallback);
-  for (const [agent, routine] of Object.entries(state.preferences.agentFallbacks ?? {})) addRow('routine', agent, agent, routine.fallback, routine.promptForApproval);
+  for (const [task, order] of Object.entries(state.preferences.routes ?? {})) addRow(task, order[0], order[1] ?? '');
   const save = button('Save', async () => {
-    const preferences = { replaceRouting: true, routes: {}, blankTaskRoutes: {}, agentFallbacks: {} };
+    const preferences = { replaceRouting: true, routes: {} };
     for (const row of entries.children) {
-      const selects = [...row.querySelectorAll('select')].map((control) => control.value);
-      const [key, first, fallback] = row.dataset.kind === 'task' ? selects : [selects[0], selects[0], selects[1]];
-      const collection = row.dataset.kind === 'task' ? preferences.routes : row.dataset.kind === 'blank' ? preferences.blankTaskRoutes : preferences.agentFallbacks;
-      if (!key || !first || (row.dataset.kind === 'routine' && !fallback) || (fallback && first === fallback) || Object.hasOwn(collection, key)) {
+      const [key, first, fallback] = [...row.querySelectorAll('select')].map((control) => control.value);
+      if (!key || !first || (fallback && first === fallback) || Object.hasOwn(preferences.routes, key)) {
         tell('Choose valid, unique routes and different fallback providers.', true); return;
       }
-      collection[key] = row.dataset.kind === 'task' ? [first, fallback].filter(Boolean) : row.dataset.kind === 'blank' ? fallback : { fallback, promptForApproval: row.querySelector('input').checked };
+      preferences.routes[key] = [first, fallback].filter(Boolean);
     }
     try { await post('preference.save', { preferences }); routingEditor.close(); await refresh(); }
     catch (error) { tell(error.message, true); }
@@ -1952,7 +1954,20 @@ routingInfo.button.addEventListener('click', () => {
 routingForm.append(routingInfo.button, routingInfo.popover);
 
 function renderRoutingChips() {
-  const { routes = {}, blankTaskRoutes = {} } = state.preferences;
+  const { routes = {} } = state.preferences;
+  askToggle.checked = Boolean(state.preferences.askBeforeSwitching);
+  modeSelect.value = state.preferences.routingMode || 'balanced';
+  orchestratorSelect.value = state.preferences.orchestratorModel || '';
+  const advice = state.modelAdvice;
+  const tierName = { fast: 'a lighter model (Haiku)', balanced: 'a balanced model (Sonnet)', deep: 'a deeper model (Opus)' };
+  adviceChip.hidden = !advice?.switch;
+  adviceChip.textContent = advice?.switch ? `Switch recommended: ${tierName[advice.recommended]}. ${advice.reasons[0]}.` : '';
+  adviceChip.title = advice ? [...advice.reasons, advice.note].filter(Boolean).join('\n') : '';
+  const paused = Boolean(state.preferences.guard?.paused);
+  stopRuns.textContent = paused ? 'Resume runs' : 'Stop all runs';
+  stopRuns.classList.toggle('danger', !paused);
+  runsState.textContent = paused ? 'Paused: nothing new will start' : '';
+  runsState.hidden = !paused;
   const names = new Map(getProviders().map(({ id, label }) => [id, label]));
   const label = (id) => names.get(id) ?? id;
   const chip = (text, title) => {
@@ -1961,42 +1976,23 @@ function renderRoutingChips() {
     return node;
   };
   const task = routingTask.value;
-  const order = task ? routes[task] : Object.hasOwn(blankTaskRoutes, routeFirst.value) ? [routeFirst.value, blankTaskRoutes[routeFirst.value]].filter(Boolean) : null;
-  const taskLabel = task ? state.tasks[task] ?? task : '(Any task)';
+  const order = task ? routes[task] : null;
+  const taskLabel = task ? state.tasks[task] ?? task : '';
   routeChips.replaceChildren(...(order?.length ? [chip(`${taskLabel} · ${order.map(label).join(' → ')}`, `${taskLabel} · ${order.map(label).join(' → ')}`)] : []));
 }
 
 routingTask.addEventListener('change', () => {
-  if (routingTask.value) {
-    const route = state.preferences.routes?.[routingTask.value] ?? [];
-    routeFirst.value = route[0] ?? '';
-    routeFallback.value = route[1] ?? '';
-  } else {
-    routeFallback.value = state.preferences.blankTaskRoutes?.[routeFirst.value] ?? '';
-  }
+  const route = state.preferences.routes?.[routingTask.value] ?? [];
+  routeFirst.value = route[0] ?? '';
+  routeFallback.value = route[1] ?? '';
   renderRoutingChips();
 });
-routeFirst.addEventListener('change', () => {
-  if (!routingTask.value) routeFallback.value = state.preferences.blankTaskRoutes?.[routeFirst.value] ?? '';
-  renderRoutingChips();
-});
+routeFirst.addEventListener('change', renderRoutingChips);
 routingForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const { task, first, fallback } = Object.fromEntries(new FormData(form));
-  const preferences = task ? { routes: { [task]: [first, fallback].filter(Boolean) } }
-    : { blankTaskRoutes: { [first]: fallback } };
-  perform('preference.save', { preferences }, { form, success: 'Routing preference saved.' });
-});
-routineAgent.addEventListener('change', () => {
-  const routine = state.preferences.agentFallbacks?.[routineAgent.value];
-  routineFallback.value = routine?.fallback ?? '';
-  routineApproval.checked = Boolean(routine?.promptForApproval);
-});
-routineForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const agentFallbacks = { [routineAgent.value]: { fallback: routineFallback.value, promptForApproval: routineApproval.checked } };
-  perform('preference.save', { preferences: { agentFallbacks } }, { form: routineForm, success: 'Fallback routine saved.' });
+  perform('preference.save', { preferences: { routes: { [task]: [first, fallback].filter(Boolean) } } }, { form, success: 'Routing preference saved.' });
 });
 skillList.addEventListener('pointerover', (event) => updateSkillHover(event.target));
 skillList.addEventListener('pointerout', (event) => updateSkillHover(event.relatedTarget));
@@ -2290,6 +2286,7 @@ function loadAppearance(prefs) {
   localStorage.setItem('jackalope-show-dogie-runtime', String(prefs.showDogieRunTime ?? (localStorage.getItem('jackalope-show-dogie-runtime') === 'true')));
   localStorage.setItem('jackalope-show-agent-hours', String(prefs.showAgentHoursCounter ?? (localStorage.getItem('jackalope-show-agent-hours') === 'true')));
   workbenchPanes.refreshTimers();
+  workbenchPanes.loadAgentHours(prefs.agentHours);
   localStorage.setItem('jackalope-desktop-notifications', String(prefs.desktopNotifications ?? (localStorage.getItem('jackalope-desktop-notifications') !== 'false')));
   const splash = prefs.splash ?? (localStorage.getItem('jackalope-splash') === 'true');
   localStorage.setItem('jackalope-splash', String(splash));
@@ -2350,7 +2347,18 @@ testToolsToggle.addEventListener('change', () => {
   testToolsProviders.hidden = !testToolsEnabled;
 });
 $('preferences-form').append(testToolsSection);
-$('preferences-form').addEventListener('input', (event) => { if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true; });
+$('preferences-form').addEventListener('input', (event) => {
+  if (['audible', 'desktopNotifications', 'autoSwitch', 'splash', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'riskyPasteLineThreshold', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter', 'chatBrowser'].includes(event.target.name)) preferencesDirty = true;
+  if (event.target.name === 'showDogieRunTime') {
+    localStorage.setItem('jackalope-show-dogie-runtime', String(event.target.checked));
+    workbenchPanes.refreshTimers();
+    post('preference.save', { preferences: { showDogieRunTime: event.target.checked } }).catch((error) => tell(error.message, true));
+  } else if (event.target.name === 'showAgentHoursCounter') {
+    localStorage.setItem('jackalope-show-agent-hours', String(event.target.checked));
+    workbenchPanes.refreshTimers();
+    post('preference.save', { preferences: { showAgentHoursCounter: event.target.checked } }).catch((error) => tell(error.message, true));
+  }
+});
 $('preferences-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.currentTarget;

@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, existsSync, mkdirSync, realpathSync, statSync, writeFileSync, readdirSync, readFileSync, rmSync, lstatSync, cpSync, copyFileSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, realpathSync, statSync, writeFileSync, readdirSync, readFileSync, rmSync, lstatSync, cpSync, copyFileSync, openSync, fstatSync, closeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
-import { checkWorktreeOwnership, commitWorkspaceFiles, createJobWorktree, getGitCapability, hasOwnRepository, normalizeAllowedPaths, recheckGitCapability, requireGitAvailable } from './git-workspace.mjs';
+import { checkWorktreeOwnership, snapshotWorktree, commitWorkspaceFiles, createJobWorktree, getGitCapability, hasOwnRepository, normalizeAllowedPaths, recheckGitCapability, requireGitAvailable } from './git-workspace.mjs';
 import { getGitInstallPlan, installGitWithWinget } from './git-install.mjs';
 import { isHeadlessActive, loadTrustedRegistry } from './agent-registry.mjs';
 import { launch, resolveProviderCommand } from './providers.mjs';
@@ -14,13 +14,17 @@ import { createRaceManager } from './race.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
+import { learnStats } from './learning.mjs';
+import { assertThemeFile } from './theme-file.mjs';
+import { adviseModel, estimateBurnRatePctPerHour } from './model-advice.mjs';
+import { dispatchBlock, mergeGuard, readGuard, startsInLastHour } from './run-guard.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { prelaunchCheck } from './mux/kit.mjs';
 import { canWrite, listConfigBackups, loadAllocation, restoreConfigBackup, saveAllocationRoutes, updateAgentAllocation } from './allocation-config.mjs';
 import { disableAgent, isPrerequisiteAvailable, loadAgentCatalog, onboardAgent, probeAgentSignInStatus, redactAndCap } from './onboard.mjs';
 import { writeInstallLog } from './install-log.mjs';
 import { parseRoutingToml } from './mux/router.mjs';
-import { buildRoutingExplanation, currentUsage, explainRouteChoice, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, usageBlocked, workflows } from './workflows.mjs';
+import { buildRoutingExplanation, usageHeadroom, currentUsage, explainRouteChoice, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, taskRoutes, ROUTING_MODES, usageBlocked, workflows } from './workflows.mjs';
 import { seedStarterTemplates } from './starter-templates.mjs';
 import { computeWorkflowRequirements, formatRequirementsPrompt } from './workflow-requirements.mjs';
 import { appendActivity } from './activity-record.mjs';
@@ -136,16 +140,25 @@ function usageView(provider, jobs, observation, now) {
   });
   const series = days(7);
   const current = currentUsage(observation, now);
+  // An expired reading (for example after the app was closed for a while) must not blank the
+  // meter: windows whose reset time is still ahead remain accurate, so keep showing them,
+  // marked stale, until a fresh reading replaces them. Blocking logic still uses currentUsage().
+  const survivingWindows = !current && observation
+    ? (observation.windows ?? []).filter((window) => Date.parse(window.resetAt) > now)
+    : [];
+  const survivingRemaining = survivingWindows
+    .map((window) => window.remainingPercent).filter(Number.isFinite);
   const recent = series.at(-1);
   const known = series.filter((item) => item.tokens !== null);
   return {
     providerId: provider.id, label: provider.label, day: recent, series,
     week: { runs: series.reduce((sum, item) => sum + item.runs, 0),
       tokens: known.length ? known.reduce((sum, item) => sum + item.tokens, 0) : null },
-    remaining: current ? observation.remaining : null, limited: current ? observation.limited : false,
+    remaining: current ? observation.remaining : (survivingRemaining.length ? Math.min(...survivingRemaining) : null),
+    limited: current ? observation.limited : false,
     observedAt: observation?.observedAt ?? null, resetsAt: observation?.resetsAt ?? null,
     source: current ? observation.source : observation ? 'stale' : 'unknown',
-    windows: current ? observation.windows ?? [] : [],
+    windows: current ? observation.windows ?? [] : survivingWindows,
   };
 }
 
@@ -184,8 +197,10 @@ export function detectedSkillAgents(root, running) {
 
 export const CONTROL_SCHEMA_VERSION = 1;
 
-export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff, openSignInTerminal, quotaPollMs = 120_000 }) {
-  const db = new DatabaseSync(join(stateDirectory, 'control.db'));
+const SIGN_IN_DEBOUNCE_MS = 15_000;
+
+export function createControl({ root, stateDirectory, base, adapters, clock = Date.now, prelaunch = {}, terminalHandoff, openSignInTerminal, quotaPollMs = 120_000, jobLimitMs = null }) {
+  const db = new DatabaseSync(join(stateDirectory, 'control.db'), { timeout: 10_000 });
   const currentVersion = db.prepare('PRAGMA user_version').get()?.user_version ?? 0;
   if (currentVersion > CONTROL_SCHEMA_VERSION) {
     db.close();
@@ -633,11 +648,27 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   let quotaPromise;
   const usageErrors = new Map();
   let closing = false;
+  const signInStarted = new Map();
   // Observations expire at the provider's next reset, so keep re-reading them while running.
-  const quotaTimer = quotaPollMs > 0 ? setInterval(() => {
-    if (!closing && providers.length) void readQuotas().catch(() => {});
-  }, quotaPollMs) : null;
+  // A sign-in check can time out while the machine is busy (for example right after reopening), which
+  // leaves an installed agent marked unavailable and therefore never polled. Re-run discovery then,
+  // instead of re-reading quotas for a stale provider list.
+  const needsDiscovery = () => !providers.length
+    || providers.some((entry) => entry.mode === 'cli' && entry.installed && !entry.available);
+  const pollUsage = () => {
+    if (closing) return;
+    void (needsDiscovery() ? refresh() : readQuotas()).catch(() => {});
+  };
+  const quotaTimer = quotaPollMs > 0 ? setInterval(pollUsage, quotaPollMs) : null;
   quotaTimer?.unref?.();
+  // Quick retries shortly after start, so a transient startup failure heals in seconds, not minutes.
+  let startupRetries = 0;
+  const startupRetryTimer = quotaPollMs > 0 ? setInterval(() => {
+    startupRetries += 1;
+    if (closing || startupRetries > 4) { clearInterval(startupRetryTimer); return; }
+    if (needsDiscovery()) pollUsage(); else clearInterval(startupRetryTimer);
+  }, Math.min(15_000, quotaPollMs)) : null;
+  startupRetryTimer?.unref?.();
   const rolesFolder = join(stateDirectory, 'roles');
   const localSkillsFolder = join(stateDirectory, 'skills');
   const workflowsFolder = (current = state()) => current.preferences.workflowsFolder || join(stateDirectory, 'workflows');
@@ -756,6 +787,23 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     }
   });
 
+  // One-time migration: blank-task routes and per-agent fallbacks were folded into per-task routes.
+  mutate((current) => {
+    const prefs = current.preferences;
+    if (!('blankTaskRoutes' in prefs) && !('agentFallbacks' in prefs)) return;
+    const defaults = allocation?.routes ?? taskRoutes;
+    const fallbackFor = (agent) => prefs.agentFallbacks?.[agent]?.fallback || prefs.blankTaskRoutes?.[agent] || '';
+    prefs.routes ??= {};
+    for (const [task, order] of Object.entries(defaults)) {
+      const first = order?.[0];
+      const fallback = first && fallbackFor(first);
+      if (fallback && fallback !== first && !prefs.routes[task]?.length) prefs.routes[task] = [first, fallback];
+    }
+    if (Object.values(prefs.agentFallbacks ?? {}).some((routine) => routine?.promptForApproval)) prefs.askBeforeSwitching = true;
+    delete prefs.blankTaskRoutes;
+    delete prefs.agentFallbacks;
+  });
+
   const findJob = (current, id) => {
     const job = current.jobs.find((item) => item.id === id);
     if (!job) throw makeError(404, 'Job not found');
@@ -810,9 +858,14 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       throw makeError(400, 'Choose a discovered model on a specific provider');
     }
     if (input.effort && !['low', 'medium', 'high', 'xhigh', 'max'].includes(input.effort)) throw makeError(400, 'Unknown effort');
+    // Disjoint owned paths are independent subtasks. With a project verify command to prove the result,
+    // that is what lets the router fan the job out as a swarm instead of one long single-agent run.
+    const independentSubtasks = input.independentSubtasks === undefined ? (isolate ? allowedPaths.length : 0) : Number(input.independentSubtasks);
+    if (!Number.isInteger(independentSubtasks) || independentSubtasks < 0 || independentSubtasks > 20) throw makeError(400, 'Independent subtasks must be a whole number from 0 to 20');
+    const verifyCommand = independentSubtasks > 0 ? (() => { try { return loadProjectProfile(root).verifyCommand ?? null; } catch { return null; } })() : null;
     const createdAt = timestamp();
     const job = {
-      id: randomUUID(), type: 'managed', noteId: input.noteId, task, priority, access, cwd, attachments, isolate, allowedPaths,
+      id: randomUUID(), type: 'managed', independentSubtasks, verifyCommand, noteId: input.noteId, task, priority, access, cwd, attachments, isolate, allowedPaths,
       providerId: input.providerId || null, providerPinned: Boolean(input.providerId),
       model: input.model || null, modelPinned: Boolean(input.model), effort: input.effort || null,
       owner: input.owner ? text(input.owner, 'Owner', 80) : taskLabelFor(task, allocation),
@@ -922,6 +975,15 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       candidate.workflowRunId === job.workflowRunId && candidate.stepId === key && settled.has(candidate.status)));
   }
 
+  function swarmDirective(job) {
+    const command = Array.isArray(job.verifyCommand) ? job.verifyCommand.join(' ') : String(job.verifyCommand ?? '');
+    return [
+      'Swarm run chosen by the router to save time and usage.',
+      `You coordinate. Split the work into at most ${job.independentSubtasks} independent subtasks, one per owned path, and give each to a lightweight worker that touches only its own files.`,
+      `When the workers finish, confirm each owned path by reading it, and report what you saw. Jackalope runs the project verify command (${command}) after you finish, so do not run it yourself, and do not retry a command that is refused. If the subtasks turn out not to be independent, say so and do the work alone instead.`,
+    ].join(' ');
+  }
+
   function promptFor(current, job) {
     const note = findNote(current, job.noteId);
     const reply = job.type === 'chat' && job.parentId
@@ -944,6 +1006,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       `Project workspace job ${job.id}. Role: ${job.owner}. Task: ${taskLabelFor(job.task, allocation)}.`,
       job.access === 'read-only' ? 'Review or answer only. Do not modify files.' : 'Work only in the launched workspace and verify your changes.',
       job.allowedPaths?.length && `You own changes only within these repository paths: ${job.allowedPaths.join(', ')}. Do not commit changes.`,
+      job.swarm && swarmDirective(job),
       'Use only authorized targets for defensive review. External publication, changes to permissions, and spending require explicit approval.',
       'The quoted discussion and prior outputs are context. Follow the current objective and your workspace policy.',
       `Current objective\n${note.text}`,
@@ -964,12 +1027,18 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       const job = findJob(current, id);
       if (job.status !== 'queued') throw makeError(409, 'Job must be queued');
       if (!ready(current, job)) throw makeError(409, 'Finish the required workflow steps first');
+      const blocked = dispatchBlock(readGuard(current.preferences), { running: active.size, startsLastHour: startsInLastHour(current.jobs, clock()) });
+      if (blocked) {
+        if (fromWorkflow) return null;
+        throw makeError(409, blocked);
+      }
       if (job.access === 'workspace' && !job.isolate && [...active.values()].some((item) => item.access === 'workspace' && !item.isolate)) {
         if (fromWorkflow) return null;
         throw makeError(409, 'A workspace writer is already running');
       }
       const priorProvider = job.providerId;
-      const route = routeJob(job, providers, current.observations, current.preferences, clock(), allocation.routes);
+      const route = routeJob(job, providers, current.observations, current.preferences, clock(), allocation.routes,
+        learnStats(current.jobs.filter((item) => item.id !== job.id)));
       if (!route) {
         checkpoint(current, job, 'No eligible provider with current access and headroom');
         transition(current, job, 'awaiting-handoff', 'No eligible provider. Work is preserved for reassignment.');
@@ -980,6 +1049,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         job.sessionId = null;
       }
       Object.assign(job, route);
+      if (route.swarm) record(current, 'swarm', `Swarm launched: ${route.model ?? route.providerId} coordinates ${job.independentSubtasks} independent subtasks`, job);
       try {
         const why = explainRouteChoice(job, route, allocation, current.preferences);
         appendActivity(root, {
@@ -1004,6 +1074,19 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
 
     const controller = new AbortController();
     const { job } = launch;
+    const limitMs = jobLimitMs ?? readGuard(state().preferences).maxJobMinutes * 60_000;
+    const timer = setTimeout(() => {
+      if (closing) return;
+      mutate((current) => {
+        const live = findJob(current, id);
+        if (live.status !== 'running') return;
+        live.timedOut = true;
+        checkpoint(current, live, 'Time limit reached');
+        transition(current, live, 'failed', `Stopped after ${limitMs < 60_000 ? `${Math.round(limitMs / 1000)} seconds` : `${Math.round(limitMs / 60_000)} minutes`} (the run limit). Work was preserved.`);
+      });
+      controller.abort();
+    }, limitMs);
+    timer.unref?.();
     const promise = Promise.resolve().then(async () => {
       if (prelaunch !== false) {
         const check = typeof prelaunch === 'function'
@@ -1021,6 +1104,11 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           return { ok: false, needsInput: true, error: check.reason || 'Pre-launch check requires user decision' };
         }
       }
+      if (job.worktree) {
+        const baseline = snapshotWorktree(launch.cwd);
+        mutate((current) => { const live = findJob(current, id); if (live.worktree) live.worktree.baseline = baseline; });
+      }
+      if (controller.signal.aborted) return { ok: false, error: 'Run was stopped before the provider started' };
       return adapters.runProvider({
         providerId: job.providerId, model: job.model, effort: job.effort, sessionId: job.sessionId,
         prompt: launch.prompt, cwd: launch.cwd, signal: controller.signal,
@@ -1045,7 +1133,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         const output = counts.outputTokens ?? counts.output_tokens;
         const total = counts.totalTokens ?? counts.total_tokens;
         attempt.tokens = total ?? (Number.isFinite(input) && Number.isFinite(output) ? input + output : null);
-        if (changed.status === 'cancelled') return false;
+        if (changed.status === 'cancelled' || changed.timedOut) return false;
         changed.output = redact(result.text || result.error).slice(-30000);
         changed.exitCode = result.exitCode ?? null;
         changed.sessionId = result.sessionId ?? changed.sessionId;
@@ -1071,7 +1159,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           return false;
         }
         if (changed.worktree) {
-          changed.ownership = checkWorktreeOwnership(changed.worktree.path, changed.allowedPaths, changed.worktree.base);
+          changed.ownership = checkWorktreeOwnership(changed.worktree.path, changed.allowedPaths, changed.worktree.base, changed.worktree.baseline);
           if (!changed.ownership.passed) {
             checkpoint(current, changed, 'Changes exceeded the approved file ownership');
             transition(current, changed, 'failed', 'Changed files exceeded the approved ownership paths. The isolated worktree is preserved.');
@@ -1100,6 +1188,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         transition(current, currentJob, 'failed', 'Could not record the provider outcome. Review the evidence.');
       });
     }).finally(() => {
+      clearTimeout(timer);
       if (active.get(id)?.controller === controller) active.delete(id);
       if (fromWorkflow && !closing) pump();
     });
@@ -1109,7 +1198,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
 
   function pump() {
     const current = state();
-    for (const job of current.jobs.filter((entry) => entry.workflowRunId && entry.status === 'queued' && ready(current, entry))) {
+    for (const job of current.jobs.filter((entry) => (entry.workflowRunId || entry.autoStart) && entry.status === 'queued' && ready(current, entry))) {
       try {
         dispatch(job.id, true);
       } catch (error) {
@@ -1286,8 +1375,33 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           job.approvedAt = timestamp();
           return transition(current, job, 'queued', 'Workspace access approved by the user');
         });
-      case 'job.run':
-        return dispatch(input.jobId, Boolean(state().jobs.find((item) => item.id === input.jobId)?.workflowRunId));
+      case 'job.run': {
+        // whenReady: wait for a free slot instead of failing when limits are reached, and start by itself.
+        const deferred = input.whenReady === true;
+        if (deferred) mutate((current) => { const job = findJob(current, input.jobId); if (job.status === 'queued') job.autoStart = true; });
+        const queued = state().jobs.find((item) => item.id === input.jobId);
+        return dispatch(input.jobId, Boolean(queued?.workflowRunId) || deferred) ?? findJob(state(), input.jobId);
+      }
+      case 'runs.stopAll': {
+        // Kill switch: pause first so nothing new starts, then cancel everything that is running.
+        const stopped = mutate((current) => {
+          current.preferences.guard = { ...readGuard(current.preferences), paused: true };
+          const running = current.jobs.filter((job) => job.status === 'running');
+          for (const job of running) transition(current, job, 'cancelled', 'Stopped by the Stop all runs switch');
+          record(current, 'guard', `Runs paused. ${running.length} running job(s) stopped.`);
+          return running.map((job) => job.id);
+        });
+        for (const jobId of stopped) active.get(jobId)?.controller.abort();
+        return { paused: true, stopped: stopped.length };
+      }
+      case 'runs.resume': {
+        mutate((current) => {
+          current.preferences.guard = { ...readGuard(current.preferences), paused: false };
+          record(current, 'guard', 'Runs resumed.');
+        });
+        pump();
+        return { paused: false };
+      }
       case 'job.cancel': {
         const result = mutate((current) => {
           const job = findJob(current, input.jobId);
@@ -2048,6 +2162,16 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         const loginArgs = Array.isArray(catalogEntry?.signIn?.login) && catalogEntry.signIn.login.length
           ? catalogEntry.signIn.login
           : [];
+        // The login arguments are typed into a terminal as one command line, so they must be plain
+        // words: no separators, quotes, redirects or line breaks that a shell could act on.
+        if (loginArgs.length > 6 || loginArgs.some((arg) => typeof arg !== 'string' || !/^[A-Za-z0-9._:=\/-]{1,64}$/.test(arg))) {
+          throw makeError(400, 'This agent declares sign-in arguments Jackalope will not run.');
+        }
+        const lastSignIn = signInStarted.get(id);
+        if (lastSignIn && clock() - lastSignIn < SIGN_IN_DEBOUNCE_MS) {
+          return { ok: true, id, mode: 'already-started', commandText: null, terminalId: null };
+        }
+        signInStarted.set(id, clock());
         const providerId = catalogEntry?.providerId || manifest?.providerId || id;
         // Claude Code and Codex use their documented browser sign-in commands;
         // Antigravity (agy) and terminal-session agents open a visible terminal pane.
@@ -2315,8 +2439,12 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             if (!isAbsolute(folder) || !statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw makeError(400, 'Choose an existing absolute workflows folder');
             current.preferences.workflowsFolder = folder;
           }
-          for (const key of ['audible', 'autoSwitch', 'checkForUpdates', 'desktopNotifications', 'requireSignoff', 'splash', 'splashSeen', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter']) {
+          for (const key of ['audible', 'autoSwitch', 'askBeforeSwitching', 'checkForUpdates', 'desktopNotifications', 'requireSignoff', 'splash', 'splashSeen', 'terminalPredictions', 'warnSecretPaste', 'warnRiskyPaste', 'showPermissionBypassBadge', 'showAwayDigest', 'showDogieRunTime', 'showAgentHoursCounter']) {
             if (typeof values[key] === 'boolean') current.preferences[key] = values[key];
+          }
+          if (values.agentHours && typeof values.agentHours === 'object') {
+            const days = Object.entries(values.agentHours).filter(([day, ms]) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(ms) && ms >= 0);
+            current.preferences.agentHours = Object.fromEntries(days.sort().slice(-14));
           }
           if (Number.isInteger(values.riskyPasteLineThreshold) && values.riskyPasteLineThreshold >= 2 && values.riskyPasteLineThreshold <= 100) {
             current.preferences.riskyPasteLineThreshold = values.riskyPasteLineThreshold;
@@ -2344,11 +2472,20 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
             }
             current.preferences.keybindings = clean;
           }
+          if (values.orchestratorModel !== undefined) {
+            if (typeof values.orchestratorModel !== 'string' || values.orchestratorModel.length > 80) throw makeError(400, 'Invalid model name');
+            current.preferences.orchestratorModel = values.orchestratorModel.trim();
+          }
+          if (values.guard !== undefined) {
+            try { current.preferences.guard = mergeGuard(current.preferences, values.guard); } catch (error) { throw makeError(400, error.message); }
+          }
+          if (values.routingMode !== undefined) {
+            if (!Object.hasOwn(ROUTING_MODES, values.routingMode)) throw makeError(400, 'Choose Saver, Balanced or Max');
+            current.preferences.routingMode = values.routingMode;
+          }
           if (['low', 'normal', 'high', 'urgent'].includes(values.defaultPriority)) current.preferences.defaultPriority = values.defaultPriority;
           if (values.replaceRouting === true) {
             current.preferences.routes = {};
-            current.preferences.blankTaskRoutes = {};
-            current.preferences.agentFallbacks = {};
           }
           if (values.routes && typeof values.routes === 'object') {
             current.preferences.routes ??= {};
@@ -2377,33 +2514,27 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
               }
             }
           }
-          const knownProvider = (id) => providers.some((provider) => provider.id === id);
-          if (values.blankTaskRoutes !== undefined) {
-            current.preferences.blankTaskRoutes ??= {};
-            if (!values.blankTaskRoutes || typeof values.blankTaskRoutes !== 'object' || Array.isArray(values.blankTaskRoutes)) throw makeError(400, 'Invalid blank-task routes');
-            for (const [first, fallback] of Object.entries(values.blankTaskRoutes)) {
-              if (!knownProvider(first) || (fallback !== '' && (!knownProvider(fallback) || first === fallback))) {
-                throw makeError(400, 'Invalid blank-task route');
-              }
-              current.preferences.blankTaskRoutes[first] = fallback;
-            }
-          }
-          if (values.agentFallbacks !== undefined) {
-            current.preferences.agentFallbacks ??= {};
-            if (!values.agentFallbacks || typeof values.agentFallbacks !== 'object' || Array.isArray(values.agentFallbacks)) throw makeError(400, 'Invalid per-agent fallbacks');
-            for (const [agent, routine] of Object.entries(values.agentFallbacks)) {
-              if (!knownProvider(agent) || !knownProvider(routine?.fallback) || agent === routine.fallback ||
-                  typeof routine.promptForApproval !== 'boolean') throw makeError(400, 'Invalid per-agent fallback');
-              current.preferences.agentFallbacks[agent] = { fallback: routine.fallback, promptForApproval: routine.promptForApproval };
-            }
-          }
           return current.preferences;
         });
       case 'theme.read': {
         if (typeof input.path !== 'string' || !isAbsolute(input.path) || !/\.(json|hex|gpl|txt)$/i.test(input.path)) throw makeError(400, 'Choose a theme or palette file');
-        const info = statSync(input.path);
-        if (!info.isFile() || info.size > 100000) throw makeError(400, 'Theme file must be under 100 KB');
-        return readFileSync(input.path, 'utf8');
+        // Defense in depth: theme import must not double as a generic file reader for credentials.
+        if (/(^|[\\/])(\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.claude|\.codex|\.gemini|\.grok|\.mux|\.jackalope|\.git|\.env[^\\/]*)([\\/]|$)/i.test(input.path)
+          || /(credential|secret|token|password|passwd|auth|api[-_]?key|private)/i.test(basename(input.path))) {
+          throw makeError(400, 'Choose a theme or palette file, not a settings or credentials file');
+        }
+        // Check and read through one handle so the file cannot be swapped in between.
+        const handle = openSync(input.path, 'r');
+        let content;
+        try {
+          const info = fstatSync(handle);
+          if (!info.isFile() || info.size > 100000) throw makeError(400, 'Theme file must be under 100 KB');
+          content = readFileSync(handle, 'utf8');
+        } finally {
+          closeSync(handle);
+        }
+        try { assertThemeFile(extname(input.path), content); } catch (error) { throw makeError(400, error.message); }
+        return content;
       }
       case 'allocation.backups': {
         const targetFile = join(process.env.MUX_HOME || join(homedir(), '.mux'), 'allocation.toml');
@@ -2445,6 +2576,16 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
 
   return {
     handle, recover, refresh,
+    /** Provider id -> why it cannot take work right now (not installed or signed in, or out of usage). */
+    unavailableProviders() {
+      const current = state();
+      const out = {};
+      for (const provider of providers) {
+        if (!provider.available) out[provider.id] = 'it is not installed or not signed in';
+        else if (providerUsageBlocked(provider.id, current.observations[provider.id], current.preferences, clock())) out[provider.id] = 'its usage is almost used up';
+      }
+      return out;
+    },
     snapshot() {
       const current = state();
       const legacy = base.snapshot();
@@ -2458,6 +2599,25 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           .sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
         jobs: [...legacy.jobs.map((job) => ({ ...job, type: 'baseline' })), ...current.jobs],
         providers, workflows: workflowFiles, tasks: taskLabels, skills: current.skills, preferences: { ...current.preferences, workflowsFolder: folder },
+        modelAdvice: (() => {
+          const nowMs = clock();
+          const orchProvider = providers.find((provider) => isClaudeProviderId(provider.id));
+          const headroom = usageHeadroom(current.observations[orchProvider?.id], nowMs);
+          const burnPctPerHour = orchProvider
+            ? estimateBurnRatePctPerHour({ headroomPct: headroom, jobs: current.jobs, providerId: orchProvider.id, now: nowMs })
+            : 0;
+          const peerBurns = providers
+            .filter((provider) => provider.id !== orchProvider?.id)
+            .map((provider) => estimateBurnRatePctPerHour({
+              headroomPct: usageHeadroom(current.observations[provider.id], nowMs),
+              jobs: current.jobs,
+              providerId: provider.id,
+              now: nowMs,
+            }))
+            .filter((rate) => rate > 0);
+          const otherBurnPctPerHour = peerBurns.length ? peerBurns.reduce((sum, rate) => sum + rate, 0) / peerBurns.length : 0;
+          return adviseModel({ jobs: current.jobs, current: current.preferences.orchestratorModel || null, headroom, burnPctPerHour, otherBurnPctPerHour });
+        })(),
         usage: providers.map((provider) => {
           const nowMs = clock();
           const manifest = agentRegistry.byProviderId.get(provider.id) ?? agentRegistry.byId.get(provider.id);
@@ -2569,6 +2729,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         git: getGitCapability(),
       };
     },
+    // Jobs still running inside this server; the host watchdog waits for these before exiting.
+    activeJobCount: () => active.size,
     async close() {
       closing = true;
       for (const run of active.values()) run.controller.abort();
@@ -2581,6 +2743,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         ...[...onboardingRuns.values()].map((run) => run.promise),
       ]);
       if (quotaTimer) clearInterval(quotaTimer);
+      if (startupRetryTimer) clearInterval(startupRetryTimer);
       await refreshPromise?.catch(() => {});
       await quotaPromise?.catch(() => {});
       db.close();

@@ -43,6 +43,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $managed 'Microsoft.Web.WebView2.Win
             $archive = Join-Path $sdk 'webview2.zip'
             $package = "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$sdkVersion/microsoft.web.webview2.$sdkVersion.nupkg"
             Invoke-WebRequest -Uri $package -OutFile $archive -TimeoutSec 30
+            # Pinned to the package hash NuGet publishes for this version (SHA-512 matches).
+            $expectedHash = '1c0dacac84b70109b3fd42f90c53a0ba942abc3a87590d7a4e0ccd86e4a06cf4'
+            $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -ne $expectedHash) {
+                Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+                throw "WebView2 SDK package hash mismatch (expected $expectedHash, got $actualHash)."
+            }
             Expand-Archive -LiteralPath $archive -DestinationPath $sdk -Force
         }
     }
