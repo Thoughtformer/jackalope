@@ -1589,7 +1589,7 @@ async function openJackalopeUpdateDialog() {
   } else {
     const lead = document.createElement('p');
     lead.className = 'update-dialog-lead';
-    lead.textContent = `Download the new ZIP from ${releaseUrl}, close Jackalope, extract it to a new folder, and launch it; your settings, layouts-by-range and backups live in your user data folder and are kept.`;
+    lead.textContent = `Download the new ZIP from ${releaseUrl}, close Jackalope, back up the .jackalope folder inside your Jackalope folder, then extract the ZIP over that same folder, replace files, and launch it. Your projects and layouts are in .jackalope and are kept.`;
     const actions = document.createElement('div');
     actions.className = 'row about-actions';
     const openBtn = document.createElement('button');

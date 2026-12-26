@@ -1,10 +1,10 @@
 # J.A.C.K.A.L.O.P.E. — Product Status
 
-Snapshot: 2026-12-26 (released ZIP: `v0.3.2`; newer items below are on `main` and coming in the next release). For chronological change history, see `CHANGELOG.md` and `git log --oneline`.
+Snapshot: 2026-12-26 (released ZIP: `v0.4.0`). For chronological change history, see `CHANGELOG.md` and `git log --oneline`.
 
 J.A.C.K.A.L.O.P.E. is a local **meta-harness** (control room) that runs, coordinates, and checks AI coding agent harnesses (Claude Code, Codex, Antigravity, Gemini CLI, Grok, and local models via Codex).
 
-## 1. Core v1 (Shipped in `v0.3.2` & Verified)
+## 1. Core v1 (Shipped & Verified)
 | Feature | Implementation | Verification |
 |---|---|---|
 | Loopback server + session auth | `src/server.mjs` (`127.0.0.1`, Host/Origin checks, `HttpOnly; SameSite=Strict` cookie + `X-Jackalope-Token`, single-use `/auth` bootstrap) | `test/workspace.test.mjs`, `npm run test:ui` |
@@ -28,7 +28,7 @@ J.A.C.K.A.L.O.P.E. is a local **meta-harness** (control room) that runs, coordin
 | Inline terminal image/GIF strip + lightbox | `src/server.mjs` (`/api/terminal-image`), `public/terminal-media.mjs` | `test/workspace.test.mjs` (token, `nosniff`, CSP, SVG attachment, `tmpdir` escape) |
 | Cross-platform CI workflow | `.github/workflows/ci.yml` (`windows-latest` full suite + `ubuntu-latest` `linux-core` headless/CLI suite, Node 24); macOS is not covered by CI | CI results are reported by the workflow; local Windows `npm test` passed 158 with 5 skipped on 2026-12-11. |
 
-## 2. In `main` (Coming in Next Release — Not in `v0.3.2` ZIP)
+## 2. Added in `v0.4.0`
 | Feature | Implementation | Verification |
 |---|---|---|
 | Engineering loop workflow & local evidence gate (`jackalope gate`, **Tasks** dialog) | `kit/workflows/engineering-loop.md`, `src/gate.mjs`, `public/stage-view.mjs` (advisory; no git hooks; local self-reported records) | `test/gate.test.mjs`, `test/stage-view.test.mjs` |

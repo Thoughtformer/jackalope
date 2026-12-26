@@ -4,7 +4,7 @@ J.A.C.K.A.L.O.P.E. — a local **meta-harness** (control room) that runs, coordi
 
 ## Meta-Harness Workflow & Honest Limits
 
-- **Dogfooded engineering loop (on `main`, coming after `v0.3.2`):** Tasks flow through role charters (Orchestrator, Planner, Builder, Explorer, Reviewer) with explicit `owned_paths`, targeted verify commands, independent review, and a local evidence gate (`jackalope gate`).
+- **Dogfooded engineering loop (from `v0.4.0`):** Tasks flow through role charters (Orchestrator, Planner, Builder, Explorer, Reviewer) with explicit `owned_paths`, targeted verify commands, independent review, and a local evidence gate (`jackalope gate`).
 - **Advisory guardrails, not a sandbox:** Merge/commit checks and `jackalope gate` are advisory safety nets backed by local, self-reported records; no git hooks are installed, so the gate cannot stop an agent from running `git` itself.
 - **Skill packs:** Third-party packs (`mattpocock/skills`, MIT) are vetted for popularity, license, and hooks (not a security audit). Our own eight-skill suite lives at [Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills) with published evaluation notes in [evals/RESULTS.md](https://github.com/Thoughtformer/jackalope-skills/blob/main/evals/RESULTS.md).
 

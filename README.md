@@ -23,26 +23,28 @@ Each AI coding agent (Claude Code, Codex, Antigravity, Gemini CLI, Grok) is a **
 3. **Vetted workflows available from the start.** Ships the **Engineering loop** workflow (`Align > Spec > Tickets > Build > Verify > Review > Learn > Accept`) with its local evidence gate (`jackalope gate`), plus one-click opt-in setup for [mattpocock/skills](https://github.com/mattpocock/skills) (third-party, MIT) and the eight-skill Jackalope suite ([Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills): `trailhead`, `kindling`, `roundup`, `corral`, `backtrail`, `tuneup`, `antlers`, `lean-execution`). See [evals/RESULTS.md](https://github.com/Thoughtformer/jackalope-skills/blob/main/evals/RESULTS.md) for current skill test results.
 4. **Project setup and polish.** Ranges `+` offers **New project** (name + folder picker) alongside **Open existing**, a read-only post-onboarding **next-step recommendation** card (never auto-runs), per-agent alert sounds, **15 contrast-checked themes** (dark and light), and **safer version history** that keeps common secret files (`.env`, keys, credential files) out of the first commit.
 
-> **Release status (`v0.3.2` vs `main`):** The downloadable release ZIP is **v0.3.2** and does **not** yet include the newer features on `main` (engineering loop & evidence gate, `mattpocock/skills` and Jackalope skill setup, New project button & next-step recommendation card, per-agent alert sounds, the 15-theme overhaul with light themes, safer version history, and Ollama/LM Studio local model support). Those are in the source on `main` and coming in the next release.
+> **Skill packs and workflow:** setup offers them; nothing is installed or changed without your approval.
 
 > **Honesty & limits:** The workflow and evidence gate are **advisory**, and local gate/activity records are **self-reported** — the gate does not install git hooks and cannot stop an agent from running `git` directly. For third-party skill packs (`mattpocock/skills`), **"vetted"** means checked for community popularity, license, and hooks, **not** a security audit.
 
 ## Layout and colors
 
-The default theme is dark: background `#111318`, well `#0c0e12`, and accent `#68b8ff` (defined in `public/style.css`). The default `flow-state` layout puts a terminal with agent tabs, docked chat slots, Files, Editor, Changes and Log Editor in one window; every pane can be dragged, linked and saved as a named layout. **15 theme presets** (including light themes *Field Notebook*, *Daylight*, and *Risograph*) are available on `main` in Settings (10 in `v0.3.2`).
+The default theme is dark: background `#111318`, well `#0c0e12`, and accent `#68b8ff` (defined in `public/style.css`). The default `flow-state` layout puts a terminal with agent tabs, docked chat slots, Files, Editor, Changes and Log Editor in one window; every pane can be dragged, linked and saved as a named layout. **15 theme presets** (including light themes *Field Notebook*, *Daylight*, and *Risograph*) are available in Settings.
 
 ## Install on Windows (ZIP)
 
-1. Open the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest) and download the `jackalope-v*-win-x64.zip` and its `.sha256` file.
-2. Verify the checksum (`Get-FileHash .\jackalope-v*-win-x64.zip -Algorithm SHA256`) against the `.sha256` file.
+1. Open the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest) and download `jackalope-v*-win-x64.zip` and `SHA256SUMS.txt`.
+2. Verify the checksum (`Get-FileHash .\jackalope-v*-win-x64.zip -Algorithm SHA256`) against `SHA256SUMS.txt`.
 3. Extract the ZIP and double-click `Jackalope.Desktop.exe` (Node.js is bundled). The build is unsigned, so SmartScreen may ask for **More info, Run anyway**.
 4. On the Welcome screen choose **I'm new - help me set up**.
+
+**Updating from an earlier ZIP:** close Jackalope, back up the `.jackalope` folder inside your Jackalope folder, then extract the new ZIP **over that same folder** and replace files. Your projects, layouts and chat sign-ins live in `.jackalope`, so extracting to a new folder starts empty unless you copy `.jackalope` across.
 
 How it was designed, built and verified: [docs/HOW-IT-WAS-BUILT.md](docs/HOW-IT-WAS-BUILT.md).
 
 
 - **Who it is for:** Developers, builders, and hobbyists who already use one or more AI coding assistants and want a single local workspace to route tasks, compare outputs, and enforce project guardrails without a cloud wrapper or extra API billing.
-- **Install on Windows (self-contained ZIP):** Download `jackalope-v0.3.2-win-x64.zip` and its `.sha256` file from [GitHub Releases](https://github.com/Thoughtformer/jackalope/releases), verify the checksum, extract the folder, and double-click `Jackalope.Desktop.exe` to start guided first-run setup (Node.js 24 LTS is bundled; Git is optional).
+- **Install on Windows (self-contained ZIP):** Download `jackalope-v0.4.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/Thoughtformer/jackalope/releases), verify the checksum, extract the folder, and double-click `Jackalope.Desktop.exe` to start guided first-run setup (Node.js 24 LTS is bundled; Git is optional).
 - **Unsigned build note:** `Jackalope.Desktop.exe` is currently unsigned, so Windows SmartScreen may prompt **More info → Run anyway** on first launch; verify the published SHA-256 checksum before running.
 - **Supported agents:** Built-in support and one-click setup for **Claude Code**, **Codex**, and **Antigravity**, plus manifests for Gemini CLI, Aider, docked web chats (ChatGPT, Claude, Gemini, Grok, NotebookLM), and custom CLI agents via `agents/*.json`.
 - **Benchmark note:** Default routing ratings in `allocation.toml` are **provisional** until you measure your own agents with the built-in blind-scored benchmark harness ([docs/BENCHMARK.md](docs/BENCHMARK.md)) and explicitly apply a proposal.
@@ -58,7 +60,7 @@ How it was designed, built and verified: [docs/HOW-IT-WAS-BUILT.md](docs/HOW-IT-
   - **Dogie**: A live CLI agent or docked chat account row in the sidebar with activity age, quota bars, attention indicators, and native Windows toast notifications when backgrounded.
 - **Bring Your Own Subscriptions**: Coordinate CLI agents and dedicated managed Chrome/Edge chat profiles in one cockpit with quota-aware routing and fallback.
 - **Built-in Power-User Tools**:
-  - Per-theme Terminal ANSI color palettes + full Theme Editor (15 contrast-checked dark & light presets on `main` / 10 in `v0.3.2`, palette import/export, live Logo Chroma tinting).
+  - Per-theme Terminal ANSI color palettes + full Theme Editor (15 contrast-checked dark & light presets, palette import/export, live Logo Chroma tinting).
   - `Alt + F` deep pane finder (recursive whole-project file search, full xterm scrollback, Changes, Editor, and Log Editor diffs).
   - Inline terminal image/GIF preview strip with zoom lightbox and one-click download.
   - Save / Load / Reset named layouts (`.jackalope/saved-layouts.json`) and 20-step layout undo/redo.
