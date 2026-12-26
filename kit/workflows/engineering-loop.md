@@ -23,7 +23,7 @@ step = { id = "spec", name = "Spec", description = "Capture resolved product sha
 ```
 
 ```toml
-step = { id = "tickets", name = "Tickets", description = "Slice spec into vertical tickets with blockers and acceptance criteria (small path: single task file). Entry: approved spec. Exit: user-approved tickets and .agent/tasks/<id>.md. Skill: user-only to-tickets is started by user.", task = "architecture", access = "read-only", requires = ["spec"] }
+step = { id = "tickets", name = "Tickets", description = "Slice spec into .agent/tasks/<id>.md with lines: Path: full|small, Builder: <agent>, Blocked by: <ids>, Owned paths: <paths>, Stage: <name> | done|skipped | <evidence or reason>. User-only to-tickets is started by user.", task = "architecture", access = "read-only", requires = ["spec"] }
 ```
 
 ```toml
@@ -39,9 +39,9 @@ step = { id = "review", name = "Review", description = "Independent Reviewer (no
 ```
 
 ```toml
-step = { id = "accept", name = "Accept", description = "Planner checks gate evidence, accepts, and commits only owned_paths with attribution. Entry: passing verify + independent review on current diff. Exit: accepted ticket and clean commit.", task = "architecture", access = "read-only", requires = ["review"] }
+step = { id = "learn", name = "Learn", description = "Record one brief friction/cause or improvement candidate (or none) in .agent/learnings.md before running jackalope gate. Entry: accepted review. Exit: learning line appended to .agent/learnings.md.", task = "writing", access = "read-only", requires = ["review"] }
 ```
 
 ```toml
-step = { id = "learn", name = "Learn", description = "Record one brief friction/cause or improvement candidate (or none) for the next task's Planner. Entry: accepted ticket. Exit: learning line appended to .agent/learnings.md.", task = "writing", access = "read-only", requires = ["accept"] }
+step = { id = "accept", name = "Accept", description = "Run jackalope gate <id> (needs gate verify, gate review, full-path gate approve spec/tickets, and .agent/learnings.md line) before committing owned_paths with attribution.", task = "architecture", access = "read-only", requires = ["learn"] }
 ```
