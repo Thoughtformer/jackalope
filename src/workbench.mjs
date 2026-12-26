@@ -15,6 +15,8 @@ import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mj
 import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts } from './starter-templates.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runProjectSetup } from './project-setup.mjs';
+import { approveGateConfirmed, listGateTasks } from './gate.mjs';
+import { detectMattPocockSkillVersions } from './skill-status.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
 import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, buildRolePreamble, prepareProjectTeam, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
@@ -598,7 +600,9 @@ async function createPreview(path, directory, mode, entry) {
   };
 }
 
-export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null }) {
+const STAGE_SKILLS = ['grill-with-docs', 'to-spec', 'to-tickets', 'handoff', 'improve-codebase-architecture'];
+
+export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -1457,6 +1461,60 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       const res = await applyWorkflowUpgrade(root, { choice, libraryDir: join(stateDirectory, 'roles'), registry });
       if (res.applied) syncOpenPanes(root);
       return res;
+    },
+    'tool.stageViewGet': ({ rangeId }) => {
+      const root = rangeRoot(rangeId);
+      const snap = teamSnapshot(root);
+      const enabled = snap.profile.team?.enabled !== false;
+      const workflow = snap.profile.team?.workflow ?? null;
+      const plannerAgent = snap.roles.planner?.agent ?? null;
+      const plannerPane = plannerAgent
+        ? [...sessions.values()].find((s) => s.active && s.projectRoot === root && s.agent === plannerAgent) ?? null
+        : null;
+      const plannerState = plannerPane ? terminalState(plannerPane) : null;
+      return {
+        root,
+        enabled,
+        workflow,
+        isEngineeringLoop: workflow === 'engineering-loop',
+        tasks: listGateTasks(root),
+        skillVersions: detectMattPocockSkillVersions(homeDir ? { homeDir } : {}),
+        stageSkills: STAGE_SKILLS,
+        planner: {
+          agent: plannerAgent,
+          paneId: plannerPane?.id ?? null,
+          state: plannerState,
+          canSend: enabled && plannerAgent === 'claude' && Boolean(plannerPane) && plannerState !== 'blocked',
+        },
+      };
+    },
+    'tool.gateApprove': ({ rangeId, id, stage, confirmed }) => {
+      if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
+      const root = rangeRoot(rangeId);
+      let res;
+      try { res = approveGateConfirmed(root, id, stage, { confirmed: true }); }
+      catch (error) { throw fault(400, error.message); }
+      if (res.skipped) throw fault(409, 'Orchestration is off for this project (not checked).');
+      if (!res.ok) throw fault(400, (res.reasons ?? ['Approval refused.']).join(' '));
+      return res;
+    },
+    'tool.stageSkillSend': ({ rangeId, skill }) => {
+      if (!STAGE_SKILLS.includes(skill)) throw fault(400, `Unknown stage skill "${skill ?? ''}".`);
+      const root = rangeRoot(rangeId);
+      const snap = teamSnapshot(root);
+      if (snap.profile.team?.enabled === false) throw fault(409, 'Orchestration is off for this project.');
+      const plannerAgent = snap.roles.planner?.agent ?? null;
+      if (plannerAgent !== 'claude') {
+        const command = plannerAgent === 'codex' ? `$${skill}` : `/${skill}`;
+        return { sent: false, mode: 'copy', command };
+      }
+      const pane = [...sessions.values()].find((s) => s.active && s.projectRoot === root && s.agent === 'claude');
+      if (!pane) throw fault(404, 'No open Claude planner pane for this project.');
+      if (terminalState(pane) === 'blocked') throw fault(409, 'Claude planner pane is waiting at a prompt; answer it before sending a skill command.');
+      const command = `/mattpocock-skills:${skill}`;
+      pane.lastInputAt = Date.now();
+      pane.input(`${command}\r`);
+      return { sent: true, mode: 'send', command, paneId: pane.id };
     },
     'tool.teamGet': ({ rangeId, paneAssignments = {} }) => {
       const root = rangeRoot(rangeId);

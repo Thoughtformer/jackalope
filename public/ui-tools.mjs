@@ -53,6 +53,7 @@ import {
   workflowRequirementsDialog,
 } from './agent-dialogs.mjs';
 import { showProjectTeamDialog } from './project-team-dialog.mjs';
+import { showStageViewDialog } from './stage-view.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
 import { createAwayDigestController } from './away-digest.mjs';
@@ -777,14 +778,24 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     else leaf.section.focus();
   }
 
+  const orchestrationBar = element('div', '', 'dogie-orchestration-bar');
   const orchestrationRow = element('label', '', 'dogie-orchestration');
   const orchestrationBox = element('input', '', 'toggle-switch');
   orchestrationBox.type = 'checkbox';
   orchestrationBox.setAttribute('role', 'switch');
   orchestrationBox.setAttribute('aria-label', 'Orchestration');
   orchestrationRow.append(orchestrationBox, element('span', 'Orchestration'));
+  const tasksBtn = button('Tasks', () => {
+    const range = activeRange();
+    if (!range) return;
+    return showStageViewDialog({ folderName: range.name, rangeId: range.id, post, tell });
+  });
+  tasksBtn.className = 'btn btn-compact dogie-tasks-btn';
+  tasksBtn.hidden = true;
+  orchestrationBar.append(orchestrationRow, tasksBtn);
+  orchestrationBar.hidden = true;
   orchestrationRow.hidden = true;
-  dogies.before?.(orchestrationRow);
+  dogies.before?.(orchestrationBar);
   const upgradeBanner = element('div', '', 'workflow-upgrade-banner');
   upgradeBanner.hidden = true;
   upgradeBanner.setAttribute('role', 'region');
@@ -840,7 +851,10 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     let team = null;
     try { team = await post('tool.teamGet', { rangeId }); } catch {}
     if (seq !== orchestrationSyncSeq || rangeId !== data.activeRange || orchestrationPending) return;
-    orchestrationRow.hidden = !(team?.found && Object.values(team.roles ?? {}).some((role) => role.teamValue));
+    const showRow = Boolean(team?.found && Object.values(team.roles ?? {}).some((role) => role.teamValue));
+    orchestrationBar.hidden = !showRow;
+    orchestrationRow.hidden = !showRow;
+    tasksBtn.hidden = !(showRow && team?.workflow === 'engineering-loop');
     orchestrationBox.checked = team?.enabled !== false;
     void syncWorkflowUpgrade(rangeId);
   }

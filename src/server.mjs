@@ -67,6 +67,7 @@ const assets = new Map([
   ['/pane-race.mjs', ['pane-race.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-ledger.mjs', ['pane-ledger.mjs', 'text/javascript; charset=utf-8']],
   ['/project-team-dialog.mjs', ['project-team-dialog.mjs', 'text/javascript; charset=utf-8']],
+  ['/stage-view.mjs', ['stage-view.mjs', 'text/javascript; charset=utf-8']],
   ['/theme-editor.mjs', ['theme-editor.mjs', 'text/javascript; charset=utf-8']],
   ['/window-chrome.mjs', ['window-chrome.mjs', 'text/javascript; charset=utf-8']],
   ['/jackalope.png', ['jackalope.png', 'image/png']],

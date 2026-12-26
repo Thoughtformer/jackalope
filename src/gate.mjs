@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { git, hasOwnRepository } from './git-workspace.mjs';
@@ -213,6 +213,22 @@ export async function approveGate(root, id, stage, {
   return { ok: true, exitCode: 0, status: 'approved', id, stage: stageName };
 }
 
+export function approveGateConfirmed(root, id, stage, { confirmed = false } = {}) {
+  assertValidTaskId(id);
+  const stageName = String(stage ?? '').trim().toLowerCase();
+  if (!['spec', 'tickets'].includes(stageName)) throw new Error(`Invalid approval stage "${stage ?? ''}" (expected spec or tickets).`);
+  if (isOrchestrationOff(root)) {
+    return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, stage: stageName, reasons: ['Orchestration is off (not checked).'] };
+  }
+  if (confirmed !== true) {
+    return { ok: false, exitCode: 1, status: 'refused', id, stage: stageName, reasons: ['Explicit user confirmation is required.'] };
+  }
+  const record = readGateRecord(root, id);
+  record.approvals = { ...(record.approvals ?? {}), [stageName]: { at: new Date().toISOString() } };
+  writeGateRecord(root, id, record);
+  return { ok: true, exitCode: 0, status: 'approved', id, stage: stageName };
+}
+
 export function reviewGate(root, id, { by, standards, spec } = {}) {
   assertValidTaskId(id);
   if (isOrchestrationOff(root)) {
@@ -232,7 +248,7 @@ export function reviewGate(root, id, { by, standards, spec } = {}) {
   return { ok: true, exitCode: 0, status: 'recorded', id, review: record.review };
 }
 
-export function checkGate(root, id) {
+export function checkGate(root, id, { readOnly = false } = {}) {
   assertValidTaskId(id);
   if (isOrchestrationOff(root)) {
     return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
@@ -313,10 +329,56 @@ export function checkGate(root, id) {
     return { ok: false, exitCode: 1, status: 'failed', id, diffHash: currentDiffHash, reasons };
   }
 
+  if (readOnly) {
+    const alreadyAccepted = record.accepted?.diffHash === currentDiffHash;
+    return {
+      ok: true,
+      exitCode: 0,
+      status: alreadyAccepted ? 'accepted' : 'ready',
+      id,
+      diffHash: currentDiffHash,
+      acceptedAt: alreadyAccepted ? record.accepted.at : null,
+      reasons: [],
+    };
+  }
+
   // Idempotent acceptance record
   if (record.accepted?.diffHash !== currentDiffHash) {
     record.accepted = { at: new Date().toISOString(), diffHash: currentDiffHash };
     writeGateRecord(root, id, record);
   }
   return { ok: true, exitCode: 0, status: 'accepted', id, diffHash: currentDiffHash, acceptedAt: record.accepted.at, reasons: [] };
+}
+
+export function listGateTasks(root) {
+  const dir = join(root, '.agent', 'tasks');
+  if (!existsSync(dir)) return [];
+  let entries = [];
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  const tasks = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    const id = entry.name.slice(0, -3);
+    if (!isValidTaskId(id)) continue;
+    let text = '';
+    try { text = readFileSync(join(dir, entry.name), 'utf8'); } catch { continue; }
+    const parsed = parseTaskFile(text);
+    if (!parsed.stages.size) continue;
+    const record = readGateRecord(root, id);
+    const gate = checkGate(root, id, { readOnly: true });
+    tasks.push({
+      id,
+      path: parsed.path,
+      builder: parsed.builder,
+      blockedBy: parsed.blockedBy,
+      ownedPaths: parsed.ownedPaths,
+      stages: [...parsed.stages.values()],
+      approvals: {
+        spec: Boolean(record.approvals?.spec?.at),
+        tickets: Boolean(record.approvals?.tickets?.at),
+      },
+      gate,
+    });
+  }
+  return tasks.sort((a, b) => a.id.localeCompare(b.id));
 }
