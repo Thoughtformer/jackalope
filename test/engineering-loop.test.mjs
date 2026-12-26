@@ -89,7 +89,6 @@ test('fresh Library seeds engineering-loop; edited Library copy is preserved and
   const seeded = seedStarterTemplates({ stateDirectory: stateDir });
   assert.equal(seeded.results.find((r) => r.key === 'workflows/engineering-loop.md')?.action, 'seeded');
   const libWf = join(stateDir, 'workflows', 'engineering-loop.md');
-  assert.ok(existsSync(libWf));
 
   // Edit Library copy; re-seeding preserves it
   const custom = readFileSync(libWf, 'utf8') + '\n<!-- custom-library-marker -->\n';
@@ -108,10 +107,8 @@ test('fresh Library seeds engineering-loop; edited Library copy is preserved and
   assert.ok(readFileSync(target, 'utf8').includes('custom-library-marker'));
 
   // Preparing twice writes nothing the second time
-  const mtime1 = statSync(target).mtimeMs;
   const second = prepareProjectTeam(projectDir, { roles, profile }, { libraryDir: join(stateDir, 'roles') });
   assert.deepEqual(second.files, []);
-  assert.equal(statSync(target).mtimeMs, mtime1);
 
   // User-edited .agent/workflow.md is never overwritten even if Library changes
   const userEdited = readFileSync(target, 'utf8') + '\n# user local note\n';

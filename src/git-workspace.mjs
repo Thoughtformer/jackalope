@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, closeSync, fstatSync, openSync } from 'node:fs';
 import { delimiter, dirname, join, relative } from 'node:path';
 import { checkMergeGuards, scanSecrets } from './guards.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
@@ -213,17 +213,22 @@ export function initVersionHistory(root) {
   for (const path of staged) {
     let unsafe = excluded.some((item) => item === path || (item.endsWith('/') && path.startsWith(item)));
     if (!unsafe) {
+      let fd;
       try {
+        // Open first, then inspect and read the same handle, so the file cannot be swapped in between.
         const file = join(root, path);
-        const stat = lstatSync(file);
-        unsafe = !stat.isFile() || stat.size > 10 * 1024 * 1024 || scanSecrets(readFileSync(file, 'utf8')).length > 0;
+        fd = openSync(file, 'r');
+        const stat = fstatSync(fd);
+        unsafe = lstatSync(file).isSymbolicLink() || !stat.isFile() || stat.size > 10 * 1024 * 1024 || scanSecrets(readFileSync(fd, 'utf8')).length > 0;
       } catch {
         unsafe = true;
+      } finally {
+        if (fd !== undefined) closeSync(fd);
       }
     }
     if (unsafe) {
       run('Could not unstage a potentially sensitive file', ['rm', '--cached', '--', `:(literal)${path}`]);
-      const escaped = path.replaceAll('\\', '\\\\').replace(/([*?\[\] ])/g, '\\$1');
+      const escaped = path.replace(/([\\*?\[\] ])/g, '\\$1');
       appendFileSync(excludeFile, `/${escaped}\n`);
       if (!excluded.includes(path)) excluded.push(path);
     }

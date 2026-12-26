@@ -12,7 +12,7 @@ import {
 } from '../src/project-setup.mjs';
 import { ENGINEERING_LOOP_ID, WORKFLOW_FILE, doctorProfile, saveProjectProfile } from '../src/project-team.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
-import { inspectManagedFile, readLock, sha256, writeLock } from '../src/mux/kit.mjs';
+import { inspectManagedFile, readLock, sha256, writeLock, defaultRepoKitDir } from '../src/mux/kit.mjs';
 
 function makeTemp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'jk-enrol-'));
@@ -202,7 +202,7 @@ test('6. existing project with owned_paths set: accepting upgrade with outdated 
   assert.deepEqual(res.updatedManagedFiles, ['AGENTS.md']);
 
   const lock = await readLock(dir);
-  const info = await inspectManagedFile(dir, 'AGENTS.md', { lock });
+  const info = await inspectManagedFile(dir, 'AGENTS.md', { lock, kitDir: defaultRepoKitDir() });
   assert.equal(info.state, 'clean', 'AGENTS.md with owned_paths must report clean, not drifted');
 });
 

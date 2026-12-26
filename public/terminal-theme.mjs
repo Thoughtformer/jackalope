@@ -31,6 +31,7 @@ export function ansiColor(index, theme) {
 /** @type {Set<{ terminal: any, output: HTMLElement, applyAnsi: () => void }>} */
 const activeTerminals = new Set();
 
+/** @param {unknown} hex */
 function isLightHex(hex) {
   if (typeof hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(hex)) return false;
   const lum = [1, 3, 5]
@@ -40,6 +41,7 @@ function isLightHex(hex) {
   return lum > 0.4;
 }
 
+/** @param {Record<string, string>} tokens */
 export function buildTerminalThemeFromTokens(tokens, themeId = '') {
   const well = tokens.well || '#0c0e12';
   const ink = tokens.ink || '#e7edf5';
