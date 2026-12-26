@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -20,6 +20,17 @@ const providers = [
 
 const result = (text = 'Fixture output') => ({ ok: true, text, exitCode: 0, usage: { inputTokens: 2, outputTokens: 3 }, sessionId: 'fixture-session' });
 
+// Removes only the worktrees and branches this fixture's jobs created.
+function removeJobWorktrees(root, stateDirectory) {
+  const worktrees = join(stateDirectory, 'worktrees');
+  // A temporary root that is already deleted took its worktree records with it.
+  if (!existsSync(worktrees) || !existsSync(root)) return;
+  for (const id of readdirSync(worktrees)) {
+    execFileSync('git', ['-C', root, 'worktree', 'remove', '--force', join(worktrees, id)]);
+    execFileSync('git', ['-C', root, 'branch', '-q', '-D', `jackalope/${id}`]);
+  }
+}
+
 async function fixture(t, runProvider = async () => result(), { root = process.cwd(), ...extra } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-control-'));
   const base = openStore(':memory:');
@@ -31,6 +42,7 @@ async function fixture(t, runProvider = async () => result(), { root = process.c
   t.after(async () => {
     await control.close();
     base.close();
+    removeJobWorktrees(root, dir);
   });
   await control.refresh();
   const note = await control.handle('note.add', { text: 'Project decision and objective' });
