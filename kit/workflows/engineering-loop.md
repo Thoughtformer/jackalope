@@ -2,12 +2,12 @@
 name: "Engineering loop (Align > Spec > Tickets > Build > Verify > Review > Accept > Learn)"
 description: "Full path: Align, [Explore], [Prototype+handoff], Spec, Tickets, Build, Verify, Review, Accept, Learn. Small specified path: Scope, Build, Verify, Review, Accept, Learn (skip others with reason)."
 format: "jackalope-steps-v2"
-version: 1
+version: 2
 ---
 ## Steps
 
 ```toml
-step = { id = "align", name = "Align", description = "Full path start (small specified path: record scope and skip to Build with reason). Entry: request. Exit: clarified intent and domain notes. Skills: grilling; user-only grill-with-docs is started by user, never claimed by agent.", task = "requirements", access = "read-only", requires = [] }
+step = { id = "align", name = "Align", description = "Required stages, full path: align, spec, tickets, build, verify, review; small path: scope, build, verify, review. Exit: clear intent. Skills: grilling; user-only grill-with-docs is started by user, never claimed by agent.", task = "requirements", access = "read-only", requires = [] }
 ```
 
 ```toml

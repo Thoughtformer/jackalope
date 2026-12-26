@@ -10,6 +10,9 @@ Contributor and coding-agent guide for J.A.C.K.A.L.O.P.E.
 - **Headless Edge UI proof (Windows)**: `npm run test:ui`
 - **Build Windows desktop host**: `pwsh -NoProfile -File desktop/build.ps1`
 - **Start loopback server**: `npm start`
+- **Jackalope CLI** (when `jackalope` is not on PATH): `node bin/jackalope.mjs <command>`
+- **UI screenshots**: `browserSession` in `src/test-browser.mjs`; `test/ui-features-proof.mjs` shows how.
+- **Waiting on a teammate**: an `hc wait` result with `"reason":"timeout"` means still working; wait again.
 
 ## Boundaries
 - Never edit `.env*`, `.jackalope/`, `public/vendor/`, lockfiles, or `jackalope.toml` unless explicitly requested.

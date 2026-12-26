@@ -9,8 +9,8 @@ import { runProjectVerify } from './verify.mjs';
 
 const TASK_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const STAGE_NAME_RE = /^[a-z0-9-]{1,32}$/;
-const FULL_REQUIRED_STAGES = ['align', 'spec', 'tickets', 'build', 'verify', 'review'];
-const SMALL_REQUIRED_STAGES = ['scope', 'build', 'verify', 'review'];
+export const FULL_REQUIRED_STAGES = ['align', 'spec', 'tickets', 'build', 'verify', 'review'];
+export const SMALL_REQUIRED_STAGES = ['scope', 'build', 'verify', 'review'];
 
 export function isValidTaskId(id) {
   return typeof id === 'string' && TASK_ID_RE.test(id);

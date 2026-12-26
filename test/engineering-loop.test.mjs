@@ -17,6 +17,7 @@ import {
 } from '../src/project-team.mjs';
 import { seedStarterTemplates } from '../src/starter-templates.mjs';
 import { openStore } from '../src/store.mjs';
+import { FULL_REQUIRED_STAGES, SMALL_REQUIRED_STAGES } from '../src/gate.mjs';
 
 const tempDir = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jk-eng-loop-'));
@@ -39,10 +40,11 @@ test('engineering-loop preset passes real workflow.save validation and meets con
   assert.ok(WORKFLOWS.includes(ENGINEERING_LOOP_ID));
   const raw = readFileSync(join(process.cwd(), 'kit', 'workflows', 'engineering-loop.md'), 'utf8');
   assert.match(raw, /format:\s*"jackalope-steps-v2"/);
-  assert.match(raw, /version:\s*1\b/);
+  assert.match(raw, /version:\s*2\b/);
   for (const term of ['grill-with-docs', 'grilling', 'prototype', 'handoff', 'to-spec', 'to-tickets', 'tdd', 'code-review', '.agent/learnings.md', 'never claimed by agent']) {
     assert.ok(raw.includes(term), `preset mentions ${term}`);
   }
+  assert.ok(raw.includes(`full path: ${FULL_REQUIRED_STAGES.join(', ')}; small path: ${SMALL_REQUIRED_STAGES.join(', ')}.`), 'preset names the stages the gate requires');
   const steps = parsePresetSteps(raw);
   assert.ok(steps.every((s) => !s.agent), 'preset pins no agent names');
 
