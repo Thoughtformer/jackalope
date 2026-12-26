@@ -2347,9 +2347,13 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .toggle-switch:disabled { opacity: .54; cursor: default; }
 @media (forced-colors: active) {
   .toggle-switch { forced-color-adjust: none; background: Canvas; border: 2px solid ButtonText; }
-  .toggle-switch::before { background: ButtonText; }
+  .toggle-switch::before { top: 1px; left: 1px; background: ButtonText; }
   .toggle-switch:checked { background: Highlight; border-color: Highlight; }
   .toggle-switch:checked::before { background: HighlightText; }
+  .toggle-switch:disabled { opacity: 1; background: Canvas; border-color: GrayText; }
+  .toggle-switch:disabled::before { background: GrayText; }
+  .toggle-switch:checked:disabled { background: GrayText; border-color: GrayText; }
+  .toggle-switch:checked:disabled::before { background: Canvas; }
   .toggle-switch:focus-visible { outline: 2px solid Highlight; }
 }
 
