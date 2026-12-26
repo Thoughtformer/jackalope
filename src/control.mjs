@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, existsSync, mkdirSync, realpathSync, statSync, writeFileSync, readdirSync, readFileSync, rmSync, lstatSync, cpSync, copyFileSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, realpathSync, statSync, writeFileSync, readdirSync, readFileSync, rmSync, lstatSync, cpSync, copyFileSync, openSync, fstatSync, closeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2523,9 +2523,16 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           || /(credential|secret|token|password|passwd|auth|api[-_]?key|private)/i.test(basename(input.path))) {
           throw makeError(400, 'Choose a theme or palette file, not a settings or credentials file');
         }
-        const info = statSync(input.path);
-        if (!info.isFile() || info.size > 100000) throw makeError(400, 'Theme file must be under 100 KB');
-        const content = readFileSync(input.path, 'utf8');
+        // Check and read through one handle so the file cannot be swapped in between.
+        const handle = openSync(input.path, 'r');
+        let content;
+        try {
+          const info = fstatSync(handle);
+          if (!info.isFile() || info.size > 100000) throw makeError(400, 'Theme file must be under 100 KB');
+          content = readFileSync(handle, 'utf8');
+        } finally {
+          closeSync(handle);
+        }
         try { assertThemeFile(extname(input.path), content); } catch (error) { throw makeError(400, error.message); }
         return content;
       }
