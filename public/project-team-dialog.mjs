@@ -56,13 +56,21 @@ export async function showProjectTeamDialog({ folderName, rangeId, post, tell, p
     modeBox.setAttribute('role', 'switch');
     modeBox.setAttribute('aria-label', 'Orchestration');
     modeBox.addEventListener('change', async () => {
+      const next = modeBox.checked;
+      modeBox.disabled = true;
       try {
-        const res = await post('tool.teamSave', { rangeId, edits: { team: { enabled: modeBox.checked } } });
-        tell(modeBox.checked ? `Orchestration is on. ${res.panesUpdated} open pane(s) updated.` : 'Orchestration is off. Agents get no role instructions from Jackalope until you turn it back on.');
+        const res = await post('tool.teamSave', { rangeId, edits: { team: { enabled: next } } });
+        if (next) post('workflow.resume', {}).catch(() => {});
+        tell(next ? `Orchestration is on. ${res.panesUpdated} open pane(s) updated.` : 'Orchestration is off. Already briefed sessions keep their instructions until restarted; your team settings are kept.');
+      } catch (e) {
+        modeBox.checked = !next;
+        err(e);
+      } finally {
+        modeBox.disabled = false;
         await render();
-      } catch (e) { modeBox.checked = !modeBox.checked; err(e); }
+      }
     });
-    modeRow.append(el('strong', 'Orchestration'), modeBox, el('span', modeBox.checked ? 'On: roles, backups and muster are active for this project.' : 'Off: no role instructions are sent. Your team settings are kept.'));
+    modeRow.append(el('strong', 'Orchestration'), modeBox, el('span', modeBox.checked ? 'On: roles, backups and muster are active for this project.' : 'Off: no role instructions are sent. Already briefed sessions keep their instructions until restarted; your team settings are kept.'));
     const order = el('p', `Resolution order: ${data.resolutionOrder.join('  ›  ')}`);
     if (data.error) order.append(el('strong', ` Profile error: ${data.error}`, 'team-error'));
     root.append(head, modeRow, order);

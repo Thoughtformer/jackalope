@@ -598,7 +598,7 @@ async function createPreview(path, directory, mode, entry) {
   };
 }
 
-export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false }) {
+export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -727,15 +727,29 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     return { registry, profile, roles, error, unavailable };
   }
 
-  function deliverRoleText(session, text, onSent, { delayMs = 1500, maxWaitMs = 12000 } = {}) {
+  function isOrchestrationEnabled(projectRoot) {
+    try {
+      const profile = loadProjectProfile(projectRoot);
+      return profile.team?.enabled !== false;
+    } catch { return true; }
+  }
+
+  function deliverRoleText(session, text, onSent, opts = {}) {
+    const delayMs = opts.delayMs ?? roleDelivery?.delayMs ?? 1500;
+    const maxWaitMs = opts.maxWaitMs ?? roleDelivery?.maxWaitMs ?? 12000;
+    const pollMs = opts.pollMs ?? roleDelivery?.pollMs ?? 500;
     const started = Date.now();
     const tick = () => {
       if (closing || !session.active) return;
+      if ((session.projectRoot && !isOrchestrationEnabled(session.projectRoot)) || terminalState(session) === 'blocked') {
+        session.profileVersion = null;
+        return;
+      }
       const quiet = session.log.lastOutputAt && Date.now() - session.log.lastOutputAt >= delayMs;
       if (quiet || Date.now() - started > maxWaitMs) { session.lastInputAt = Date.now(); session.input(`${text}\r`); onSent?.(); return; }
-      setTimeout(tick, 500).unref?.();
+      setTimeout(tick, pollMs).unref?.();
     };
-    setTimeout(tick, 500).unref?.();
+    setTimeout(tick, pollMs).unref?.();
   }
 
   /** Charters and roster on disk for this project, so an agent finds them before its first prompt. */
@@ -767,6 +781,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     for (const session of sessions.values()) {
       if (!session.active || session.projectRoot !== root || !session.agent) continue;
       if (session.profileVersion === version) continue;
+      if (isOrchestrationEnabled(root) && terminalState(session) === 'blocked') continue;
       if (sendRoleToSession(session, { update: true, wait: false })) sent += 1;
       else session.profileVersion = version;
     }
@@ -1582,8 +1597,10 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
         : args;
       const log = sessionLog(true);
       const starting = (async () => {
-        const session = await startHerdrTerminal(folder.path, shell, interactiveArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode }).catch(() =>
-          startPipeTerminal(folder.path, shell, args, log));
+        const session = startTerminal
+          ? await startTerminal({ cwd: folder.path, shell, args: interactiveArgs, log, cols, rows, terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode })
+          : await startHerdrTerminal(folder.path, shell, interactiveArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode }).catch(() =>
+            startPipeTerminal(folder.path, shell, args, log));
         const id = randomUUID();
         sessions.set(id, Object.assign(session, {
           id,

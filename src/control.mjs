@@ -1021,11 +1021,20 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     ].filter(Boolean).join('\n\n'));
   }
 
+  function isOrchestrationEnabled(projectDir = root) {
+    try { return loadProjectProfile(projectDir).team?.enabled !== false; }
+    catch { return true; }
+  }
+
   function dispatch(id, fromWorkflow = false) {
     if (closing) throw makeError(503, 'Workspace is closing');
     const launch = mutate((current) => {
       const job = findJob(current, id);
       if (job.status !== 'queued') throw makeError(409, 'Job must be queued');
+      if (job.workflowRunId && !isOrchestrationEnabled(job.projectRoot || root)) {
+        if (fromWorkflow) return null;
+        throw makeError(409, 'Orchestration is off for this project. Turn it on in Project team to run workflow jobs.');
+      }
       if (!ready(current, job)) throw makeError(409, 'Finish the required workflow steps first');
       const blocked = dispatchBlock(readGuard(current.preferences), { running: active.size, startsLastHour: startsInLastHour(current.jobs, clock()) });
       if (blocked) {
@@ -1199,6 +1208,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   function pump() {
     const current = state();
     for (const job of current.jobs.filter((entry) => (entry.workflowRunId || entry.autoStart) && entry.status === 'queued' && ready(current, entry))) {
+      if (job.workflowRunId && !isOrchestrationEnabled(job.projectRoot || root)) continue;
       try {
         dispatch(job.id, true);
       } catch (error) {
@@ -1644,7 +1654,15 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           prompt: formatRequirementsPrompt(req, { hasExistingAgentPane }),
         };
       }
+      case 'workflow.resume': {
+        pump();
+        return { resumed: true };
+      }
       case 'workflow.start': {
+        const targetRoot = typeof input.projectRoot === 'string' && input.projectRoot ? input.projectRoot : root;
+        if (!isOrchestrationEnabled(targetRoot)) {
+          throw makeError(409, 'Orchestration is off for this project. Turn it on in Project team to start a workflow.');
+        }
         const file = typeof input.workflowId === 'string' && /\.md$/i.test(input.workflowId)
           ? readMarkdown(workflowsFolder(), input.workflowId) : null;
         let v2Steps;
@@ -1692,14 +1710,13 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
           return workflow.steps.map((step) => {
             const item = newJob(current, { ...input, noteId, task: step.task, access: step.access, owner: step.label, parentId,
               ...(v2Steps ? { providerId: step.agent || undefined, isolate: step.access === 'workspace' } : {}) },
-              { workflowRunId, stepId: step.id, requires: step.requires, stepDescription: step.description });
+              { workflowRunId, projectRoot: targetRoot, stepId: step.id, requires: step.requires, stepDescription: step.description });
             parentId ??= item.id;
             return item;
           });
         });
         pump();
         try {
-          const targetRoot = typeof input.projectRoot === 'string' && input.projectRoot ? input.projectRoot : root;
           appendActivity(targetRoot, {
             agentId: '',
             paneName: '',

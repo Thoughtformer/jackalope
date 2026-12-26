@@ -786,21 +786,36 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   orchestrationRow.hidden = true;
   dogies.before?.(orchestrationRow);
   let orchestrationRange;
+  let orchestrationPending = false;
+  let orchestrationSyncSeq = 0;
   async function syncOrchestration() {
     const rangeId = data.activeRange;
+    const seq = ++orchestrationSyncSeq;
     orchestrationRange = rangeId;
     let team = null;
     try { team = await post('tool.teamGet', { rangeId }); } catch {}
-    if (rangeId !== data.activeRange) return;
+    if (seq !== orchestrationSyncSeq || rangeId !== data.activeRange || orchestrationPending) return;
     orchestrationRow.hidden = !(team?.found && Object.values(team.roles ?? {}).some((role) => role.teamValue));
     orchestrationBox.checked = team?.enabled !== false;
   }
   orchestrationBox.addEventListener('change', async () => {
+    if (orchestrationPending) return;
+    const targetRange = data.activeRange;
+    const next = orchestrationBox.checked;
+    orchestrationPending = true;
+    orchestrationBox.disabled = true;
     try {
-      await post('tool.teamSave', { rangeId: data.activeRange, edits: { team: { enabled: orchestrationBox.checked } } });
-      tell(orchestrationBox.checked ? 'Orchestration is on.' : 'Orchestration is off. Your team settings are kept.');
-    } catch (error) { tell(error.message, true); }
-    await syncOrchestration();
+      await post('tool.teamSave', { rangeId: targetRange, edits: { team: { enabled: next } } });
+      if (next) post('workflow.resume', {}).catch(() => {});
+      tell(next ? 'Orchestration is on.' : 'Orchestration is off. Already briefed sessions keep their instructions until restarted; your team settings are kept.');
+    } catch (error) {
+      orchestrationBox.checked = !next;
+      tell(error.message, true);
+    } finally {
+      orchestrationPending = false;
+      orchestrationBox.disabled = false;
+      await syncOrchestration();
+    }
   });
   window.addEventListener?.('focus', () => { if (ready) void syncOrchestration(); });
 
