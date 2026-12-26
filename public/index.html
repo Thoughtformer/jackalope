@@ -272,6 +272,23 @@
     </div>
   </dialog>
 
+  <dialog id="new-project-dialog" class="routing-prompt new-project-dialog" aria-labelledby="new-project-title">
+    <form id="new-project-form" class="composer" novalidate>
+      <h2 id="new-project-title">New project</h2>
+      <label>Project name<input id="new-project-name" name="name" required autocomplete="off" placeholder="my-project"></label>
+      <label for="new-project-parent">Parent folder</label>
+      <div class="new-project-parent-row">
+        <input id="new-project-parent" name="parent" required autocomplete="off" placeholder="Choose a parent folder">
+        <button type="button" id="new-project-pick" class="btn btn-compact">Browse…</button>
+      </div>
+      <p id="new-project-error" class="new-project-error" role="alert" hidden></p>
+      <div class="row">
+        <button type="submit" id="new-project-submit" class="btn btn-compact primary">Create</button>
+        <button type="button" id="new-project-cancel" class="btn btn-compact">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
   <script type="module" src="/app.mjs"></script>
   <aside id="core-update" class="update-pill" hidden>
     <span></span>

@@ -5,6 +5,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **New project** option under Ranges `+` (alongside **Open existing**) to create a folder, register it as a Range, initialize Git version history, and run onboarding, with validation against path separators, `..`, reserved Windows names, trailing dots/spaces, and non-empty existing folders.
+- Post-onboarding **next-step recommendation card** (`src/project-recommend.mjs`): read-only inspection recommending `trailhead`, `kindling`, `corral`, `backtrail`, or `tuneup` with agent invocation syntax and Dismiss (no auto-run).
+- Skill setup now installs both **mattpocock/skills** and the **Jackalope skills suite** (`Thoughtformer/jackalope-skills`), installing only what each agent lacks and offering **"What's new: Jackalope skills"** once to existing users (versioned `skills-offer.json`).
 - Local model agents **Ollama** and **LM Studio**, run through Codex.
 - The team offer and **Use recommended team** now pick only agents installed on this machine.
 - One-time offer to install the mattpocock skills for Claude Code, Codex, Antigravity, Grok Build and Gemini CLI, and `jackalope skills [install]`.

@@ -1,3 +1,5 @@
+import { alertAgentId } from './alerts.mjs';
+
 const tooltip = document.getElementById('tooltip');
 let tipShow, tipHide, pointerX, pointerY;
 function hideTip() {
@@ -284,6 +286,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }).observe(dogies, { childList: true, subtree: true });
   const addRange = document.getElementById('range-add');
   const rangeForm = document.getElementById('range-form');
+  const newProjectDialog = document.getElementById('new-project-dialog');
+  const newProjectForm = document.getElementById('new-project-form');
+  const newProjectPick = document.getElementById('new-project-pick');
+  const newProjectCancel = document.getElementById('new-project-cancel');
+  const newProjectError = document.getElementById('new-project-error');
   const parking = document.createElement('div');
   parking.hidden = true;
   document.body.append(parking);
@@ -846,6 +853,54 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   skillBanner.setAttribute('role', 'region');
   skillBanner.setAttribute('aria-label', 'Skill install offer');
   document.getElementById('view-workbench')?.before?.(skillBanner);
+
+  const recommendBanner = element('div', '', 'workflow-upgrade-banner next-step-banner');
+  recommendBanner.id = 'next-step-banner';
+  recommendBanner.hidden = true;
+  recommendBanner.setAttribute('role', 'region');
+  recommendBanner.setAttribute('aria-label', 'Recommended next step');
+  document.getElementById('view-workbench')?.before?.(recommendBanner);
+  let recommendRangeId = null;
+
+  async function showNextStepRecommendation(range) {
+    if (!range) return;
+    let rec;
+    try {
+      rec = await post('tool.projectRecommend', { rangeId: range.id });
+    } catch {
+      return;
+    }
+    if (!rec?.skill || range.id !== data.activeRange) return;
+    recommendRangeId = range.id;
+    recommendBanner.replaceChildren();
+    const text = element('div', '', 'workflow-upgrade-text next-step-body');
+    const head = element('div', '', 'next-step-head');
+    head.append(
+      element('strong', rec.title),
+      element('span', ` · Recommended: ${rec.skill}`, 'next-step-skill'),
+    );
+    const why = element('div', rec.why, 'workflow-upgrade-changes');
+    const invoke = element('div', '', 'next-step-invoke');
+    invoke.append(
+      document.createTextNode('Run in your agent: '),
+      element('code', `/jackalope:${rec.skill}`),
+      document.createTextNode(' (Claude), '),
+      element('code', `$${rec.skill}`),
+      document.createTextNode(' (Codex), '),
+      element('code', `/${rec.skill}`),
+      document.createTextNode(' (others)'),
+    );
+    text.append(head, why, invoke);
+    const actions = element('div', '', 'workflow-upgrade-actions');
+    const dismissBtn = button('Dismiss', () => {
+      recommendBanner.hidden = true;
+      recommendRangeId = null;
+    });
+    dismissBtn.className = 'btn btn-compact quiet';
+    actions.append(dismissBtn);
+    recommendBanner.append(text, actions);
+    recommendBanner.hidden = false;
+  }
   let skillsChecked = false;
   async function syncSkillOffer() {
     if (!ready || skillsChecked) return;
@@ -853,10 +908,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     let status = null;
     try { status = await post('tool.skillsStatus', {}); } catch {}
     if (!status?.offer) return;
-    const missing = status.agents.filter((a) => a.installed && !a.version).map((a) => a.agent);
+    const missing = status.agents.filter((a) => a.installed && (a.missing?.length || !a.version)).map((a) => a.agent);
+    if (!missing.length) return;
+    const heading = status.whatsNew ? "What's new: Jackalope skills" : 'Install the Jackalope and mattpocock skills?';
     const text = element('div', '', 'workflow-upgrade-text');
-    text.append(element('strong', 'Install the mattpocock skills?'),
-      element('span', ` Adds the free planning, testing and review skills to ${missing.join(', ')} using each agent's own plugin installer. Downloads from github.com/mattpocock/skills.${missing.includes('grok') ? ' Grok installs it as a trusted plugin.' : ''}`, 'workflow-upgrade-changes'));
+    text.append(element('strong', heading),
+      element('span', ` Adds the free project, planning, testing and review skills to ${missing.join(', ')} using each agent's own plugin installer. Downloads from github.com/mattpocock/skills and github.com/Thoughtformer/jackalope-skills (only what each agent lacks).${missing.includes('grok') ? ' Grok installs plugins as trusted.' : ''}`, 'workflow-upgrade-changes'));
     const actions = element('div', '', 'workflow-upgrade-actions');
     const installBtn = button('Install skills', async () => {
       for (const b of actions.querySelectorAll('button')) b.disabled = true;
@@ -1098,6 +1155,10 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   function selectRange(range) {
     showWorkbench();
     if (range.id === data.activeRange) return;
+    if (recommendRangeId && recommendRangeId !== range.id) {
+      recommendBanner.hidden = true;
+      recommendRangeId = null;
+    }
     if (linkOrigin) selectLinkOrigin();
     data.activeRange = range.id;
     layout = range.layout ?? newPane('empty');
@@ -1174,7 +1235,38 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (open) rangeForm.elements.root.focus();
   }
 
-  addRange.addEventListener('click', () => toggleRangeForm(rangeForm.hidden));
+  function showNewProjectError(message) {
+    if (!newProjectError) return;
+    newProjectError.textContent = message || '';
+    newProjectError.hidden = !message;
+  }
+
+  function openNewProjectDialog() {
+    if (!newProjectDialog || !newProjectForm) return;
+    toggleRangeForm(false);
+    newProjectForm.reset();
+    showNewProjectError('');
+    newProjectDialog.showModal();
+    newProjectForm.elements.name?.focus();
+  }
+
+  addRange.addEventListener('click', (event) => {
+    if (!rangeForm.hidden) {
+      toggleRangeForm(false);
+      return;
+    }
+    beginMenu(event);
+    const openBtn = button('Open existing', () => {
+      dismissMenu();
+      toggleRangeForm(true);
+    });
+    const createBtn = button('New project', () => {
+      dismissMenu();
+      openNewProjectDialog();
+    });
+    menu.append(openBtn, createBtn);
+    presentMenu(event);
+  });
   rangeForm.addEventListener('submit', safe(async (event) => {
     event.preventDefault();
     if (!ready) return;
@@ -1188,6 +1280,39 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     selectRange(range);
     await onboardRangeProject(range);
   }));
+  newProjectPick?.addEventListener('click', safe(async () => {
+    const chosen = (await pickFolder())?.[0];
+    if (chosen && newProjectForm?.elements.parent) {
+      newProjectForm.elements.parent.value = chosen;
+      showNewProjectError('');
+    }
+  }));
+  newProjectCancel?.addEventListener('click', () => {
+    if (newProjectDialog?.open) newProjectDialog.close();
+  });
+  newProjectForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!ready) return;
+    const name = newProjectForm.elements.name.value;
+    const parent = newProjectForm.elements.parent.value.trim();
+    const submitBtn = newProjectForm.querySelector('button[type="submit"]');
+    showNewProjectError('');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const range = await post('tool.projectCreate', { id: crypto.randomUUID(), name, parent });
+      if (newProjectDialog?.open) newProjectDialog.close();
+      newProjectForm.reset();
+      range.layout = null;
+      data.ranges.push(range);
+      selectRange(range);
+      if (range.gitInitialized === false && range.gitError) tell(range.gitError);
+      await onboardRangeProject(range);
+    } catch (error) {
+      showNewProjectError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
 
   async function disposePane(pane, rangeId = data.activeRange) {
     const session = paneSession(pane);
@@ -2077,7 +2202,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       notifyDesktop,
       onTerminalAlert: (type, sessionId, paneId) => {
         if (type === 'finished' || type === 'attention') awayDigest.record(type, sessionId, paneId);
-        onAlert?.(type, leaves.get(paneId)?.section ?? null);
+        const leaf = leaves.get(paneId);
+        const agent = terminalAgents.get(sessionId)?.agent ?? leaf?.pane?.startedAgent;
+        onAlert?.(type, leaf?.section ?? null, alertAgentId(agent));
       },
       onNeedsPane: (agentId) => {
         void promptMissingAgentPane(agentId);
@@ -2831,6 +2958,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       tell(error instanceof Error ? error.message : String(error), true);
     }
     await promptOpenAgentTerminals(range, { ignoreDontAsk: false });
+    await showNextStepRecommendation(range);
   }
 
   async function promptMissingAgentPane(agentId) {

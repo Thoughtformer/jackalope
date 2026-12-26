@@ -497,7 +497,21 @@ For `engineering-loop` projects, a compact **Tasks** button sits beside the **Or
 
 Missing manifests show `not found`.
 
-**Installing the skills:** Jackalope offers once to install [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) for each installed agent, using that agent's own command.
+**Installing the skills:** Jackalope offers once to install [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) and the Jackalope suite from [Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills) for each installed agent, using that agent's own command and installing only what is missing. Existing users who already have `mattpocock/skills` (or dismissed the earlier offer) see a **"What's new: Jackalope skills"** banner once.
+
+### New project, next-step recommendations, and the eight Jackalope skills
+- **New project:** Click **+** beside **Ranges** to choose **Open existing** or **New project** (project name plus parent folder picker). Creating a new project makes the folder, registers it as a Range, starts Git version history, and runs project onboarding. Names containing path separators, `..`, reserved Windows device names, or trailing dots/spaces are rejected, and non-empty existing folders are never reused.
+- **Version history leaves secrets out:** Starting version history and committing changes exclude private/secret files (such as `.env*`, private keys, and local agent state) instead of committing them to Git.
+- **Next-step recommendation card:** Right after onboarding, Jackalope inspects the folder read-only and shows one dismissible card naming what was found, the recommended skill, why, what you approve before it acts, and how to call it (`/jackalope:<skill>` in Claude Code, `$<skill>` in Codex, `/<skill>` in others). Nothing runs automatically.
+- **The eight Jackalope skills (`Thoughtformer/jackalope-skills`):**
+  - `trailhead`: finds where a project stands (when `.agent/journey.md` exists) and recommends one next step.
+  - `kindling`: turns a rough idea into a short brief for an empty project.
+  - `roundup`: asks focused clarifying questions before writing a spec or design.
+  - `corral`: proposes a clean folder layout for an unorganized folder without Git before moving files.
+  - `backtrail`: organizes untracked or uncommitted work into clean Git commits for your approval.
+  - `tuneup`: audits an existing clean Git repository and proposes targeted improvements with before/after proof.
+  - `antlers`: designs, critiques, and polishes user interfaces.
+  - `lean-execution`: carries out a tightly specified task with no unrequested extras.
 
 | Agent | Skills | Team roles | Tested |
 |---|---|---|---|

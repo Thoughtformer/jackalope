@@ -15,9 +15,10 @@ import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mj
 import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts } from './starter-templates.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runProjectSetup } from './project-setup.mjs';
+import { recommendNextStep, validateProjectName } from './project-recommend.mjs';
 import { approveGateConfirmed, listGateTasks } from './gate.mjs';
 import { detectMattPocockSkillVersions } from './skill-status.mjs';
-import { SKILL_ALIASES, installSkills, skillStatus } from './skill-install.mjs';
+import { SKILL_ALIASES, SKILL_OFFER_VERSION, installSkills, isSkillOfferDismissed, skillStatus } from './skill-install.mjs';
 import { resolveAgentCommand } from './providers.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
@@ -1043,6 +1044,53 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       registeredRanges.set(id, range);
       return range;
     },
+    'tool.projectCreate': ({ id, name, parent }) => {
+      const rangeId = id ?? randomUUID();
+      if (!validId(rangeId)) throw fault(400, 'Invalid Range id.');
+      const check = validateProjectName(name);
+      if (!check.ok) throw fault(400, check.error);
+      if (typeof parent !== 'string' || !parent.trim() || !isAbsolute(parent.trim())) {
+        throw fault(400, 'Choose an absolute parent folder path.');
+      }
+      let parentReal;
+      try {
+        parentReal = realpathSync(parent.trim());
+        if (!statSync(parentReal).isDirectory()) throw new Error();
+      } catch {
+        throw fault(400, 'Parent folder does not exist or is not a directory.');
+      }
+      const target = join(parentReal, check.name);
+      if (dirname(target) !== parentReal) throw fault(400, 'Invalid project name.');
+      let existing = null;
+      try { existing = lstatSync(target); } catch {}
+      if (existing) {
+        if (!existing.isDirectory()) throw fault(409, 'A file with that name already exists in the chosen folder.');
+        if (readdirSync(target).length > 0) throw fault(409, 'Folder already exists and is not empty.');
+      } else {
+        try {
+          mkdirSync(target);
+        } catch (error) {
+          throw fault(409, `Could not create project folder: ${error.message}`);
+        }
+      }
+      const folder = realpathSync(target);
+      const range = { id: rangeId, name: check.name, root: folder };
+      registeredRanges.set(rangeId, range);
+      let gitInitialized = true;
+      let gitError;
+      try {
+        initVersionHistory(folder);
+      } catch (error) {
+        if (error?.code === 'git-missing') {
+          gitInitialized = false;
+          gitError = error.message;
+        } else {
+          throw error;
+        }
+      }
+      return { ...range, gitInitialized, ...(gitError ? { gitError } : {}) };
+    },
+    'tool.projectRecommend': ({ rangeId }) => recommendNextStep(rangeRoot(rangeId)),
     'tool.rangeRemove': ({ id }) => {
       rangeRoot(id);
       registeredRanges.delete(id);
@@ -1475,12 +1523,23 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     },
     'tool.skillsStatus': () => {
       const agents = skillStatus({ homeDir, ...skillTools });
-      const offered = existsSync(join(stateDirectory, 'skills-offer.json'));
-      return { agents, offer: !offered && agents.some((a) => a.installed && !a.version) };
+      const dismissed = isSkillOfferDismissed(stateDirectory);
+      const needsOffer = agents.some((a) => a.installed && a.missing.length > 0);
+      const hasMattPocock = agents.some((a) => a.installed && Boolean(a.packs?.mattpocock));
+      return {
+        agents,
+        offer: !dismissed && needsOffer,
+        offerVersion: SKILL_OFFER_VERSION,
+        whatsNew: hasMattPocock,
+      };
     },
     'tool.skillsDismiss': () => {
       mkdirSync(stateDirectory, { recursive: true });
-      writeFileSync(join(stateDirectory, 'skills-offer.json'), `${JSON.stringify({ dismissedAt: new Date().toISOString() })}\n`, 'utf8');
+      writeFileSync(
+        join(stateDirectory, 'skills-offer.json'),
+        `${JSON.stringify({ version: SKILL_OFFER_VERSION, dismissedAt: new Date().toISOString() })}\n`,
+        'utf8',
+      );
       return { offer: false };
     },
     'tool.skillsInstall': async ({ confirmed }) => {

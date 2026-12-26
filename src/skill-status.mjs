@@ -32,26 +32,38 @@ function readLatestCacheVersion(cacheBase) {
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const dir = join(cacheBase, entries[i]);
     const v = readJsonVersion(join(dir, '.claude-plugin', 'plugin.json'))
+      ?? readJsonVersion(join(dir, 'plugin.json'))
       ?? readJsonVersion(join(dir, 'package.json'));
     if (v) return v;
   }
   return null;
 }
 
-function detectClaudeVersion(homeDir) {
+function detectClaudePluginVersion(homeDir, pluginKeys, cachePaths) {
   const installed = join(homeDir, '.claude', 'plugins', 'installed_plugins.json');
   if (existsSync(installed)) {
     try {
       const parsed = JSON.parse(readFileSync(installed, 'utf8'));
       const plugins = parsed?.plugins ?? {};
-      for (const key of ['mattpocock-skills@mattpocock', 'mattpocock-skills@claude-plugins-official']) {
+      for (const key of pluginKeys) {
         const entry = Array.isArray(plugins[key]) ? plugins[key][0] : plugins[key];
         if (typeof entry?.version === 'string' && entry.version.trim()) return entry.version.trim();
       }
     } catch {}
   }
-  return readLatestCacheVersion(join(homeDir, '.claude', 'plugins', 'cache', 'mattpocock', 'mattpocock-skills'))
-    ?? readLatestCacheVersion(join(homeDir, '.claude', 'plugins', 'cache', 'claude-plugins-official', 'mattpocock-skills'));
+  for (const parts of cachePaths) {
+    const found = readLatestCacheVersion(join(homeDir, '.claude', 'plugins', 'cache', ...parts));
+    if (found) return found;
+  }
+  return null;
+}
+
+function detectClaudeVersion(homeDir) {
+  return detectClaudePluginVersion(
+    homeDir,
+    ['mattpocock-skills@mattpocock', 'mattpocock-skills@claude-plugins-official'],
+    [['mattpocock', 'mattpocock-skills'], ['claude-plugins-official', 'mattpocock-skills']],
+  );
 }
 
 function detectCodexVersion(homeDir) {
@@ -65,7 +77,7 @@ function detectAgyVersion(homeDir) {
 }
 
 // Grok's installed-plugin list has no documented file, so look for the plugin's own manifest.
-function findPlugin(dir, depth) {
+function findPlugin(dir, depth, pluginName = 'mattpocock-skills') {
   let entries = [];
   try { entries = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()); } catch { return null; }
   for (const entry of entries) {
@@ -73,19 +85,19 @@ function findPlugin(dir, depth) {
     for (const file of [join(child, '.claude-plugin', 'plugin.json'), join(child, 'plugin.json')]) {
       try {
         const parsed = JSON.parse(readFileSync(file, 'utf8'));
-        if (parsed?.name === 'mattpocock-skills' && parsed.version) return String(parsed.version);
+        if (parsed?.name === pluginName && parsed.version) return String(parsed.version);
       } catch {}
     }
-    const nested = depth > 0 ? findPlugin(child, depth - 1) : null;
+    const nested = depth > 0 ? findPlugin(child, depth - 1, pluginName) : null;
     if (nested) return nested;
   }
   return null;
 }
 
 // Gemini CLI copies bare skills with no version.
-function detectGeminiVersion(homeDir) {
+function detectGeminiVersion(homeDir, skillNames = ['tdd', 'grilling']) {
   const skills = join(homeDir, '.gemini', 'skills');
-  return ['tdd', 'grilling'].every((name) => existsSync(join(skills, name, 'SKILL.md'))) ? 'installed' : null;
+  return skillNames.every((name) => existsSync(join(skills, name, 'SKILL.md'))) ? 'installed' : null;
 }
 
 /**
@@ -97,9 +109,28 @@ export function detectMattPocockSkillVersions({ homeDir = homedir() } = {}) {
   return {
     claude: claude ?? 'not found',
     // Grok reads Claude Code plugins on its own.
-    grok: claude ?? findPlugin(join(homeDir, '.grok', 'plugins'), 3) ?? 'not found',
-    gemini: detectGeminiVersion(homeDir) ?? 'not found',
+    grok: claude ?? findPlugin(join(homeDir, '.grok', 'plugins'), 3, 'mattpocock-skills') ?? 'not found',
+    gemini: detectGeminiVersion(homeDir, ['tdd', 'grilling']) ?? 'not found',
     codex: detectCodexVersion(homeDir) ?? 'not found',
     agy: detectAgyVersion(homeDir) ?? 'not found',
+  };
+}
+
+/**
+ * Detect installed Jackalope skills suite version per agent by reading only known plugin manifests.
+ * Returns "not found" for any agent whose manifest is absent or unreadable.
+ */
+export function detectJackalopeSkillVersions({ homeDir = homedir() } = {}) {
+  const claude = detectClaudePluginVersion(homeDir, ['jackalope@jackalope'], [['jackalope', 'jackalope']]);
+  const agyBase = join(homeDir, '.gemini', 'config', 'plugins', 'jackalope');
+  const agy = readJsonVersion(join(agyBase, 'plugin.json'))
+    ?? readJsonVersion(join(agyBase, '.claude-plugin', 'plugin.json'))
+    ?? readJsonVersion(join(agyBase, 'package.json'));
+  return {
+    claude: claude ?? 'not found',
+    grok: claude ?? findPlugin(join(homeDir, '.grok', 'plugins'), 3, 'jackalope') ?? 'not found',
+    gemini: detectGeminiVersion(homeDir, ['trailhead', 'antlers']) ?? 'not found',
+    codex: readLatestCacheVersion(join(homeDir, '.codex', 'plugins', 'cache', 'jackalope', 'jackalope')) ?? 'not found',
+    agy: agy ?? 'not found',
   };
 }
