@@ -778,9 +778,10 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   const orchestrationRow = element('label', '', 'dogie-orchestration');
-  const orchestrationBox = element('input');
+  const orchestrationBox = element('input', '', 'toggle-switch');
   orchestrationBox.type = 'checkbox';
   orchestrationBox.setAttribute('role', 'switch');
+  orchestrationBox.setAttribute('aria-label', 'Orchestration');
   orchestrationRow.append(orchestrationBox, element('span', 'Orchestration'));
   orchestrationRow.hidden = true;
   dogies.before?.(orchestrationRow);

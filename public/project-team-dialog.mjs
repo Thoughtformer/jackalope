@@ -50,7 +50,7 @@ export async function showProjectTeamDialog({ folderName, rangeId, post, tell, p
     // One switch for the whole mode, stored per project in jackalope.toml. Off means no role text is sent,
     // no muster, and no charters are delivered; the team settings below are kept for when it is turned on.
     const modeRow = el('label', '', 'team-mode-switch');
-    const modeBox = /** @type {HTMLInputElement} */ (el('input'));
+    const modeBox = /** @type {HTMLInputElement} */ (el('input', '', 'toggle-switch'));
     modeBox.type = 'checkbox';
     modeBox.checked = data.enabled !== false;
     modeBox.setAttribute('role', 'switch');
