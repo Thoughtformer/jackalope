@@ -1,0 +1,1 @@
+{ "name": "jackalope", "owner": { "name": "Thoughtformer" }, "plugins": [ { "name": "jackalope", "source": "./", "description": "Jackalope skill suite" } ] }
