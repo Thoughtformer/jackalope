@@ -245,7 +245,10 @@ async function main() {
       return;
     }
     let res;
-    if (sub === 'verdict') {
+    // A task that happens to be named like a subcommand is still checked by `gate <id>`.
+    if (['ask', 'settle', 'checks', 'verdict'].includes(sub) && !positional[1] && existsSync(resolve(cwd, '.agent', 'tasks', `${sub}.md`))) {
+      res = checkGate(cwd, sub);
+    } else if (sub === 'verdict') {
       const review = reviewView(cwd, positional[1]);
       if (flags.json) console.log(JSON.stringify({ id: positional[1], review }, null, 2));
       else if (!review) console.log(`No review recorded for ${positional[1]}.`);

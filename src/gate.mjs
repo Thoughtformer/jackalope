@@ -175,8 +175,8 @@ export function parseTaskFile(text) {
     if (!line) continue;
     const pathMatch = line.match(/^Path:\s*(.+)$/i);
     if (pathMatch) { result.path = pathMatch[1].trim().toLowerCase(); continue; }
-    const riskMatch = line.match(/^Risk:\s*(risky|high)\b/i);
-    if (riskMatch) { result.risky = true; continue; }
+    const riskMatch = line.match(/^Risk:\s*(.*)$/i);
+    if (riskMatch) { const value = riskMatch[1].trim(); result.risky = value !== '' && !/^(?:no|none|low|normal|-)(?![a-z])/i.test(value); continue; }
     const builderMatch = line.match(/^Builder:\s*(.+)$/i);
     if (builderMatch) { result.builder = canonicalReviewAgent(builderMatch[1]); continue; }
     const blockedMatch = line.match(/^Blocked by:\s*(.+)$/i);
@@ -384,6 +384,36 @@ function hashFileSha256(fullPath) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
+function acceptanceFiles(root, task) {
+  const files = {};
+  const projectFiles = task.acceptancePaths.some((p) => /[*?]/.test(p)) ? listProjectFiles(root) : null;
+  for (const rawPat of task.acceptancePaths) {
+    if (/[*?]/.test(rawPat)) {
+      const re = globToRegExp(rawPat);
+      const hits = (projectFiles ?? []).filter((f) => re.test(f));
+      if (!hits.length) {
+        return { reason: `Acceptance path pattern "${rawPat}" matched no files.` };
+      }
+      for (const hit of hits) {
+        const safe = safeInsideRoot(root, hit);
+        if (!safe) return { reason: `Invalid acceptance path "${rawPat}".` };
+        files[safe] = hashFileSha256(join(root, safe));
+      }
+    } else {
+      const safe = safeInsideRoot(root, rawPat);
+      if (!safe) {
+        return { reason: `Invalid acceptance path "${rawPat}".` };
+      }
+      const full = join(root, safe);
+      if (!existsSync(full) || !statSync(full).isFile()) {
+        return { reason: `Acceptance file not found: ${safe}` };
+      }
+      files[safe] = hashFileSha256(full);
+    }
+  }
+  return { files };
+}
+
 export function freezeGate(root, id) {
   assertValidTaskId(id);
   if (isOrchestrationOff(root)) {
@@ -396,32 +426,8 @@ export function freezeGate(root, id) {
   if (!task.hasAcceptanceField || !task.acceptancePaths.length) {
     return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`No acceptance_paths declared in .agent/tasks/${id}.md.`] };
   }
-  const files = {};
-  const projectFiles = task.acceptancePaths.some((p) => /[*?]/.test(p)) ? listProjectFiles(root) : null;
-  for (const rawPat of task.acceptancePaths) {
-    if (/[*?]/.test(rawPat)) {
-      const re = globToRegExp(rawPat);
-      const hits = (projectFiles ?? []).filter((f) => re.test(f));
-      if (!hits.length) {
-        return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Acceptance path pattern "${rawPat}" matched no files.`] };
-      }
-      for (const hit of hits) {
-        const safe = safeInsideRoot(root, hit);
-        if (!safe) return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Invalid acceptance path "${rawPat}".`] };
-        files[safe] = hashFileSha256(join(root, safe));
-      }
-    } else {
-      const safe = safeInsideRoot(root, rawPat);
-      if (!safe) {
-        return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Invalid acceptance path "${rawPat}".`] };
-      }
-      const full = join(root, safe);
-      if (!existsSync(full) || !statSync(full).isFile()) {
-        return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Acceptance file not found: ${safe}`] };
-      }
-      files[safe] = hashFileSha256(full);
-    }
-  }
+  const { files, reason } = acceptanceFiles(root, task);
+  if (reason) return { ok: false, exitCode: 1, status: 'failed', id, reasons: [reason] };
   const record = readGateRecord(root, id);
   record.frozenAcceptance = {
     patterns: [...task.acceptancePaths],
@@ -831,7 +837,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
     } catch {}
   }
 
-  reasons.push(...riskReasons(root, task, record));
+  reasons.push(...riskReasons(root, task, record, id));
 
   // 6. Learning line in .agent/learnings.md
   if (!hasLearningLine(root, id)) {
@@ -912,6 +918,7 @@ export function askGate(root, id, options = {}) {
   const who = identify(by, options, 'Ask');
   if (who.reason) return refused(id, who.reason);
   const record = readGateRecord(root, id);
+  if (record.ask) return refused(id, `A second reading by "${record.ask.by}" is already recorded and is not overwritten.`);
   record.ask = { by, identity: who.identity, asked, at: new Date().toISOString() };
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'recorded', id };
@@ -924,16 +931,25 @@ export function settleGate(root, id, { confirmed = false } = {}) {
   if (confirmed !== true) return refused(id, 'Explicit user confirmation is required.');
   const record = readGateRecord(root, id);
   if (!record.ask) return refused(id, 'There is no second reading to settle.');
+  const task = readTaskParsed(root, id);
+  if (!task || !(task.ownedPaths.length || task.stages.size)) return refused(id, 'There is no plan to compare the reading with yet.');
   record.ask.settledAt = new Date().toISOString();
+  record.ask.planHash = planHash(root, id);
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'settled', id };
 }
 
 function acceptanceHashes(root, task) {
-  return JSON.stringify([...task.acceptancePaths].sort().map((p) => {
-    try { return [p, createHash('sha256').update(readFileSync(join(root, p), 'utf8').replace(/\r\n/g, '\n')).digest('hex')]; }
-    catch { return [p, null]; }
-  }));
+  const { files, reason } = acceptanceFiles(root, task);
+  return reason ? null : JSON.stringify(Object.entries(files).sort());
+}
+
+/** The task file without its progress lines: what the user compared the reading with. */
+function planHash(root, id) {
+  try {
+    const text = readFileSync(join(root, '.agent', 'tasks', `${id}.md`), 'utf8');
+    return createHash('sha256').update(text.split(/\r?\n/).filter((l) => !/^\s*Stage:/i.test(l)).join('\n').trim()).digest('hex');
+  } catch { return null; }
 }
 
 /** Who wrote the acceptance checks: someone who neither leads nor builds. */
@@ -948,8 +964,10 @@ export function checksGate(root, id, options = {}) {
   if (by === orchestrator || by === builder) return refused(id, `The acceptance checks must come from someone other than the orchestrator or the builder, not "${by}".`);
   const who = identify(by, options, 'Checks');
   if (who.reason) return refused(id, who.reason);
+  const hashes = acceptanceHashes(root, task);
+  if (!hashes) return refused(id, 'Every acceptance path must match an existing file.');
   const record = readGateRecord(root, id);
-  record.checks = { by, identity: who.identity, hashes: acceptanceHashes(root, task), at: new Date().toISOString() };
+  record.checks = { by, identity: who.identity, hashes, at: new Date().toISOString() };
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'recorded', id };
 }
@@ -961,10 +979,11 @@ function secondOpinions({ ask, checks }) {
   };
 }
 
-function riskReasons(root, task, record) {
+function riskReasons(root, task, record, id) {
   if (!task.risky) return [];
   const reasons = [];
   if (!record.ask) reasons.push('Risky task: no second reading of the request (`jackalope gate ask`, before the plan).');
+  else if (record.ask.settledAt && record.ask.planHash !== planHash(root, id)) reasons.push('Risky task: the plan changed after you settled it; settle again.');
   else if (!record.ask.settledAt) reasons.push('Risky task: you have not settled the second reading (Tasks screen, or `jackalope gate settle`).');
   if (!task.acceptancePaths.length) reasons.push('Risky task: acceptance_paths are required.');
   else if (!record.checks) reasons.push('Risky task: nobody independent is recorded as author of the checks (`jackalope gate checks`).');
