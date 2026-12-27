@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { loadTrustedRegistry } from './agent-registry.mjs';
 import { providerEnvironment, resolveAgentCommand } from './providers.mjs';
-import { detectJackalopeSkillVersions, detectMattPocockSkillVersions } from './skill-status.mjs';
+import { detectJackalopeSkillVersions, detectMattPocockSkillVersions, detectPstackSkillVersions } from './skill-status.mjs';
 
 export const SKILL_SOURCE = 'mattpocock/skills';
 export const JACKALOPE_SKILL_SOURCE = 'Thoughtformer/jackalope-skills';
-export const SKILL_PACKS = ['mattpocock', 'jackalope'];
-export const SKILL_OFFER_VERSION = 2;
+export const PSTACK_SKILL_SOURCE = 'cursor/plugins';
+export const SKILL_PACKS = ['mattpocock', 'jackalope', 'pstack'];
+export const SKILL_OFFER_VERSION = 3;
 // Claude first: Grok reads Claude Code plugins, so it is often covered once Claude is.
 export const SKILL_AGENTS = ['claude', 'codex', 'agy', 'grok', 'gemini'];
 // Codex running a local model uses the same skills as Codex itself. Aider has no skill system.
@@ -17,6 +18,7 @@ export const SKILL_ALIASES = { ollama: 'codex', lmstudio: 'codex' };
 
 const MATTPOCOCK_GIT_URL = `https://github.com/${SKILL_SOURCE}.git`;
 const JACKALOPE_GIT_URL = `https://github.com/${JACKALOPE_SKILL_SOURCE}.git`;
+const PSTACK_URL = `https://github.com/${PSTACK_SKILL_SOURCE}`;
 const step = (args, optional = false) => ({ args, optional });
 
 // Each agent's own commands, so Jackalope never writes into an agent's folders itself.
@@ -37,15 +39,29 @@ export const SKILL_PACK_STEPS = {
     grok: [step(['plugin', 'install', JACKALOPE_SKILL_SOURCE, '--trust'])],
     gemini: [step(['skills', 'install', JACKALOPE_GIT_URL, '--path', 'skills', '--consent'])],
   },
+  // pstack lives in a subfolder of Cursor's official plugin repository.
+  pstack: {
+    claude: [step(['plugin', 'marketplace', 'add', PSTACK_SKILL_SOURCE], true), step(['plugin', 'install', 'pstack@cursor-plugins'])],
+    codex: [step(['plugin', 'marketplace', 'add', PSTACK_SKILL_SOURCE], true), step(['plugin', 'add', 'pstack@cursor-plugins'])],
+    agy: [step(['plugin', 'install', `${PSTACK_URL}/tree/main/pstack`])],
+    // Grok Build gets pstack through Claude Code's copy.
+    grok: [],
+    // Not automatic: Gemini keeps skills in one flat folder, so pstack would overwrite Matt Pocock's tdd and teach.
+    gemini: [],
+  },
 };
 
 export const SKILL_INSTALL_STEPS = Object.fromEntries(
-  SKILL_AGENTS.map((agent) => [agent, [...SKILL_PACK_STEPS.mattpocock[agent], ...SKILL_PACK_STEPS.jackalope[agent]]]),
+  SKILL_AGENTS.map((agent) => [agent, SKILL_PACKS.flatMap((pack) => SKILL_PACK_STEPS[pack][agent])]),
 );
 
 const defaultResolve = (agent) => resolveAgentCommand(agent, loadTrustedRegistry());
 
-const defaultRun = (command, args) => promisify(execFile)(command, args, { env: providerEnvironment(), windowsHide: true, timeout: 300_000, maxBuffer: 4 * 1024 * 1024 });
+async function defaultRun(command, args) {
+  // Tests drive the real app, so never let them change the machine's agent setup.
+  if (process.env.NODE_TEST_CONTEXT) throw new Error('Skill installs are disabled while tests run.');
+  return promisify(execFile)(command, args, { env: providerEnvironment(), windowsHide: true, timeout: 300_000, maxBuffer: 4 * 1024 * 1024 });
+}
 
 /** Read-only: whether the current skill offer version was already dismissed. */
 export function isSkillOfferDismissed(stateDirectory) {
@@ -64,28 +80,33 @@ export function skillStatus({ homeDir, resolve = defaultResolve } = {}) {
   const opts = homeDir ? { homeDir } : {};
   const mattpocock = detectMattPocockSkillVersions(opts);
   const jackalope = detectJackalopeSkillVersions(opts);
+  const pstack = detectPstackSkillVersions(opts);
   return SKILL_AGENTS.map((agent) => {
     const packs = {
       mattpocock: mattpocock[agent] === 'not found' ? null : mattpocock[agent],
       jackalope: jackalope[agent] === 'not found' ? null : jackalope[agent],
+      pstack: pstack[agent] === 'not found' ? null : pstack[agent],
     };
-    const missing = SKILL_PACKS.filter((pack) => !packs[pack]);
+    const missing = SKILL_PACKS.filter((pack) => !packs[pack] && SKILL_PACK_STEPS[pack][agent].length);
     return {
       agent,
       installed: Boolean(resolve(agent).command),
       packs,
       missing,
-      version: missing.length === 0 ? `${packs.mattpocock} + ${packs.jackalope}` : null,
+      version: missing.length === 0 ? SKILL_PACKS.map((pack) => packs[pack]).filter(Boolean).join(' + ') : null,
     };
   });
 }
 
-/** Install only the packs each present agent lacks. One failure never stops the rest. */
-export async function installSkills({ homeDir, resolve = defaultResolve, run = defaultRun } = {}) {
+/** Install only the chosen packs each present agent lacks. One failure never stops the rest. */
+export async function installSkills({ homeDir, resolve = defaultResolve, run = defaultRun, packs: chosen = SKILL_PACKS } = {}) {
+  const unknown = chosen.filter((pack) => !SKILL_PACKS.includes(pack));
+  if (unknown.length) throw new Error(`Unknown skill pack: ${unknown.join(', ')}. Choose from ${SKILL_PACKS.join(', ')}.`);
   const results = [];
   for (const agent of SKILL_AGENTS) {
     // Re-read each time: an earlier install can cover a later agent.
-    const { installed, version, packs, missing } = skillStatus({ homeDir, resolve }).find((s) => s.agent === agent);
+    const { installed, version, packs, missing: lacking } = skillStatus({ homeDir, resolve }).find((s) => s.agent === agent);
+    const missing = lacking.filter((pack) => chosen.includes(pack));
     if (!installed) continue;
     if (!missing.length) { results.push({ agent, status: 'already', detail: version, packs }); continue; }
     const { command, prefixArgs } = resolve(agent);

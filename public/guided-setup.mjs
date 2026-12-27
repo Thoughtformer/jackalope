@@ -14,6 +14,8 @@ import {
   buildByHelperSummary,
   buildChoiceConfirmation,
   buildReviewChecklist,
+  SKILL_PACK_OPTIONS,
+  canInstallSkillPacks,
   canShowSkillsChoice,
   computeMascotProgress,
   countPlannedWizardSteps,
@@ -106,6 +108,7 @@ function trapFocus(dialog, event) {
  *   copyDetails?: (text: string) => Promise<boolean> | boolean,
  *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
+ *   installSkillPacks?: (packs: string[]) => Promise<{ ok?: boolean, unrecoverable?: boolean, message?: string, details?: string } | void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<{ ok?: boolean, skipped?: boolean, unrecoverable?: boolean, chooseAgents?: boolean, message?: string, details?: string } | void>,
  *   onOpenProject: () => void,
  *   onComplete?: (status: 'completed' | 'skipped') => void,
@@ -449,10 +452,36 @@ export function createGuidedSetup(deps) {
   }
 
   /** @param {HTMLElement} body */
+  function renderSkillPacks(body) {
+    body.append(el('p', 'Workflow skill packs are optional and highly recommended. Untick any you do not want. Each one is downloaded from GitHub with your agent\u2019s own installer, only where it is missing.', 'guided-setup-text'));
+    const list = el('div', '', 'guided-setup-list');
+    for (const pack of SKILL_PACK_OPTIONS) {
+      const row = el('div', '', 'guided-setup-option');
+      const label = el('label', '', 'check guided-setup-check');
+      const box = /** @type {HTMLInputElement} */ (document.createElement('input'));
+      box.type = 'checkbox';
+      box.checked = state.skillPacks.includes(pack.id);
+      box.addEventListener('change', () => {
+        if (!state) return;
+        state.skillPacks = SKILL_PACK_OPTIONS.map((p) => p.id).filter((id) => (id === pack.id ? box.checked : state.skillPacks.includes(id)));
+      });
+      const info = el('span', '', 'guided-setup-option-info');
+      info.append(el('strong', pack.label), el('span', pack.summary, 'guided-setup-desc'));
+      label.append(box, info);
+      row.append(label, el('span', pack.source, 'guided-setup-tag'));
+      list.append(row);
+    }
+    body.append(list);
+  }
+
+  /** @param {HTMLElement} body */
   function renderStepBody(body) {
     if (!state) return;
     const stepDef = activeSteps()[state.step];
+    const offerPacks = stepDef.id === 'skills' && Boolean(deps.installSkillPacks) && canInstallSkillPacks(state);
+    if (offerPacks) renderSkillPacks(body);
     if (stepDef.id === 'skills' && !canShowSkillsChoice(state.helpers, availableSkills)) {
+      if (offerPacks) return;
       body.append(el('p', SKILLS_NO_AGENT_NOTE, 'guided-setup-text guided-setup-skills-note'));
       return;
     }
@@ -1363,6 +1392,7 @@ export function createGuidedSetup(deps) {
         addChatProfile: deps.addChatProfile,
         saveRouting: deps.saveRouting,
         installSkill: deps.installSkill,
+        installSkillPacks: deps.installSkillPacks,
         saveTheme: async (themeId) => {
           await deps.saveTheme(themeId);
           themePreviewActive = false;
@@ -1840,6 +1870,7 @@ export function createGuidedSetup(deps) {
         currentThemeId: deps.getCurrentThemeId(),
         gitAvailable: gitStatus?.available !== false,
       });
+      if (deps.installSkillPacks) state.skillPacks = SKILL_PACK_OPTIONS.map((pack) => pack.id);
       state.skillsCatalog = availableSkills;
       state.detectedSkillAgents = [...new Set(availableSkills.flatMap((s) => (Array.isArray(s.detected) ? s.detected : [])))];
       attachAgentsChangedListener();

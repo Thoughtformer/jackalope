@@ -51,7 +51,7 @@ function usage() {
     '  jackalope gate verify <id> [--cwd <dir>]     Run verify_command and record result + diff hash',
     '  jackalope gate approve <id> <stage>          Record user approval (interactive confirmation required)',
     '  jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail [--self]',
-    '  jackalope skills [install]                   Show or install the mattpocock and Jackalope skills',
+    '  jackalope skills [install [pack...]]         Show or install skill packs: jackalope, mattpocock, pstack',
     '  jackalope handoff <file> [--out <path>]      Produce a secret-redacted handoff packet',
     '  jackalope guide [--json]                     Print the path to docs/GUIDE.md',
     '  jackalope claude-statusline                  Read Claude Code statusLine JSON from stdin and cache rate_limits',
@@ -208,7 +208,8 @@ async function main() {
 
   if (command === 'skills') {
     if (positional[0] === 'install') {
-      const results = await installSkills();
+      const chosen = process.argv.slice(process.argv.indexOf('install') + 1).filter((a) => !a.startsWith('-'));
+      const results = await installSkills(chosen.length ? { packs: chosen } : {});
       for (const r of results) console.log(`${r.agent}: ${r.status}${r.detail ? ` (${r.detail})` : ''}`);
       if (!results.length) console.log('No supported agent (claude, codex, agy, grok, gemini) is installed.');
       process.exitCode = results.some((r) => r.status === 'failed') ? 1 : 0;
@@ -216,7 +217,7 @@ async function main() {
     }
     for (const s of skillStatus()) {
       console.log(s.installed
-        ? `${s.agent}: mattpocock=${s.packs.mattpocock ?? 'not installed'}, jackalope=${s.packs.jackalope ?? 'not installed'}`
+        ? `${s.agent}: ${Object.entries(s.packs).map(([pack, v]) => `${pack}=${v ?? 'not installed'}`).join(', ')}`
         : `${s.agent}: agent not installed`);
     }
     return;

@@ -2,7 +2,7 @@
 
 # J.A.C.K.A.L.O.P.E.
 
-**A local meta-harness (control room) for your AI coding agents — paid CLIs and free web chats side by side.**
+**A local meta-harness and CLI multiplexer for your AI coding agents — paid CLIs and free web chats side by side.**
 
 [![Release](https://img.shields.io/github/v/release/Thoughtformer/jackalope)](https://github.com/Thoughtformer/jackalope/releases/latest)
 [![CI](https://github.com/Thoughtformer/jackalope/actions/workflows/ci.yml/badge.svg)](https://github.com/Thoughtformer/jackalope/actions/workflows/ci.yml)
@@ -14,18 +14,18 @@
 
 </div>
 
-Each AI coding agent (Claude Code, Codex, Antigravity, Gemini CLI, Grok) is a **harness** that runs a model. **J.A.C.K.A.L.O.P.E.** is a local, Windows-first **meta-harness** — one control room that runs, coordinates, and checks those harnesses side by side. Built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2** host.
+Each AI coding agent (Claude Code, Codex, Antigravity, Gemini CLI, Grok) is a **harness** that runs a model. **J.A.C.K.A.L.O.P.E.** is a local, Windows-first **meta-harness** and **CLI multiplexer** — one control room that runs, coordinates, and checks those harnesses side by side. Built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2** host.
 
 ## What Jackalope Gives You
 
 1. **Terminal multiplexer and workbench.** Paid CLI agents (Claude Code, Codex, Antigravity, Gemini CLI, Grok, plus local Ollama/LM Studio via Codex) and docked free web chats (ChatGPT, Claude, Gemini, Grok) live in one tiling window alongside Files, Editor, Changes, Log Editor, Parallel Compare, and Live Preview.
 2. **Orchestration.** Assign roles (Orchestrator, Planner, Builder, Explorer, Reviewer) with backups per role, usage-aware routing (agents under 5% remaining quota are skipped, with a plain-language *Why* line), tracked runs, per-agent alert sounds and desktop notifications, and a searchable per-project activity record.
-3. **Vetted workflows available from the start.** Ships the **Engineering loop** workflow (`Align > Spec > Tickets > Build > Verify > Review > Learn > Accept`) with its local evidence gate (`jackalope gate`), plus one-click opt-in setup for [mattpocock/skills](https://github.com/mattpocock/skills) (third-party, MIT) and the eight-skill Jackalope suite ([Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills): `trailhead`, `kindling`, `roundup`, `corral`, `backtrail`, `tuneup`, `antlers`, `lean-execution`). See [evals/RESULTS.md](https://github.com/Thoughtformer/jackalope-skills/blob/main/evals/RESULTS.md) for current skill test results.
+3. **Vetted workflows available from the start.** Ships the **Engineering loop** workflow (`Align > Spec > Tickets > Build > Verify > Review > Learn > Accept`) with its local evidence gate (`jackalope gate`), plus optional, highly recommended skill packs you tick during setup: [mattpocock/skills](https://github.com/mattpocock/skills) (third-party, MIT), [pstack](https://github.com/cursor/plugins/tree/main/pstack) by poteto (third-party, MIT) and the eight-skill Jackalope suite ([Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills): `trailhead`, `kindling`, `roundup`, `corral`, `backtrail`, `tuneup`, `antlers`, `lean-execution`). See [evals/RESULTS.md](https://github.com/Thoughtformer/jackalope-skills/blob/main/evals/RESULTS.md) for current skill test results.
 4. **Project setup and polish.** Ranges `+` offers **New project** (name + folder picker) alongside **Open existing**, a read-only post-onboarding **next-step recommendation** card (never auto-runs), per-agent alert sounds, **15 contrast-checked themes** (dark and light), and **safer version history** that keeps common secret files (`.env`, keys, credential files) out of the first commit.
 
 > **Skill packs and workflow:** setup offers them; nothing is installed or changed without your approval.
 
-> **Honesty & limits:** The workflow and evidence gate are **advisory**, and local gate/activity records are **self-reported** — the gate does not install git hooks and cannot stop an agent from running `git` directly. For third-party skill packs (`mattpocock/skills`), **"vetted"** means checked for community popularity, license, and hooks, **not** a security audit.
+> **Honesty & limits:** The workflow and evidence gate are **advisory**, and local gate/activity records are **self-reported** — the gate does not install git hooks and cannot stop an agent from running `git` directly. For third-party skill packs (`mattpocock/skills`, `pstack`), **"vetted"** means checked for community popularity, license, and hooks, **not** a security audit.
 
 ## Layout and colors
 

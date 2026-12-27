@@ -4,6 +4,13 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- [pstack](https://github.com/cursor/plugins/tree/main/pstack) as a third optional workflow skill pack (automatic for Claude Code, Codex and Antigravity).
+- Tick boxes for each skill pack in guided setup and in the offer to existing users, and `jackalope skills install <pack...>`.
+
+### Changed
+- The welcome screen and docs describe Jackalope as a meta-harness and CLI multiplexer and recommend the three workflow stacks.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

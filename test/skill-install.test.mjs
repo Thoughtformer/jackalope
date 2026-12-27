@@ -59,6 +59,22 @@ test('install commands match spec for every agent (agy, grok, gemini, claude, co
   ]);
 });
 
+test('pstack uses the official repository, skips Gemini and Grok, and only chosen packs install', async (t) => {
+  assert.deepEqual(SKILL_PACK_STEPS.pstack.claude.map((s) => s.args), [['plugin', 'marketplace', 'add', 'cursor/plugins'], ['plugin', 'install', 'pstack@cursor-plugins']]);
+  assert.deepEqual(SKILL_PACK_STEPS.pstack.codex.map((s) => s.args), [['plugin', 'marketplace', 'add', 'cursor/plugins'], ['plugin', 'add', 'pstack@cursor-plugins']]);
+  assert.deepEqual(SKILL_PACK_STEPS.pstack.agy.map((s) => s.args), [['plugin', 'install', 'https://github.com/cursor/plugins/tree/main/pstack']]);
+  assert.deepEqual([SKILL_PACK_STEPS.pstack.gemini, SKILL_PACK_STEPS.pstack.grok], [[], []]);
+  const homeDir = mkdtempSync(join(tmpdir(), 'jk-skills-pick-'));
+  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
+  const resolve = (agent) => ({ command: agent === 'claude' ? agent : null, prefixArgs: [] });
+  const calls = [];
+  await installSkills({ homeDir, resolve, packs: ['pstack'], run: async (command, args) => { calls.push(args); } });
+  assert.deepEqual(calls, SKILL_PACK_STEPS.pstack.claude.map((s) => s.args));
+  await assert.rejects(installSkills({ homeDir, resolve, packs: ['nope'] }), /Unknown skill pack/);
+  const blocked = await installSkills({ homeDir, resolve, packs: ['pstack'] });
+  assert.match(blocked[0].detail, /disabled while tests run/);
+});
+
 test('partial install runs only missing pack; Grok is covered by Claude plugins for both packs', async (t) => {
   const homeDir = mkdtempSync(join(tmpdir(), 'jk-skills-partial-'));
   t.after(() => rmSync(homeDir, { recursive: true, force: true }));
@@ -77,8 +93,8 @@ test('partial install runs only missing pack; Grok is covered by Claude plugins 
     resolve: only('claude'),
     run: async (command, args) => { calls.push([command, ...args]); },
   });
-  assert.deepEqual(partial.map((r) => [r.agent, r.status, r.detail]), [['claude', 'installed', 'jackalope']]);
-  assert.deepEqual(calls, SKILL_PACK_STEPS.jackalope.claude.map((s) => ['claude', ...s.args]));
+  assert.deepEqual(partial.map((r) => [r.agent, r.status, r.detail]), [['claude', 'installed', 'jackalope, pstack']]);
+  assert.deepEqual(calls, [...SKILL_PACK_STEPS.jackalope.claude, ...SKILL_PACK_STEPS.pstack.claude].map((s) => ['claude', ...s.args]));
 
   // Once Claude has both packs (via cache for jackalope), Grok is covered for both and runs nothing
   mkdirSync(join(homeDir, '.claude', 'plugins', 'cache', 'jackalope', 'jackalope', '1.0.0'), { recursive: true });
@@ -173,7 +189,7 @@ test('dismissed earlier offer is offered once more with whatsNew when mattpocock
   assert.equal(statusBefore.offerVersion, SKILL_OFFER_VERSION);
   assert.deepEqual(
     statusBefore.agents.find((a) => a.agent === 'claude').missing,
-    ['jackalope'],
+    ['jackalope', 'pstack'],
   );
 
   // Dismissing now records version 2 so it is not offered again

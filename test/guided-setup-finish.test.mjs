@@ -86,7 +86,8 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
       for (let step = 1; step <= 11; step++) {
         const snap = await evaluate(`(() => {
           const dlg = document.getElementById('guided-setup-dialog');
-          if (${step} === 1) {
+          if (${step} === 1 || dlg?.querySelector('.guided-setup-desc')) {
+            // Untick helpers and skill packs: this path declines everything.
             for (const box of dlg?.querySelectorAll('.guided-setup-option input[type=checkbox]') || []) {
               if (box.checked) box.click();
             }

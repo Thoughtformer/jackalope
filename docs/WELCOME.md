@@ -12,11 +12,26 @@
 - **P** — Parallel
 - **E** — Executions
 
-Thanks for trying it out. Jackalope is a local desktop workbench for running AI coding helpers and browser chats side by side in one window.
+Thanks for trying it out. Jackalope is a local **meta-harness** and **CLI multiplexer** for AI coding agents.
 
 ## What it is
 
-One window where your AI helpers, your browser chat tabs, and your project files sit together. Everything runs on your computer and talks only to the AI tools you already use.
+- **Meta-harness:** each AI coding agent (Claude Code, Codex, Antigravity and others) is a "harness" around a model. Jackalope sits above them and runs, coordinates and checks them.
+- **CLI multiplexer:** many agent terminals share one window, next to your browser chats and project files.
+
+It runs on your computer and uses the AI tools you already have.
+
+## Recommended workflow stacks
+
+All three are **optional and highly recommended**. In setup, tick the ones you want and Jackalope installs them with each agent's own installer, only where missing.
+
+- **Jackalope skills** find your next step, shape an idea, design screens and clean up a messy project.
+- **[Matt Pocock skills](https://github.com/mattpocock/skills)** take work from plan to tickets, test-first build and review.
+- **[pstack](https://github.com/cursor/plugins/tree/main/pstack)** by poteto adds rigorous investigate, design, verify and review playbooks.
+
+A good path: start with `trailhead` (where am I?), shape with `kindling` and `roundup`, build with Matt Pocock's skills, and use pstack when a problem needs deeper rigor.
+
+Good to know: pstack is large, and some of its modes are built to keep working without stopping to ask, so keep your agent's permission prompts on. It is not installed automatically for Gemini CLI, because two of its skills share names with Matt Pocock's. Grok Build gets it through Claude Code's copy.
 
 ## What makes it different
 
