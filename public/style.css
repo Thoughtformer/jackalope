@@ -601,7 +601,10 @@ body {
 }
 .pane-menu > button:not(:disabled):hover { background: var(--phosphor-dim); border-color: var(--line); }
 .pane-menu > button:focus-visible { outline: 1px solid var(--phosphor); outline-offset: -1px; }
-.pane-menu > button.pane-menu-submenu-trigger { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pane-menu > button:is(.pane-menu-submenu-trigger, .pane-menu-group-trigger) { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pane-menu:not(.pane-submenu) { min-width: 170px; }
+.pane-flyout { z-index: 1001; }
+.pane-menu-note { max-width: 220px; }
 .pane-menu-arrow { color: var(--muted); font-size: 13px; line-height: 1; }
 .pane-submenu { z-index: 1001; min-width: 140px; }
 .pane-menu .account-popover { display: grid; padding: 0; gap: 4px; }

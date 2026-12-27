@@ -307,7 +307,7 @@ test('assigning a role from the Library is saved to the project, even in a proje
 
 test('every skill the guide offers as ours ships in the Jackalope pack, and a team project gets the guide', () => {
   const guide = readFileSync(new URL('../kit/SKILLS.md', import.meta.url), 'utf8');
-  const ours = guide.split('## The path: Jackalope pack first')[1].split('\n## ')[0].match(/`([a-z-]+)`/g).map((s) => s.slice(1, -1));
+  const ours = guide.split('## The path: Jackalope pack first')[1].split('\n## ')[0].match(/`([a-z0-9-]+)`/g).map((s) => s.slice(1, -1));
   for (const name of readdirSync(new URL('../kit/skill-suite/skills', import.meta.url))) assert.ok(ours.includes(name), `guide is missing ${name}`);
   for (const name of ours) assert.equal(existsSync(new URL(`../kit/skill-suite/skills/${name}/SKILL.md`, import.meta.url)), true, name);
 

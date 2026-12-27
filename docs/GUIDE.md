@@ -287,7 +287,7 @@ Jackalope arranges panes in a tiling tree that you can split, resize, zoom, drag
 
 ### Starter layouts
 
-Right-click any tab header and open **Load Layout** to switch between 7 built-in read-only starter layouts (hover or focus a name for 300 ms to see its description):
+Right-click any tab header and open **Layouts** → **Load Layout** to switch between 7 built-in read-only starter layouts (hover or focus a name for 300 ms to see its description):
 
 - **flow-state** — Default starting layout for new users. Balanced workspace.
 - **solo** — Best for one agent or a first project.
@@ -299,7 +299,7 @@ Right-click any tab header and open **Load Layout** to switch between 7 built-in
 
 ### Saving, resetting, and exporting
 
-- Right-click any tab header for **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**.
+- Right-click any tab header and open **Layouts** for **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**.
 - Click **+** in a panel header to add a new tab (Terminal, Chat, Files, Editor, Changes, Compare, Ledger, Preview).
 - Layouts support **20-step undo/redo** (`Ctrl+Z` / `Ctrl+Y`).
 - Empty placeholder terminal tabs and `Add a chat` slots are filled automatically when you open agent terminals or connect chats.
@@ -579,6 +579,9 @@ Missing manifests show `not found`.
   - `tuneup`: audits an existing clean Git repository and proposes targeted improvements with before/after proof.
   - `antlers`: designs, critiques, and polishes user interfaces.
   - `lean-execution`: carries out a tightly specified task with no unrequested extras.
+  - `scout`: compares the models and agents you have and proposes who should do which job.
+  - `t3l`: gets every agent to carry on after a restart, reboot or usage reset.
+  - `almanac`: the orchestrator records what made teamwork better or worse across projects, and you decide what becomes a rule.
 
 | Agent | Skills | Team roles | Tested |
 |---|---|---|---|
@@ -598,7 +601,7 @@ The sliding **Orchestration** switch (Dogies row and **Project team**, stored as
 ### Available panes and starter layouts
 Every window is built from draggable, linkable panes. Ten pane kinds are available: **Empty**, **Terminal** (interactive shell with agent tabs and inline image previews), **Files** (project file tree), **Editor** (plain-text editor up to 1 MiB), **Chat** (docked web chats on the Windows desktop app), **Changes** (Git status and secret-safe commits), **Log Editor** (Git diffs with an inline edit toggle), **Live preview** (HTML/CSS/JS or Node.js preview with a selector check), **Compare** (parallel 2–4 agent Git worktree comparison), and **Ledger** (searchable timeline of project activity).
 
-Jackalope ships **7 starter layouts** (`flow-state`, `solo`, `crew`, `review-desk`, `face-off`, `think-tank`, `focus`). Right-click any pane header to **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**, and press `Ctrl+Z` / `Ctrl+Y` to undo or redo up to 20 layout changes.
+Jackalope ships **7 starter layouts** (`flow-state`, `solo`, `crew`, `review-desk`, `face-off`, `think-tank`, `focus`). Right-click any pane header and open **Layouts** to **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**, and press `Ctrl+Z` / `Ctrl+Y` to undo or redo up to 20 layout changes.
 
 ### Themes (15 dark and light presets)
 Open **Settings → Appearance** to choose from **15 contrast-checked themes** (12 dark: **Default Dark**, **Green CRT Theme**, **High Contrast**, **Midnight**, **Herdr-inspired**, **Synthwave**, **Cyberpunk Neon**, **Nord**, **Dracula**, **Tokyo Night**, **High Desert**, **Observatory**; 3 light: **Field Notebook**, **Daylight**, **Risograph**). Every preset is tested for readable text, control edges, and distinct attention/error colors; light themes also adapt terminals, window icons, and native controls.

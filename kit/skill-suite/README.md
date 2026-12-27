@@ -14,6 +14,9 @@
 | showdown | Review that proves its findings | `/jackalope:showdown` | `$showdown` | `/showdown` |
 | campfire | Turn repeated mistakes into checks | `/jackalope:campfire` | `$campfire` | `/campfire` |
 | lean-execution | Do exactly the task, no extras | `/jackalope:lean-execution` | `$lean-execution` | `/lean-execution` |
+| scout | Which model or agent should do which job | `/jackalope:scout` | `$scout` | `/scout` |
+| t3l | Get every agent to carry on after a restart | `/jackalope:t3l` | `$t3l` | `/t3l` |
+| almanac | What has made orchestration better or worse | `/jackalope:almanac` | `$almanac` | `/almanac` |
 
 In any agent you can also just ask in words ("run trailhead"). Local models run through Codex. MIT.
 

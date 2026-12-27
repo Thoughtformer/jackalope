@@ -326,6 +326,52 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const deleteMenu = element('div', '', 'pane-menu pane-submenu');
   deleteMenu.hidden = true;
   document.body.append(menu, subMenu, deleteMenu);
+  const openFlyouts = new Set();
+  function closeFlyouts() {
+    for (const flyout of openFlyouts) flyout.hidden = true;
+    openFlyouts.clear();
+    subMenu.hidden = true;
+    deleteMenu.hidden = true;
+  }
+  /** A menu row that opens its own list beside the menu. Returns the row and the list, to append in order. */
+  function menuGroup(label, items) {
+    const trigger = element('button', '', 'pane-menu-group-trigger');
+    trigger.type = 'button';
+    trigger.append(element('span', label), element('span', '›', 'pane-menu-arrow'));
+    const flyout = element('div', '', 'pane-menu pane-flyout');
+    flyout.hidden = true;
+    flyout.append(...items);
+    const open = (focus) => {
+      if (flyout.hidden) {
+        closeFlyouts();
+        flyout.hidden = false;
+        openFlyouts.add(flyout);
+        const row = trigger.getBoundingClientRect();
+        const side = row.right + 2 + flyout.offsetWidth <= innerWidth ? row.right + 2 : row.left - flyout.offsetWidth - 2;
+        flyout.style.left = `${Math.max(0, side)}px`;
+        flyout.style.top = `${Math.max(0, Math.min(row.top - 5, innerHeight - flyout.offsetHeight))}px`;
+        scheduleNativeLayout();
+      }
+      if (focus) flyout.querySelector('button:enabled')?.focus();
+    };
+    trigger.addEventListener('pointerenter', () => open(false));
+    trigger.addEventListener('click', (event) => { event.stopPropagation(); open(true); });
+    trigger.addEventListener('keydown', (event) => { if (event.key === 'ArrowRight') { event.preventDefault(); open(true); } });
+    flyout.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeFlyouts();
+      trigger.focus();
+    });
+    return [trigger, flyout];
+  }
+  const menuDivider = () => element('div', '', 'pane-menu-divider');
+  // Pointing at an ordinary row of the menu closes whatever group was open.
+  menu.addEventListener?.('pointerover', (event) => {
+    const row = event.target.closest?.('button');
+    if (row?.parentElement === menu && row.className !== 'pane-menu-group-trigger') closeFlyouts();
+  });
   let savedLayoutsCache = [];
   let starterLayoutsCache = [];
   let defaultFlowStateLayout = null;
@@ -505,6 +551,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (menu.hidden || menu.dataset.contextMenu !== 'true') return;
     if (!withinMenuBox(menu, event.clientX, event.clientY) &&
         !withinMenuBox(subMenu, event.clientX, event.clientY) &&
+        ![...openFlyouts].some((flyout) => withinMenuBox(flyout, event.clientX, event.clientY)) &&
         !withinMenuBox(deleteMenu, event.clientX, event.clientY)) {
       dismissMenu();
     }
@@ -540,11 +587,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       for (const surface of surfaces) {
         const rect = surface.getBoundingClientRect();
         if (!surface.dataset.account || externalChats.has(surface.dataset.account) || !rect.width || !rect.height) continue;
-        if (!menu.hidden) {
-          const overlay = menu.getBoundingClientRect();
-          if (rect.left < overlay.right && rect.right > overlay.left &&
-              rect.top < overlay.bottom && rect.bottom > overlay.top) continue;
-        }
+        if (!menu.hidden && [menu, ...openFlyouts].some((shown) => {
+          const overlay = shown.getBoundingClientRect();
+          return rect.left < overlay.right && rect.right > overlay.left &&
+            rect.top < overlay.bottom && rect.bottom > overlay.top;
+        })) continue;
         const scale = window.devicePixelRatio;
         slots.push({
           pane: surface.dataset.nativeChat, account: surface.dataset.account,
@@ -1227,7 +1274,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           setupStatusRow.textContent = status?.setUp ? 'Team rules: set up' : 'Team rules: not set up';
           setupBtn.hidden = Boolean(status?.setUp);
         })();
-        menu.append(button('Open agent terminals', () => {
+        menu.append(menuDivider(), button('Open agent terminals', () => {
           selectRange(range);
           return promptOpenAgentTerminals(range, { ignoreDontAsk: true });
         }));
@@ -1242,7 +1289,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           });
           const missing = [...await recentFor(range)].filter((id) => !running.has(id));
           if (!missing.length) return;
-          reopenBtn.textContent = `Reopen ${missing.map((id) => agentLabels[id] ?? id).join(', ')}`;
+          const names = missing.map((id) => agentLabels[id] ?? id);
+          reopenBtn.textContent = names.length > 1 ? `Reopen ${names.length} recent agents` : `Reopen ${names[0]}`;
+          reopenBtn.title = names.join(', ');
           reopenBtn.onclick = safe(async () => {
             menu.hidden = true;
             selectRange(range);
@@ -1250,7 +1299,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           });
           reopenBtn.hidden = false;
         })();
-        menu.append(button('Activity', () => showActivityDialog({
+        menu.append(menuDivider(), button('Activity', () => showActivityDialog({
           folderName: range.name,
           rangeId: range.id,
           post,
@@ -1262,7 +1311,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           return showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell, paneAssignments: () => paneRoleAssignments(range.id) })
             .then(() => document.getElementById('jackalope-team-dialog')?.addEventListener('close', () => void syncOrchestration(), { once: true }));
         }));
-        menu.append(button('Rename', async () => {
+        menu.append(menuDivider(), button('Rename', async () => {
           const name = window.prompt('Range name', range.name)?.trim();
           if (!name) return;
           await post('tool.rangeSave', { id: range.id, name });
@@ -1458,6 +1507,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   function beginMenu(event) {
     event.preventDefault();
     event.stopPropagation();
+    closeFlyouts();
     menu.replaceChildren();
   }
   function presentMenu(event) {
@@ -1597,29 +1647,25 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     for (const [label, action] of contextActions) menu.append(button(label, action));
     const group = groupFor(pane);
     const target = group ?? pane;
-    const types = element('div', 'Set pane to', 'pane-menu-label');
-    menu.append(types);
-    for (const kind of ['Terminal', 'Chat', 'Files', 'Editor', 'Preview', 'Changes', 'Log Editor', 'Compare', 'Ledger', 'Tasks']) {
-      const type = kind === 'Log Editor' ? 'log-editor' : kind.toLowerCase();
-      menu.append(button(kind, () => setPane(pane, type)));
-    }
-    for (const [direction, label, before] of [
+    if (contextActions.length) menu.append(menuDivider());
+    menu.append(...menuGroup('Set pane to', ['Terminal', 'Chat', 'Files', 'Editor', 'Preview', 'Changes', 'Log Editor', 'Compare', 'Ledger', 'Tasks']
+      .map((kind) => button(kind, () => setPane(pane, kind === 'Log Editor' ? 'log-editor' : kind.toLowerCase())))));
+    menu.append(...menuGroup('Split', [
       ['right', 'Split right', false], ['right', 'Split left', true],
       ['below', 'Split below', false], ['below', 'Split above', true],
-    ]) {
-      menu.append(button(label, () => {
-        const next = newPane('empty');
-        const beside = linkedSplit(target) ?? target;
-        layout = replace(layout, beside, { direction, children: before ? [next, beside] : [beside, next] });
-        zoomed = null;
-        update();
-      }));
-    }
+    ].map(([direction, label, before]) => button(label, () => {
+      const next = newPane('empty');
+      const beside = linkedSplit(target) ?? target;
+      layout = replace(layout, beside, { direction, children: before ? [next, beside] : [beside, next] });
+      zoomed = null;
+      update();
+    }))));
     if (pane.kind !== 'empty') {
-      menu.append(button('New terminal pane', () => addPane(newPane('terminal'), pane)),
-        button('New chat pane', () => addPane(newPane('chat'), pane)));
-      if (pane.kind === 'files') menu.append(button('Open editor', () => addPane(newPane('editor'), pane)),
+      const added = [button('New terminal pane', () => addPane(newPane('terminal'), pane)),
+        button('New chat pane', () => addPane(newPane('chat'), pane))];
+      if (pane.kind === 'files') added.push(button('Open editor', () => addPane(newPane('editor'), pane)),
         button('Open preview', () => addPane(newPane('preview'), pane)));
+      menu.append(...menuGroup('New pane', added));
       menu.append(button(zoomed === pane.id ? 'Restore' : 'Zoom', () => {
         zoomed = zoomed === pane.id ? null : pane.id;
         update();
@@ -1646,32 +1692,14 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       move.disabled = groups.length === 0;
       menu.append(move);
     }
-    const paneAgent = terminalAgents.get(paneSession(pane))?.agent;
-    if (pane.kind === 'terminal' && paneAgent) {
-      const range = activeRange();
-      const manifest = agentManifestMap.get(paneAgent);
-      const currentMode = terminalAgents.get(paneSession(pane))?.approvalMode ?? 'ask';
-      menu.append(element('div', 'Approval mode', 'pane-menu-label'));
-      menu.append(button(currentMode === 'ask' ? '✓ Ask me' : 'Ask me', async () => {
-        await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'ask', confirmed: true });
-        tell(`${agentLabels[paneAgent] ?? paneAgent}: Ask me (applies on next terminal start).`);
-      }));
-      if (manifest?.autoApproveAvailable) {
-        menu.append(button(currentMode === 'auto' ? '✓ Auto-approve in this project' : 'Auto-approve in this project', async () => {
-          const ok = await confirmAutoApproveDialog(agentLabels[paneAgent] ?? paneAgent, range.name);
-          if (!ok) return;
-          await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'auto', confirmed: true });
-          tell(`${agentLabels[paneAgent] ?? paneAgent}: Auto-approve enabled (applies on next terminal start).`);
-        }));
-      } else {
-        const unavailable = element('div', `Auto-approve unavailable (${manifest?.autoApprove?.reason || 'unverified CLI'})`, 'pane-menu-label');
-        menu.append(unavailable);
-      }
-    }
-    menu.append(button('Close pane', () => closePane(pane)));
-    const layoutLabel = element('div', 'Layouts', 'pane-menu-label');
-    menu.append(layoutLabel);
-    menu.append(button('Save Layout', async () => {
+    appendApprovalGroup(pane);
+    appendLayoutGroup();
+    menu.append(menuDivider(), button('Close pane', () => closePane(pane)));
+    presentMenu(event);
+  }
+
+  function appendLayoutGroup() {
+    const layoutItems = [button('Save Layout', async () => {
       dismissMenu();
       const name = prompt('Name this layout:', '');
       if (!name || !name.trim()) return;
@@ -1679,36 +1707,56 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       const res = await post('tool.savedLayoutSave', { name: name.trim(), layout: snapshot });
       savedLayoutsCache = Array.isArray(res?.layouts) ? res.layouts : [];
       tell(`Saved layout "${name.trim()}".`);
-    }));
+    })];
     const loadBtn = element('button', '', 'pane-menu-submenu-trigger');
     loadBtn.type = 'button';
     loadBtn.append(element('span', 'Load Layout'), element('span', '›', 'pane-menu-arrow'));
-    loadBtn.addEventListener('pointerenter', () => {
-      safe(async () => {
-        await refreshSavedLayouts();
-        if (!menu.hidden) openLayoutSubmenu(loadBtn);
-      })();
+    const showSaved = safe(async () => {
+      await refreshSavedLayouts();
+      if (!menu.hidden) openLayoutSubmenu(loadBtn);
     });
+    loadBtn.addEventListener('pointerenter', () => showSaved());
     loadBtn.addEventListener('click', (click) => {
       click.stopPropagation();
-      safe(async () => {
-        await refreshSavedLayouts();
-        if (!menu.hidden) openLayoutSubmenu(loadBtn);
-      })();
+      showSaved();
     });
-    menu.append(loadBtn);
+    layoutItems.push(loadBtn);
     if (defaultFlowStateLayout) {
-      menu.append(button('Reset to flow-state', () => {
+      layoutItems.push(button('Reset to flow-state', () => {
         dismissMenu();
         void resetToFlowState();
       }));
     }
-    menu.append(button('Clear all panes', () => {
+    layoutItems.push(button('Clear all panes', () => {
       dismissMenu();
       applyLoadedLayout(newPane('empty'));
       tell('Cleared all panes.');
     }));
-    presentMenu(event);
+    menu.append(...menuGroup('Layouts', layoutItems));
+  }
+
+  /** Approval mode for an agent's terminal, for the pane menu and the tab menu alike. */
+  function appendApprovalGroup(pane) {
+    const paneAgent = terminalAgents.get(paneSession(pane))?.agent;
+    if (pane.kind !== 'terminal' || !paneAgent) return;
+    const range = activeRange();
+    const manifest = agentManifestMap.get(paneAgent);
+    const currentMode = terminalAgents.get(paneSession(pane))?.approvalMode ?? 'ask';
+    const items = [button(currentMode === 'ask' ? '✓ Ask me' : 'Ask me', async () => {
+      await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'ask', confirmed: true });
+      tell(`${agentLabels[paneAgent] ?? paneAgent}: Ask me (applies on next terminal start).`);
+    })];
+    if (manifest?.autoApproveAvailable) {
+      items.push(button(currentMode === 'auto' ? '✓ Auto-approve in this project' : 'Auto-approve in this project', async () => {
+        const ok = await confirmAutoApproveDialog(agentLabels[paneAgent] ?? paneAgent, range.name);
+        if (!ok) return;
+        await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'auto', confirmed: true });
+        tell(`${agentLabels[paneAgent] ?? paneAgent}: Auto-approve enabled (applies on next terminal start).`);
+      }));
+    } else {
+      items.push(element('div', `Auto-approve unavailable (${manifest?.autoApprove?.reason || 'unverified CLI'})`, 'pane-menu-label pane-menu-note'));
+    }
+    menu.append(...menuGroup('Approval mode', items));
   }
 
   const PANE_SPLIT_RATIO = 50;
@@ -1761,6 +1809,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   function dismissMenu() {
+    closeFlyouts();
     menu.hidden = true;
     subMenu.hidden = true;
     deleteMenu.hidden = true;
@@ -2110,68 +2159,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       zoomed = null;
       focusTab(pane);
     }));
-    const paneAgent = terminalAgents.get(paneSession(pane))?.agent;
-    if (pane.kind === 'terminal' && paneAgent) {
-      const range = activeRange();
-      const manifest = agentManifestMap.get(paneAgent);
-      const currentMode = terminalAgents.get(paneSession(pane))?.approvalMode ?? 'ask';
-      menu.append(element('div', 'Approval mode', 'pane-menu-label'));
-      menu.append(button(currentMode === 'ask' ? '✓ Ask me' : 'Ask me', async () => {
-        await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'ask', confirmed: true });
-        tell(`${agentLabels[paneAgent] ?? paneAgent}: Ask me (applies on next terminal start).`);
-      }));
-      if (manifest?.autoApproveAvailable) {
-        menu.append(button(currentMode === 'auto' ? '✓ Auto-approve in this project' : 'Auto-approve in this project', async () => {
-          const ok = await confirmAutoApproveDialog(agentLabels[paneAgent] ?? paneAgent, range.name);
-          if (!ok) return;
-          await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'auto', confirmed: true });
-          tell(`${agentLabels[paneAgent] ?? paneAgent}: Auto-approve enabled (applies on next terminal start).`);
-        }));
-      } else {
-        const unavailable = element('div', `Auto-approve unavailable (${manifest?.autoApprove?.reason || 'unverified CLI'})`, 'pane-menu-label');
-        menu.append(unavailable);
-      }
-    }
-    menu.append(button('Close pane', () => closePane(pane)));
-    const layoutLabel = element('div', 'Layouts', 'pane-menu-label');
-    menu.append(layoutLabel);
-    menu.append(button('Save Layout', async () => {
-      dismissMenu();
-      const name = prompt('Name this layout:', '');
-      if (!name || !name.trim()) return;
-      const snapshot = cloneCleanLayout(layout);
-      const res = await post('tool.savedLayoutSave', { name: name.trim(), layout: snapshot });
-      savedLayoutsCache = Array.isArray(res?.layouts) ? res.layouts : [];
-      tell(`Saved layout "${name.trim()}".`);
-    }));
-    const loadBtn = element('button', '', 'pane-menu-submenu-trigger');
-    loadBtn.type = 'button';
-    loadBtn.append(element('span', 'Load Layout'), element('span', '›', 'pane-menu-arrow'));
-    loadBtn.addEventListener('pointerenter', () => {
-      safe(async () => {
-        await refreshSavedLayouts();
-        if (!menu.hidden) openLayoutSubmenu(loadBtn);
-      })();
-    });
-    loadBtn.addEventListener('click', (click) => {
-      click.stopPropagation();
-      safe(async () => {
-        await refreshSavedLayouts();
-        if (!menu.hidden) openLayoutSubmenu(loadBtn);
-      })();
-    });
-    menu.append(loadBtn);
-    if (defaultFlowStateLayout) {
-      menu.append(button('Reset to flow-state', () => {
-        dismissMenu();
-        void resetToFlowState();
-      }));
-    }
-    menu.append(button('Clear all panes', () => {
-      dismissMenu();
-      applyLoadedLayout(newPane('empty'));
-      tell('Cleared all panes.');
-    }));
+    appendApprovalGroup(pane);
+    appendLayoutGroup();
+    menu.append(menuDivider(), button('Close pane', () => closePane(pane)));
     presentMenu(event);
   }
   document.addEventListener('click', (event) => {
