@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { insideTemp, intact, sealed } from './seal.mjs';
+import { insideTemp, intact, keyStatus, sealed } from './seal.mjs';
 import { git, hasOwnRepository } from './git-workspace.mjs';
 import { redactSecrets } from './guards.mjs';
 import { loadProjectProfile, normalizeAgentId } from './project-profile.mjs';
@@ -47,7 +47,11 @@ export function readGateRecord(root, id) {
   return { id, approvals: {}, ...parsed };
 }
 
+const sameFolder = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+
 function writeGateRecord(root, id, record) {
+  record.sealedRoot ??= resolve(root);
+  if (!sameFolder(record.sealedRoot, root)) throw new Error(movedReason(record.sealedRoot));
   const file = gateRecordPath(root, id);
   mkdirSync(dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
@@ -88,8 +92,16 @@ export function lockPath(root, id) {
 }
 
 function readLock(root, id) {
-  const file = lockPath(root, id);
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+  return readLockFile(lockPath(root, id));
+}
+
+function readLockFile(file) {
+  if (!existsSync(file)) return null;
+  try {
+    const lock = JSON.parse(readFileSync(file, 'utf8'));
+    if (lock?.rules && Array.isArray(lock.history)) return lock;
+  } catch {}
+  return { broken: true, rules: {}, history: [] };
 }
 
 function writeLock(root, id, content) {
@@ -146,9 +158,15 @@ function currentRules(root, id) {
 function captureLock(root, id, { reopen = true } = {}) {
   let lock = readLock(root, id);
   if (!lock && isOrchestrationOff(root)) return null;
+  // Locking afresh after a move would quietly accept whatever the rules say now.
+  const from = readGateRecord(root, id).sealedRoot;
+  if (from && !sameFolder(from, root)) return lock;
   if (lock && !intact(root, id, 'lock', lock)) return lock;
   const now = currentRules(root, id);
-  lock ??= { at: new Date().toISOString(), rules: {}, history: [] };
+  if (!lock) {
+    writeGateRecord(root, id, readGateRecord(root, id)); // so a later move can be recognised
+    lock = { root: resolve(root), at: new Date().toISOString(), rules: {}, history: [] };
+  }
   if (lock.closed) {
     if (!reopen) return lock;
     delete lock.closed;
@@ -301,11 +319,11 @@ export function receiptView(root, id) {
     outside = !task.ownedPaths.length ? 'No owned paths are declared, so changes outside them cannot be named.'
       : loose.length ? `Changes outside owned paths: ${loose.join(', ')}.` : null;
   }
-  const bad = tampered(root, id, record);
+  const problem = trustProblem(root, id, record);
   const tree = computeDiffHash(root, []);
   const moved = ran.some((r) => r.diffHash !== current) || [record.verify, record.review].some((r) => r?.treeHash && r.treeHash !== tree);
   const gaps = [
-    bad.length && `Unsealed, ${UNTRUSTED}: ${bad.join(', ')}.`,
+    problem,
     notRun.length && `Frozen files not run: ${notRun.join(', ')}.`,
     !record.ask && 'No second reading of the request.',
     !record.checks && 'No independent checks are recorded.',
@@ -340,34 +358,114 @@ function fromApp(root, id, signer) {
 
 /** The second reading without the user's decision about it, which the app seals on its own. */
 function readingOf(ask) {
-  const { settledAt, planHash, settleSeal, ...reading } = ask;
+  const { settledAt, planHash, settleSeal, settleKid, ...reading } = ask;
   return reading;
 }
-const settlementOf = (ask) => ({ rid: ask.rid, settledAt: ask.settledAt, planHash: ask.planHash, seal: ask.settleSeal });
-const settled = (root, id, record) => Boolean(record.ask?.settledAt) && intact(root, id, 'settle', settlementOf(record.ask), 'app');
+const settlementOf = (ask) => ({ rid: ask.rid, settledAt: ask.settledAt, planHash: ask.planHash, kid: ask.settleKid, seal: ask.settleSeal });
+/** The seal and its key stamp travel together. */
+function keepSettlement(ask, { seal, kid }) {
+  Object.assign(ask, { settleSeal: seal, settleKid: kid });
+}
+const settled = (root, id, record, folder) => Boolean(record.ask?.settledAt) && intact(root, id, 'settle', settlementOf(record.ask), 'app', folder);
 const vouchedFor = (root, id, record) => new Set(record.vouched && intact(root, id, 'vouch', record.vouched, 'app') ? record.vouched.rids : []);
-const approved = (root, id, record, stage) => Boolean(record.approvals?.[stage]?.at) && intact(root, id, `approve:${stage}`, record.approvals[stage], 'app');
+const approved = (root, id, record, stage, folder) => Boolean(record.approvals?.[stage]?.at) && intact(root, id, `approve:${stage}`, record.approvals[stage], 'app', folder);
 
 /** Each review carries the seal of the one before it, so an earlier one cannot quietly disappear. */
-function reviewsIntact(root, id, record) {
+function reviewsIntact(root, id, record, folder) {
   const history = record.reviews ?? [];
   if (!record.review) return !history.length;
-  if (history.at(-1)?.seal !== record.review.seal || !intact(root, id, 'review', record.review)) return false;
-  return history.every((r, i) => intact(root, id, 'review', r) && (i ? r.prev === history[i - 1].seal : r.prev === null || history.length === 20));
+  if (history.at(-1)?.seal !== record.review.seal || !intact(root, id, 'review', record.review, 'jk', folder)) return false;
+  return history.every((r, i) => intact(root, id, 'review', r, 'jk', folder) && (i ? r.prev === history[i - 1].seal : r.prev === null || history.length === 20));
 }
 
+const COMMAND_SECTIONS = ['verify', 'exercise', 'acceptance', 'frozenAcceptance', 'checks', 'accepted'];
+
 /** Names of everything on file for a task whose seal does not hold. */
-function tampered(root, id, record) {
-  const bad = ['verify', 'exercise', 'acceptance', 'frozenAcceptance', 'checks', 'accepted']
-    .filter((key) => record[key] && !intact(root, id, key, record[key]));
-  if (record.ask && !intact(root, id, 'ask', readingOf(record.ask))) bad.push('second reading');
-  if (record.ask?.settledAt && !settled(root, id, record)) bad.push('settlement');
-  if (record.vouched && !intact(root, id, 'vouch', record.vouched, 'app')) bad.push('vouch');
-  for (const stage of Object.keys(record.approvals ?? {})) if (!approved(root, id, record, stage)) bad.push(`${stage} approval`);
-  if (!reviewsIntact(root, id, record)) bad.push('review');
-  const lock = readLock(root, id);
-  if (lock && (!intact(root, id, 'lock', lock) || lock.history.some((h) => !intact(root, id, 'rules', h, 'app')))) bad.push('rule lock');
+function tampered(root, id, record, folder = root, lock = readLock(root, id)) {
+  const bad = COMMAND_SECTIONS.filter((key) => record[key] && !intact(root, id, key, record[key], 'jk', folder));
+  if (record.ask && !intact(root, id, 'ask', readingOf(record.ask), 'jk', folder)) bad.push('second reading');
+  if (record.ask?.settledAt && !settled(root, id, record, folder)) bad.push('settlement');
+  if (record.vouched && !intact(root, id, 'vouch', record.vouched, 'app', folder)) bad.push('vouch');
+  for (const stage of Object.keys(record.approvals ?? {})) if (!approved(root, id, record, stage, folder)) bad.push(`${stage} approval`);
+  if (!reviewsIntact(root, id, record, folder)) bad.push('review');
+  if (lock && (!intact(root, id, 'lock', lock, 'jk', folder) || lock.history.some((h) => !intact(root, id, 'rules', h, 'app', folder)))) bad.push('rule lock');
   return bad;
+}
+
+/** Where the folder was, if it has moved. While the old folder exists this is a copy, not a move. */
+function movedFrom(root, record) {
+  const from = record.sealedRoot;
+  return from && !sameFolder(from, root) && !existsSync(from) ? from : null;
+}
+
+function movedReason(from) {
+  return `Unsealed: the project folder moved from ${from}. Press "This project moved" on the Tasks screen.`;
+}
+
+/** Why the records cannot be trusted, in words that match what actually happened. */
+function trustProblem(root, id, record) {
+  const from = movedFrom(root, record);
+  if (from) return movedReason(from);
+  const lock = readLock(root, id);
+  if (lock?.broken) return `Unsealed: the rule lock was edited or written by hand and cannot be read (${lockPath(root, id)}). Delete the file and redo the steps.`;
+  const bad = tampered(root, id, record);
+  if (!bad.length) return null;
+  const names = bad.join(', ');
+  const key = keyStatus(root);
+  if (key.state !== 'ok') return `Unsealed: the seal key is ${key.state} (${key.file}), so these cannot be verified: ${names}.`;
+  const stamps = [...COMMAND_SECTIONS.map((k) => record[k]), record.ask, record.review, record.vouched, lock].map((v) => v?.kid).filter(Boolean);
+  if (stamps.some((kid) => kid !== key.id)) return `Unsealed: ${names} sealed with a different key (the seal key was replaced). Delete the file and redo the steps.`;
+  return `Unsealed: the ${names} ${bad.length > 1 ? 'were' : 'was'} ${UNTRUSTED}. Delete the file and redo the steps.`;
+}
+
+/** The user saying the folder moved: old seals must hold, then everything is sealed for the new one. */
+export function confirmMoved(root, { confirmed = false, signer = null } = {}) {
+  if (confirmed !== true || !fromApp(root, 'moved', signer)) return refused('moved', APP_ONLY);
+  const dir = join(root, '.jackalope', 'gate');
+  const moves = [];
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+    const id = name.replace(/\.json$/, '');
+    if (!name.endsWith('.json') || !isValidTaskId(id)) continue;
+    let record;
+    try { record = readGateRecord(root, id); } catch { return refused(id, `The record for ${id} cannot be read.`); }
+    const from = record.sealedRoot;
+    if (!from || sameFolder(from, root)) continue;
+    if (existsSync(from)) return refused(id, `${from} still exists, so this is a copy, not a move.`);
+    // A project in the temp folder carries its locks with it; others are filed under the old path.
+    const oldFile = [lockPath(from, id), lockPath(root, id)].find((file) => existsSync(file)) ?? null;
+    const lock = oldFile ? readLockFile(oldFile) : null;
+    const bad = lock?.broken ? ['rule lock'] : tampered(root, id, record, from, lock);
+    if (bad.length) return refused(id, `The old seal does not hold for ${id}: ${bad.join(', ')}.`);
+    moves.push({ id, record, lock, oldFile });
+  }
+  if (!moves.length) return refused('moved', 'No records from another folder to re-seal.');
+  // Everything held, so only now is anything written.
+  for (const { id, record, lock, oldFile } of moves) {
+    for (const key of COMMAND_SECTIONS) if (record[key]) record[key] = sealed(root, id, key, record[key]);
+    if (record.ask) {
+      const { settledAt, planHash } = record.ask;
+      record.ask = sealed(root, id, 'ask', readingOf(record.ask));
+      if (settledAt) {
+        Object.assign(record.ask, { settledAt, planHash });
+        keepSettlement(record.ask, signer(id, 'settle', settlementOf(record.ask)));
+      }
+    }
+    if (record.vouched) record.vouched = signer(id, 'vouch', record.vouched);
+    for (const stage of Object.keys(record.approvals ?? {})) record.approvals[stage] = signer(id, `approve:${stage}`, record.approvals[stage]);
+    if (record.review) {
+      const history = [];
+      for (const r of record.reviews) history.push(sealed(root, id, 'review', { ...r, prev: history.length ? history.at(-1).seal : r.prev }));
+      record.reviews = history;
+      record.review = history.at(-1);
+    }
+    record.sealedRoot = resolve(root);
+    writeGateRecord(root, id, record);
+    if (lock) {
+      writeLock(root, id, { ...lock, root: resolve(root), history: lock.history.map((h) => signer(id, 'rules', h)) });
+      if (!sameFolder(oldFile, lockPath(root, id))) unlinkSync(oldFile);
+    }
+  }
+  return { ok: true, exitCode: 0, status: 'moved', id: 'moved' };
 }
 
 /** The one agent holding every role and backup, or null when the team has two or more. */
@@ -936,6 +1034,7 @@ export function reviewGate(root, id, options = {}) {
   const task = readTaskParsed(root, id);
   const diffHash = computeDiffHash(root, task?.ownedPaths ?? []);
   const record = readGateRecord(root, id);
+  if (movedFrom(root, record)) return refused(id, movedReason(record.sealedRoot));
   if (!reviewsIntact(root, id, record)) {
     return refused(id, `The review history was ${UNTRUSTED}. Delete ${gateRecordPath(root, id)} and redo the steps.`);
   }
@@ -1127,8 +1226,8 @@ export function checkGate(root, id, { readOnly = false } = {}) {
   }
 
   reasons.push(...changed.map(changeReason));
-  const bad = tampered(root, id, record);
-  if (bad.length) reasons.push(`Unsealed: the ${bad.join(', ')} ${bad.length > 1 ? 'were' : 'was'} ${UNTRUSTED}. Delete the file and redo the steps.`);
+  const problem = trustProblem(root, id, record);
+  if (problem) reasons.push(problem);
   reasons.push(...riskReasons(root, task, record, id));
 
   // 6. Learning line in .agent/learnings.md
@@ -1231,7 +1330,7 @@ export function settleGate(root, id, { confirmed = false, signer = null } = {}) 
   if (!task || !(task.ownedPaths.length || task.stages.size)) return refused(id, 'There is no plan to compare the reading with yet.');
   record.ask.settledAt = new Date().toISOString();
   record.ask.planHash = planHash(root, id);
-  record.ask.settleSeal = signer(id, 'settle', settlementOf(record.ask)).seal;
+  keepSettlement(record.ask, signer(id, 'settle', settlementOf(record.ask)));
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'settled', id };
 }
@@ -1337,6 +1436,7 @@ export function listGateTasks(root) {
         tickets: approved(root, id, record, 'tickets'),
       },
       gate,
+      moved: movedFrom(root, record),
       ruleChanges: ruleChanges(root, id),
       review: reviewView(root, id),
       risky: parsed.risky,

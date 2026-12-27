@@ -122,6 +122,20 @@ export async function showStageViewDialog({
     const listSec = el('section', '', 'stage-tasks-section');
     listSec.append(el('h4', 'Tasks'));
     const tasks = data.tasks ?? [];
+    const from = tasks.find((task) => task.moved)?.moved;
+    if (from) {
+      const box = el('div', '', 'stage-review');
+      box.append(el('div', `This folder was at ${from}. Its records are unsealed until you confirm the move.`, 'stage-meta'));
+      const confirm = btn('This project moved', async () => {
+        if (!confirmFn(`Re-seal this project's records for its new folder? It was at ${from}.`)) return;
+        confirm.disabled = true;
+        try { await post('tool.gateProjectMoved', { rangeId, confirmed: true }); tell('Records re-sealed for this folder.'); }
+        catch (e) { err(e); }
+        finally { await render(); }
+      }, 'btn btn-compact');
+      box.append(confirm);
+      listSec.append(box);
+    }
     if (!tasks.length) {
       listSec.append(el('p', 'No tasks with Stage lines in .agent/tasks/*.md yet.', 'stage-hint'));
     } else {

@@ -246,7 +246,7 @@ async function main() {
     }
     let res;
     // A task that happens to be named like a subcommand is still checked by `gate <id>`.
-    if (['ask', 'settle', 'vouch', 'checks', 'verdict', 'start', 'receipt', 'approve-rules'].includes(sub) && !positional[1] && existsSync(resolve(cwd, '.agent', 'tasks', `${sub}.md`))) {
+    if (['ask', 'settle', 'vouch', 'checks', 'verdict', 'start', 'receipt', 'approve-rules', 'moved'].includes(sub) && !positional[1] && existsSync(resolve(cwd, '.agent', 'tasks', `${sub}.md`))) {
       res = checkGate(cwd, sub);
     } else if (sub === 'verdict') {
       const review = reviewView(cwd, positional[1]);
@@ -267,6 +267,8 @@ async function main() {
       return;
     } else if (sub === 'approve-rules') {
       res = { ok: false, exitCode: 1, status: 'refused', id: positional[1], reasons: ['Refused: only you can approve new rules, with the button on the Tasks screen.'] };
+    } else if (sub === 'moved') {
+      res = { ok: false, exitCode: 1, status: 'refused', id: 'moved', reasons: ['Refused: only you can confirm a move, with the button on the Tasks screen.'] };
     } else if (sub === 'start') {
       res = startGate(cwd, positional[1]);
     } else if (sub === 'verify') {

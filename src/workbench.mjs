@@ -17,7 +17,7 @@ import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } 
 import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runProjectSetup } from './project-setup.mjs';
 import { recommendNextStep, validateProjectName } from './project-recommend.mjs';
 import { appSigner } from './app-seal.mjs';
-import { approveGateConfirmed, listGateTasks, settleGate, vouchGate, approveRules, receiptView } from './gate.mjs';
+import { approveGateConfirmed, listGateTasks, settleGate, vouchGate, approveRules, receiptView, confirmMoved } from './gate.mjs';
 import { detectMattPocockSkillVersions } from './skill-status.mjs';
 import { SKILL_ALIASES, SKILL_OFFER_VERSION, SKILL_PACKS, installSkills, isSkillOfferDismissed, skillStatus } from './skill-install.mjs';
 import { resolveAgentCommand } from './providers.mjs';
@@ -1595,6 +1595,14 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     'tool.gateReceipt': ({ rangeId, id }) => {
       try { return receiptView(rangeRoot(rangeId), id); }
       catch (error) { throw fault(400, error.message); }
+    },
+    'tool.gateProjectMoved': ({ rangeId, confirmed }) => {
+      if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
+      let res;
+      try { const root = rangeRoot(rangeId); res = confirmMoved(root, { confirmed: true, signer: appSigner(root) }); }
+      catch (error) { throw fault(400, error.message); }
+      if (!res.ok) throw fault(400, (res.reasons ?? ['Refused.']).join(' '));
+      return res;
     },
     'tool.gateVouch': ({ rangeId, id, confirmed }) => {
       if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
