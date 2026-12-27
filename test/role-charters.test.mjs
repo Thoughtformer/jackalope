@@ -14,13 +14,13 @@ test('the orchestrator charter carries the operating rules every new orchestrato
     /Stop all runs/, /one per tier/, /stronger one|stronger model|lighter one/, /Never read or write another project/, /never call work done|never call work done on the strength/i]) {
     assert.match(charter, rule);
   }
-  assert.match(charter, /version: 2/);
+  assert.match(charter, /version: 3/);
 });
 
 test('assigning a role puts its charter inside that project only, and the preamble points at it', () => {
   const one = temp(); const two = temp();
   try {
-    assert.deepEqual(ensureRoleFiles(one, ['planner', 'builder']), ['.agent/roles/planner-checker.md', '.agent/roles/builder.md']);
+    assert.deepEqual(ensureRoleFiles(one, ['planner', 'builder']), ['.agent/roles/planner-checker.md', '.agent/roles/builder.md', '.agent/skills.md']);
     assert.equal(existsSync(join(two, '.agent')), false);
     const copy = readFileSync(join(one, ROLE_FILES.planner), 'utf8');
     assert.match(copy, /^<!-- jackalope:role [0-9a-f]{12} -->\n---\nname: "Planner \/ Checker"/);

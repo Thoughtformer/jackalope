@@ -609,7 +609,7 @@ export const DEFAULT_INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
 export const NO_AGENT_DETECTED_NOTE = 'Install at least one agent to use this. You can do that in Settings > Agents.';
 /** Optional workflow packs offered during setup and to existing users. */
 export const SKILL_PACK_OPTIONS = [
-  { id: 'jackalope', label: 'Jackalope skills', summary: 'Find the next step, shape an idea, design screens and clean up a project.', source: 'github.com/Thoughtformer/jackalope-skills' },
+  { id: 'jackalope', label: 'Jackalope skills', summary: 'Find the next step, shape, plan, investigate, design, review and clean up.', source: 'github.com/Thoughtformer/jackalope-skills' },
   { id: 'mattpocock', label: 'Matt Pocock skills', summary: 'Plan, write specs and tickets, build test-first and review.', source: 'github.com/mattpocock/skills' },
   { id: 'pstack', label: 'pstack (poteto)', summary: 'Rigorous investigate, design, verify and review playbooks.', source: 'github.com/cursor/plugins' },
 ];

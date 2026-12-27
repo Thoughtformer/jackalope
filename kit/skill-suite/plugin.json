@@ -1,1 +1,1 @@
-{ "name": "jackalope", "version": "0.2.0", "description": "Jackalope skill suite: start, shape, question, design, organize, history, clean up, and lean execution.", "author": { "name": "Thoughtformer" }, "license": "MIT" }
+{ "name": "jackalope", "version": "0.3.0", "description": "Jackalope skill suite: start, shape, question, plan, investigate, design, review, learn, organize, history, clean up, and lean execution.", "author": { "name": "Thoughtformer" }, "license": "MIT" }

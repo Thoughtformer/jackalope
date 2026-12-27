@@ -1,6 +1,6 @@
 # J.A.C.K.A.L.O.P.E. User Guide
 
-*Guide version: `0.5.0` (matches `package.json`). Press **F1** inside the app to open this guide any time.*
+*Guide version: `0.5.1` (matches `package.json`). Press **F1** inside the app to open this guide any time.*
 
 Jackalope is a local **meta-harness** and **CLI multiplexer** for AI coding agents: it sits above agents such as Claude Code, Codex and Antigravity, runs them side by side in one window, and coordinates and checks their work.
 
@@ -21,7 +21,7 @@ Nothing leaves your computer except requests to the AI tools you choose and an o
 
 Pick what matches how you want to work — Jackalope never forces a workflow or a multi-agent setup:
 
-- **Start a brand-new project or open an existing folder:** Click **+** beside **Ranges** → choose **New project** or **Open existing**. After setup, read the **next-step recommendation card** (it suggests one skill and waits for you; nothing runs automatically). See [New project, next-step recommendations, and the eight Jackalope skills](#new-project-next-step-recommendations-and-the-eight-jackalope-skills).
+- **Start a brand-new project or open an existing folder:** Click **+** beside **Ranges** → choose **New project** or **Open existing**. After setup, read the **next-step recommendation card** (it suggests one skill and waits for you; nothing runs automatically). See [New project, next-step recommendations, and the twelve Jackalope skills](#new-project-next-step-recommendations-and-the-eight-jackalope-skills).
 - **Just use terminals, files, and chats with no workflow at all:** Leave **Orchestration** off (in the Dogies sidebar or **Project team**), pick the `focus` or `flow-state` layout, and use any pane you like. See [Layouts](#11-layouts).
 - **Work alone with one AI agent:** Assign that agent in **Project team** (or skip team setup). If you use the Engineering loop, a one-agent team can pass review in a fresh session with `jackalope gate review <id> --by <agent> --standards pass --spec pass --self`. See [Engineering loop and evidence gate](#25-engineering-loop-and-evidence-gate).
 - **Work with several agents (with backups and side-by-side compare):** Open **Project team → Use recommended team → Save → Muster team**, or open a **Compare** pane to run 2–4 agents on the same task in isolated Git copies. See [The team template (roles and workflow)](#7-the-team-template-roles-and-workflow) and [Roles, backups and lean mode](#24-roles-backups-and-lean-mode).
@@ -80,7 +80,7 @@ Jackalope does not sell AI credits or host a cloud service. It works with the AI
 
 ## 2. What is in the download
 
-The Windows release ZIP (`jackalope-v0.5.0-win-x64.zip`) is self-contained.
+The Windows release ZIP (`jackalope-v0.5.1-win-x64.zip`) is self-contained.
 
 - It includes `Jackalope.Desktop.exe`, WebView2 loader DLLs, the app source, starter layouts, roles, and its own bundled **Node.js 24 LTS** runtime under `runtime/node/`.
 - You do **not** need to install Node.js separately to run the release ZIP.
@@ -94,7 +94,7 @@ The Windows release ZIP (`jackalope-v0.5.0-win-x64.zip`) is self-contained.
 
 ### Windows release ZIP (recommended for most people)
 
-1. Download `jackalope-v0.5.0-win-x64.zip` from the GitHub Releases page.
+1. Download `jackalope-v0.5.1-win-x64.zip` from the GitHub Releases page.
 2. Extract the ZIP to any folder on your computer (folders with spaces work).
 3. Double-click `Jackalope.Desktop.exe`.
 4. If Windows SmartScreen warns that the app is unrecognized, see [Unsigned download and SmartScreen](#unsigned-download-and-smartscreen) below.
@@ -349,13 +349,13 @@ In **Accounts → Usage** and on **Dogies** sidebar cards, Jackalope can show us
 
 Open **Settings → About & Updates** to see:
 
-- Current version (`v0.5.0`), install type (**release ZIP** or **git clone**), Node.js version, Git version, `herdr-core` version, and your settings/backups folder paths.
+- Current version (`v0.5.1`), install type (**release ZIP** or **git clone**), Node.js version, Git version, `herdr-core` version, and your settings/backups folder paths.
 - **Copy details** copies a redacted diagnostics block (replacing your Windows user profile path with `%USERPROFILE%`).
 - **Check for updates (once a day):** Enabled by default; untick to turn it off completely. Click **Check now** to check on demand.
-- **What the update check sends:** A single HTTPS `GET` request to `https://api.github.com/repos/Thoughtformer/jackalope/releases/latest` with headers `User-Agent: Jackalope/0.5.0` and `Accept: application/vnd.github+json`. No machine ID, no username, no project data, and no analytics are sent.
+- **What the update check sends:** A single HTTPS `GET` request to `https://api.github.com/repos/Thoughtformer/jackalope/releases/latest` with headers `User-Agent: Jackalope/0.5.1` and `Accept: application/vnd.github+json`. No machine ID, no username, no project data, and no analytics are sent.
 - **Updates (never automatic):** Jackalope **never** downloads or installs updates by itself. When a newer stable release is found, a dismissible top-bar **Jackalope** notice opens the update dialog:
   - **One-click update (Release ZIP in the Windows desktop app, starting with updates after v0.5.0):** Click **Update now**. Jackalope downloads the release ZIP, `SHA256SUMS.txt`, and `SHA256SUMS.sig` from GitHub Releases into `%LOCALAPPDATA%\Jackalope\updates\`, verifies the Ed25519 signature and SHA-256 checksum, and then shows **Restart to update** with a list of any running jobs and open agent terminals (plus **Cancel**). After you confirm, a progress window appears while the update runs (about a minute). Jackalope backs up `.jackalope` (leaving out the browser profile folders `desktop-workbench` and `chat-profiles`) and replaced files, never writes inside `.jackalope`, and restores the previous version automatically if anything fails.
-  - **Updating from v0.4.0 (or manual ZIP update):** v0.4.0 does not include the one-click updater, so v0.4.0 users update to v0.5.0 by hand (close Jackalope, back up `.jackalope`, extract the new ZIP over the same folder and replace files) or reinstall cleanly.
+  - **Updating from v0.4.0 (or manual ZIP update):** v0.4.0 does not include the one-click updater, so v0.4.0 users update to the latest version by hand (close Jackalope, back up `.jackalope`, extract the new ZIP over the same folder and replace files) or reinstall cleanly.
   - **Git clone:** Run `git checkout main`, `git pull --ff-only origin main`, and `pwsh -NoProfile -File desktop\build.ps1`.
 
 > **Details (developers):** Version single source of truth is `package.json` read by `src/version.mjs`. Update checking lives in `src/update-check.mjs` (cache at `%LOCALAPPDATA%\Jackalope\update-check.json`); verified download and staging live in `src/update-download.mjs` and `src/update-public-key.mjs`.
@@ -419,7 +419,7 @@ All shortcuts can be rebound in **Settings → Keybindings** (with conflict dete
 
 `Jackalope.Desktop.exe` is currently unsigned. On first launch, Windows Defender SmartScreen may show *"Windows protected your PC"*.
 
-1. Verify the ZIP's SHA-256 checksum against the GitHub Releases page (`Get-FileHash jackalope-v0.5.0-win-x64.zip -Algorithm SHA256`).
+1. Verify the ZIP's SHA-256 checksum against the GitHub Releases page (`Get-FileHash jackalope-v0.5.1-win-x64.zip -Algorithm SHA256`).
 2. In the SmartScreen prompt, click **More info** → **Run anyway**.
 
 ### Console window flashes at launch
@@ -495,7 +495,7 @@ Every agent you give a role is told to read that role's charter, a file copied i
 - **Backups.** If a role's agent is not installed, not signed in, or almost out of usage, its backup covers the role until it is available again. A pane you assigned yourself is never swapped.
 - **Assigning by hand.** Library, Roles, pick a role, **Assign**, then choose the running agent. The agent is sent a short message pointing at its charter.
 - **Lean waivers.** Only the Orchestrator or you can lift a lean limit, by naming it in the task (`Lean waivers: tests (src/billing/*), reason: touches payment totals`). A waiver covers what it names, for that task only. Edited Library copies of a charter are kept as you wrote them, so a newer built-in version appears beside yours rather than replacing it.
-- **Automatic briefing.** Whatever agent holds the Orchestrator role is briefed with no prompt from you. Before its terminal launches, Jackalope writes every charter and the team roster into the project; the rule files every agent reads at startup (`AGENTS.md`, `GEMINI.md`) tell it to find its role in `.agent/muster.md` and follow its charter from the first prompt; and the first message typed into its terminal carries its standing orders. Assigning a role from the Library is saved to the project, so new sessions are briefed too. Claude Code does not read `AGENTS.md`, so the typed message is its channel.
+- **Automatic briefing.** Whatever agent holds the Orchestrator role is briefed with no prompt from you. Before its terminal launches, Jackalope writes every charter and the team roster into the project; the rule files every agent reads at startup (`AGENTS.md`, `GEMINI.md`) tell it to find its role in `.agent/muster.md` and follow its charter from the first prompt; and the first message typed into its terminal carries its standing orders. That message and the roster also point to `.agent/skills.md`, which says which skill fits each step (the Jackalope pack first, Matt Pocock's and pstack skills where they add something) and which only you can start. Orchestration off means no guidance: use any pack as written. Assigning a role from the Library is saved to the project, so new sessions are briefed too. Claude Code does not read `AGENTS.md`, so the typed message is its channel.
 - **Muster (start a new project).** Open the project in its own folder, open a terminal for each agent, then open **Project team** and press **Use recommended team**, **Save**, and **Muster team**. Jackalope briefs each open agent. Then type one word to the Orchestrator: `muster`. It reads the roster and the project guides, asks any missing agent to open (`NEEDS PANE: <agent>`), confirms each agent is ready, sends each a short brief, and reports a one-table status. Nothing is built until you say go.
 - **Model per role.** Jobs sent to a role pick a model tier from the role (judgment roles deep, builder balanced, explorer fast), moved up for urgent work or repeated failures and down when that agent's usage is low.
 
@@ -543,8 +543,9 @@ Missing manifests show `not found`.
 | [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) | Planning, specs, tickets, test-first building, review | Claude Code, Codex, Antigravity, Grok Build, Gemini CLI |
 | [pstack](https://github.com/cursor/plugins/tree/main/pstack) by poteto (MIT) | Rigorous investigate, design, verify and review playbooks | Claude Code, Codex, Antigravity (Grok Build uses Claude Code's copy) |
 
-- **Using them together:** start with `trailhead`, shape ideas with `kindling` and `roundup`, build with Matt Pocock's skills, and reach for pstack when a problem needs more rigor. Leave `setup-pstack` alone if you use Jackalope's roles and routing, which already decide who does what.
-- **In the Engineering loop:** pstack is never required. The loop suggests `how` and `why` when facts about existing code are missing, and `architect` (one design) for new module boundaries. You start these yourself, for example `/pstack:how` in Claude Code.
+- **The Jackalope path:** `trailhead`, `kindling`, `roundup`, `blaze`, build (Matt Pocock's `tdd`), `showdown`, `campfire`; `tracker` for how and why. In Claude Code, type `/jackalope:name`.
+- **Their way instead:** turn **Orchestration** off and use Matt Pocock's or pstack's skills as their authors intended. Both stay installed and unchanged.
+- **In the Engineering loop:** the loop uses `tracker`, `blaze`, `showdown` and `campfire`. pstack and the matching Matt Pocock skills are used only when you start them.
 - **Know before you tick pstack:** it is large (about 60 skills), and some modes keep working without stopping to ask. Keep your agent's permission prompts on.
 - **Gemini CLI:** pstack is left out because its `tdd` and `teach` skills would overwrite Matt Pocock's.
 - **From a terminal:** `jackalope skills install` installs all packs; add names to choose, for example `jackalope skills install jackalope pstack`.
@@ -553,7 +554,12 @@ Missing manifests show `not found`.
 - **New project:** Click **+** beside **Ranges** to choose **Open existing** or **New project** (project name plus parent folder picker). Creating a new project makes the folder, registers it as a Range, starts Git version history, and runs project onboarding. Names containing path separators, `..`, reserved Windows device names, or trailing dots/spaces are rejected, and non-empty existing folders are never reused.
 - **Version history leaves secrets out:** Starting version history and committing changes exclude private/secret files (such as `.env*`, private keys, and local agent state) instead of committing them to Git.
 - **Next-step recommendation card:** Right after onboarding, Jackalope inspects the folder read-only and shows one dismissible card naming what was found, the recommended skill, why, what you approve before it acts, and how to call it (`/jackalope:<skill>` in Claude Code, `$<skill>` in Codex, `/<skill>` in others). Nothing runs automatically.
-- **The eight Jackalope skills (`Thoughtformer/jackalope-skills`):**
+- **The twelve Jackalope skills (`Thoughtformer/jackalope-skills`):**
+  - `blaze`: a short spec and ordered task files, with your approval at each.
+  - `tracker`: how code works or why, with cited evidence.
+  - `showdown`: a review that runs things and labels each finding proven or suspected.
+  - `campfire`: turns repeated mistakes into checks you approve.
+  - Installing again updates an older copy of the pack.
   - `trailhead`: finds where a project stands (when `.agent/journey.md` exists) and recommends one next step.
   - `kindling`: turns a rough idea into a short brief for an empty project.
   - `roundup`: asks focused clarifying questions before writing a spec or design.

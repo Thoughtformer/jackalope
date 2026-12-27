@@ -25,11 +25,11 @@ It runs on your computer and uses the AI tools you already have.
 
 All three are **optional and highly recommended**. In setup, tick the ones you want and Jackalope installs them with each agent's own installer, only where missing.
 
-- **Jackalope skills** find your next step, shape an idea, design screens and clean up a messy project.
+- **Jackalope skills** are the Jackalope workflow: next step, idea, plan, investigation, design, review and lessons, built around your approvals.
 - **[Matt Pocock skills](https://github.com/mattpocock/skills)** take work from plan to tickets, test-first build and review.
 - **[pstack](https://github.com/cursor/plugins/tree/main/pstack)** by poteto adds rigorous investigate, design, verify and review playbooks.
 
-A good path: start with `trailhead` (where am I?), shape with `kindling` and `roundup`, build with Matt Pocock's skills, and use pstack when a problem needs deeper rigor.
+The Jackalope path: `trailhead` (where am I?), `kindling` and `roundup` (what exactly?), `blaze` (spec and tasks), build, `showdown` (prove it), `campfire` (keep the lesson). `tracker` answers how and why along the way. Prefer Matt Pocock's or pstack's own style? Turn **Orchestration** off and call their skills as their authors intended.
 
 Good to know: pstack is large, and some of its modes are built to keep working without stopping to ask, so keep your agent's permission prompts on. It is not installed automatically for Gemini CLI, because two of its skills share names with Matt Pocock's. Grok Build gets it through Claude Code's copy.
 

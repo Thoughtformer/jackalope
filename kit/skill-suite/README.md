@@ -9,10 +9,16 @@
 | tuneup | Clean up an existing project | `/jackalope:tuneup` | `$tuneup` | `/tuneup` |
 | corral | Organize a messy folder before git | `/jackalope:corral` | `$corral` | `/corral` |
 | backtrail | Build honest git history for existing work | `/jackalope:backtrail` | `$backtrail` | `/backtrail` |
+| blaze | Spec and ordered tasks after the goal is clear | `/jackalope:blaze` | `$blaze` | `/blaze` |
+| tracker | How code works, or why, with evidence | `/jackalope:tracker` | `$tracker` | `/tracker` |
+| showdown | Review that proves its findings | `/jackalope:showdown` | `$showdown` | `/showdown` |
+| campfire | Turn repeated mistakes into checks | `/jackalope:campfire` | `$campfire` | `/campfire` |
 | lean-execution | Do exactly the task, no extras | `/jackalope:lean-execution` | `$lean-execution` | `/lean-execution` |
 
 In any agent you can also just ask in words ("run trailhead"). Local models run through Codex. MIT.
 
 Ideas drawn from, in our own words: Shape Up (appetite, no-gos), Feathers (tests that pin current behaviour), Nielsen Norman usability heuristics, WCAG 2.2, Anthropic's skill and frontend-harness guidance, obra/superpowers, addyosmani/agent-skills, phuryn/pm-skills.
+
+blaze, tracker, showdown and campfire are adapted from ideas in [mattpocock/skills](https://github.com/mattpocock/skills) (MIT, © Matt Pocock: to-spec, to-tickets, code-review, retro) and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT, © Lauren Tan: architect, how, why, prove-it-works, encode-lessons-in-structure). The originals stay available in their own packs.
 
 Install: `claude plugin marketplace add <this folder>` then `claude plugin install jackalope@jackalope`; Codex: `codex plugin marketplace add` / `codex plugin add jackalope@jackalope`; Antigravity: `agy plugin install <this folder>`; Gemini: `gemini skills install <this folder> --path skills`; Grok: `grok plugin install <this folder> --trust` (untested).

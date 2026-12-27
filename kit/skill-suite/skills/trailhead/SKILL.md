@@ -30,16 +30,15 @@ Look, cheaply: `.agent/journey.md`, the file tree, git log and status, README, t
 |---|---|---|
 | Idea | `kindling` | |
 | Goal | `roundup` (with `grilling`, `domain-modeling`) | yes |
-| Research, only if a fact is missing | `research`, `how`, `why` | |
-| Spec | `to-spec` | |
+| Research, only if a fact is missing | `tracker`, `research` | |
+| Spec and architecture | `blaze` | yes |
 | Design, only if people see it | `antlers` | yes |
-| Architecture, only if new boundaries | `architect`, `codebase-design` | |
-| Plan | `to-tickets` | yes |
+| Plan | `blaze` | yes |
 | Build | `tdd`, `diagnosing-bugs` | |
 | Verify | project tests, `jackalope gate` | |
-| Review | `code-review`, `antlers` critique; `interrogate` if risky | |
+| Review | `showdown`, `antlers` critique | |
 | Ship | `pr` | yes |
-| Learn | `retro`, `reflect` | |
+| Learn | `campfire` | |
 
 A skill that is not installed: say so and do the step plainly. A skill only the user can start: ask them to type it.
 

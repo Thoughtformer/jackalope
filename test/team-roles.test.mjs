@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -298,5 +298,19 @@ test('assigning a role from the Library is saved to the project, even in a proje
     const saved = saveProjectProfile(root, { team: { orchestrator: 'claude' } });
     assert.deepEqual(saved.changed, ['team.orchestrator']);
     assert.equal(parseProjectProfile(readFileSync(join(root, 'jackalope.toml'), 'utf8')).team.orchestrator, 'claude');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('every skill the guide offers as ours ships in the Jackalope pack, and a team project gets the guide', () => {
+  const guide = readFileSync(new URL('../kit/SKILLS.md', import.meta.url), 'utf8');
+  const ours = guide.split('## The path: Jackalope pack first')[1].split('\n## ')[0].match(/`([a-z-]+)`/g).map((s) => s.slice(1, -1));
+  for (const name of readdirSync(new URL('../kit/skill-suite/skills', import.meta.url))) assert.ok(ours.includes(name), `guide is missing ${name}`);
+  for (const name of ours) assert.equal(existsSync(new URL(`../kit/skill-suite/skills/${name}/SKILL.md`, import.meta.url)), true, name);
+
+  const root = mkdtempSync(join(tmpdir(), 'skill-guide-'));
+  try {
+    assert.ok(ensureRoleFiles(root, ['builder']).includes('.agent/skills.md'));
+    assert.match(readFileSync(join(root, '.agent', 'skills.md'), 'utf8'), /# Which skill, when/);
+    assert.match(buildRolePreamble({ roles: ['builder'], project: 'p', profile: {} }), /\.agent\/skills\.md/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

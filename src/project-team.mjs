@@ -25,24 +25,31 @@ const sha12 = (text) => createHash('sha256').update(text).digest('hex').slice(0,
 const ROLE_MARKER = /^<!-- jackalope:role ([0-9a-f]{12}) -->\n/;
 const WORKFLOW_MARKER = /^<!-- jackalope:workflow ([0-9a-f]{12}) -->\n/;
 export const WORKFLOW_FILE = '.agent/workflow.md';
+export const SKILL_GUIDE_FILE = '.agent/skills.md';
+const KIT_SKILL_GUIDE = fileURLToPath(new URL('../kit/SKILLS.md', import.meta.url));
 export const ENGINEERING_LOOP_ID = 'engineering-loop';
 
 /**
  * Copies each role's charter into the project. The user's library copy wins over the shipped one.
+ * The skill guide is placed beside them.
  * A copy Jackalope wrote is refreshed when the source changes; a file the user edited, or wrote
  * themselves, is never overwritten. Returns the project-relative paths it wrote.
  */
 export function ensureRoleFiles(root, roles, { libraryDir = null, kitRolesDir = KIT_ROLES, commonFile = KIT_COMMON } = {}) {
   const written = [];
   const common = existsSync(commonFile) ? readFileSync(commonFile, 'utf8').replace(/\r\n/g, '\n') : '';
+  const read = (file) => readFileSync(file, 'utf8').replace(/\r\n/g, '\n').replace(/\s*$/, '\n');
+  const files = [];
   for (const role of roles) {
     const relative = ROLE_FILES[role];
     if (!relative) continue;
     const name = basename(relative);
     const source = [libraryDir && join(libraryDir, name), join(kitRolesDir, name)].find((file) => file && existsSync(file));
-    if (!source) continue;
     // Every charter ends with the same lean-execution block, so the rule and its override live in one place.
-    const body = readFileSync(source, 'utf8').replace(/\r\n/g, '\n').replace(/\s*$/, '\n') + (common ? `\n${common.trim()}\n` : '');
+    if (source) files.push({ relative, body: read(source) + (common ? `\n${common.trim()}\n` : '') });
+  }
+  if (files.length && existsSync(KIT_SKILL_GUIDE)) files.push({ relative: SKILL_GUIDE_FILE, body: read(KIT_SKILL_GUIDE) });
+  for (const { relative, body } of files) {
     const sha = sha12(body);
     const target = join(root, relative);
     if (existsSync(target)) {
@@ -393,6 +400,8 @@ export function buildMusterRoster({ roles, project, profile }) {
     '',
     'Written by Jackalope for this project only. Do not edit; change the team in Project team.',
     '',
+    `Which skill to use when: \`${SKILL_GUIDE_FILE}\`. Read it before choosing one.`,
+    '',
     '| Role | Agent | Backup | Charter |',
     '|---|---|---|---|',
     ...TEAM_ROLES.map(row),
@@ -419,7 +428,7 @@ export function buildRolePreamble({ role, roles, project, profile, update = fals
   const wfNote = profile?.team?.workflow === ENGINEERING_LOOP_ID
     ? ` Workflow: ${WORKFLOW_FILE} (follow stages; user-only skills are started by the user; append learnings to .agent/learnings.md).`
     : '';
-  return `${head} Read your charter now and follow it: ${list.map((r) => ROLE_FILES[r]).join(', ')}. Work lean: the smallest change that meets the task, nothing extra. Only the Orchestrator or the user can waive a lean limit, and only by naming it in the task; your role's scope always comes first. Team roster: ${ROSTER_FILE}.${wfNote}${list.includes('orchestrator') ? ORCHESTRATOR_BRIEF : ''} Owned paths: ${owned}. Verify: ${verify}. Reply "ready" and wait for a task.`
+  return `${head} Read your charter now and follow it: ${list.map((r) => ROLE_FILES[r]).join(', ')}. Work lean: the smallest change that meets the task, nothing extra. Only the Orchestrator or the user can waive a lean limit, and only by naming it in the task; your role's scope always comes first. Team roster: ${ROSTER_FILE}. Which skill when: ${SKILL_GUIDE_FILE}.${wfNote}${list.includes('orchestrator') ? ORCHESTRATOR_BRIEF : ''} Owned paths: ${owned}. Verify: ${verify}. Reply "ready" and wait for a task.`
     .replace(/[\r\n]+/g, ' ');
 }
 
