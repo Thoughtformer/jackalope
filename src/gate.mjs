@@ -1,6 +1,7 @@
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { git, hasOwnRepository } from './git-workspace.mjs';
@@ -558,6 +559,8 @@ export function approveGateConfirmed(root, id, stage, { confirmed = false } = {}
   return { ok: true, exitCode: 0, status: 'approved', id, stage: stageName };
 }
 
+const AGENT_NAMES = new Set(['claude', 'codex', 'agy', 'grok', 'gemini', 'aider', 'ollama', 'lmstudio']);
+
 function canonicalReviewAgent(raw) {
   const key = String(raw ?? '').trim().toLowerCase();
   if (!key) return '';
@@ -597,36 +600,45 @@ function resolveTerminalAgent(terminal) {
   return normalizeAgentId(base);
 }
 
-/** Who is really calling: the terminal when there is one, otherwise the declared name. */
-function identify(reviewer, options, label) {
-  const hasExplicitEnv = Object.hasOwn(options, 'env') || Object.hasOwn(options, 'runHc');
-  const effectiveEnv = hasExplicitEnv
-    ? (options.env ?? {})
-    : (process.env.NODE_TEST_CONTEXT ? {} : process.env);
-  const terminalRef = String(effectiveEnv.HC_TERMINAL_ID ?? '').trim();
-  let identity = 'declared';
-  if (terminalRef) {
-    const runHc = options.runHc ?? defaultRunHcSync;
-    let rawList = null;
-    try { rawList = runHc(['ls', '--json'], effectiveEnv); } catch { rawList = null; }
-    if (rawList) {
-      let parsed = null;
-      try { parsed = typeof rawList === 'string' ? JSON.parse(rawList) : rawList; } catch { parsed = null; }
-      const terminals = Array.isArray(parsed) ? parsed : parsed?.terminals;
-      const terminal = Array.isArray(terminals)
-        ? terminals.find((row) => row?.address === terminalRef || row?.name === terminalRef || row?.id === terminalRef)
-        : null;
-      const termAgent = resolveTerminalAgent(terminal);
-      if (termAgent) {
-        if (termAgent !== reviewer) {
-          return { reason: `${label} --by "${reviewer}" refused: terminal ${terminalRef} belongs to "${termAgent}".` };
-        }
-        identity = 'terminal';
-      }
-    }
-  }
+/** hc from its install path: a look-alike earlier on PATH must not be able to invent terminals. */
+function hostTerminals() {
+  const exe = process.platform === 'win32' ? join(homedir(), 'AppData', 'Local', 'Programs', 'herdr-core', 'hc.exe') : 'hc';
+  return execFileSync(exe, ['ls', '--json'], { encoding: 'utf8', timeout: 6000, windowsHide: true, maxBuffer: 1024 * 1024 });
+}
 
-  return { identity };
+/** This process and its parents, nearest first. Unlike a variable, a caller cannot choose these. */
+function processAncestors() {
+  const win = process.platform === 'win32';
+  const table = win
+    ? execFileSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'],
+      { encoding: 'utf8', timeout: 15000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 })
+    : execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 6000, windowsHide: true });
+  const parents = new Map(table.split(/\r?\n/).map((l) => l.trim().split(/\s+/).map(Number)).filter((p) => p.length === 2));
+  const chain = [];
+  for (let pid = process.pid; pid > 0 && chain.length < 40 && !chain.includes(pid); pid = parents.get(pid)) chain.push(pid);
+  return chain;
+}
+
+/** Confirmed only when the caller runs inside an agent's terminal; otherwise the name is just declared. */
+function identify(root, name, options, label) {
+  const injected = Boolean(options.runHc || options.ancestors);
+  // Tests work in temporary folders; only there may the test runner skip the real lookup.
+  if (!injected && process.env.NODE_TEST_CONTEXT && !relative(realpathSync(tmpdir()), realpathSync(root)).startsWith('..')) return { identity: 'declared' };
+  try {
+    const raw = (options.runHc ?? hostTerminals)(['ls', '--json']);
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const terminals = Array.isArray(parsed) ? parsed : parsed?.terminals ?? [];
+    for (const pid of options.ancestors ?? processAncestors()) {
+      const terminal = terminals.find((row) => row?.pid === pid);
+      if (!terminal) continue;
+      const agent = resolveTerminalAgent(terminal);
+      if (!agent || !AGENT_NAMES.has(agent)) break;
+      if (agent !== name) return { reason: `${label} --by "${name}" refused: this command is running in "${agent}"'s terminal.` };
+      return { identity: 'terminal' };
+    }
+  } catch {}
+  return { identity: 'declared' };
 }
 
 export function reviewGate(root, id, options = {}) {
@@ -651,7 +663,7 @@ export function reviewGate(root, id, options = {}) {
     throw new Error('--self is only for a team where one agent holds every role. Ask a different agent to review.');
   }
 
-  const who = identify(reviewer, options, 'Review');
+  const who = identify(root, reviewer, options, 'Review');
   if (who.reason) return { ok: false, exitCode: 1, status: 'refused', id, reasons: [who.reason] };
   const identity = who.identity;
 
@@ -660,6 +672,7 @@ export function reviewGate(root, id, options = {}) {
   const record = readGateRecord(root, id);
   const earlier = Array.isArray(record.reviews) ? record.reviews : (record.review ? [record.review] : []);
   record.review = {
+    rid: randomUUID(),
     by: reviewer,
     verdict,
     findings,
@@ -915,11 +928,11 @@ export function askGate(root, id, options = {}) {
   const task = readTaskParsed(root, id);
   if (task && (task.ownedPaths.length || task.stages.size)) return refused(id, 'The plan already exists (owned paths or stage lines), so this reading would not be independent.');
   if (by === insiders(root, task).orchestrator) return refused(id, 'The orchestrator cannot record the second reading of its own request.');
-  const who = identify(by, options, 'Ask');
+  const who = identify(root, by, options, 'Ask');
   if (who.reason) return refused(id, who.reason);
   const record = readGateRecord(root, id);
   if (record.ask) return refused(id, `A second reading by "${record.ask.by}" is already recorded and is not overwritten.`);
-  record.ask = { by, identity: who.identity, asked, at: new Date().toISOString() };
+  record.ask = { rid: randomUUID(), by, identity: who.identity, asked, at: new Date().toISOString() };
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'recorded', id };
 }
@@ -962,12 +975,12 @@ export function checksGate(root, id, options = {}) {
   if (!task?.acceptancePaths.length) return refused(id, 'The task lists no acceptance_paths.');
   const { orchestrator, builder } = insiders(root, task);
   if (by === orchestrator || by === builder) return refused(id, `The acceptance checks must come from someone other than the orchestrator or the builder, not "${by}".`);
-  const who = identify(by, options, 'Checks');
+  const who = identify(root, by, options, 'Checks');
   if (who.reason) return refused(id, who.reason);
   const hashes = acceptanceHashes(root, task);
   if (!hashes) return refused(id, 'Every acceptance path must match an existing file.');
   const record = readGateRecord(root, id);
-  record.checks = { by, identity: who.identity, hashes, at: new Date().toISOString() };
+  record.checks = { rid: randomUUID(), by, identity: who.identity, hashes, at: new Date().toISOString() };
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'recorded', id };
 }
@@ -979,9 +992,29 @@ function secondOpinions({ ask, checks }) {
   };
 }
 
+/** Risky work on a team: names nobody could confirm, and that the user has not vouched for. */
+function unconfirmed(root, task, record) {
+  if (!task?.risky || soloAgent(root)) return [];
+  const vouched = new Set(record.vouched?.rids ?? []);
+  return [['second reading', record.ask], ['acceptance checks', record.checks], ['review', record.review]]
+    .filter(([, r]) => r && r.identity !== 'terminal' && !vouched.has(r.rid))
+    .map(([what, r]) => ({ what, by: r.by }));
+}
+
+/** The user's own word for names Jackalope could not confirm. Only the app offers it. */
+export function vouchGate(root, id, { confirmed = false } = {}) {
+  assertValidTaskId(id);
+  if (isOrchestrationOff(root)) return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
+  if (confirmed !== true) return refused(id, 'Explicit user confirmation is required: use the button on the Tasks screen.');
+  const record = readGateRecord(root, id);
+  record.vouched = { rids: [record.ask, record.checks, record.review].map((r) => r?.rid).filter(Boolean), at: new Date().toISOString() };
+  writeGateRecord(root, id, record);
+  return { ok: true, exitCode: 0, status: 'vouched', id };
+}
+
 function riskReasons(root, task, record, id) {
   if (!task.risky) return [];
-  const reasons = [];
+  const reasons = unconfirmed(root, task, record).map((u) => `Risky task: the ${u.what} by "${u.by}" is unconfirmed (declared). Vouch for it on the Tasks screen if it is genuine.`);
   if (!record.ask) reasons.push('Risky task: no second reading of the request (`jackalope gate ask`, before the plan).');
   else if (record.ask.settledAt && record.ask.planHash !== planHash(root, id)) reasons.push('Risky task: the plan changed after you settled it; settle again.');
   else if (!record.ask.settledAt) reasons.push('Risky task: you have not settled the second reading (Tasks screen, or `jackalope gate settle`).');
@@ -1021,6 +1054,7 @@ export function listGateTasks(root) {
       gate,
       review: reviewView(root, id),
       risky: parsed.risky,
+      unconfirmed: unconfirmed(root, parsed, readGateRecord(root, id)),
       ...secondOpinions(readGateRecord(root, id)),
     });
   }

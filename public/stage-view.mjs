@@ -166,6 +166,20 @@ export async function showStageViewDialog({
         }
         if (task.checks) card.append(el('div', `Acceptance checks written by ${task.checks.by} (${task.checks.identity === 'terminal' ? 'confirmed by terminal' : 'self-declared'})`, 'stage-meta'));
 
+        if (task.unconfirmed?.length) {
+          const box = el('div', '', 'stage-review');
+          for (const u of task.unconfirmed) box.append(el('div', `Unconfirmed: the ${u.what} is only declared to be by ${u.by}.`, 'stage-meta'));
+          const vouch = btn('I vouch for these names', async () => {
+            if (!confirmFn(`Jackalope could not confirm who wrote these for ${task.id}. Vouch for them?`)) return;
+            vouch.disabled = true;
+            try { await post('tool.gateVouch', { rangeId, id: task.id, confirmed: true }); tell(`Vouched for ${task.id}.`); }
+            catch (e) { err(e); }
+            finally { await render(); }
+          }, 'btn btn-compact');
+          box.append(vouch);
+          card.append(box);
+        }
+
         // The reviewer's own words, shown as text, whatever anyone else reports.
         if (task.review) {
           const box = el('div', '', 'stage-review');

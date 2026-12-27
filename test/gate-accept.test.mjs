@@ -267,20 +267,20 @@ test('5: exercise_command runs without a shell in gate verify, stores redacted o
   assert.ok(res.reasons.some((r) => /Exercise record is stale/i.test(r)));
 });
 
-test('6: gate review --by checks HC_TERMINAL_ID via hc ls JSON, maps claude-code/antigravity, and records identity', async (t) => {
+test('6: gate review --by matches the calling process to its terminal, maps claude-code/antigravity, and records identity', async (t) => {
   const root = makeRepo(t);
   writeSmallTask(root, 't-rev');
 
-  // No HC_TERMINAL_ID -> declared
-  const declared = gate.reviewGate(root, 't-rev', { by: 'agy', standards: 'pass', spec: 'pass', env: {} });
+  // Not inside an agent terminal -> declared
+  const declared = gate.reviewGate(root, 't-rev', { by: 'agy', standards: 'pass', spec: 'pass', ancestors: [], runHc: () => '{"terminals":[]}' });
   assert.equal(declared.ok, true);
   assert.equal(gate.readGateRecord(root, 't-rev').review.identity, 'declared');
 
   const fakeHcList = JSON.stringify({
     terminals: [
-      { address: 't-claude', agent: 'claude-code' },
-      { address: 't-agy', agent: 'antigravity' },
-      { address: 't-shell', agent: 'pwsh.exe' },
+      { pid: 11, address: 't-claude', agent: 'claude-code' },
+      { pid: 22, address: 't-agy', agent: 'antigravity' },
+      { pid: 33, address: 't-shell', agent: 'pwsh.exe' },
     ],
   });
 
@@ -290,7 +290,7 @@ test('6: gate review --by checks HC_TERMINAL_ID via hc ls JSON, maps claude-code
     by: 'agy',
     standards: 'pass',
     spec: 'pass',
-    env: { HC_TERMINAL_ID: 't-claude' },
+    ancestors: [11],
     runHc: () => fakeHcList,
   });
   assert.equal(refused.ok, false);
@@ -301,7 +301,7 @@ test('6: gate review --by checks HC_TERMINAL_ID via hc ls JSON, maps claude-code
     by: 'claude',
     standards: 'pass',
     spec: 'pass',
-    env: { HC_TERMINAL_ID: 't-claude' },
+    ancestors: [11],
     runHc: () => fakeHcList,
   });
   assert.equal(matchedClaude.ok, true);
@@ -311,7 +311,7 @@ test('6: gate review --by checks HC_TERMINAL_ID via hc ls JSON, maps claude-code
     by: 'agy',
     standards: 'pass',
     spec: 'pass',
-    env: { HC_TERMINAL_ID: 't-agy' },
+    ancestors: [22],
     runHc: () => fakeHcList,
   });
   assert.equal(matchedAgy.ok, true);
@@ -322,7 +322,7 @@ test('6: gate review --by checks HC_TERMINAL_ID via hc ls JSON, maps claude-code
     by: 'agy',
     standards: 'pass',
     spec: 'pass',
-    env: { HC_TERMINAL_ID: 't-shell' },
+    ancestors: [33],
     runHc: () => fakeHcList,
   });
   assert.equal(shellRev.ok, true);

@@ -9,7 +9,7 @@ import { redactSecrets, scanSecrets } from '../src/guards.mjs';
 import { loadProjectProfile } from '../src/project-profile.mjs';
 import { startWorkspace } from '../src/server.mjs';
 import { runProjectVerify } from '../src/verify.mjs';
-import { approveGate, checkGate, reviewView, askGate, checksGate, settleGate, freezeGate, reviewGate, verifyGate } from '../src/gate.mjs';
+import { approveGate, checkGate, reviewView, askGate, checksGate, settleGate, vouchGate, freezeGate, reviewGate, verifyGate } from '../src/gate.mjs';
 import { addAgent, doctorAgents } from '../src/onboard.mjs';
 import { writeClaudeRateLimitsSnapshot } from '../src/claude-usage.mjs';
 import { APP_VERSION } from '../src/version.mjs';
@@ -240,13 +240,13 @@ async function main() {
   if (command === 'gate') {
     const sub = positional[0];
     if (!sub) {
-      console.error('Usage: jackalope gate <id> | freeze <id> | verify <id> | approve <id> <stage> | review <id> --by <agent> --standards pass|fail --spec pass|fail [--verdict accept|send-back] [--findings <text> | --findings-file <path>] [--self] | verdict <id> [--json] | ask <id> --by <agent> --asked <text> | settle <id> | checks <id> --by <agent>');
+      console.error('Usage: jackalope gate <id> | freeze <id> | verify <id> | approve <id> <stage> | review <id> --by <agent> --standards pass|fail --spec pass|fail [--verdict accept|send-back] [--findings <text> | --findings-file <path>] [--self] | verdict <id> [--json] | ask <id> --by <agent> --asked <text> | settle <id> | vouch <id> | checks <id> --by <agent>');
       process.exitCode = 1;
       return;
     }
     let res;
     // A task that happens to be named like a subcommand is still checked by `gate <id>`.
-    if (['ask', 'settle', 'checks', 'verdict'].includes(sub) && !positional[1] && existsSync(resolve(cwd, '.agent', 'tasks', `${sub}.md`))) {
+    if (['ask', 'settle', 'vouch', 'checks', 'verdict'].includes(sub) && !positional[1] && existsSync(resolve(cwd, '.agent', 'tasks', `${sub}.md`))) {
       res = checkGate(cwd, sub);
     } else if (sub === 'verdict') {
       const review = reviewView(cwd, positional[1]);
@@ -268,16 +268,10 @@ async function main() {
       res = askGate(cwd, positional[1], { by: flags.by, asked: flags.asked });
     } else if (sub === 'checks') {
       res = checksGate(cwd, positional[1], { by: flags.by });
-    } else if (sub === 'settle') {
-      // The user's decision: typed at a real terminal, or the button on the Tasks screen.
-      let answer = '';
-      if (process.stdin.isTTY && process.stdout.isTTY) {
-        const { createInterface } = await import('node:readline/promises');
-        const rl = createInterface({ input: process.stdin, output: process.stdout });
-        console.log(`Second reading for ${positional[1]}: see \`jackalope gate ${positional[1]}\` or the Tasks screen.`);
-        try { answer = await rl.question(`Type "settle" if the plan matches what you asked: `); } finally { rl.close(); }
-      }
-      res = settleGate(cwd, positional[1], { confirmed: answer.trim().toLowerCase() === 'settle' });
+    } else if (sub === 'settle' || sub === 'vouch') {
+      // The user's decisions come from the app's button only: anything typed in a terminal, an agent can type.
+      res = (sub === 'settle' ? settleGate : vouchGate)(cwd, positional[1]);
+      if (!res.ok && !res.skipped) res.reasons = ['Explicit user confirmation is required: use the button on the Tasks screen.'];
     } else if (sub === 'freeze') {
       res = freezeGate(cwd, positional[1]);
     } else if (sub === 'approve') {

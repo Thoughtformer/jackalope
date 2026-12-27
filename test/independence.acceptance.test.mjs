@@ -4,10 +4,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { askGate, checkGate, checksGate, reviewGate } from '../src/gate.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { showStageViewDialog } from '../public/stage-view.mjs';
 
 const BIN = join(process.cwd(), 'bin', 'jackalope.mjs');
+const DECLARED = { ancestors: [], runHc: () => JSON.stringify({ terminals: [] }) };
 
 function makeRepo(t) {
   const dir = mkdtempSync(join(tmpdir(), 'jk-indep-'));
@@ -69,10 +71,11 @@ function cli(root, args) {
 
 function finishOrdinary(root, id) {
   assert.equal(cli(root, ['gate', 'verify', id]).status, 0);
-  assert.equal(cli(root, ['gate', 'review', id, '--by', 'agy', '--standards', 'pass', '--spec', 'pass']).status, 0);
+  const reviewed = reviewGate(root, id, { by: 'agy', standards: 'pass', spec: 'pass', ...DECLARED });
+  assert.equal(reviewed.ok, true, (reviewed.reasons ?? []).join(' '));
 }
 
-async function stageText(task) {
+async function stageView(task) {
   class FakeEl {
     constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.disabled = false; this.textContent = ''; this.open = false; this.className = ''; this.id = ''; }
     append(...nodes) { this.children.push(...nodes); }
@@ -105,7 +108,11 @@ async function stageText(task) {
       }),
     });
     const dialog = globalThis.document.getElementById('jackalope-stage-dialog');
-    return { text: dialog.text(), scripts: dialog.findAll((node) => node.tagName === 'SCRIPT') };
+    return {
+      text: dialog.text(),
+      scripts: dialog.findAll((node) => node.tagName === 'SCRIPT'),
+      buttons: dialog.findAll((node) => node.tagName === 'BUTTON').map((node) => node.textContent),
+    };
   } finally {
     globalThis.document = orig;
   }
@@ -133,8 +140,8 @@ test('a second agent records the ask before the plan, and the Tasks screen shows
   const { root, stateDir, homeDir } = makeRepo(t);
   const asked = '<script>alert(1)</script> show each reviewer verdict';
   writeAskOnly(root, 't-ask', 'Show each reviewer verdict.');
-  const recorded = cli(root, ['gate', 'ask', 't-ask', '--by', 'agy', '--asked', asked]);
-  assert.equal(recorded.status, 0, recorded.out);
+  const recorded = askGate(root, 't-ask', { by: 'agy', asked, ...DECLARED });
+  assert.equal(recorded.ok, true, (recorded.reasons ?? []).join(' '));
 
   writePlan(root, 't-ask', { risk: 'risky' });
   const wb = createWorkbench({ root, stateDirectory: stateDir, homeDir });
@@ -143,7 +150,7 @@ test('a second agent records the ask before the plan, and the Tasks screen shows
   assert.equal(task.ask.by, 'agy');
   assert.equal(task.ask.asked, asked);
   assert.equal(task.ask.settled, false);
-  const rendered = await stageText(task);
+  const rendered = await stageView(task);
   assert.match(rendered.text, /agy/);
   assert.match(rendered.text, /<script>alert\(1\)<\/script> show each reviewer verdict/);
   assert.equal(rendered.scripts.length, 0);
@@ -152,47 +159,64 @@ test('a second agent records the ask before the plan, and the Tasks screen shows
 test('the ask is refused after the plan exists, and the orchestrator cannot record it', (t) => {
   const { root } = makeRepo(t);
   writePlan(root, 't-late', { risk: 'risky' });
-  const late = cli(root, ['gate', 'ask', 't-late', '--by', 'agy', '--asked', 'Show the verdict.']);
-  assert.notEqual(late.status, 0, late.out);
-  assert.match(late.out, /plan|stage|owned/i);
+  const late = askGate(root, 't-late', { by: 'agy', asked: 'Show the verdict.', ...DECLARED });
+  assert.equal(late.ok, false);
+  assert.match((late.reasons ?? []).join(' '), /plan|stage|owned/i);
 
   writeAskOnly(root, 't-orch', 'Show the verdict.');
-  const orch = cli(root, ['gate', 'ask', 't-orch', '--by', 'claude', '--asked', 'Show the verdict.']);
-  assert.notEqual(orch.status, 0, orch.out);
-  assert.match(orch.out, /orchestrator/i);
+  const orch = askGate(root, 't-orch', { by: 'claude', asked: 'Show the verdict.', ...DECLARED });
+  assert.equal(orch.ok, false);
+  assert.match((orch.reasons ?? []).join(' '), /orchestrator/i);
 });
 
 test('the user settles the ask, and only someone other than the orchestrator or builder can record the checks', async (t) => {
   const { root, stateDir, homeDir } = makeRepo(t);
   writeAskOnly(root, 't-ok', 'Show each reviewer verdict.');
-  assert.equal(cli(root, ['gate', 'ask', 't-ok', '--by', 'agy', '--asked', 'Show each reviewer verdict.']).status, 0);
+  assert.equal(askGate(root, 't-ok', { by: 'agy', asked: 'Show each reviewer verdict.', ...DECLARED }).ok, true);
 
   const checksFile = 'test/t-ok.acceptance.test.mjs';
   writeFileSync(join(root, checksFile), 'import test from "node:test";\ntest("ok", () => {});\n');
   writePlan(root, 't-ok', { risk: 'risky', acceptance: checksFile });
 
-  const builderChecks = cli(root, ['gate', 'checks', 't-ok', '--by', 'codex']);
-  assert.notEqual(builderChecks.status, 0, builderChecks.out);
-  assert.match(builderChecks.out, /builder|orchestrator/i);
-  const orchChecks = cli(root, ['gate', 'checks', 't-ok', '--by', 'claude']);
-  assert.notEqual(orchChecks.status, 0, orchChecks.out);
-  assert.match(orchChecks.out, /builder|orchestrator/i);
+  const builderChecks = checksGate(root, 't-ok', { by: 'codex', ...DECLARED });
+  assert.equal(builderChecks.ok, false);
+  assert.match((builderChecks.reasons ?? []).join(' '), /builder|orchestrator/i);
+  const orchChecks = checksGate(root, 't-ok', { by: 'claude', ...DECLARED });
+  assert.equal(orchChecks.ok, false);
+  assert.match((orchChecks.reasons ?? []).join(' '), /builder|orchestrator/i);
 
   const wb = createWorkbench({ root, stateDirectory: stateDir, homeDir });
   t.after(() => wb.close());
   await assert.rejects(() => wb.handle('tool.gateSettle', { id: 't-ok', confirmed: false }));
   await wb.handle('tool.gateSettle', { id: 't-ok', confirmed: true });
 
-  assert.equal(cli(root, ['gate', 'checks', 't-ok', '--by', 'agy']).status, 0);
+  assert.equal(checksGate(root, 't-ok', { by: 'agy', ...DECLARED }).ok, true);
   assert.equal(cli(root, ['gate', 'freeze', 't-ok']).status, 0);
   finishOrdinary(root, 't-ok');
+
+  const blocked = checkGate(root, 't-ok', { readOnly: true });
+  assert.equal(blocked.ok, false, (blocked.reasons ?? []).join(' '));
+  assert.match((blocked.reasons ?? []).join(' '), /declared|unconfirmed|vouch/i);
+
+  const before = (await wb.handle('tool.stageViewGet', {})).tasks.find((row) => row.id === 't-ok');
+  const blockedView = await stageView(before);
+  assert.match(blockedView.text, /unconfirmed/i);
+  assert.equal(blockedView.buttons.some((label) => /vouch/i.test(label)), true);
+
+  await assert.rejects(() => wb.handle('tool.gateVouch', { id: 't-ok', confirmed: false }));
+  await wb.handle('tool.gateVouch', { id: 't-ok', confirmed: true });
   const shown = cli(root, ['gate', 't-ok']);
   assert.equal(shown.status, 0, shown.out);
+
+  assert.equal(reviewGate(root, 't-ok', { by: 'agy', standards: 'pass', spec: 'pass', findings: 'Looked again.', ...DECLARED }).ok, true);
+  const afterLater = checkGate(root, 't-ok', { readOnly: true });
+  assert.equal(afterLater.ok, false, (afterLater.reasons ?? []).join(' '));
+  assert.match((afterLater.reasons ?? []).join(' '), /declared|unconfirmed|vouch/i);
 
   const task = (await wb.handle('tool.stageViewGet', {})).tasks.find((row) => row.id === 't-ok');
   assert.equal(task.ask.settled, true);
   assert.equal(task.checks.by, 'agy');
-  const rendered = await stageText(task);
+  const rendered = await stageView(task);
   assert.match(rendered.text, /agy/);
   assert.match(rendered.text, /Show each reviewer verdict\./);
 });

@@ -39,7 +39,7 @@ test('risky work: nothing settles early, overwrites, slips past a glob or a risk
   task('Risk: yes\nPath: small\nBuilder: codex\nOwned paths: src/**\nacceptance_paths: checks/*.acceptance.mjs\nStage: build | pending\n');
   assert.equal(settleGate(root, 'r', { confirmed: true }).ok, true);
   assert.equal(checksGate(root, 'r', { by: 'agy' }).ok, true);
-  const risk = () => checkGate(root, 'r', { readOnly: true }).reasons.filter((x) => x.startsWith('Risky task'));
+  const risk = () => checkGate(root, 'r', { readOnly: true }).reasons.filter((x) => x.startsWith('Risky task') && !/unconfirmed/.test(x));
   assert.deepEqual(risk(), []);
   writeFileSync(join(root, 'checks', 'one.acceptance.mjs'), 'export const a = 2;\n');
   assert.match(risk().join(' '), /checks changed/);
