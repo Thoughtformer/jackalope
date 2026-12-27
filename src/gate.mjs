@@ -103,10 +103,12 @@ function writeLock(root, id, lock) {
 
 const RULE_LABELS = {
   enabled: 'orchestration enabled', verify: 'verify_command', timeout: 'verify_timeout_seconds', team: 'team',
-  risk: 'risk', acceptance: 'acceptance_paths', owned: 'owned_paths', exercise: 'exercise_command',
+  path: 'path', builder: 'builder', risk: 'risk', acceptance: 'acceptance_paths', owned: 'owned_paths', exercise: 'exercise_command',
 };
-const TASK_RULES = ['risk', 'acceptance', 'owned', 'exercise'];
+const TASK_RULES = ['path', 'builder', 'risk', 'acceptance', 'owned', 'exercise'];
 const TASK_RULE_LINES = {
+  path: /^Path:\s*(.+)$/i,
+  builder: /^Builder:\s*(.+)$/i,
   risk: /^Risk:\s*(.*)$/i,
   acceptance: /^(?:Acceptance paths|acceptance_paths):\s*(.*)$/i,
   owned: /^(?:Owned paths|owned_paths):\s*(.*)$/i,
@@ -132,16 +134,24 @@ function currentRules(root, id) {
     const found = lines.map((l) => l.match(TASK_RULE_LINES[key])).filter(Boolean).map((m) => m[1].trim());
     if (found.length) rules[key] = found.join(' | ');
   }
+  if (rules.path !== undefined) rules.path = rules.path.toLowerCase();
+  else if (lines.some((l) => /^Stage:/i.test(l))) rules.path = 'full';
   if (rules.risk === undefined && lines.some((l) => /^Stage:/i.test(l))) rules.risk = 'no risk stated';
   return rules;
 }
 
-/** Lock whatever is not locked yet. A locked rule is never overwritten here. */
-function captureLock(root, id) {
+/** Lock whatever is not locked yet. A locked rule is never overwritten here.
+ * Acceptance ends the lock; redoing any work on the task (not just checking it) brings it back. */
+function captureLock(root, id, { reopen = true } = {}) {
   let lock = readLock(root, id);
   if (!lock && isOrchestrationOff(root)) return null;
   const now = currentRules(root, id);
   lock ??= { at: new Date().toISOString(), rules: {}, history: [] };
+  if (lock.closed) {
+    if (!reopen) return lock;
+    delete lock.closed;
+    writeLock(root, id, lock);
+  }
   const fresh = Object.keys(now).filter((key) => lock.rules[key] === undefined);
   if (fresh.length) {
     for (const key of fresh) lock.rules[key] = now[key];
@@ -152,7 +162,7 @@ function captureLock(root, id) {
 
 function ruleChanges(root, id) {
   const lock = readLock(root, id);
-  if (!lock) return [];
+  if (!lock || lock.closed) return [];
   const now = currentRules(root, id);
   return Object.keys(lock.rules)
     .filter((key) => lock.rules[key] !== now[key])
@@ -210,9 +220,16 @@ export function receiptView(root, id) {
   const review = reviewView(root, id);
   const reviews = review ? [...review.earlier, review] : [];
 
+  // The user's own words, when the task file sets them apart.
+  const lines = source.split(/\r?\n/).map((l) => l.trim());
+  const from = lines.findIndex((l) => /^#{1,6}\s.*user['’]?s words/i.test(l));
+  const rest = from < 0 ? [] : lines.slice(from + 1);
+  const end = rest.findIndex((l) => l.startsWith('#'));
+  const words = rest.slice(0, end < 0 ? rest.length : end).filter(Boolean).slice(0, 20).map(redactProse);
+
   const asked = record.ask
     ? [`${record.ask.asked}`, `(second reading by ${record.ask.by}; ${record.ask.settledAt ? 'you settled it' : 'not settled by you'})`]
-    : source.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^(?:#|[A-Za-z_ ]{2,24}:)/.test(l)).slice(0, 5).map(redactProse);
+    : words.length ? words : lines.filter((l) => l && !/^(?:#|[A-Za-z_ ]{2,24}:)/.test(l)).slice(0, 5).map(redactProse);
 
   const who = [
     `- Built by: ${task.builder ?? 'not stated'} (as written in the task file)`,
@@ -231,6 +248,7 @@ export function receiptView(root, id) {
     ]);
 
   const rules = [
+    ...(lock?.closed ? [`Accepted ${lock.closed.at}; the lock ended then. These are the rules it was accepted under.`] : []),
     ...(lock ? Object.entries(lock.rules).map(([key, value]) => `- ${RULE_LABELS[key] ?? key}: ${shownRule(key, value)}`) : ['No rules are locked for this task.']),
     ...(lock?.history ?? []).flatMap((h) => h.changes.map((c) => `- Approved by you ${h.at}: ${c.label} was ${c.was}, became ${c.now}`)),
     ...changes.map((c) => `- NOT approved: ${c.label} was ${c.was}, now ${c.now}`),
@@ -884,7 +902,7 @@ export function reviewGate(root, id, options = {}) {
 
 export function checkGate(root, id, { readOnly = false } = {}) {
   assertValidTaskId(id);
-  if (!readOnly) captureLock(root, id);
+  if (!readOnly) captureLock(root, id, { reopen: false });
   const changed = ruleChanges(root, id);
   // A locked task cannot be released by switching the gate off.
   if (isOrchestrationOff(root)) {
@@ -1073,6 +1091,9 @@ export function checkGate(root, id, { readOnly = false } = {}) {
       warnings,
     };
   }
+
+  const lock = readLock(root, id);
+  if (lock && !lock.closed) writeLock(root, id, { ...lock, closed: { at: new Date().toISOString() } });
 
   // Idempotent acceptance record
   if (record.accepted?.diffHash !== currentDiffHash) {
