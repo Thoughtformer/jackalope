@@ -23,7 +23,7 @@ import { SKILL_ALIASES, SKILL_OFFER_VERSION, SKILL_PACKS, installSkills, isSkill
 import { resolveAgentCommand } from './providers.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
-import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, buildRolePreamble, prepareProjectTeam, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
+import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, backupRolesForAgent, buildRolePreamble, buildStandbyPreamble, prepareProjectTeam, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { loadAllocation } from './allocation-config.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
@@ -1708,7 +1708,23 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       for (const session of open) {
         if (briefed.some((b) => b.agent === session.agent)) continue;
         const roles = rolesForAgent(snap.roles, session.agent);
-        if (roles.length && sendRoleToSession(session, { update: false, wait: false })) briefed.push({ agent: session.agent, roles: roles.map((r) => ROLE_LABELS[r]) });
+        if (roles.length) {
+          if (sendRoleToSession(session, { update: false, wait: false })) briefed.push({ agent: session.agent, roles: roles.map((r) => ROLE_LABELS[r]) });
+          continue;
+        }
+        if (terminalState(session) === 'blocked') continue;
+        const backupRoles = backupRolesForAgent(snap.roles, session.agent);
+        const text = buildStandbyPreamble({ backupRoles, project: basename(root), profile: snap.profile });
+        session.profileVersion = profileVersion(root);
+        session.lastInputAt = Date.now();
+        session.input(`${text}\r`);
+        try {
+          const detail = backupRoles.length
+            ? `Sent backup muster brief (${backupRoles.map((r) => ROLE_LABELS[r]).join(', ')})`
+            : 'Sent standby muster brief (no role yet)';
+          appendActivity(root, { agentId: session.agent, paneName: session.terminalName ?? '', eventType: 'role.injected', detail });
+        } catch {}
+        briefed.push({ agent: session.agent, roles: [], backupFor: backupRoles.map((r) => ROLE_LABELS[r]) });
       }
       const openIds = new Set(open.map((s) => s.agent));
       const missing = assigned.filter((r) => !openIds.has(snap.roles[r].agent)).map((r) => ({ role: ROLE_LABELS[r], agent: snap.roles[r].agent, backup: snap.roles[r].backup ?? null }));

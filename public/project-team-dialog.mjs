@@ -1,7 +1,8 @@
 // @ts-check
 /** Project team panel: resolved roles, verify, paths, workflow. Pure DOM + textContent. */
 
-const ROLES = ['orchestrator', 'planner', 'builder', 'explorer', 'reviewer', 'scout'];
+const ROLES = ['orchestrator', 'planner', 'builder', 'explorer', 'reviewer', 'scout', 'researcher'];
+const OPTIONAL_ROLES = ['scout', 'researcher'];
 
 /** @param {string} tag @param {string} [text] @param {string} [cls] */
 function el(tag, text = '', cls = '') {
@@ -85,7 +86,7 @@ export async function showProjectTeamDialog({ folderName, rangeId, post, tell, p
       const row = el('div', '', 'team-role-row');
       const sel = /** @type {HTMLSelectElement} */ (el('select'));
       sel.setAttribute('aria-label', `${info.label} agent`);
-      sel.append(new Option(role === 'scout' ? 'None' : '(not set)', ''));
+      sel.append(new Option(OPTIONAL_ROLES.includes(role) ? 'None' : '(not set)', ''));
       for (const a of data.agents) sel.append(new Option(a.label || a.id, a.id));
       sel.value = info.teamValue ?? '';
       selects[role] = sel;

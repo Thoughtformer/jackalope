@@ -50,14 +50,14 @@ test('a backup covers a role only while its primary is unavailable, and never ov
 
 test('the recommended team fills the core roles with a primary and a backup, and the reviewer never reviews its own build', () => {
   const full = recommendTeam(['codex', 'claude', 'agy']);
-  assert.deepEqual(full.team, { orchestrator: 'claude', planner: 'claude', builder: 'codex', explorer: 'agy', reviewer: 'agy', scout: null });
-  assert.deepEqual(full.backup, { orchestrator: 'codex', planner: 'codex', builder: 'agy', explorer: 'codex', reviewer: 'claude', scout: null });
+  assert.deepEqual(full.team, { orchestrator: 'claude', planner: 'claude', builder: 'codex', explorer: 'agy', reviewer: 'agy', scout: null, researcher: null });
+  assert.deepEqual(full.backup, { orchestrator: 'codex', planner: 'codex', builder: 'agy', explorer: 'codex', reviewer: 'claude', scout: null, researcher: null });
   const pair = recommendTeam(['codex', 'agy']);
   assert.equal(pair.team.builder, 'codex');
   assert.notEqual(pair.team.reviewer, pair.team.builder);
   assert.deepEqual([pair.team.orchestrator, pair.team.explorer], ['codex', 'agy']);
   const solo = recommendTeam(['codex']);
-  assert.deepEqual(solo.team, { orchestrator: 'codex', planner: 'codex', builder: 'codex', explorer: 'codex', reviewer: 'codex', scout: null });
+  assert.deepEqual(solo.team, { orchestrator: 'codex', planner: 'codex', builder: 'codex', explorer: 'codex', reviewer: 'codex', scout: null, researcher: null });
   assert.ok(Object.values(solo.backup).every((id) => id === null));
   assert.deepEqual(recommendTeam([]).team.builder, null);
   // A custom agent can fill a role when the usual ones are absent.

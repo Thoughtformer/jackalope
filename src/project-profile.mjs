@@ -33,7 +33,8 @@ export const KNOWN_PROFILE_KEYS = [
   'verify_command', 'verify_timeout_seconds', 'model_suggestions', 'agents', 'owned_paths', 'protected_paths',
   'require_verify_before_merge', 'layout', 'team', 'project',
 ];
-export const TEAM_ROLES = ['orchestrator', 'planner', 'builder', 'explorer', 'reviewer', 'scout'];
+export const TEAM_ROLES = ['orchestrator', 'planner', 'builder', 'explorer', 'reviewer', 'scout', 'researcher'];
+export const OPTIONAL_ROLES = ['scout', 'researcher'];
 const KNOWN_TEAM_KEYS = [...TEAM_ROLES, 'workflow', 'routes', 'backup', 'enabled'];
 // Built-in spellings that name the same agent (profile says `agy`, routes say `gemini`).
 const AGENT_ALIASES = { gemini: 'agy' };
@@ -64,7 +65,7 @@ function parseTeam(rawTeam, agents, registry) {
   for (const role of TEAM_ROLES) {
     const v = rawTeam[role];
     if (v === undefined) {
-      if (role !== 'scout') team[role] = null;
+      if (!OPTIONAL_ROLES.includes(role)) team[role] = null;
       continue;
     }
     if (typeof v !== 'string' || !v.trim() || v.length > 64) {

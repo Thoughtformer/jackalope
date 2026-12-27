@@ -101,7 +101,7 @@ test('with three or more agents the recommended reviewer is independent of build
   assert.equal(pair.team.reviewer, 'agy');
   assert.deepEqual([pair.team.orchestrator, pair.team.explorer], ['codex', 'agy']);
   const solo = recommendTeam(['codex']);
-  assert.deepEqual(solo.team, { orchestrator: 'codex', planner: 'codex', builder: 'codex', explorer: 'codex', reviewer: 'codex', scout: null });
+  assert.deepEqual(solo.team, { orchestrator: 'codex', planner: 'codex', builder: 'codex', explorer: 'codex', reviewer: 'codex', scout: null, researcher: null });
 });
 
 test('backup failover never leaves the reviewer as the builder, and a 3-agent default reviewer is independent', () => {

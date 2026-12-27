@@ -10,6 +10,7 @@ export const ROLE_POLICY = Object.freeze({
   builder: { tier: 'balanced', effort: 'medium', why: 'well-specified implementation does not need the top tier' },
   explorer: { tier: 'fast', effort: 'low', why: 'reading and summarizing is cheap work' },
   scout: { tier: 'fast', effort: 'low', why: 'looking up and quoting sources is primarily retrieval' },
+  researcher: { tier: 'fast', effort: 'low', why: 'fetching current data and X.com posts is primarily retrieval' },
   reviewer: { tier: 'deep', effort: 'high', why: 'a review is only worth what its judgment is worth' },
 });
 

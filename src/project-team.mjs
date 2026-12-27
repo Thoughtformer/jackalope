@@ -6,9 +6,9 @@ import { appendActivity } from './activity-record.mjs';
 import { backupConfigFile } from './allocation-config.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { inspectManagedFile, readLock } from './mux/kit.mjs';
-import { DEFAULT_PROTECTED_PATHS, TEAM_ROLES, loadProjectProfile, normalizeAgentId, parseProjectProfile } from './project-profile.mjs';
+import { DEFAULT_PROTECTED_PATHS, OPTIONAL_ROLES, TEAM_ROLES, loadProjectProfile, normalizeAgentId, parseProjectProfile } from './project-profile.mjs';
 
-export const ROLE_LABELS = { orchestrator: 'Orchestrator', planner: 'Planner', builder: 'Builder', explorer: 'Explorer', reviewer: 'Reviewer', scout: 'Scout' };
+export const ROLE_LABELS = { orchestrator: 'Orchestrator', planner: 'Planner', builder: 'Builder', explorer: 'Explorer', reviewer: 'Reviewer', scout: 'Scout', researcher: 'Researcher' };
 // Charters live inside the project (.agent/roles) so the agent can actually read them, and so one
 // project's copy can never leak into, or be changed by, another project.
 export const ROLE_FILES = {
@@ -18,6 +18,7 @@ export const ROLE_FILES = {
   explorer: '.agent/roles/explorer.md',
   reviewer: '.agent/roles/reviewer.md',
   scout: '.agent/roles/scout.md',
+  researcher: '.agent/roles/researcher.md',
 };
 const KIT_ROLES = fileURLToPath(new URL('../kit/roles', import.meta.url));
 const KIT_WORKFLOWS = fileURLToPath(new URL('../kit/workflows', import.meta.url));
@@ -178,7 +179,7 @@ export function resolveTeam({ profile, allocation = null, registry = null, paneA
     let agent = null; let rule = 'unassigned'; let why = `No agent is assigned to ${ROLE_LABELS[role]}.`;
     if (pane) { agent = pane; rule = 'pane'; why = 'Chosen by a pane assignment in the app (highest priority).'; }
     else if (team?.[role]) { agent = team[role]; rule = 'team'; why = '[team] in jackalope.toml.'; }
-    else if (role !== 'scout') {
+    else if (!OPTIONAL_ROLES.includes(role)) {
       const routed = allocationRouteFor(role, allocation, registry);
       if (routed) { agent = routed; rule = 'allocation'; why = `[routes] ${ROLE_TASKS[role]} in allocation.toml.`; }
       else if (defaults[role]) { agent = defaults[role]; rule = 'default'; why = 'Default from the project agents list.'; }
@@ -242,7 +243,7 @@ export function recommendTeam(available) {
     return blocked;
   };
   for (const role of TEAM_ROLES) {
-    if (role === 'scout') continue;
+    if (OPTIONAL_ROLES.includes(role)) continue;
     let candidates = order(role);
     if (role === 'reviewer') {
       const blocked = reviewerBlocked();
@@ -263,6 +264,10 @@ export function recommendTeam(available) {
   team.scout = ids.includes('grok') ? 'grok' : (ids.slice(3).find((id) => !assigned.has(id)) ?? null);
   backup.scout = team.scout
     ? (ids.find((id) => id !== team.scout && ['claude', 'codex', 'agy', 'gemini', 'grok'].includes(id)) ?? null)
+    : null;
+  team.researcher = ids.includes('grok') ? 'grok' : null;
+  backup.researcher = team.researcher
+    ? (ids.find((id) => id !== team.researcher && ['claude', 'codex', 'agy', 'gemini', 'grok'].includes(id)) ?? null)
     : null;
   return { team, backup };
 }
@@ -446,7 +451,7 @@ export function buildMusterRoster({ roles, project, profile }) {
     '',
     '| Role | Agent | Backup | Charter |',
     '|---|---|---|---|',
-    ...TEAM_ROLES.filter((role) => role !== 'scout' || roles.scout?.agent).map(row),
+    ...TEAM_ROLES.filter((role) => !OPTIONAL_ROLES.includes(role) || roles[role]?.agent).map(row),
     '',
     '## Who is who',
     ...whoIsWho(roles),
@@ -478,6 +483,22 @@ export function buildRolePreamble({ role, roles, project, profile, update = fals
 /** Roles an agent plays in this project (an agent can hold several). */
 export function rolesForAgent(roles, agentId) {
   return TEAM_ROLES.filter((r) => roles[r]?.agent && roles[r].agent === agentId);
+}
+
+/** Roles an agent backs up in this project. */
+export function backupRolesForAgent(roles, agentId) {
+  return TEAM_ROLES.filter((r) => roles[r]?.backup && roles[r].backup === agentId && roles[r]?.agent !== agentId);
+}
+
+export function buildStandbyPreamble({ backupRoles = [], project, profile }) {
+  const wfNote = profile?.team?.workflow === ENGINEERING_LOOP_ID
+    ? ` Workflow: ${WORKFLOW_FILE}.`
+    : '';
+  const roleNote = backupRoles.length
+    ? `You have no primary role yet in ${project}; you are the backup for ${backupRoles.map((r) => ROLE_LABELS[r]).join(' and ')}.`
+    : `You have no role yet in ${project}.`;
+  return `${roleNote} Read the team roster now: ${ROSTER_FILE}. Which skill when: ${SKILL_GUIDE_FILE}.${wfNote} Work lean and change nothing until a task is assigned. Reply "ready" and wait for a task.`
+    .replace(/[\r\n]+/g, ' ');
 }
 
 // ---- doctor -----------------------------------------------------------------------------
