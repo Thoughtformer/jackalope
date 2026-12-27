@@ -163,6 +163,7 @@ export function parseTaskFile(text) {
     builder: null,
     blockedBy: [],
     ownedPaths: [],
+    risky: false,
     hasAcceptanceField: false,
     acceptancePaths: [],
     exerciseCommand: null,
@@ -174,6 +175,8 @@ export function parseTaskFile(text) {
     if (!line) continue;
     const pathMatch = line.match(/^Path:\s*(.+)$/i);
     if (pathMatch) { result.path = pathMatch[1].trim().toLowerCase(); continue; }
+    const riskMatch = line.match(/^Risk:\s*(risky|high)\b/i);
+    if (riskMatch) { result.risky = true; continue; }
     const builderMatch = line.match(/^Builder:\s*(.+)$/i);
     if (builderMatch) { result.builder = canonicalReviewAgent(builderMatch[1]); continue; }
     const blockedMatch = line.match(/^Blocked by:\s*(.+)$/i);
@@ -588,6 +591,38 @@ function resolveTerminalAgent(terminal) {
   return normalizeAgentId(base);
 }
 
+/** Who is really calling: the terminal when there is one, otherwise the declared name. */
+function identify(reviewer, options, label) {
+  const hasExplicitEnv = Object.hasOwn(options, 'env') || Object.hasOwn(options, 'runHc');
+  const effectiveEnv = hasExplicitEnv
+    ? (options.env ?? {})
+    : (process.env.NODE_TEST_CONTEXT ? {} : process.env);
+  const terminalRef = String(effectiveEnv.HC_TERMINAL_ID ?? '').trim();
+  let identity = 'declared';
+  if (terminalRef) {
+    const runHc = options.runHc ?? defaultRunHcSync;
+    let rawList = null;
+    try { rawList = runHc(['ls', '--json'], effectiveEnv); } catch { rawList = null; }
+    if (rawList) {
+      let parsed = null;
+      try { parsed = typeof rawList === 'string' ? JSON.parse(rawList) : rawList; } catch { parsed = null; }
+      const terminals = Array.isArray(parsed) ? parsed : parsed?.terminals;
+      const terminal = Array.isArray(terminals)
+        ? terminals.find((row) => row?.address === terminalRef || row?.name === terminalRef || row?.id === terminalRef)
+        : null;
+      const termAgent = resolveTerminalAgent(terminal);
+      if (termAgent) {
+        if (termAgent !== reviewer) {
+          return { reason: `${label} --by "${reviewer}" refused: terminal ${terminalRef} belongs to "${termAgent}".` };
+        }
+        identity = 'terminal';
+      }
+    }
+  }
+
+  return { identity };
+}
+
 export function reviewGate(root, id, options = {}) {
   const { by, standards, spec, selfReview = false } = options;
   assertValidTaskId(id);
@@ -610,38 +645,9 @@ export function reviewGate(root, id, options = {}) {
     throw new Error('--self is only for a team where one agent holds every role. Ask a different agent to review.');
   }
 
-  const hasExplicitEnv = Object.hasOwn(options, 'env') || Object.hasOwn(options, 'runHc');
-  const effectiveEnv = hasExplicitEnv
-    ? (options.env ?? {})
-    : (process.env.NODE_TEST_CONTEXT ? {} : process.env);
-  const terminalRef = String(effectiveEnv.HC_TERMINAL_ID ?? '').trim();
-  let identity = 'declared';
-  if (terminalRef) {
-    const runHc = options.runHc ?? defaultRunHcSync;
-    let rawList = null;
-    try { rawList = runHc(['ls', '--json'], effectiveEnv); } catch { rawList = null; }
-    if (rawList) {
-      let parsed = null;
-      try { parsed = typeof rawList === 'string' ? JSON.parse(rawList) : rawList; } catch { parsed = null; }
-      const terminals = Array.isArray(parsed) ? parsed : parsed?.terminals;
-      const terminal = Array.isArray(terminals)
-        ? terminals.find((row) => row?.address === terminalRef || row?.name === terminalRef || row?.id === terminalRef)
-        : null;
-      const termAgent = resolveTerminalAgent(terminal);
-      if (termAgent) {
-        if (termAgent !== reviewer) {
-          return {
-            ok: false,
-            exitCode: 1,
-            status: 'refused',
-            id,
-            reasons: [`Review --by "${reviewer}" refused: terminal ${terminalRef} belongs to "${termAgent}".`],
-          };
-        }
-        identity = 'terminal';
-      }
-    }
-  }
+  const who = identify(reviewer, options, 'Review');
+  if (who.reason) return { ok: false, exitCode: 1, status: 'refused', id, reasons: [who.reason] };
+  const identity = who.identity;
 
   const task = readTaskParsed(root, id);
   const diffHash = computeDiffHash(root, task?.ownedPaths ?? []);
@@ -825,6 +831,8 @@ export function checkGate(root, id, { readOnly = false } = {}) {
     } catch {}
   }
 
+  reasons.push(...riskReasons(root, task, record));
+
   // 6. Learning line in .agent/learnings.md
   if (!hasLearningLine(root, id)) {
     reasons.push(`No learning line for "${id}" in .agent/learnings.md ("none" allowed).`);
@@ -877,6 +885,93 @@ export function reviewView(root, id) {
   return { ...show(record.review), earlier: (record.reviews ?? []).slice(0, -1).map(show) };
 }
 
+/** The orchestrator and builder for a task: neither may speak for the second agent. */
+function insiders(root, task) {
+  let orchestrator = null;
+  let builder = task?.builder ?? null;
+  try {
+    const roles = resolveTeam({ profile: loadProjectProfile(root) });
+    orchestrator = canonicalReviewAgent(roles.orchestrator?.agent);
+    builder ??= canonicalReviewAgent(roles.builder?.agent);
+  } catch {}
+  return { orchestrator, builder };
+}
+
+const refused = (id, reason) => ({ ok: false, exitCode: 1, status: 'refused', id, reasons: [reason] });
+
+/** A second agent's own reading of the request, recorded before any plan exists. */
+export function askGate(root, id, options = {}) {
+  assertValidTaskId(id);
+  if (isOrchestrationOff(root)) return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
+  const by = canonicalReviewAgent(options.by);
+  const asked = redactProse(String(options.asked ?? '').trim());
+  if (!by || !asked) throw new Error('Ask requires --by <agent> and --asked <text>.');
+  const task = readTaskParsed(root, id);
+  if (task && (task.ownedPaths.length || task.stages.size)) return refused(id, 'The plan already exists (owned paths or stage lines), so this reading would not be independent.');
+  if (by === insiders(root, task).orchestrator) return refused(id, 'The orchestrator cannot record the second reading of its own request.');
+  const who = identify(by, options, 'Ask');
+  if (who.reason) return refused(id, who.reason);
+  const record = readGateRecord(root, id);
+  record.ask = { by, identity: who.identity, asked, at: new Date().toISOString() };
+  writeGateRecord(root, id, record);
+  return { ok: true, exitCode: 0, status: 'recorded', id };
+}
+
+/** The user's decision that the plan matches what they asked. */
+export function settleGate(root, id, { confirmed = false } = {}) {
+  assertValidTaskId(id);
+  if (isOrchestrationOff(root)) return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
+  if (confirmed !== true) return refused(id, 'Explicit user confirmation is required.');
+  const record = readGateRecord(root, id);
+  if (!record.ask) return refused(id, 'There is no second reading to settle.');
+  record.ask.settledAt = new Date().toISOString();
+  writeGateRecord(root, id, record);
+  return { ok: true, exitCode: 0, status: 'settled', id };
+}
+
+function acceptanceHashes(root, task) {
+  return JSON.stringify([...task.acceptancePaths].sort().map((p) => {
+    try { return [p, createHash('sha256').update(readFileSync(join(root, p), 'utf8').replace(/\r\n/g, '\n')).digest('hex')]; }
+    catch { return [p, null]; }
+  }));
+}
+
+/** Who wrote the acceptance checks: someone who neither leads nor builds. */
+export function checksGate(root, id, options = {}) {
+  assertValidTaskId(id);
+  if (isOrchestrationOff(root)) return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
+  const by = canonicalReviewAgent(options.by);
+  if (!by) throw new Error('Checks requires --by <agent>.');
+  const task = readTaskParsed(root, id);
+  if (!task?.acceptancePaths.length) return refused(id, 'The task lists no acceptance_paths.');
+  const { orchestrator, builder } = insiders(root, task);
+  if (by === orchestrator || by === builder) return refused(id, `The acceptance checks must come from someone other than the orchestrator or the builder, not "${by}".`);
+  const who = identify(by, options, 'Checks');
+  if (who.reason) return refused(id, who.reason);
+  const record = readGateRecord(root, id);
+  record.checks = { by, identity: who.identity, hashes: acceptanceHashes(root, task), at: new Date().toISOString() };
+  writeGateRecord(root, id, record);
+  return { ok: true, exitCode: 0, status: 'recorded', id };
+}
+
+function secondOpinions({ ask, checks }) {
+  return {
+    ask: ask ? { by: ask.by, identity: ask.identity, asked: ask.asked, settled: Boolean(ask.settledAt) } : null,
+    checks: checks ? { by: checks.by, identity: checks.identity } : null,
+  };
+}
+
+function riskReasons(root, task, record) {
+  if (!task.risky) return [];
+  const reasons = [];
+  if (!record.ask) reasons.push('Risky task: no second reading of the request (`jackalope gate ask`, before the plan).');
+  else if (!record.ask.settledAt) reasons.push('Risky task: you have not settled the second reading (Tasks screen, or `jackalope gate settle`).');
+  if (!task.acceptancePaths.length) reasons.push('Risky task: acceptance_paths are required.');
+  else if (!record.checks) reasons.push('Risky task: nobody independent is recorded as author of the checks (`jackalope gate checks`).');
+  else if (record.checks.hashes !== acceptanceHashes(root, task)) reasons.push('Risky task: the acceptance checks changed since their author recorded them.');
+  return reasons;
+}
+
 export function listGateTasks(root) {
   const dir = join(root, '.agent', 'tasks');
   if (!existsSync(dir)) return [];
@@ -906,6 +1001,8 @@ export function listGateTasks(root) {
       },
       gate,
       review: reviewView(root, id),
+      risky: parsed.risky,
+      ...secondOpinions(readGateRecord(root, id)),
     });
   }
   return tasks.sort((a, b) => a.id.localeCompare(b.id));

@@ -92,3 +92,10 @@ Terse: what is done and proven, what is blocked and why, any waiver granted, any
 
 ## Stop and escalate when
 A cap or limit is reached, a delegate fails the same check twice, an action needs the user's approval, or two agents' work collides on the same files.
+
+## Risky work
+
+Mark a task \`Risk: risky\` when it touches security, data loss, money, public interfaces or anything hard to undo. Then, before you plan:
+1. Put only the user's words in the task file and ask a second agent to run \`jackalope gate ask <id> --by <agent> --asked "<what they think was asked>"\`. Do not show it your plan.
+2. Write the plan. Someone who neither leads nor builds writes the acceptance checks and runs \`jackalope gate checks <id> --by <agent>\`; then \`jackalope gate freeze <id>\`.
+3. The user settles the reading on the Tasks screen. Never settle it for them.

@@ -147,6 +147,25 @@ export async function showStageViewDialog({
         }
         card.append(chips);
 
+        if (task.ask) {
+          const box = el('div', '', 'stage-review');
+          box.append(el('div', `What ${task.ask.by} understood you to ask (${task.ask.identity === 'terminal' ? 'confirmed by terminal' : 'self-declared'})`, 'stage-meta'),
+            el('pre', task.ask.asked, 'stage-findings'));
+          if (task.ask.settled) box.append(el('span', 'settled by you', 'stage-meta'));
+          else {
+            const settle = btn('The plan matches: settle', async () => {
+              if (!confirmFn(`Does the plan for ${task.id} match this reading of your request?`)) return;
+              settle.disabled = true;
+              try { await post('tool.gateSettle', { rangeId, id: task.id, confirmed: true }); tell(`Settled ${task.id}.`); }
+              catch (e) { err(e); }
+              finally { await render(); }
+            }, 'btn btn-compact primary');
+            box.append(settle);
+          }
+          card.append(box);
+        }
+        if (task.checks) card.append(el('div', `Acceptance checks written by ${task.checks.by} (${task.checks.identity === 'terminal' ? 'confirmed by terminal' : 'self-declared'})`, 'stage-meta'));
+
         // The reviewer's own words, shown as text, whatever anyone else reports.
         if (task.review) {
           const box = el('div', '', 'stage-review');

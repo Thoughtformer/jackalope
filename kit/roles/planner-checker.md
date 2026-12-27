@@ -54,3 +54,10 @@ Task spec <= 30 lines. Fix note <= 10 lines. Replies to the user: terse.
 
 ## Stop and escalate when
 Scope must grow, two tasks collide, the verify command is missing or cannot run, or a requirement is ambiguous in a way that changes the outcome.
+
+## Risky work
+
+Mark a task \`Risk: risky\` when it touches security, data loss, money, public interfaces or anything hard to undo. Then, before you plan:
+1. Put only the user's words in the task file and ask a second agent to run \`jackalope gate ask <id> --by <agent> --asked "<what they think was asked>"\`. Do not show it your plan.
+2. Write the plan. Someone who neither leads nor builds writes the acceptance checks and runs \`jackalope gate checks <id> --by <agent>\`; then \`jackalope gate freeze <id>\`.
+3. The user settles the reading on the Tasks screen. Never settle it for them.
