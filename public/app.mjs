@@ -3000,6 +3000,18 @@ const guidedSetup = createGuidedSetup({
       await post('agents.change', { id: primaryReviewer, preset: 'reviewing', placement: 'primary' }).catch(() => {});
     }
   },
+  async installSkillPacks(packs) {
+    const { results } = await post('tool.skillsInstall', { confirmed: true, packs });
+    await post('tool.skillsDismiss', {}).catch(() => {});
+    const failed = results.filter((r) => r.status === 'failed');
+    if (!failed.length) return { ok: true };
+    return {
+      ok: false,
+      unrecoverable: true,
+      message: `Some skill packs did not install for ${failed.map((r) => r.agent).join(', ')}. You can retry from the skills offer or with "jackalope skills install".`,
+      details: failed.map((r) => `${r.agent}: ${r.detail}`).join('\n'),
+    };
+  },
   async installSkill(skillName, helpers) {
     const rangeId = workbenchPanes.activeRangeId?.();
     const alias = (id) => {

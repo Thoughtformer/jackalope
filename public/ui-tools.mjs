@@ -56,6 +56,7 @@ import {
 } from './agent-dialogs.mjs';
 import { showProjectTeamDialog } from './project-team-dialog.mjs';
 import { showStageViewDialog } from './stage-view.mjs';
+import { SKILL_PACK_OPTIONS } from './guided-setup-logic.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
 import { createAwayDigestController } from './away-digest.mjs';
@@ -910,16 +911,30 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (!status?.offer) return;
     const missing = status.agents.filter((a) => a.installed && (a.missing?.length || !a.version)).map((a) => a.agent);
     if (!missing.length) return;
-    const heading = status.whatsNew ? "What's new: Jackalope skills" : 'Install the Jackalope and mattpocock skills?';
+    const heading = status.whatsNew ? "What's new: optional workflow skill packs" : 'Add the recommended workflow skill packs?';
     const text = element('div', '', 'workflow-upgrade-text');
     text.append(element('strong', heading),
-      element('span', ` Adds the free project, planning, testing and review skills to ${missing.join(', ')} using each agent's own plugin installer. Downloads from github.com/mattpocock/skills and github.com/Thoughtformer/jackalope-skills (only what each agent lacks).${missing.includes('grok') ? ' Grok installs plugins as trusted.' : ''}`, 'workflow-upgrade-changes'));
+      element('span', ` Optional and highly recommended. Adds the packs you tick to ${missing.join(', ')} with each agent's own plugin installer, only where missing.${missing.includes('grok') ? ' Grok installs plugins as trusted.' : ''}`, 'workflow-upgrade-changes'));
+    const lacked = SKILL_PACK_OPTIONS.filter((pack) => status.agents.some((a) => a.installed && a.missing?.includes(pack.id)));
+    const boxes = lacked.map((pack) => {
+      const label = element('label', '', 'check');
+      const box = /** @type {HTMLInputElement} */ (document.createElement('input'));
+      box.type = 'checkbox';
+      box.checked = true;
+      box.value = pack.id;
+      label.append(box, element('span', `${pack.label}: ${pack.summary} (${pack.source})`));
+      text.append(label);
+      return box;
+    });
     const actions = element('div', '', 'workflow-upgrade-actions');
     const installBtn = button('Install skills', async () => {
+      const packs = boxes.filter((b) => b.checked).map((b) => b.value);
+      if (!packs.length) { tell('Tick at least one pack, or choose No thanks.'); return; }
       for (const b of actions.querySelectorAll('button')) b.disabled = true;
       tell('Installing skills. This can take a few minutes.');
       try {
-        const { results } = await post('tool.skillsInstall', { confirmed: true });
+        const { results } = await post('tool.skillsInstall', { confirmed: true, packs });
+        await post('tool.skillsDismiss', {}).catch(() => {});
         const failed = results.filter((r) => r.status === 'failed');
         if (failed.length) tell(`Skill install failed for ${failed.map((r) => `${r.agent}: ${r.detail}`).join('; ')}`, true);
         else tell('Skills installed. Restart open agents to load them.');

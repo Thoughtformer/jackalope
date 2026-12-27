@@ -103,7 +103,7 @@ export const WIZARD_COPY = Object.freeze({
     {
       id: 'skills',
       title: 'Want to add some skills?',
-      text: 'A skill is a small set of instructions that teaches a helper to do something well. Only add the ones you want.',
+      text: 'A skill is a small set of instructions that teaches a helper to do something well. Do you also want to pick single skills from your Library?',
       yesLabel: 'Yes, show me a few',
       noLabel: 'No',
     },
@@ -253,6 +253,8 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'defau
     roleAssignments: suggestRoleAssignments(preTicked),
     roleLists: suggestRoleLists(preTicked),
     useRouting: /** @type {boolean | null} */ (null),
+    // Ticked by the app when it can install packs (see guided-setup.mjs).
+    skillPacks: /** @type {string[]} */ ([]),
     useSkills: /** @type {boolean | null} */ (null),
     selectedSkills: /** @type {string[]} */ ([]),
     skillsCatalog: /** @type {Array<{ name: string, source?: string, summary?: string, installed?: string[], eligible?: string[], detected?: string[] }>} */ ([]),
@@ -569,6 +571,10 @@ export function buildReviewChecklist(state, { themeNames = {} } = {}) {
     items.push('Skipped: automatic job routing.');
   }
 
+  if (canInstallSkillPacks(state) && state.skillPacks.length) {
+    items.push(`Install workflow skill packs: ${SKILL_PACK_OPTIONS.filter((p) => state.skillPacks.includes(p.id)).map((p) => p.label).join(', ')}.`);
+  }
+
   if (state.useSkills === true && state.selectedSkills.length) {
     items.push(`Install ${state.selectedSkills.length} selected ${state.selectedSkills.length === 1 ? 'skill' : 'skills'}: ${state.selectedSkills.join(', ')}.`);
   } else if (state.useSkills === false) {
@@ -601,6 +607,24 @@ export function findBannedJargon(text) {
 export const DEFAULT_STEP_TIMEOUT_MS = 45_000;
 export const DEFAULT_INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
 export const NO_AGENT_DETECTED_NOTE = 'Install at least one agent to use this. You can do that in Settings > Agents.';
+/** Optional workflow packs offered during setup and to existing users. */
+export const SKILL_PACK_OPTIONS = [
+  { id: 'jackalope', label: 'Jackalope skills', summary: 'Find the next step, shape an idea, design screens and clean up a project.', source: 'github.com/Thoughtformer/jackalope-skills' },
+  { id: 'mattpocock', label: 'Matt Pocock skills', summary: 'Plan, write specs and tickets, build test-first and review.', source: 'github.com/mattpocock/skills' },
+  { id: 'pstack', label: 'pstack (poteto)', summary: 'Rigorous investigate, design, verify and review playbooks.', source: 'github.com/cursor/plugins' },
+];
+
+const PACK_AGENTS = new Set(['claude', 'codex', 'agy', 'antigravity', 'claude-code', 'grok', 'gemini', 'ollama', 'lmstudio']);
+
+/**
+ * True when at least one chosen or detected helper has a skill system the packs support.
+ * @param {{ selectedHelpers?: string[], helpers?: Array<{ id: string, unsupported?: boolean, found?: boolean, ready?: boolean }> }} state
+ */
+export function canInstallSkillPacks(state) {
+  const ids = [...(state.selectedHelpers ?? []), ...(state.helpers ?? []).filter((h) => h && !h.unsupported && (h.found || h.ready)).map((h) => h.id)];
+  return ids.some((id) => PACK_AGENTS.has(String(id).toLowerCase()));
+}
+
 export const SKILLS_NO_AGENT_NOTE = 'Skills teach a helper to do something well. Once at least one agent is installed and connected, open Library > Skills to see and add them.';
 export const PROGRESS_MASCOT_SIZE_PX = 20;
 export const PROGRESS_BAR_HEIGHT_PX = 28;
@@ -823,6 +847,7 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false, includ
   if (state.customHelperEnabled && state.customHelperCommand.trim()) count += 1;
   if (state.useChats && state.selectedChats.length) count += state.selectedChats.length;
   if ((state.useRouting || state.useRoles) && state.selectedHelpers.length) count += 1;
+  if (canInstallSkillPacks(state) && state.skillPacks.length) count += 1;
   if (state.useSkills && state.selectedSkills.length) {
     if (Array.isArray(state.skillsCatalog) && state.skillsCatalog.length) {
       for (const skillName of state.selectedSkills) {
@@ -857,6 +882,7 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false, includ
  *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<{ ok?: boolean, skipped?: boolean, unrecoverable?: boolean, chooseAgents?: boolean, message?: string, details?: string } | void>,
+ *   installSkillPacks?: (packs: string[]) => Promise<{ ok?: boolean, unrecoverable?: boolean, message?: string, details?: string } | void>,
  *   saveTheme: (themeId: string) => Promise<void>,
  *   onStepUpdate?: (step: {
  *     key: string,
@@ -1161,6 +1187,11 @@ export async function applyWizardPlan(state, handlers) {
   }
 
   // 4. Skills
+  if (!signal?.aborted && handlers.installSkillPacks && canInstallSkillPacks(state) && state.skillPacks.length) {
+    const installPacks = handlers.installSkillPacks;
+    await runTask('skill-packs', 'Install workflow skill packs', () => installPacks([...state.skillPacks]),
+    { initialPhase: 'Installing', timeoutMs: null });
+  }
   if (!signal?.aborted && state.useSkills && state.selectedSkills.length) {
     const hasCatalog = Array.isArray(state.skillsCatalog) && state.skillsCatalog.length > 0;
     const defaultAgents = [

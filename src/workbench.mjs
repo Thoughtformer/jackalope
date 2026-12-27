@@ -18,7 +18,7 @@ import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runP
 import { recommendNextStep, validateProjectName } from './project-recommend.mjs';
 import { approveGateConfirmed, listGateTasks } from './gate.mjs';
 import { detectMattPocockSkillVersions } from './skill-status.mjs';
-import { SKILL_ALIASES, SKILL_OFFER_VERSION, installSkills, isSkillOfferDismissed, skillStatus } from './skill-install.mjs';
+import { SKILL_ALIASES, SKILL_OFFER_VERSION, SKILL_PACKS, installSkills, isSkillOfferDismissed, skillStatus } from './skill-install.mjs';
 import { resolveAgentCommand } from './providers.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
@@ -1542,9 +1542,10 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       );
       return { offer: false };
     },
-    'tool.skillsInstall': async ({ confirmed }) => {
+    'tool.skillsInstall': async ({ confirmed, packs }) => {
       if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
-      return { results: await installSkills({ homeDir, ...skillTools }) };
+      if (packs !== undefined && !(Array.isArray(packs) && packs.every((p) => SKILL_PACKS.includes(p)))) throw fault(400, 'Unknown skill pack.');
+      return { results: await installSkills({ homeDir, ...skillTools, ...(packs ? { packs } : {}) }) };
     },
     'tool.stageViewGet': ({ rangeId }) => {
       const root = rangeRoot(rangeId);

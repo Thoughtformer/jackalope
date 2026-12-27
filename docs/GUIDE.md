@@ -2,6 +2,8 @@
 
 *Guide version: `0.5.0` (matches `package.json`). Press **F1** inside the app to open this guide any time.*
 
+Jackalope is a local **meta-harness** and **CLI multiplexer** for AI coding agents: it sits above agents such as Claude Code, Codex and Antigravity, runs them side by side in one window, and coordinates and checks their work.
+
 ## Start here
 
 If this is your first time opening Jackalope, follow these four steps:
@@ -533,7 +535,19 @@ For `engineering-loop` projects, a compact **Tasks** button sits beside the **Or
 
 Missing manifests show `not found`.
 
-**Installing the skills:** Jackalope offers once to install [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) and the Jackalope suite from [Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills) for each installed agent, using that agent's own command and installing only what is missing. Existing users who already have `mattpocock/skills` (or dismissed the earlier offer) see a **"What's new: Jackalope skills"** banner once.
+**Installing the skill packs (optional, highly recommended):** Tick the packs you want during guided setup, or in the offer shown to existing users. Jackalope uses each agent's own installer and installs only what is missing.
+
+| Pack | What it is for | Installed automatically for |
+|---|---|---|
+| [Jackalope skills](https://github.com/Thoughtformer/jackalope-skills) | Next step, idea shaping, UI design, project clean-up | Claude Code, Codex, Antigravity, Grok Build, Gemini CLI |
+| [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) | Planning, specs, tickets, test-first building, review | Claude Code, Codex, Antigravity, Grok Build, Gemini CLI |
+| [pstack](https://github.com/cursor/plugins/tree/main/pstack) by poteto (MIT) | Rigorous investigate, design, verify and review playbooks | Claude Code, Codex, Antigravity (Grok Build uses Claude Code's copy) |
+
+- **Using them together:** start with `trailhead`, shape ideas with `kindling` and `roundup`, build with Matt Pocock's skills, and reach for pstack when a problem needs more rigor. Leave `setup-pstack` alone if you use Jackalope's roles and routing, which already decide who does what.
+- **In the Engineering loop:** pstack is never required. The loop suggests `how` and `why` when facts about existing code are missing, and `architect` (one design) for new module boundaries. You start these yourself, for example `/pstack:how` in Claude Code.
+- **Know before you tick pstack:** it is large (about 60 skills), and some modes keep working without stopping to ask. Keep your agent's permission prompts on.
+- **Gemini CLI:** pstack is left out because its `tdd` and `teach` skills would overwrite Matt Pocock's.
+- **From a terminal:** `jackalope skills install` installs all packs; add names to choose, for example `jackalope skills install jackalope pstack`.
 
 ### New project, next-step recommendations, and the eight Jackalope skills
 - **New project:** Click **+** beside **Ranges** to choose **Open existing** or **New project** (project name plus parent folder picker). Creating a new project makes the folder, registers it as a Range, starts Git version history, and runs project onboarding. Names containing path separators, `..`, reserved Windows device names, or trailing dots/spaces are rejected, and non-empty existing folders are never reused.

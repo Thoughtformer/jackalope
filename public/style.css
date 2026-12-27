@@ -187,7 +187,7 @@ body[data-native-frame="true"] .window-controls { display: none; }
   from { opacity: 0; }
   to { opacity: 1; }
 }
-.doc-dialog-shell { display: flex; flex-direction: column; max-height: 84vh; }
+.doc-dialog-shell { display: flex; flex-direction: column; max-height: calc(84vh - 2px); }
 .doc-dialog-head {
   display: flex;
   justify-content: space-between;

@@ -40,8 +40,8 @@ test('engineering-loop preset passes real workflow.save validation and meets con
   assert.ok(WORKFLOWS.includes(ENGINEERING_LOOP_ID));
   const raw = readFileSync(join(process.cwd(), 'kit', 'workflows', 'engineering-loop.md'), 'utf8');
   assert.match(raw, /format:\s*"jackalope-steps-v2"/);
-  assert.match(raw, /version:\s*2\b/);
-  for (const term of ['grill-with-docs', 'grilling', 'prototype', 'handoff', 'to-spec', 'to-tickets', 'tdd', 'code-review', '.agent/learnings.md', 'never claimed by agent']) {
+  assert.match(raw, /version:\s*3\b/);
+  for (const term of ['grill-with-docs', 'grilling', 'prototype', 'handoff', 'to-spec', 'to-tickets', 'tdd', 'code-review', 'pstack', 'user-only', 'no arena', 'prove it works', '.agent/learnings.md', 'never claimed by agent']) {
     assert.ok(raw.includes(term), `preset mentions ${term}`);
   }
   assert.ok(raw.includes(`full path: ${FULL_REQUIRED_STAGES.join(', ')}; small path: ${SMALL_REQUIRED_STAGES.join(', ')}.`), 'preset names the stages the gate requires');

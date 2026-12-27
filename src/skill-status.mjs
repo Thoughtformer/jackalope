@@ -116,6 +116,18 @@ export function detectMattPocockSkillVersions({ homeDir = homedir() } = {}) {
   };
 }
 
+/** Detect installed pstack version per agent, the same way as the other packs. */
+export function detectPstackSkillVersions({ homeDir = homedir() } = {}) {
+  const claude = detectClaudePluginVersion(homeDir, ['pstack@cursor-plugins'], [['cursor-plugins', 'pstack']]);
+  return {
+    claude: claude ?? 'not found',
+    grok: claude ?? findPlugin(join(homeDir, '.grok', 'plugins'), 3, 'pstack') ?? 'not found',
+    gemini: detectGeminiVersion(homeDir, ['poteto-mode', 'setup-pstack']) ?? 'not found',
+    codex: readLatestCacheVersion(join(homeDir, '.codex', 'plugins', 'cache', 'cursor-plugins', 'pstack')) ?? 'not found',
+    agy: readJsonVersion(join(homeDir, '.gemini', 'config', 'plugins', 'pstack', 'plugin.json')) ?? 'not found',
+  };
+}
+
 /**
  * Detect installed Jackalope skills suite version per agent by reading only known plugin manifests.
  * Returns "not found" for any agent whose manifest is absent or unreadable.
