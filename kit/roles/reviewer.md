@@ -55,3 +55,7 @@ Ranked findings, max 8, <= 20 lines total (`file:line`, issue, fix), then a one-
 
 ## Stop and escalate when
 The acceptance criteria are missing or untestable, verification did not run, or the diff touches protected paths or changes security-sensitive behavior (the user must see that).
+
+## Record your verdict yourself
+
+From your own terminal run `jackalope gate review <id> --by <you> --standards pass|fail --spec pass|fail --verdict accept|send-back --findings-file <your findings>`. The user reads your words, not another agent's summary of them.

@@ -9,7 +9,7 @@ import { redactSecrets, scanSecrets } from '../src/guards.mjs';
 import { loadProjectProfile } from '../src/project-profile.mjs';
 import { startWorkspace } from '../src/server.mjs';
 import { runProjectVerify } from '../src/verify.mjs';
-import { approveGate, checkGate, freezeGate, reviewGate, verifyGate } from '../src/gate.mjs';
+import { approveGate, checkGate, reviewView, freezeGate, reviewGate, verifyGate } from '../src/gate.mjs';
 import { addAgent, doctorAgents } from '../src/onboard.mjs';
 import { writeClaudeRateLimitsSnapshot } from '../src/claude-usage.mjs';
 import { APP_VERSION } from '../src/version.mjs';
@@ -240,11 +240,24 @@ async function main() {
   if (command === 'gate') {
     const sub = positional[0];
     if (!sub) {
-      console.error('Usage: jackalope gate <id> | freeze <id> | verify <id> | approve <id> <stage> | review <id> --by <agent> --standards pass|fail --spec pass|fail [--self]');
+      console.error('Usage: jackalope gate <id> | freeze <id> | verify <id> | approve <id> <stage> | review <id> --by <agent> --standards pass|fail --spec pass|fail [--verdict accept|send-back] [--findings <text> | --findings-file <path>] [--self] | verdict <id> [--json]');
       process.exitCode = 1;
       return;
     }
     let res;
+    if (sub === 'verdict') {
+      const review = reviewView(cwd, positional[1]);
+      if (flags.json) console.log(JSON.stringify({ id: positional[1], review }, null, 2));
+      else if (!review) console.log(`No review recorded for ${positional[1]}.`);
+      else {
+        for (const r of [...review.earlier, review]) {
+          console.log(`${r === review ? 'Latest' : 'Earlier'} review by ${r.by} (${r.identity === 'terminal' ? 'confirmed by terminal' : 'self-declared'}): ${r.verdict}${r.stale ? ', STALE (the code changed afterwards)' : ''}`);
+          console.log(r.findings || 'Findings were not recorded.');
+        }
+      }
+      process.exitCode = review ? 0 : 1;
+      return;
+    }
     if (sub === 'verify') {
       res = await verifyGate(cwd, positional[1]);
       if (res.output) console.log(res.output);
@@ -253,7 +266,8 @@ async function main() {
     } else if (sub === 'approve') {
       res = await approveGate(cwd, positional[1], positional[2]);
     } else if (sub === 'review') {
-      res = reviewGate(cwd, positional[1], { by: flags.by, standards: flags.standards, spec: flags.spec, selfReview: flags.self === true });
+      res = reviewGate(cwd, positional[1], { by: flags.by, standards: flags.standards, spec: flags.spec, selfReview: flags.self === true, verdict: flags.verdict,
+        findings: typeof flags['findings-file'] === 'string' ? readFileSync(resolve(cwd, flags['findings-file']), 'utf8') : flags.findings });
     } else {
       res = checkGate(cwd, sub);
     }

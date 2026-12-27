@@ -147,6 +147,19 @@ export async function showStageViewDialog({
         }
         card.append(chips);
 
+        // The reviewer's own words, shown as text, whatever anyone else reports.
+        if (task.review) {
+          const box = el('div', '', 'stage-review');
+          for (const r of [...(task.review.earlier ?? []), task.review]) {
+            const who = `${r === task.review ? 'Review' : 'Earlier review'} by ${r.by} (${r.identity === 'terminal' ? 'confirmed by terminal' : 'self-declared'}${r.selfReview ? ', self-review' : ''})`;
+            const head = el('div', '', 'stage-review-head');
+            head.append(el('span', who, 'stage-meta'), el('span', r.verdict, r.verdict === 'accept' && !r.stale ? 'stage-badge stage-badge-ok' : 'stage-badge stage-badge-fail'));
+            if (r.stale) head.append(el('span', 'stale: the code changed after this review', 'stage-meta'));
+            box.append(head, el('pre', r.findings || 'Findings were not recorded.', 'stage-findings'));
+          }
+          card.append(box);
+        }
+
         if (task.path === 'full') {
           const approveRow = el('div', '', 'stage-approve-row');
           for (const stage of ['spec', 'tickets']) {

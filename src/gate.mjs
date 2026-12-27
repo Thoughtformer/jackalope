@@ -55,6 +55,15 @@ function writeGateRecord(root, id, record) {
   return file;
 }
 
+/** A reviewer's words: only values that look like secrets go, so "password: refused" stays as written. */
+function redactProse(raw) {
+  const text = redactSecrets(String(raw ?? '')).replace(EXTRA_SECRET_RE, (match, name, sep) => {
+    const value = match.slice(match.indexOf(sep, name.length) + 1).trim().replace(/^['"]|['"]$/g, '');
+    return value.length >= 8 && /\d/.test(value) ? `${name}${sep}[credential removed]` : match;
+  });
+  return sliceTailBytes(text, MAX_STORED_OUTPUT_BYTES);
+}
+
 export function redactOutputTail(raw, maxBytes = MAX_STORED_OUTPUT_BYTES) {
   let text = redactSecrets(String(raw ?? ''));
   text = text.replace(EXTRA_SECRET_RE, '$1$2[credential removed]');
@@ -592,6 +601,11 @@ export function reviewGate(root, id, options = {}) {
   if (!['pass', 'fail'].includes(std)) throw new Error('Review requires --standards pass|fail.');
   if (!['pass', 'fail'].includes(sp)) throw new Error('Review requires --spec pass|fail.');
 
+  const verdict = String(options.verdict ?? (std === 'pass' && sp === 'pass' ? 'accept' : 'send-back')).trim().toLowerCase();
+  if (!['accept', 'send-back'].includes(verdict)) throw new Error('Review --verdict is accept or send-back.');
+  if (verdict === 'accept' && (std !== 'pass' || sp !== 'pass')) throw new Error('An accept verdict needs --standards pass and --spec pass.');
+  const findings = redactProse(String(options.findings ?? '').trim());
+
   if (selfReview && soloAgent(root) !== reviewer) {
     throw new Error('--self is only for a team where one agent holds every role. Ask a different agent to review.');
   }
@@ -632,8 +646,11 @@ export function reviewGate(root, id, options = {}) {
   const task = readTaskParsed(root, id);
   const diffHash = computeDiffHash(root, task?.ownedPaths ?? []);
   const record = readGateRecord(root, id);
+  const earlier = Array.isArray(record.reviews) ? record.reviews : (record.review ? [record.review] : []);
   record.review = {
     by: reviewer,
+    verdict,
+    findings,
     identity,
     standards: std,
     spec: sp,
@@ -641,6 +658,8 @@ export function reviewGate(root, id, options = {}) {
     diffHash,
     at: new Date().toISOString(),
   };
+  // Every review is kept, so a later pass cannot hide an earlier send-back.
+  record.reviews = [...earlier, record.review].slice(-20);
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'recorded', id, review: record.review };
 }
@@ -780,6 +799,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
     reasons.push('Missing review record (run `jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail`).');
   } else {
     if (record.review.identity !== 'terminal') warnings.push('Reviewer identity is declared rather than confirmed by terminal.');
+    if (record.review.verdict === 'send-back') reasons.push(`Reviewer "${record.review.by}" sent this back (run \`jackalope gate verdict ${id}\`).`);
     if (record.review.standards !== 'pass') reasons.push('Review standards check did not pass.');
     if (record.review.spec !== 'pass') reasons.push('Review spec check did not pass.');
     if (record.review.diffHash !== currentDiffHash) reasons.push('Review record is stale (diff changed since review).');
@@ -837,6 +857,26 @@ export function checkGate(root, id, { readOnly = false } = {}) {
   return { ok: true, exitCode: 0, status: 'accepted', selfReview: selfReviewed, id, diffHash: currentDiffHash, acceptedAt: record.accepted.at, reasons: [], warnings };
 }
 
+/** The reviewer's own record, as stored: never a summary written by someone else. */
+export function reviewView(root, id) {
+  assertValidTaskId(id);
+  const record = readGateRecord(root, id);
+  if (!record.review) return null;
+  const current = computeDiffHash(root, readTaskParsed(root, id)?.ownedPaths ?? []);
+  const show = (r) => ({
+    by: r.by,
+    verdict: r.verdict ?? (r.standards === 'pass' && r.spec === 'pass' ? 'accept' : 'send-back'),
+    findings: r.findings ?? '',
+    standards: r.standards,
+    spec: r.spec,
+    identity: r.identity ?? 'declared',
+    selfReview: r.selfReview === true,
+    stale: r.diffHash !== current,
+    at: r.at ?? '',
+  });
+  return { ...show(record.review), earlier: (record.reviews ?? []).slice(0, -1).map(show) };
+}
+
 export function listGateTasks(root) {
   const dir = join(root, '.agent', 'tasks');
   if (!existsSync(dir)) return [];
@@ -865,6 +905,7 @@ export function listGateTasks(root) {
         tickets: Boolean(record.approvals?.tickets?.at),
       },
       gate,
+      review: reviewView(root, id),
     });
   }
   return tasks.sort((a, b) => a.id.localeCompare(b.id));
