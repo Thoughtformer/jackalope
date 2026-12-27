@@ -33,7 +33,7 @@ export const KNOWN_PROFILE_KEYS = [
   'verify_command', 'agents', 'owned_paths', 'protected_paths',
   'require_verify_before_merge', 'layout', 'team', 'project',
 ];
-export const TEAM_ROLES = ['orchestrator', 'planner', 'builder', 'explorer', 'reviewer'];
+export const TEAM_ROLES = ['orchestrator', 'planner', 'builder', 'explorer', 'reviewer', 'scout'];
 const KNOWN_TEAM_KEYS = [...TEAM_ROLES, 'workflow', 'routes', 'backup', 'enabled'];
 // Built-in spellings that name the same agent (profile says `agy`, routes say `gemini`).
 const AGENT_ALIASES = { gemini: 'agy' };
@@ -63,7 +63,10 @@ function parseTeam(rawTeam, agents, registry) {
   }
   for (const role of TEAM_ROLES) {
     const v = rawTeam[role];
-    if (v === undefined) { team[role] = null; continue; }
+    if (v === undefined) {
+      if (role !== 'scout') team[role] = null;
+      continue;
+    }
     if (typeof v !== 'string' || !v.trim() || v.length > 64) {
       throw new Error(`Invalid team.${role} in jackalope.toml: expected an agent id string.`);
     }

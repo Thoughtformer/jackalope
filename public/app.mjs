@@ -1,7 +1,7 @@
 import { createWorkbenchPanes, createWorkbenchUi, defaultLogoChroma, logoChromaValue, noticeLifetime, setLogoChroma, startVersionHistory, syncTerminalTheme, versionHistoryMessage } from './ui-tools.mjs';
 import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
-import { createAlertController } from './alerts.mjs';
+import { alertAgentId, createAlertController } from './alerts.mjs';
 import { createInfoPopover, showInstallGitDialog, workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
 import { NO_AGENT_DETECTED_NOTE, hasDetectedAgent } from './guided-setup-logic.mjs';
@@ -289,6 +289,8 @@ function windowFor(entry, period) {
     const lowest = windows.reduce((best, w) => (w.remainingPercent < best.remainingPercent ? w : best), windows[0]);
     return { percent: lowest.remainingPercent, resetAt: lowest.resetAt ?? null };
   }
+  // A provider that reports timed windows has no figure for a period it has none for.
+  if (list(entry?.windows).some((w) => w.durationMinutes) && !entry?.limited) return { percent: null, resetAt: null };
   const percent = Number.isFinite(entry?.remaining) ? entry.remaining : entry?.limited ? 0 : null;
   return { percent, resetAt: entry?.resetAt ?? null };
 }
@@ -618,7 +620,7 @@ function queueUsageAlerts(alerts) {
   if (!alert) return;
   if (alert !== previousAlert) {
     alertAttention(banner);
-    alertController.fireAlert('quota', banner);
+    alertController.fireAlert('quota', banner, alertAgentId(alert.id));
   }
   const handoff = button('Create handoff', () => {
     createUsageHandoff(alert);

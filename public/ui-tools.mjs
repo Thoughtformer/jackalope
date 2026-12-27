@@ -1026,6 +1026,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         const { pane, account } = entry;
         const row = button('', () => focusDogie(entry));
         row.className = 'sidebar-row dogie-row';
+        if (entry.needs) row.dataset.attention = '';
         if (account) row.dataset.accountId = account;
         else row.dataset.agentId = entry.agent;
         if (entry.current) row.setAttribute('aria-current', 'true');
@@ -1088,7 +1089,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       icon.replaceWith(paneMark(agent, running));
     }
     leaf.section.querySelector('.pane-name').textContent = agentLabels[agent] ?? (leaf.pane.label || 'Terminal');
-    leaf.section.querySelector('.pane-attention').hidden = !state?.agent || !state.attention;
+    const needsAttention = Boolean(state?.agent && state.attention);
+    leaf.section.querySelector('.pane-attention').hidden = !needsAttention;
+    leaf.section.toggleAttribute('data-attention', needsAttention);
     leaf.section.querySelector('.terminal-jackalope')?.setAttribute('data-running', String(running));
     const group = groupFor(leaf.pane);
     const groupHeader = leaf.section.closest('.pane-group')?.querySelector(':scope > .pane-header');
@@ -2310,7 +2313,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
 
   function updateTabLabels(group) {
     const showYolo = showPermissionBypassBadge();
-    for (const { pane, select, title, attention, close } of groupViews.get(group) ?? []) {
+    for (const { pane, tab, select, title, attention, close } of groupViews.get(group) ?? []) {
       const session = paneSession(pane);
       const state = terminalAgents.get(session);
       const agent = state?.agent ?? pane.startedAgent;
@@ -2349,7 +2352,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       } else {
         existingYolo?.remove();
       }
-      attention.hidden = !state?.attention;
+      const needsAttention = Boolean(state?.attention);
+      attention.hidden = !needsAttention;
+      tab.toggleAttribute('data-attention', needsAttention);
     }
     const firstSelect = groupViews.get(group)?.[0]?.select;
     const strip = firstSelect?.closest('.terminal-group-tabs');
@@ -2412,7 +2417,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) showTabMenu(event, group, pane);
         });
         strip.append(tab);
-        return { pane, select, title, attention, close };
+        return { pane, tab, select, title, attention, close };
       });
       groupViews.set(group, entries);
       updateTabLabels(group);

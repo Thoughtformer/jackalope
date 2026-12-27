@@ -106,7 +106,7 @@ test('quota retains native provider windows and avoids substituting turn token c
 });
 
 test('manual providers stay as handoffs and cannot fall through to an execution CLI', async () => {
-  const manual = await readProviderQuota('grok');
+  const manual = await readProviderQuota('grok', { launcher: async () => ({ code: 1, stdout: '' }) });
   assert.equal(manual.status, 'unknown');
   assert.equal(manual.remainingPercent, null);
   assert.match((await runProvider({ providerId: 'claude', prompt: 'Review', cwd: process.cwd() })).error, /manual browser/i);

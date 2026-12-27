@@ -8,7 +8,7 @@ import { runVerifyCommand } from './verify.mjs';
 import { inspectManagedFile, readLock } from './mux/kit.mjs';
 import { DEFAULT_PROTECTED_PATHS, TEAM_ROLES, loadProjectProfile, normalizeAgentId, parseProjectProfile } from './project-profile.mjs';
 
-export const ROLE_LABELS = { orchestrator: 'Orchestrator', planner: 'Planner', builder: 'Builder', explorer: 'Explorer', reviewer: 'Reviewer' };
+export const ROLE_LABELS = { orchestrator: 'Orchestrator', planner: 'Planner', builder: 'Builder', explorer: 'Explorer', reviewer: 'Reviewer', scout: 'Scout' };
 // Charters live inside the project (.agent/roles) so the agent can actually read them, and so one
 // project's copy can never leak into, or be changed by, another project.
 export const ROLE_FILES = {
@@ -17,6 +17,7 @@ export const ROLE_FILES = {
   builder: '.agent/roles/builder.md',
   explorer: '.agent/roles/explorer.md',
   reviewer: '.agent/roles/reviewer.md',
+  scout: '.agent/roles/scout.md',
 };
 const KIT_ROLES = fileURLToPath(new URL('../kit/roles', import.meta.url));
 const KIT_WORKFLOWS = fileURLToPath(new URL('../kit/workflows', import.meta.url));
@@ -175,7 +176,7 @@ export function resolveTeam({ profile, allocation = null, registry = null, paneA
     let agent = null; let rule = 'unassigned'; let why = `No agent is assigned to ${ROLE_LABELS[role]}.`;
     if (pane) { agent = pane; rule = 'pane'; why = 'Chosen by a pane assignment in the app (highest priority).'; }
     else if (team?.[role]) { agent = team[role]; rule = 'team'; why = '[team] in jackalope.toml.'; }
-    else {
+    else if (role !== 'scout') {
       const routed = allocationRouteFor(role, allocation, registry);
       if (routed) { agent = routed; rule = 'allocation'; why = `[routes] ${ROLE_TASKS[role]} in allocation.toml.`; }
       else if (defaults[role]) { agent = defaults[role]; rule = 'default'; why = 'Default from the project agents list.'; }
@@ -217,11 +218,17 @@ export function recommendTeam(available) {
   const team = {};
   const backup = {};
   for (const role of TEAM_ROLES) {
+    if (role === 'scout') continue;
     let candidates = order(role);
     if (role === 'reviewer' && team.builder && ids.length >= 2) candidates = candidates.filter((id) => id !== team.builder);
     team[role] = role === 'planner' && team.orchestrator ? team.orchestrator : (candidates[0] ?? null);
     backup[role] = order(role).filter((id) => id !== team[role] && !(role === 'reviewer' && id === team.builder && ids.length >= 2))[0] ?? null;
   }
+  const assigned = new Set(Object.values(team));
+  team.scout = ids.includes('grok') ? 'grok' : (ids.slice(3).find((id) => !assigned.has(id)) ?? null);
+  backup.scout = team.scout
+    ? (ids.find((id) => id !== team.scout && ['claude', 'codex', 'agy', 'gemini', 'grok'].includes(id)) ?? null)
+    : null;
   return { team, backup };
 }
 
@@ -404,7 +411,7 @@ export function buildMusterRoster({ roles, project, profile }) {
     '',
     '| Role | Agent | Backup | Charter |',
     '|---|---|---|---|',
-    ...TEAM_ROLES.map(row),
+    ...TEAM_ROLES.filter((role) => role !== 'scout' || roles.scout?.agent).map(row),
     '',
     '## Who is who',
     ...whoIsWho(roles),

@@ -114,6 +114,13 @@ function searchDirectoriesForProvider(providerId, name, platform = process.platf
       result.push(expanded);
     }
   }
+  if (providerId === 'grok' || name === 'grok') {
+    const homeBin = expandKnownPath(platform === 'win32' ? '%USERPROFILE%/.grok/bin' : '~/.grok/bin', platform);
+    if (homeBin) {
+      const key = platform === 'win32' ? homeBin.toLowerCase() : homeBin;
+      if (!seen.has(key)) result.push(homeBin);
+    }
+  }
   return result;
 }
 
@@ -456,6 +463,17 @@ export function decodeGeminiQuota(providerId, payload, now = new Date(), model =
   return quotaSummary(providerId, windows, now, group);
 }
 
+export function decodeGrokQuota(providerId, payload, now = new Date()) {
+  const used = payload?.status === 'ok' ? payload.usedPercent : undefined;
+  if (!validPercentage(used)) return quotaSummary(providerId, [], now, providerId);
+  const plan = typeof payload.plan === 'string' ? payload.plan.trim() : '';
+  const windows = [{
+    id: 'plan', group: providerId, label: plan || 'Grok', durationMinutes: payload.period === 'weekly' ? 10080 : null,
+    remainingPercent: 100 - used, resetAt: isoReset(payload.resetsAt),
+  }];
+  return quotaSummary(providerId, windows, now, providerId);
+}
+
 function quotaSummary(providerId, windows, now, selectedGroup, details = {}) {
   const relevant = windows.filter(({ group, resetAt }) => group === selectedGroup && (!resetAt || Date.parse(resetAt) > +now));
   const remainingPercent = relevant.length ? Math.min(...relevant.map((window) => window.remainingPercent)) : null;
@@ -484,6 +502,12 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
           ['account/rateLimits/read', {}], ['account/usage/read', {}],
         ]);
         return decodeCodexQuota(providerId, data['account/rateLimits/read'], data['account/usage/read'], now);
+      }
+    } else if (providerId === 'grok') {
+      const command = findProviderBinary(providerId);
+      if (command) {
+        const result = await launcher(command, ['usage', '--json'], { timeout: 15000 });
+        if (result?.code === 0) return decodeGrokQuota(providerId, parseJson(result.stdout), now);
       }
     } else {
       const registry = candidateRegistry ?? (candidate ? { binaryFor: () => candidate.binary } : loadTrustedRegistry());

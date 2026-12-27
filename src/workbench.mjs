@@ -1662,7 +1662,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     // The Roles library "R" button: put the role's charter in the project and tell the running agent to read it.
     'tool.roleSend': ({ rangeId, sessionId, role }) => {
       const session = sessions.get(sessionId);
-      const roleKey = { orchestrator: 'orchestrator', 'planner-checker': 'planner', planner: 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' }[role];
+      const roleKey = role === 'planner-checker' ? 'planner' : TEAM_ROLES.find((id) => id === role);
       if (!session?.active || !session.agent) throw fault(404, 'That agent is not running in a terminal.');
       if (!roleKey) return { sent: false, reason: 'This role has no built-in charter to deliver.' };
       const root = rangeRoot(rangeId);

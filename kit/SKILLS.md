@@ -14,6 +14,7 @@ Call a skill as `/jackalope:name` in Claude Code, `$name` in Codex and local mod
 | Goal agreed, needs a spec and tasks | `blaze` |
 | Anything people will see | `antlers` |
 | Verified work needs review | `showdown` |
+| A new model or agent appeared, or which one should do a job | `scout` |
 | Existing tangled project | `tuneup` |
 | Disordered folder, then missing git history | `corral`, then `backtrail` |
 | Work accepted, or a mistake repeated | `campfire` |

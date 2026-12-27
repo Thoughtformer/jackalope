@@ -28,8 +28,53 @@ export const AGENT_SOUNDS = Object.freeze({
   lmstudio: [{ wave: 'triangle', start: 0, length: 0.2, frequency: 587.33, gain: 0.1, filter: 1600 }, { wave: 'triangle', start: 0.12, length: 0.2, frequency: 739.99, gain: 0.1, filter: 1600 }, { wave: 'triangle', start: 0.24, length: 0.25, frequency: 880, gain: 0.1, filter: 1600 }],
 });
 
-export function agentSound(agentId) {
-  return Object.hasOwn(AGENT_SOUNDS, agentId) ? AGENT_SOUNDS[agentId] : null;
+export const AGENT_ALERT_SOUNDS = Object.freeze({
+  claude: Object.freeze({
+    attention: AGENT_SOUNDS.claude,
+    finished: [{ wave: 'sine', start: 0, length: 0.14, frequency: 523.25, gain: 0.09 }, { wave: 'sine', start: 0.11, length: 0.2, frequency: 659.25, gain: 0.09 }],
+    quota: [{ wave: 'sine', start: 0, length: 0.3, frequency: 293.66, gain: 0.09 }, { wave: 'sine', start: 0.26, length: 0.36, frequency: 246.94, gain: 0.09 }],
+  }),
+  codex: Object.freeze({
+    attention: AGENT_SOUNDS.codex,
+    finished: [{ wave: 'square', start: 0, length: 0.055, frequency: 784, gain: 0.055, filter: 1500 }, { wave: 'square', start: 0.07, length: 0.08, frequency: 1046.5, gain: 0.055, filter: 1500 }],
+    quota: [{ wave: 'square', start: 0, length: 0.14, frequency: 523.25, gain: 0.05, filter: 1500 }, { wave: 'square', start: 0.2, length: 0.18, frequency: 392, gain: 0.05, filter: 1500 }],
+  }),
+  agy: Object.freeze({
+    attention: AGENT_SOUNDS.agy,
+    finished: [{ wave: 'sine', start: 0, length: 0.32, frequency: 587.33, glide: 880, gain: 0.09, attack: 0.08 }],
+    quota: [{ wave: 'sine', start: 0, length: 0.68, frequency: 330, glide: 220, gain: 0.09, attack: 0.22 }],
+  }),
+  gemini: Object.freeze({
+    attention: AGENT_SOUNDS.gemini,
+    finished: [{ wave: 'sine', start: 0, length: 0.24, frequency: 587.33, gain: 0.055, detune: -4 }, { wave: 'sine', start: 0, length: 0.24, frequency: 880, gain: 0.055, detune: 4 }],
+    quota: [{ wave: 'sine', start: 0, length: 0.56, frequency: 329.63, gain: 0.055, detune: -4 }, { wave: 'sine', start: 0.12, length: 0.52, frequency: 246.94, gain: 0.055, detune: 4 }],
+  }),
+  grok: Object.freeze({
+    attention: AGENT_SOUNDS.grok,
+    finished: [{ wave: 'sawtooth', start: 0, length: 0.1, frequency: 600, glide: 800, gain: 0.05, filter: 1800 }, { wave: 'sine', start: 0.11, length: 0.14, frequency: 1000, gain: 0.08 }],
+    quota: [{ wave: 'sawtooth', start: 0, length: 0.28, frequency: 420, glide: 210, gain: 0.05, filter: 1800 }, { wave: 'sine', start: 0.32, length: 0.32, frequency: 260, gain: 0.08 }],
+  }),
+  aider: Object.freeze({
+    attention: AGENT_SOUNDS.aider,
+    finished: [{ wave: 'triangle', start: 0, length: 0.08, frequency: 330, gain: 0.09 }, { wave: 'triangle', start: 0.1, length: 0.14, frequency: 440, gain: 0.09 }],
+    quota: [{ wave: 'triangle', start: 0, length: 0.22, frequency: 196, gain: 0.09 }, { wave: 'triangle', start: 0.28, length: 0.28, frequency: 146.83, gain: 0.09 }],
+  }),
+  ollama: Object.freeze({
+    attention: AGENT_SOUNDS.ollama,
+    finished: [{ wave: 'sine', start: 0, length: 0.18, frequency: 360, glide: 480, gain: 0.09 }, { wave: 'sine', start: 0.16, length: 0.16, frequency: 480, gain: 0.08 }],
+    quota: [{ wave: 'sine', start: 0, length: 0.34, frequency: 260, glide: 200, gain: 0.09 }, { wave: 'sine', start: 0.38, length: 0.36, frequency: 220, glide: 170, gain: 0.09 }],
+  }),
+  lmstudio: Object.freeze({
+    attention: AGENT_SOUNDS.lmstudio,
+    finished: [{ wave: 'triangle', start: 0, length: 0.14, frequency: 659.25, gain: 0.08, filter: 1600 }, { wave: 'triangle', start: 0.1, length: 0.2, frequency: 880, gain: 0.08, filter: 1600 }],
+    quota: [{ wave: 'triangle', start: 0, length: 0.28, frequency: 392, gain: 0.08, filter: 1600 }, { wave: 'triangle', start: 0.24, length: 0.34, frequency: 329.63, gain: 0.08, filter: 1600 }],
+  }),
+});
+
+export function agentSound(agentId, type = 'attention') {
+  if (!Object.hasOwn(AGENT_ALERT_SOUNDS, agentId)) return null;
+  const sounds = AGENT_ALERT_SOUNDS[agentId];
+  return Object.hasOwn(sounds, type) ? sounds[type] : null;
 }
 
 export function alertAgentId(agentId) {
@@ -52,7 +97,7 @@ function defaultAlertSettings() {
   for (const id of Object.keys(ALERT_TYPES)) {
     types[id] = { soundEnabled: true, flashEnabled: true, volume: 0.7, custom: false, displayName: '' };
   }
-  return { soundsEnabled: false, flashesEnabled: true, types };
+  return { soundsEnabled: true, flashesEnabled: true, types };
 }
 
 export function readAlertSettings() {
@@ -112,7 +157,8 @@ export function createAlertController({ post, tell }) {
   function playSynthesized(type, volume, agentId, complete = () => {}) {
     const ctx = ensureAudio();
     if (!ctx) { complete(); return; }
-    const notes = type === 'attention' ? agentSound(agentId) : null;
+    const normalized = alertAgentId(agentId);
+    const notes = normalized ? agentSound(normalized, type) : null;
     if (notes) {
       const now = ctx.currentTime;
       activePlays += 1;
@@ -169,10 +215,11 @@ export function createAlertController({ post, tell }) {
     if (!Object.hasOwn(ALERT_TYPES, type)) { complete(); return; }
     const now = Date.now();
     if (activePlays >= 3) { complete(); return; }
+    const cooldownKey = agentId ? `${type}:${agentId}` : type;
     if (!force) {
-      if (now - (lastPlayedAt.get(type) ?? 0) < 2000) { complete(); return; }
+      if (now - (lastPlayedAt.get(cooldownKey) ?? 0) < 2000) { complete(); return; }
     }
-    lastPlayedAt.set(type, now);
+    lastPlayedAt.set(cooldownKey, now);
     const settings = readAlertSettings();
     const cfg = settings.types[type];
     if (cfg?.custom) {
@@ -254,9 +301,10 @@ export function createAlertController({ post, tell }) {
     const settings = readAlertSettings();
     const cfg = settings.types[type];
     if (!cfg) return;
+    const normalizedAgent = alertAgentId(agentId);
     if (settings.soundsEnabled && cfg.soundEnabled) {
-      if (type === 'attention') queueAttention(cfg.volume, agentId);
-      else void playSound(type, cfg.volume);
+      if (type === 'attention') queueAttention(cfg.volume, normalizedAgent);
+      else void playSound(type, cfg.volume, false, normalizedAgent);
     }
     if (settings.flashesEnabled && cfg.flashEnabled && paneElement) {
       flashElement(type, paneElement);

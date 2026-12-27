@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "rules": {
+    "A": "Independent measurement published as raw, dated files. May justify a suggestion that costs more.",
+    "B": "Independent ranking read from a page. Supports a suggestion only together with A, or for its own field.",
+    "C": "The maker's own documentation. Says what a model is designed for, never that it beats another.",
+    "staleAfterDays": 90,
+    "demote": "Move a source down a level after two refreshes where it was unreachable, published nothing new within staleAfterDays, or a figure did not match its own raw data.",
+    "admit": "A new source needs to be independent of the models it ranks, public, dated, with a described method. The user approves it."
+  },
+  "sources": [
+    { "id": "terminal-bench", "level": "A", "measures": "building and terminal work; score, margin, cost, tokens, time", "url": "https://api.github.com/repos/harbor-framework/terminal-bench/contents/leaderboard/submissions", "home": "https://github.com/harbor-framework/terminal-bench" },
+    { "id": "swe-bench", "level": "A", "measures": "fixing real repository bugs; check the date of each run", "url": "https://api.github.com/repos/SWE-bench/experiments/contents/evaluation/verified", "home": "https://github.com/SWE-bench/experiments" },
+    { "id": "arena-webdev", "level": "B", "measures": "web interface design, by human vote", "url": "https://arena.ai/leaderboard/code/webdev", "needsBrowser": true },
+    { "id": "aider-polyglot", "level": "B", "measures": "code editing; nothing new since 2025, so stale", "url": "https://raw.githubusercontent.com/Aider-AI/aider/main/aider/website/_data/polyglot_leaderboard.yml" },
+    { "id": "anthropic", "level": "C", "url": "https://platform.claude.com/docs/en/about-claude/models/overview" },
+    { "id": "openai", "level": "C", "url": "https://developers.openai.com/codex/models" },
+    { "id": "google", "level": "C", "url": "https://ai.google.dev/gemini-api/docs/models" },
+    { "id": "xai", "level": "C", "url": "https://docs.grok.com/developers/models.md" },
+    { "id": "qwen", "level": "C", "url": "https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct/raw/main/README.md" },
+    { "id": "deepseek", "level": "C", "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/raw/main/README.md" },
+    { "id": "mistral", "level": "C", "url": "https://huggingface.co/mistralai/Devstral-Small-2-24B-Instruct-2512/raw/main/README.md" },
+    { "id": "gpt-oss", "level": "C", "url": "https://huggingface.co/openai/gpt-oss-20b/raw/main/README.md" }
+  ],
+  "gaps": ["No independent measure of leading a team, planning, reviewing code or exploring a large repository.", "No current test result for Grok Build."]
+}
