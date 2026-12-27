@@ -90,7 +90,7 @@ export function providerAlertAgentId(providerId) {
   return alertAgentId(id);
 }
 
-const AGENT_SOUND_NAMES = { claude: 'Claude', codex: 'Codex', agy: 'Google Antigravity', gemini: 'Gemini', grok: 'Grok Build', aider: 'Aider', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
+const AGENT_SOUND_NAMES = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini', grok: 'Grok Build', aider: 'Aider', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
 
 export const MAX_ALERT_SOUND_BYTES = 512 * 1024;
 export const MAX_ALERT_SOUND_SECONDS = 10;

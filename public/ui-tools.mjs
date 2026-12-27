@@ -55,7 +55,7 @@ import {
   workflowRequirementsDialog,
 } from './agent-dialogs.mjs';
 import { showProjectTeamDialog } from './project-team-dialog.mjs';
-import { showStageViewDialog } from './stage-view.mjs';
+import { showStageViewDialog, mountTasksPane } from './stage-view.mjs';
 import { SKILL_PACK_OPTIONS } from './guided-setup-logic.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
@@ -796,7 +796,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const tasksBtn = button('Tasks', () => {
     const range = activeRange();
     if (!range) return;
-    return showStageViewDialog({ folderName: range.name, rangeId: range.id, post, tell });
+    return showStageViewDialog({ folderName: range.name, rangeId: range.id, post, tell, openPane: () => addPane(newPane('tasks')) });
   });
   tasksBtn.className = 'btn btn-compact dogie-tasks-btn';
   tasksBtn.hidden = true;
@@ -1599,7 +1599,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     const target = group ?? pane;
     const types = element('div', 'Set pane to', 'pane-menu-label');
     menu.append(types);
-    for (const kind of ['Terminal', 'Chat', 'Files', 'Editor', 'Preview', 'Changes', 'Log Editor', 'Compare', 'Ledger']) {
+    for (const kind of ['Terminal', 'Chat', 'Files', 'Editor', 'Preview', 'Changes', 'Log Editor', 'Compare', 'Ledger', 'Tasks']) {
       const type = kind === 'Log Editor' ? 'log-editor' : kind.toLowerCase();
       menu.append(button(kind, () => setPane(pane, type)));
     }
@@ -2686,6 +2686,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       Object.assign(leaf, logEditorPane(section, rangeId));
     } else if (node.kind === 'compare') {
       Object.assign(leaf, mountRacePane({ section, element, button, safe, post, tell }));
+    } else if (node.kind === 'tasks') {
+      const folderName = data.ranges.find((range) => range.id === rangeId)?.name ?? '';
+      Object.assign(leaf, mountTasksPane({ section, folderName, rangeId, post, tell }));
     } else if (node.kind === 'ledger') {
       Object.assign(leaf, mountLedgerPane({ section, element, button, safe, post }));
     } else if (contents[node.kind]) {

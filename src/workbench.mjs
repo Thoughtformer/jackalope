@@ -34,7 +34,7 @@ import { resolveAgentHandbookPath, userDataDir } from './version.mjs';
 
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
-const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview', 'compare', 'ledger']);
+const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview', 'compare', 'ledger', 'tasks']);
 const TERMINAL_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const validId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id);
 
@@ -1601,6 +1601,19 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     'tool.gateReceipt': ({ rangeId, id }) => {
       try { return receiptView(rangeRoot(rangeId), id); }
       catch (error) { throw fault(400, error.message); }
+    },
+    // Cheap "has anything changed?" for the Tasks pane, which must not rebuild the list on a timer.
+    'tool.gateTasksStamp': ({ rangeId }) => {
+      const root = rangeRoot(rangeId);
+      const parts = [];
+      for (const folder of [join(root, '.agent', 'tasks'), join(root, '.jackalope', 'gate')]) {
+        let names = [];
+        try { names = readdirSync(folder).sort(); } catch {}
+        for (const name of names) {
+          try { parts.push(`${name}:${statSync(join(folder, name)).mtimeMs}`); } catch {}
+        }
+      }
+      return { stamp: parts.join('|') };
     },
     'tool.gateProjectMoved': ({ rangeId, confirmed }) => {
       if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');

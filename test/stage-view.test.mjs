@@ -129,7 +129,7 @@ test('2. stageViewGet lists only tasks with Stage lines, never records acceptanc
 
   const view = await wb.handle('tool.stageViewGet', {});
   assert.equal(view.isEngineeringLoop, true);
-  assert.deepEqual(view.tasks.map((x) => x.id), ['t-full', 't-ready']);
+  assert.deepEqual(view.tasks.map((x) => x.id).sort(), ['t-full', 't-ready']);
   const readyTask = view.tasks.find((x) => x.id === 't-ready');
   assert.equal(readyTask.gate.ok, true);
   assert.equal(readyTask.gate.status, 'ready');

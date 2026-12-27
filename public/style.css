@@ -2419,13 +2419,33 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .stage-skills-section h4, .stage-tasks-section h4 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .stage-hint { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
 .stage-skill-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
-.stage-task-card { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
-.stage-task-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px; }
+.tasks-pane-body { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 8px; }
+.stage-list { list-style: none; margin: 0; padding: 0; }
+.stage-item { --tone: var(--muted); position: relative; padding-left: 16px; border-bottom: 1px solid var(--line); }
+.stage-item::before { content: ''; position: absolute; left: 2px; top: 13px; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
+.stage-tone-ok, .stage-tone-ready { --tone: var(--phosphor); }
+.stage-tone-need, .stage-tone-stale { --tone: var(--attention); }
+.stage-tone-fail { --tone: var(--problem); }
+.stage-task-card { border: 0; margin: 0; padding: 7px 0; }
+.stage-task-card[open] { padding-bottom: 12px; }
+.stage-task-head { display: grid; gap: 2px; cursor: pointer; list-style: none; color: var(--ink); }
+.stage-task-head::-webkit-details-marker { display: none; }
+.stage-task-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 13px; }
+.stage-why { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.stage-task-facts { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11px; color: var(--muted); }
+.stage-when { color: var(--ink); font-variant-numeric: tabular-nums; }
+.stage-line { color: var(--tone); }
+.stage-events { list-style: none; margin: 6px 0; padding: 0 0 0 8px; border-left: 2px solid var(--line); font-size: 11px; color: var(--muted); }
+.stage-older, .stage-extras { border: 0; margin-top: 10px; padding: 0; }
+.stage-older > summary, .stage-extras > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .stage-meta { font-size: 12px; color: var(--muted); }
 .stage-badge { margin-left: auto; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--line); }
 .stage-badge-ok { color: var(--phosphor-ink); background: var(--phosphor); border-color: var(--phosphor); }
 .stage-badge-fail { color: var(--problem); border-color: var(--problem); }
 .stage-badge-muted { color: var(--muted); }
+.stage-badge-ready { color: var(--phosphor); border-color: var(--phosphor); }
+.stage-badge-need { color: var(--background); background: var(--attention); border-color: var(--attention); }
+.stage-badge-stale { color: var(--attention); border-color: var(--attention); }
 .stage-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
 .stage-chip { padding: 2px 6px; border-radius: 4px; font-size: 11px; background: var(--surface-raised); border: 1px solid var(--line); color: var(--ink); }
 .stage-chip-skipped { color: var(--muted); }

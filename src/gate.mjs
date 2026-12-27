@@ -4,7 +4,17 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { insideTemp, intact, keyStatus, sealed } from './seal.mjs';
-import { git, hasOwnRepository } from './git-workspace.mjs';
+import { git as runGit, hasOwnRepository as findOwnRepository } from './git-workspace.mjs';
+
+// Set only while the task list is built: the same question to git is then asked once.
+let asked = null;
+const once = (key, ask) => {
+  if (!asked) return ask();
+  if (!asked.has(key)) asked.set(key, ask());
+  return asked.get(key);
+};
+const git = (root, args, options) => once(JSON.stringify([root, args]), () => runGit(root, args, options));
+const hasOwnRepository = (root) => once(`own:${root}`, () => findOwnRepository(root));
 import { redactSecrets } from './guards.mjs';
 import { loadProjectProfile, normalizeAgentId } from './project-profile.mjs';
 import { globToRegExp, listProjectFiles, resolveTeam } from './project-team.mjs';
@@ -1428,7 +1438,46 @@ function riskReasons(root, task, record, id) {
   return reasons;
 }
 
+/** A line of a task file such as "Why: ...", or ''. */
+const taskLine = (text, name) => text.match(new RegExp(`^\\s*${name}:[ \\t]*(.+)$`, 'im'))?.[1].trim() ?? '';
+
+/** The task file's "Why:" or "Goal:" line, else its first sentence of prose, kept short. */
+function taskWhy(text) {
+  const prose = () => text.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^(?:[#\-*>|`]|[A-Za-z][A-Za-z_ -]{0,30}:)/.test(l)) ?? '';
+  const why = redactProse(taskLine(text, 'Why') || taskLine(text, 'Goal') || prose());
+  return why.length > 90 ? `${why.slice(0, 89).trimEnd()}…` : why;
+}
+
+/** What happened to a task and when, oldest first, from the records themselves. */
+function taskEvents(record) {
+  const outcome = (r) => (r.passed ? 'passed' : 'failed');
+  return [
+    record.ask && [record.ask.at, 'Request read back', record.ask.by],
+    record.ask?.settledAt && [record.ask.settledAt, 'Plan settled', 'you'],
+    record.frozenAcceptance && [record.frozenAcceptance.at, 'Checks frozen', ''],
+    record.checks && [record.checks.at, 'Checks written', record.checks.by],
+    record.verify && [record.verify.at, `Tests ${outcome(record.verify)}`, ''],
+    ...(record.reviews ?? (record.review ? [record.review] : [])).map((r) => [r.at, `Review: ${r.verdict ?? 'recorded'}`, r.by]),
+    ...Object.entries(record.approvals ?? {}).map(([stage, a]) => [a.at, `Approved ${stage}`, 'you']),
+    record.accepted && [record.accepted.at, 'Accepted', ''],
+  ].filter((e) => e && Date.parse(e[0])).map(([at, what, by]) => ({ at, what, by: by ?? '' }))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/** Who asked for the work: the task file if it says, else the team's orchestrator. */
+function orderedBy(root, text, task) {
+  const named = redactProse(taskLine(text, 'Ordered by'));
+  if (named) return { name: named, fromTeam: false };
+  const { orchestrator } = insiders(root, task);
+  return orchestrator ? { name: orchestrator, fromTeam: true } : null;
+}
+
 export function listGateTasks(root) {
+  asked = new Map();
+  try { return buildTaskList(root); } finally { asked = null; }
+}
+
+function buildTaskList(root) {
   const dir = join(root, '.agent', 'tasks');
   if (!existsSync(dir)) return [];
   let entries = [];
@@ -1444,8 +1493,15 @@ export function listGateTasks(root) {
     if (!parsed.stages.size) continue;
     const record = readGateRecord(root, id);
     const gate = checkGate(root, id, { readOnly: true });
+    const events = taskEvents(record);
+    let at = events.at(-1)?.at ?? null;
+    if (!at) { try { at = statSync(join(dir, entry.name)).mtime.toISOString(); } catch {} }
     tasks.push({
       id,
+      at,
+      events,
+      why: taskWhy(text),
+      orderedBy: orderedBy(root, text, parsed),
       path: parsed.path,
       builder: parsed.builder,
       blockedBy: parsed.blockedBy,
@@ -1464,5 +1520,6 @@ export function listGateTasks(root) {
       ...secondOpinions(readGateRecord(root, id), settled(root, id, readGateRecord(root, id))),
     });
   }
-  return tasks.sort((a, b) => a.id.localeCompare(b.id));
+  // Newest first.
+  return tasks.sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || a.id.localeCompare(b.id));
 }

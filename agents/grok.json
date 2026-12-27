@@ -5,7 +5,7 @@
   "mode": "cli",
   "protocol": "pty",
   "binary": "grok",
-  "launchArgs": [],
+  "launchArgs": ["--permission-mode", "default"],
   "exitCommand": "/exit",
   "bannerPattern": "Grok",
   "url": "https://grok.com/",
