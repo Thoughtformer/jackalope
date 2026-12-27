@@ -12,7 +12,7 @@ function readJsonVersion(file) {
   }
 }
 
-function compareSemver(a, b) {
+export function compareSemver(a, b) {
   const pa = a.split('.').map((n) => Number.parseInt(n, 10) || 0);
   const pb = b.split('.').map((n) => Number.parseInt(n, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
@@ -141,7 +141,8 @@ export function detectJackalopeSkillVersions({ homeDir = homedir() } = {}) {
   return {
     claude: claude ?? 'not found',
     grok: claude ?? findPlugin(join(homeDir, '.grok', 'plugins'), 3, 'jackalope') ?? 'not found',
-    gemini: detectGeminiVersion(homeDir, ['trailhead', 'antlers']) ?? 'not found',
+    // Gemini copies carry no version; a copy without blaze predates 0.3.0.
+    gemini: detectGeminiVersion(homeDir, ['trailhead', 'antlers']) ? (detectGeminiVersion(homeDir, ['blaze', 'showdown']) ?? '0.2.0') : 'not found',
     codex: readLatestCacheVersion(join(homeDir, '.codex', 'plugins', 'cache', 'jackalope', 'jackalope')) ?? 'not found',
     agy: agy ?? 'not found',
   };

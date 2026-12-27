@@ -21,7 +21,7 @@ Nothing leaves your computer except requests to the AI tools you choose and an o
 
 Pick what matches how you want to work — Jackalope never forces a workflow or a multi-agent setup:
 
-- **Start a brand-new project or open an existing folder:** Click **+** beside **Ranges** → choose **New project** or **Open existing**. After setup, read the **next-step recommendation card** (it suggests one skill and waits for you; nothing runs automatically). See [New project, next-step recommendations, and the eight Jackalope skills](#new-project-next-step-recommendations-and-the-eight-jackalope-skills).
+- **Start a brand-new project or open an existing folder:** Click **+** beside **Ranges** → choose **New project** or **Open existing**. After setup, read the **next-step recommendation card** (it suggests one skill and waits for you; nothing runs automatically). See [New project, next-step recommendations, and the twelve Jackalope skills](#new-project-next-step-recommendations-and-the-eight-jackalope-skills).
 - **Just use terminals, files, and chats with no workflow at all:** Leave **Orchestration** off (in the Dogies sidebar or **Project team**), pick the `focus` or `flow-state` layout, and use any pane you like. See [Layouts](#11-layouts).
 - **Work alone with one AI agent:** Assign that agent in **Project team** (or skip team setup). If you use the Engineering loop, a one-agent team can pass review in a fresh session with `jackalope gate review <id> --by <agent> --standards pass --spec pass --self`. See [Engineering loop and evidence gate](#25-engineering-loop-and-evidence-gate).
 - **Work with several agents (with backups and side-by-side compare):** Open **Project team → Use recommended team → Save → Muster team**, or open a **Compare** pane to run 2–4 agents on the same task in isolated Git copies. See [The team template (roles and workflow)](#7-the-team-template-roles-and-workflow) and [Roles, backups and lean mode](#24-roles-backups-and-lean-mode).
@@ -543,8 +543,9 @@ Missing manifests show `not found`.
 | [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) | Planning, specs, tickets, test-first building, review | Claude Code, Codex, Antigravity, Grok Build, Gemini CLI |
 | [pstack](https://github.com/cursor/plugins/tree/main/pstack) by poteto (MIT) | Rigorous investigate, design, verify and review playbooks | Claude Code, Codex, Antigravity (Grok Build uses Claude Code's copy) |
 
-- **Using them together:** start with `trailhead`, shape ideas with `kindling` and `roundup`, build with Matt Pocock's skills, and reach for pstack when a problem needs more rigor. Leave `setup-pstack` alone if you use Jackalope's roles and routing, which already decide who does what.
-- **In the Engineering loop:** pstack is never required. The loop suggests `how` and `why` when facts about existing code are missing, and `architect` (one design) for new module boundaries. You start these yourself, for example `/pstack:how` in Claude Code.
+- **The Jackalope path:** `trailhead`, `kindling`, `roundup`, `blaze`, build (Matt Pocock's `tdd`), `showdown`, `campfire`; `tracker` for how and why. In Claude Code, type `/jackalope:name`.
+- **Their way instead:** turn **Orchestration** off and use Matt Pocock's or pstack's skills as their authors intended. Both stay installed and unchanged.
+- **In the Engineering loop:** the loop uses `tracker`, `blaze`, `showdown` and `campfire`. pstack and the matching Matt Pocock skills are used only when you start them.
 - **Know before you tick pstack:** it is large (about 60 skills), and some modes keep working without stopping to ask. Keep your agent's permission prompts on.
 - **Gemini CLI:** pstack is left out because its `tdd` and `teach` skills would overwrite Matt Pocock's.
 - **From a terminal:** `jackalope skills install` installs all packs; add names to choose, for example `jackalope skills install jackalope pstack`.
@@ -553,7 +554,12 @@ Missing manifests show `not found`.
 - **New project:** Click **+** beside **Ranges** to choose **Open existing** or **New project** (project name plus parent folder picker). Creating a new project makes the folder, registers it as a Range, starts Git version history, and runs project onboarding. Names containing path separators, `..`, reserved Windows device names, or trailing dots/spaces are rejected, and non-empty existing folders are never reused.
 - **Version history leaves secrets out:** Starting version history and committing changes exclude private/secret files (such as `.env*`, private keys, and local agent state) instead of committing them to Git.
 - **Next-step recommendation card:** Right after onboarding, Jackalope inspects the folder read-only and shows one dismissible card naming what was found, the recommended skill, why, what you approve before it acts, and how to call it (`/jackalope:<skill>` in Claude Code, `$<skill>` in Codex, `/<skill>` in others). Nothing runs automatically.
-- **The eight Jackalope skills (`Thoughtformer/jackalope-skills`):**
+- **The twelve Jackalope skills (`Thoughtformer/jackalope-skills`):**
+  - `blaze`: a short spec and ordered task files, with your approval at each.
+  - `tracker`: how code works or why, with cited evidence.
+  - `showdown`: a review that runs things and labels each finding proven or suspected.
+  - `campfire`: turns repeated mistakes into checks you approve.
+  - Installing again updates an older copy of the pack.
   - `trailhead`: finds where a project stands (when `.agent/journey.md` exists) and recommends one next step.
   - `kindling`: turns a rough idea into a short brief for an empty project.
   - `roundup`: asks focused clarifying questions before writing a spec or design.

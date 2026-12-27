@@ -2,7 +2,7 @@
 name: "Engineering loop (Align > Spec > Tickets > Build > Verify > Review > Accept > Learn)"
 description: "Full path: Align, [Explore], [Prototype+handoff], Spec, Tickets, Build, Verify, Review, Accept, Learn. Small specified path: Scope, Build, Verify, Review, Accept, Learn (skip others with reason)."
 format: "jackalope-steps-v2"
-version: 3
+version: 4
 ---
 ## Steps
 
@@ -11,7 +11,7 @@ step = { id = "align", name = "Align", description = "Need full path: align, spe
 ```
 
 ```toml
-step = { id = "explore", name = "Explore [conditional]", description = "Conditional, else skip with reason. Entry: facts missing about code or domain. Exit: cited findings in .agent/findings.md. Optional user-only pstack how/why: suggest if installed, never claim.", task = "research", access = "read-only", requires = ["align"] }
+step = { id = "explore", name = "Explore [conditional]", description = "Conditional, else skip with reason. Entry: facts missing about code or its history. Exit: cited findings in .agent/findings.md. Skill: tracker (or user-only pstack how/why if the user prefers).", task = "research", access = "read-only", requires = ["align"] }
 ```
 
 ```toml
@@ -19,11 +19,11 @@ step = { id = "prototype", name = "Prototype + handoff [conditional]", descripti
 ```
 
 ```toml
-step = { id = "spec", name = "Spec", description = "Capture product shape (small path: skip with reason). Exit: user-approved spec. User-only to-spec, never claimed by agent. New module boundaries: suggest user-only pstack architect if installed, one design, no arena.", task = "architecture", access = "read-only", requires = ["prototype"] }
+step = { id = "spec", name = "Spec", description = "Capture product shape (small path: skip with reason). Exit: user-approved spec. Skill: blaze; new module boundaries: two shapes, pick one, no arena. User-only to-spec or pstack architect only if the user asks.", task = "architecture", access = "read-only", requires = ["prototype"] }
 ```
 
 ```toml
-step = { id = "tickets", name = "Tickets", description = "Slice spec into .agent/tasks/<id>.md with lines: Path: full|small, Builder: <agent>, Blocked by: <ids>, Owned paths: <paths>, Stage: <name> | done|skipped | <evidence or reason>. User-only to-tickets is started by user.", task = "architecture", access = "read-only", requires = ["spec"] }
+step = { id = "tickets", name = "Tickets", description = "Slice the spec into .agent/tasks/<id>.md with Path, Builder, Blocked by, Owned paths, Stage lines; user approves. Skill: blaze (user-only to-tickets if the user prefers, never claimed by agent).", task = "architecture", access = "read-only", requires = ["spec"] }
 ```
 
 ```toml
@@ -35,11 +35,11 @@ step = { id = "verify", name = "Verify", description = "Run configured project v
 ```
 
 ```toml
-step = { id = "review", name = "Review", description = "Independent Reviewer checks diff against standards and spec separately (code-review). Exit: <=8 findings or accept. Solo: fresh session, --self. Risky (auth, money, data loss): prove findings by running; ask before a second reviewer.", task = "review", access = "read-only", requires = ["verify"] }
+step = { id = "review", name = "Review", description = "Independent Reviewer runs the checks and proves findings against task and standards. Exit: <=8 or accept. Skill: showdown (or code-review). Solo: fresh session, --self. Risky (auth, money, data loss): ask before a second reviewer.", task = "review", access = "read-only", requires = ["verify"] }
 ```
 
 ```toml
-step = { id = "learn", name = "Learn", description = "Before jackalope gate, add one friction/cause or improvement (or none) to .agent/learnings.md. Same problem twice: propose a check or script, not more instructions; user approves.", task = "writing", access = "read-only", requires = ["review"] }
+step = { id = "learn", name = "Learn", description = "Before jackalope gate, add one friction/cause or improvement (or none) to .agent/learnings.md. Skill: campfire. Same problem twice: propose a check or script, not more instructions; user approves.", task = "writing", access = "read-only", requires = ["review"] }
 ```
 
 ```toml

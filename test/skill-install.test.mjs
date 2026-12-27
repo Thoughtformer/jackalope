@@ -75,6 +75,18 @@ test('pstack uses the official repository, skips Gemini and Grok, and only chose
   assert.match(blocked[0].detail, /disabled while tests run/);
 });
 
+test('an older Jackalope pack counts as missing and is updated, not reinstalled', async (t) => {
+  const homeDir = mkdtempSync(join(tmpdir(), 'jk-skills-old-'));
+  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
+  mkdirSync(join(homeDir, '.claude', 'plugins'), { recursive: true });
+  writeFileSync(join(homeDir, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'jackalope@jackalope': [{ version: '0.2.0' }] } }));
+  const resolve = (agent) => ({ command: agent === 'claude' ? agent : null, prefixArgs: [] });
+  assert.equal(skillStatus({ homeDir, resolve }).find((s) => s.agent === 'claude').outdated, true);
+  const calls = [];
+  await installSkills({ homeDir, resolve, packs: ['jackalope'], run: async (command, args) => { calls.push(args); } });
+  assert.deepEqual(calls, [['plugin', 'marketplace', 'update', 'jackalope'], ['plugin', 'update', 'jackalope@jackalope']]);
+});
+
 test('partial install runs only missing pack; Grok is covered by Claude plugins for both packs', async (t) => {
   const homeDir = mkdtempSync(join(tmpdir(), 'jk-skills-partial-'));
   t.after(() => rmSync(homeDir, { recursive: true, force: true }));
@@ -138,7 +150,7 @@ test('detectJackalopeSkillVersions reads manifests for claude, codex, agy, gemin
   assert.deepEqual(detectJackalopeSkillVersions({ homeDir }), {
     claude: '0.2.0',
     grok: '0.2.0',
-    gemini: 'installed',
+    gemini: '0.2.0',
     codex: '0.3.0',
     agy: '0.4.0',
   });

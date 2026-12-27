@@ -4,13 +4,15 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { loadTrustedRegistry } from './agent-registry.mjs';
 import { providerEnvironment, resolveAgentCommand } from './providers.mjs';
-import { detectJackalopeSkillVersions, detectMattPocockSkillVersions, detectPstackSkillVersions } from './skill-status.mjs';
+import { compareSemver, detectJackalopeSkillVersions, detectMattPocockSkillVersions, detectPstackSkillVersions } from './skill-status.mjs';
 
 export const SKILL_SOURCE = 'mattpocock/skills';
 export const JACKALOPE_SKILL_SOURCE = 'Thoughtformer/jackalope-skills';
 export const PSTACK_SKILL_SOURCE = 'cursor/plugins';
 export const SKILL_PACKS = ['mattpocock', 'jackalope', 'pstack'];
 export const SKILL_OFFER_VERSION = 3;
+// Older installs of our own pack lack blaze, tracker, showdown and campfire.
+export const MIN_JACKALOPE_SKILLS = '0.3.0';
 // Claude first: Grok reads Claude Code plugins, so it is often covered once Claude is.
 export const SKILL_AGENTS = ['claude', 'codex', 'agy', 'grok', 'gemini'];
 // Codex running a local model uses the same skills as Codex itself. Aider has no skill system.
@@ -51,6 +53,15 @@ export const SKILL_PACK_STEPS = {
   },
 };
 
+// An installed but older Jackalope pack is updated in place.
+export const JACKALOPE_UPDATE_STEPS = {
+  claude: [step(['plugin', 'marketplace', 'update', 'jackalope'], true), step(['plugin', 'update', 'jackalope@jackalope'])],
+  codex: [step(['plugin', 'marketplace', 'upgrade', 'jackalope'], true), step(['plugin', 'add', 'jackalope@jackalope'])],
+  agy: SKILL_PACK_STEPS.jackalope.agy,
+  grok: SKILL_PACK_STEPS.jackalope.grok,
+  gemini: SKILL_PACK_STEPS.jackalope.gemini,
+};
+
 export const SKILL_INSTALL_STEPS = Object.fromEntries(
   SKILL_AGENTS.map((agent) => [agent, SKILL_PACKS.flatMap((pack) => SKILL_PACK_STEPS[pack][agent])]),
 );
@@ -87,12 +98,14 @@ export function skillStatus({ homeDir, resolve = defaultResolve } = {}) {
       jackalope: jackalope[agent] === 'not found' ? null : jackalope[agent],
       pstack: pstack[agent] === 'not found' ? null : pstack[agent],
     };
-    const missing = SKILL_PACKS.filter((pack) => !packs[pack] && SKILL_PACK_STEPS[pack][agent].length);
+    const outdated = Boolean(packs.jackalope) && packs.jackalope !== 'installed' && compareSemver(packs.jackalope, MIN_JACKALOPE_SKILLS) < 0;
+    const missing = SKILL_PACKS.filter((pack) => (!packs[pack] || (pack === 'jackalope' && outdated)) && SKILL_PACK_STEPS[pack][agent].length);
     return {
       agent,
       installed: Boolean(resolve(agent).command),
       packs,
       missing,
+      outdated,
       version: missing.length === 0 ? SKILL_PACKS.map((pack) => packs[pack]).filter(Boolean).join(' + ') : null,
     };
   });
@@ -105,7 +118,7 @@ export async function installSkills({ homeDir, resolve = defaultResolve, run = d
   const results = [];
   for (const agent of SKILL_AGENTS) {
     // Re-read each time: an earlier install can cover a later agent.
-    const { installed, version, packs, missing: lacking } = skillStatus({ homeDir, resolve }).find((s) => s.agent === agent);
+    const { installed, version, packs, outdated, missing: lacking } = skillStatus({ homeDir, resolve }).find((s) => s.agent === agent);
     const missing = lacking.filter((pack) => chosen.includes(pack));
     if (!installed) continue;
     if (!missing.length) { results.push({ agent, status: 'already', detail: version, packs }); continue; }
@@ -114,7 +127,8 @@ export async function installSkills({ homeDir, resolve = defaultResolve, run = d
     const packResults = { ...packs };
     for (const pack of missing) {
       let packFailure = null;
-      for (const { args, optional } of SKILL_PACK_STEPS[pack][agent]) {
+      const steps = pack === 'jackalope' && outdated ? JACKALOPE_UPDATE_STEPS[agent] : SKILL_PACK_STEPS[pack][agent];
+      for (const { args, optional } of steps) {
         try { await run(command, [...prefixArgs, ...args]); }
         catch (error) {
           if (!optional) { packFailure = String(error?.stderr || error?.message || error).trim().slice(-400); break; }
