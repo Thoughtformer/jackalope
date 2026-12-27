@@ -48,22 +48,23 @@ test('a backup covers a role only while its primary is unavailable, and never ov
   assert.equal(resolveTeam({ profile, paneAssignments: { orchestrator: 'claude' }, unavailable: { claude: 'x' } }).orchestrator.agent, 'claude');
 });
 
-test('the recommended team fills every role with a primary and a backup, and the reviewer never reviews its own build', () => {
+test('the recommended team fills the core roles with a primary and a backup, and the reviewer never reviews its own build', () => {
   const full = recommendTeam(['codex', 'claude', 'agy']);
-  assert.deepEqual(full.team, { orchestrator: 'claude', planner: 'claude', builder: 'codex', explorer: 'agy', reviewer: 'claude' });
-  assert.deepEqual(full.backup, { orchestrator: 'codex', planner: 'codex', builder: 'agy', explorer: 'codex', reviewer: 'agy' });
+  assert.deepEqual(full.team, { orchestrator: 'claude', planner: 'claude', builder: 'codex', explorer: 'agy', reviewer: 'claude', scout: null });
+  assert.deepEqual(full.backup, { orchestrator: 'codex', planner: 'codex', builder: 'agy', explorer: 'codex', reviewer: 'agy', scout: null });
   const pair = recommendTeam(['codex', 'agy']);
   assert.equal(pair.team.builder, 'codex');
   assert.notEqual(pair.team.reviewer, pair.team.builder);
   assert.deepEqual([pair.team.orchestrator, pair.team.explorer], ['codex', 'agy']);
   const solo = recommendTeam(['codex']);
-  assert.ok(Object.values(solo.team).every((id) => id === 'codex'));
+  assert.deepEqual(solo.team, { orchestrator: 'codex', planner: 'codex', builder: 'codex', explorer: 'codex', reviewer: 'codex', scout: null });
   assert.ok(Object.values(solo.backup).every((id) => id === null));
   assert.deepEqual(recommendTeam([]).team.builder, null);
   // A custom agent can fill a role when the usual ones are absent.
   assert.equal(recommendTeam(['mystery']).team.builder, 'mystery');
   // Every recommendation is a valid profile.
-  const toml = `[team]\n${Object.entries(full.team).map(([r, a]) => `${r} = "${a}"`).join('\n')}\n[team.backup]\n${Object.entries(full.backup).map(([r, a]) => `${r} = "${a}"`).join('\n')}\n`;
+  const assignments = (roles) => Object.entries(roles).filter(([, agent]) => agent).map(([role, agent]) => `${role} = "${agent}"`).join('\n');
+  const toml = `[team]\n${assignments(full.team)}\n[team.backup]\n${assignments(full.backup)}\n`;
   assert.doesNotThrow(() => parseProjectProfile(toml));
 });
 
