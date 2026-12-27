@@ -1,5 +1,10 @@
 const BUILDING_KINDS = new Set(['implementation', 'fix', 'testing', 'scaffold', 'build']);
 const DIRECTIONS = ['better', 'up', 'down'];
+const BENCHMARK_AGENT_IDS = new Map([
+  ['claude', 'claude-code'],
+  ['agy', 'antigravity-cli'],
+  ['antigravity', 'antigravity-cli'],
+]);
 
 function nameWords(name) {
   return name.toLowerCase().match(/[a-z0-9]+/g)?.join(' ') ?? '';
@@ -37,7 +42,8 @@ function directionFor(current, proposed, demanding) {
 
 export function recommendModel({ enabled = true, agent, current, available = [], taskKind, demanding = false, declined = [] }, scores) {
   if (!enabled || !BUILDING_KINDS.has(taskKind) || !agent) return null;
-  const results = scores.results.filter((result) => result.agent === agent);
+  const benchmarkAgent = BENCHMARK_AGENT_IDS.get(agent) ?? agent;
+  const results = scores.results.filter((result) => result.agent === benchmarkAgent);
   const running = matchModel(current, results);
   if (!hasComparableScores(running)) return null;
 

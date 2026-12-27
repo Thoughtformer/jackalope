@@ -978,7 +978,7 @@ test('used_percentage 43 (5h) and 7 (7d) display explicit "used" in footer and "
     assert.equal(dogieBars[0].props.get('--usage-width'), '57%');
     assert.equal(dogieBars[1].props.get('--usage-width'), '93%');
     const dogieUsageWrap = walk(dogieRow, (n) => n.className === 'dogie-usage')[0];
-    assert.equal(dogieUsageWrap.dataset.tip, 'Daily: 57% left · Weekly: 93% left');
+    assert.match(dogieUsageWrap.dataset.tip, /^Daily: 57\.0% remaining · Resets .+ · Weekly: 93\.0% remaining · Resets .+$/);
     assert.equal(allText(dogieRow).includes('287.8k'), false);
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 });

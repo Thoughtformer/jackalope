@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { decodeGrokQuota, findProviderBinary, readProviderQuota } from '../src/providers.mjs';
+import { decodeCodexQuota, decodeGrokQuota, findProviderBinary, readProviderQuota } from '../src/providers.mjs';
 
 const now = new Date('2026-12-26T12:00:00Z');
 const live = {
@@ -23,9 +23,16 @@ test('decodeGrokQuota maps the live grok usage payload to one plan window', () =
   assert.equal(summary.remainingPercent, 92);
   assert.equal(summary.limitReached, false);
   assert.equal(summary.windows.length, 1);
+  assert.equal(summary.windows[0].durationMinutes, 10080);
   assert.equal(summary.windows[0].label, 'Free');
   assert.equal(summary.windows[0].remainingPercent, 92);
   assert.equal(summary.windows[0].resetAt, '2026-12-27T07:05:17.000Z');
+});
+
+test('expired Grok quota is absent from the returned windows', () => {
+  const summary = decodeGrokQuota('grok', { ...live, usedPercent: 100 }, new Date(live.resetsAt));
+  unavailable(summary);
+  assert.deepEqual(summary.windows, []);
 });
 
 test('decodeGrokQuota keeps 0% and 100% used as known remaining', () => {
@@ -94,4 +101,21 @@ test('a weekly Grok allowance counts as the weekly window', async () => {
   const { decodeGrokQuota } = await import('../src/providers.mjs');
   const quota = decodeGrokQuota('grok', { status: 'ok', plan: 'Premium', period: 'weekly', usedPercent: 25, resetsAt: '2099-01-01T00:00:00Z' });
   assert.equal(quota.windows[0].durationMinutes, 10080);
+});
+
+test('non-Grok providers keep expired windows in quotaSummary while computing remaining from active windows', () => {
+  const pastReset = '2026-12-26T11:00:00Z';
+  const futureReset = '2027-01-02T12:00:00Z';
+  const summary = decodeCodexQuota('codex', {
+    rateLimits: {
+      limitId: 'codex',
+      primary: { usedPercent: 28, windowDurationMins: 300, resetsAt: pastReset },
+      secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: futureReset },
+    },
+  }, null, now);
+  assert.equal(summary.status, 'known');
+  assert.equal(summary.remainingPercent, 90);
+  assert.equal(summary.windows.length, 2);
+  assert.equal(summary.windows[0].id, 'codex-primary');
+  assert.equal(summary.windows[1].id, 'codex-secondary');
 });

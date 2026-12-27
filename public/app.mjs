@@ -1,7 +1,7 @@
 import { createWorkbenchPanes, createWorkbenchUi, defaultLogoChroma, logoChromaValue, noticeLifetime, setLogoChroma, startVersionHistory, syncTerminalTheme, versionHistoryMessage } from './ui-tools.mjs';
 import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
-import { alertAgentId, createAlertController } from './alerts.mjs';
+import { createAlertController, providerAlertAgentId } from './alerts.mjs';
 import { createInfoPopover, showInstallGitDialog, workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
 import { NO_AGENT_DETECTED_NOTE, hasDetectedAgent } from './guided-setup-logic.mjs';
@@ -371,7 +371,7 @@ claudeUsageConsentDialog.addEventListener('keydown', (event) => {
 document.body?.append?.(claudeUsageConsentDialog);
 
 function renderProviders() {
-  setContent($('providers'), getProviders().filter((p) => p.mode === 'cli').map((provider) => {
+  setContent($('providers'), getProviders().filter((p) => p.mode === 'cli' || p.usagePoll).map((provider) => {
     const wrap = item('div'), row = item('div', null, 'provider-row');
     const usage = state.usage.find((entry) => entry.providerId === provider.id);
     const isClaudeLocal = Boolean(usage?.localUsage?.supported);
@@ -441,7 +441,7 @@ function renderProviders() {
 }
 function renderUsage() {
   const table = item('table', null, 'usage-table'), head = item('tr'); for (const label of ['Provider', 'Today', 'This week']) head.append(item('th', label)); table.append(head);
-  const cliUsage = state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && p.mode === 'cli'));
+  const cliUsage = state.usage.filter((entry) => getProviders().some((p) => p.id === entry.providerId && (p.mode === 'cli' || p.usagePoll)));
   const hasClaudeCodeUsage = cliUsage.some((entry) => entry.providerId === 'claude-code');
   const dedupedUsage = cliUsage.filter((entry) => !(entry.providerId === 'claude' && hasClaudeCodeUsage));
   for (const entry of dedupedUsage) {
@@ -620,7 +620,7 @@ function queueUsageAlerts(alerts) {
   if (!alert) return;
   if (alert !== previousAlert) {
     alertAttention(banner);
-    alertController.fireAlert('quota', banner, alertAgentId(alert.id));
+    alertController.fireAlert('quota', banner, providerAlertAgentId(alert.id));
   }
   const handoff = button('Create handoff', () => {
     createUsageHandoff(alert);
@@ -656,8 +656,10 @@ function updateDogieUsage() {
     );
     const showQuota = Boolean(entry && measurable(entry) && showUsage);
     const showLocal = Boolean(!showQuota && entry && hasLocalUsageData(entry) && showUsage);
+    const day = showQuota ? windowFor(entry, 'day') : null;
+    const week = showQuota ? windowFor(entry, 'week') : null;
     const signature = showQuota
-      ? JSON.stringify([settingsKey, percentFor(entry, 'day'), percentFor(entry, 'week')])
+      ? JSON.stringify([settingsKey, day.percent, day.resetAt, week.percent, week.resetAt])
       : showLocal
         ? JSON.stringify([settingsKey, 'local', entry.localUsage.todayTokens, entry.localUsage.weekTokens])
         : '';
@@ -677,20 +679,25 @@ function updateDogieUsage() {
       row.append(wrap);
       continue;
     }
-    const dayPct = percentFor(entry, 'day');
-    const weekPct = percentFor(entry, 'week');
-    const fmtPct = (v) => Number.isFinite(v) ? `${Math.round(v)}% left` : 'No data';
+    const fmtWin = ({ percent, resetAt }) => {
+      if (!Number.isFinite(percent)) return 'No data';
+      const n = Math.max(0, Math.min(100, percent));
+      const resetText = resetAt ? when(resetAt) : '';
+      return resetText ? `${n.toFixed(1)}% remaining · Resets ${resetText}` : `${n.toFixed(1)}% remaining`;
+    };
     const bars = item('span', null, 'dogie-usage');
     bars.dataset.signature = signature;
-    bars.dataset.tip = `Daily: ${fmtPct(dayPct)} · Weekly: ${fmtPct(weekPct)}`;
-    for (const [label, fullLabel, pct] of [['D', 'Daily', dayPct], ['W', 'Weekly', weekPct]]) {
+    bars.dataset.tip = `Daily: ${fmtWin(day)} · Weekly: ${fmtWin(week)}`;
+    for (const [label, fullLabel, win] of [['D', 'Daily', day], ['W', 'Weekly', week]]) {
       const line = item('span', null, 'dogie-usage-line');
-      const tip = `${fullLabel}: ${fmtPct(pct)}`;
+      const tip = `${fullLabel}: ${fmtWin(win)}`;
       line.dataset.tip = tip;
       line.title = tip;
-      const bar = usageBar(pct);
-      bar.dataset.tip = tip;
-      bar.title = tip;
+      const bar = usageBar(win.percent, { resetAt: win.resetAt });
+      if (!bar.dataset.tip) {
+        bar.dataset.tip = tip;
+        bar.title = tip;
+      }
       line.append(label, bar);
       bars.append(line);
     }

@@ -918,7 +918,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   async function readQuotas() {
     if (quotaPromise) return quotaPromise;
     quotaPromise = (async () => {
-      const polled = providers.filter((p) => p.available && p.mode === 'cli');
+      const polled = providers.filter((p) => p.available && (p.mode === 'cli' || p.usagePoll));
       const readings = await Promise.allSettled(polled.map(async (p) => adapters.readProviderQuota?.(p.id, { refresh: true })));
       if (closing) return;
       mutate((current) => {

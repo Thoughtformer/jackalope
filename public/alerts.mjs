@@ -84,6 +84,12 @@ export function alertAgentId(agentId) {
   return agentSound(normalized) ? normalized : '';
 }
 
+export function providerAlertAgentId(providerId) {
+  const id = typeof providerId === 'string' ? providerId.toLowerCase() : '';
+  if (id === 'gemini') return 'agy';
+  return alertAgentId(id);
+}
+
 const AGENT_SOUND_NAMES = { claude: 'Claude', codex: 'Codex', agy: 'Google Antigravity', gemini: 'Gemini', grok: 'Grok', aider: 'Aider', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
 
 export const MAX_ALERT_SOUND_BYTES = 512 * 1024;

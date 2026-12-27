@@ -6,6 +6,19 @@ import { recommendModel } from '../src/recommend.mjs';
 const scores = JSON.parse(readFileSync(new URL('../src/model-scores.json', import.meta.url), 'utf8'));
 const terra = { agent: 'codex', current: 'GPT-6.1 Terra', available: ['GPT-6.2 Sol'], taskKind: 'implementation' };
 
+test('app agent IDs match the same score rows as their benchmark IDs', () => {
+  const cases = [
+    [['claude', 'claude-code'], 'Opus 5.6', 'Sonnet 5.6'],
+    [['agy', 'antigravity', 'antigravity-cli'], 'Hydrogen', 'Helium'],
+  ];
+  for (const [agents, current, model] of cases) {
+    for (const agent of agents) {
+      const choice = recommendModel({ agent, current, available: [model], taskKind: 'implementation' }, scores);
+      assert.equal(choice?.model, model, agent);
+    }
+  }
+});
+
 test('requires finite numeric scores, margins and costs for both models', () => {
   const current = { model: 'current', agent: 'codex', score: 50, margin: 2, costUsd: 10 };
   const proposed = { ...current, model: 'proposed', score: 70, costUsd: 5 };
