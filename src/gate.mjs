@@ -43,13 +43,32 @@ export function gateRecordPath(root, id) {
 export function readGateRecord(root, id) {
   const file = gateRecordPath(root, id);
   if (!existsSync(file)) return { id, approvals: {} };
-  const parsed = JSON.parse(readFileSync(file, 'utf8'));
-  return { id, approvals: {}, ...parsed };
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    if (wellFormed(parsed)) return { id, approvals: {}, ...parsed };
+  } catch {}
+  return { id, approvals: {}, broken: true };
 }
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** Every part of a record is an object; the history is a list of them. */
+function wellFormed(record) {
+  return isObject(record) && Object.entries(record).every(([key, value]) => {
+    if (key === 'id' || key === 'sealedRoot') return typeof value === 'string';
+    if (key === 'reviews') return Array.isArray(value) && value.every(isObject);
+    if (key === 'approvals') return isObject(value) && Object.values(value).every(isObject);
+    return isObject(value);
+  });
+}
+
+const damagedReason = (root, id) => `Unsealed: the task record is damaged and cannot be read (${gateRecordPath(root, id)}). Delete the file and redo the steps.`;
 
 const sameFolder = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 
 function writeGateRecord(root, id, record) {
+  // Writing over it would throw away whatever the damaged file still says.
+  if (record.broken) throw new Error(damagedReason(root, id));
   record.sealedRoot ??= resolve(root);
   if (!sameFolder(record.sealedRoot, root)) throw new Error(movedReason(record.sealedRoot));
   const file = gateRecordPath(root, id);
@@ -159,8 +178,8 @@ function captureLock(root, id, { reopen = true } = {}) {
   let lock = readLock(root, id);
   if (!lock && isOrchestrationOff(root)) return null;
   // Locking afresh after a move would quietly accept whatever the rules say now.
-  const from = readGateRecord(root, id).sealedRoot;
-  if (from && !sameFolder(from, root)) return lock;
+  const { broken, sealedRoot: from } = readGateRecord(root, id);
+  if (broken || (from && !sameFolder(from, root))) return lock;
   if (lock && !intact(root, id, 'lock', lock)) return lock;
   const now = currentRules(root, id);
   if (!lock) {
@@ -404,6 +423,7 @@ function movedReason(from) {
 
 /** Why the records cannot be trusted, in words that match what actually happened. */
 function trustProblem(root, id, record) {
+  if (record.broken) return damagedReason(root, id);
   const from = movedFrom(root, record);
   if (from) return movedReason(from);
   const lock = readLock(root, id);
@@ -426,8 +446,8 @@ export function confirmMoved(root, { confirmed = false, signer = null } = {}) {
   for (const name of existsSync(dir) ? readdirSync(dir) : []) {
     const id = name.replace(/\.json$/, '');
     if (!name.endsWith('.json') || !isValidTaskId(id)) continue;
-    let record;
-    try { record = readGateRecord(root, id); } catch { return refused(id, `The record for ${id} cannot be read.`); }
+    const record = readGateRecord(root, id);
+    if (record.broken) return refused(id, damagedReason(root, id));
     const from = record.sealedRoot;
     if (!from || sameFolder(from, root)) continue;
     if (existsSync(from)) return refused(id, `${from} still exists, so this is a copy, not a move.`);
