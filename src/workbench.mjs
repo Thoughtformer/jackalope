@@ -16,7 +16,7 @@ import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runProjectSetup } from './project-setup.mjs';
 import { recommendNextStep, validateProjectName } from './project-recommend.mjs';
-import { approveGateConfirmed, listGateTasks, settleGate, vouchGate } from './gate.mjs';
+import { approveGateConfirmed, listGateTasks, settleGate, vouchGate, approveRules, receiptView } from './gate.mjs';
 import { detectMattPocockSkillVersions } from './skill-status.mjs';
 import { SKILL_ALIASES, SKILL_OFFER_VERSION, SKILL_PACKS, installSkills, isSkillOfferDismissed, skillStatus } from './skill-install.mjs';
 import { resolveAgentCommand } from './providers.mjs';
@@ -1582,6 +1582,18 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       if (res.skipped) throw fault(409, 'Orchestration is off for this project (not checked).');
       if (!res.ok) throw fault(400, (res.reasons ?? ['Approval refused.']).join(' '));
       return res;
+    },
+    'tool.gateApproveRules': ({ rangeId, id, confirmed }) => {
+      if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
+      let res;
+      try { res = approveRules(rangeRoot(rangeId), id, { confirmed: true }); }
+      catch (error) { throw fault(400, error.message); }
+      if (!res.ok) throw fault(400, (res.reasons ?? ['Refused.']).join(' '));
+      return res;
+    },
+    'tool.gateReceipt': ({ rangeId, id }) => {
+      try { return receiptView(rangeRoot(rangeId), id); }
+      catch (error) { throw fault(400, error.message); }
     },
     'tool.gateVouch': ({ rangeId, id, confirmed }) => {
       if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');

@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { git, hasOwnRepository } from './git-workspace.mjs';
@@ -77,6 +77,197 @@ function isOrchestrationOff(root) {
   } catch {
     return false;
   }
+}
+
+/** Where a task's locked rules live: outside the project, so deleting project files does not remove them. */
+function lockPath(root, id) {
+  const full = resolve(root);
+  const inTemp = !relative(resolve(tmpdir()), full).startsWith('..');
+  return inTemp
+    ? join(full, '.jackalope', 'locks', `${id}.json`)
+    : join(homedir(), '.jackalope', 'locks', createHash('sha256').update(full.toLowerCase()).digest('hex').slice(0, 24), `${id}.json`);
+}
+
+function readLock(root, id) {
+  const file = lockPath(root, id);
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+}
+
+function writeLock(root, id, lock) {
+  const file = lockPath(root, id);
+  mkdirSync(dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(lock, null, 2)}\n`, 'utf8');
+  renameSync(temp, file);
+}
+
+const RULE_LABELS = {
+  enabled: 'orchestration enabled', verify: 'verify_command', timeout: 'verify_timeout_seconds', team: 'team',
+  risk: 'risk', acceptance: 'acceptance_paths', owned: 'owned_paths', exercise: 'exercise_command',
+};
+const TASK_RULES = ['risk', 'acceptance', 'owned', 'exercise'];
+const TASK_RULE_LINES = {
+  risk: /^Risk:\s*(.*)$/i,
+  acceptance: /^(?:Acceptance paths|acceptance_paths):\s*(.*)$/i,
+  owned: /^(?:Owned paths|owned_paths):\s*(.*)$/i,
+  exercise: /^(?:Exercise command|exercise_command):\s*(.*)$/i,
+};
+
+/** The rules as they read right now. A task rule the plan does not state is left out. */
+function currentRules(root, id) {
+  const rules = {};
+  try {
+    const profile = loadProjectProfile(root);
+    rules.enabled = String(profile.team?.enabled !== false);
+    rules.verify = JSON.stringify(profile.verifyCommand ?? null);
+    rules.timeout = String(profile.verifyTimeoutSeconds ?? 600);
+    rules.team = JSON.stringify({ team: profile.team ?? null, agents: profile.agents ?? [] });
+  } catch {
+    for (const key of ['enabled', 'verify', 'timeout', 'team']) rules[key] = 'unreadable jackalope.toml';
+  }
+  let lines = [];
+  try { lines = readFileSync(join(root, '.agent', 'tasks', `${id}.md`), 'utf8').split(/\r?\n/).map((l) => l.trim()); } catch {}
+  for (const key of TASK_RULES) {
+    // Every such line counts, so adding a second one is a change too.
+    const found = lines.map((l) => l.match(TASK_RULE_LINES[key])).filter(Boolean).map((m) => m[1].trim());
+    if (found.length) rules[key] = found.join(' | ');
+  }
+  if (rules.risk === undefined && lines.some((l) => /^Stage:/i.test(l))) rules.risk = 'no risk stated';
+  return rules;
+}
+
+/** Lock whatever is not locked yet. A locked rule is never overwritten here. */
+function captureLock(root, id) {
+  let lock = readLock(root, id);
+  if (!lock && isOrchestrationOff(root)) return null;
+  const now = currentRules(root, id);
+  lock ??= { at: new Date().toISOString(), rules: {}, history: [] };
+  const fresh = Object.keys(now).filter((key) => lock.rules[key] === undefined);
+  if (fresh.length) {
+    for (const key of fresh) lock.rules[key] = now[key];
+    writeLock(root, id, lock);
+  }
+  return lock;
+}
+
+function ruleChanges(root, id) {
+  const lock = readLock(root, id);
+  if (!lock) return [];
+  const now = currentRules(root, id);
+  return Object.keys(lock.rules)
+    .filter((key) => lock.rules[key] !== now[key])
+    .map((key) => ({ label: RULE_LABELS[key] ?? key, was: shownRule(key, lock.rules[key]), now: now[key] === undefined ? 'removed' : shownRule(key, now[key]) }));
+}
+
+/** A locked value as a person would read it. */
+function shownRule(key, value) {
+  try {
+    if (key === 'verify') return (JSON.parse(value) ?? ['none']).join(' ');
+    if (key === 'team') {
+      const { team, agents } = JSON.parse(value);
+      const roles = Object.entries(team ?? {}).filter(([, v]) => typeof v === 'string' && v).map(([k, v]) => `${k}=${v}`);
+      const backup = Object.entries(team?.backup ?? {}).map(([k, v]) => `${k}=${v}`);
+      return [roles.join(', '), backup.length && `backups: ${backup.join(', ')}`, agents.length && `agents: ${agents.join(', ')}`].filter(Boolean).join('; ') || 'no team';
+    }
+  } catch {}
+  return redactProse(value);
+}
+
+const changeReason = (c) => `Locked rule changed: ${c.label} was ${c.was}, now ${c.now}. Only you can approve it, on the Tasks screen.`;
+
+export function startGate(root, id) {
+  assertValidTaskId(id);
+  if (!readLock(root, id) && isOrchestrationOff(root)) return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
+  captureLock(root, id);
+  return { ok: true, exitCode: 0, status: 'locked', id };
+}
+
+/** The user accepting new rules for a task. Only the app offers it. */
+export function approveRules(root, id, { confirmed = false } = {}) {
+  assertValidTaskId(id);
+  if (confirmed !== true) return refused(id, 'Explicit user confirmation is required: use the button on the Tasks screen.');
+  const changes = ruleChanges(root, id);
+  if (!changes.length) return refused(id, 'No locked rule has changed.');
+  const lock = readLock(root, id);
+  lock.history.push({ at: new Date().toISOString(), changes });
+  lock.rules = currentRules(root, id);
+  writeLock(root, id, lock);
+  return { ok: true, exitCode: 0, status: 'approved', id };
+}
+
+/** One page per change: what was asked, who did what, and what nobody checked. Reading writes nothing. */
+export function receiptView(root, id) {
+  assertValidTaskId(id);
+  const file = join(root, '.agent', 'tasks', `${id}.md`);
+  if (!existsSync(file)) return { ok: false, id, text: `Task file not found: .agent/tasks/${id}.md` };
+  const source = readFileSync(file, 'utf8');
+  const task = parseTaskFile(source);
+  const record = readGateRecord(root, id);
+  const lock = readLock(root, id);
+  const changes = ruleChanges(root, id);
+  const current = computeDiffHash(root, task.ownedPaths);
+  const sure = (r) => (r.identity === 'terminal' ? 'confirmed by terminal' : 'unconfirmed (declared)');
+  const review = reviewView(root, id);
+  const reviews = review ? [...review.earlier, review] : [];
+
+  const asked = record.ask
+    ? [`${record.ask.asked}`, `(second reading by ${record.ask.by}; ${record.ask.settledAt ? 'you settled it' : 'not settled by you'})`]
+    : source.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^(?:#|[A-Za-z_ ]{2,24}:)/.test(l)).slice(0, 5).map(redactProse);
+
+  const who = [
+    `- Built by: ${task.builder ?? 'not stated'} (as written in the task file)`,
+    record.ask && `- Second reading: ${record.ask.by}, ${sure(record.ask)}`,
+    record.checks && `- Acceptance checks: ${record.checks.by}, ${sure(record.checks)}`,
+    ...reviews.map((r) => `- Review: ${r.by}, ${sure(r)}${r.selfReview ? ', self-review' : ''}`),
+  ].filter(Boolean);
+
+  const verdicts = reviews.flatMap((r, i) => [`${i === reviews.length - 1 ? 'Latest' : 'Earlier'}: ${r.by} said ${r.verdict}`, r.findings || 'Findings were not recorded.', '']);
+
+  const tests = [['Test command', record.verify], ['Exercise command', record.exercise], ['Frozen checks', record.acceptance]]
+    .filter(([, r]) => r)
+    .flatMap(([name, r]) => [
+      `- ${name}: ${r.passed ? 'PASS' : 'FAIL'}${r.command ? ` (${redactProse(Array.isArray(r.command) ? r.command.join(' ') : r.command)})` : ''}`,
+      ...redactOutputTail(r.output ?? '').split(/\r?\n/).filter(Boolean).slice(-15).map((l) => `    ${l}`),
+    ]);
+
+  const rules = [
+    ...(lock ? Object.entries(lock.rules).map(([key, value]) => `- ${RULE_LABELS[key] ?? key}: ${shownRule(key, value)}`) : ['No rules are locked for this task.']),
+    ...(lock?.history ?? []).flatMap((h) => h.changes.map((c) => `- Approved by you ${h.at}: ${c.label} was ${c.was}, became ${c.now}`)),
+    ...changes.map((c) => `- NOT approved: ${c.label} was ${c.was}, now ${c.now}`),
+  ];
+
+  const ran = [record.verify, record.exercise, record.acceptance, record.review].filter(Boolean);
+  const unsure = [['second reading', record.ask], ['acceptance checks', record.checks], ['review', record.review]].filter(([, r]) => r && r.identity !== 'terminal');
+  let outside = 'Changes outside owned paths could not be checked (no git repository).';
+  if (hasOwnRepository(root)) {
+    const owned = allDeclaredOwnedRegexes(root);
+    const loose = task.ownedPaths.length ? listChangedTrackedFiles(root).filter((rel) => !owned.some((re) => re.test(rel))) : [];
+    outside = !task.ownedPaths.length ? 'No owned paths are declared, so changes outside them cannot be named.'
+      : loose.length ? `Changes outside owned paths: ${loose.join(', ')}.` : null;
+  }
+  const gaps = [
+    !record.ask && 'No second reading of the request.',
+    !record.checks && 'No independent checks are recorded.',
+    !record.exercise && 'No exercise command has been run.',
+    !record.verify?.passed && 'No passing test run is recorded.',
+    !record.review && 'No review is recorded.',
+    unsure.length && `Unconfirmed names: ${unsure.map(([what, r]) => `${what} by ${r.by}`).join(', ')}.`,
+    ran.some((r) => r.diffHash !== current) && 'The code changed after the tests or review ran.',
+    outside,
+    'New files that git does not track yet are only covered inside owned paths.',
+  ].filter(Boolean).map((g) => `- ${g}`);
+
+  const section = (title, lines, empty) => [`## ${title}`, ...(lines.length ? lines : [empty]), ''];
+  const text = [
+    `# Receipt: ${id}`, '',
+    ...section('What was asked', asked, 'Nothing written down.'),
+    ...section('Who did what', who, 'Nobody recorded.'),
+    ...section('Verdicts', verdicts, 'No verdict recorded.'),
+    ...section('Tests', tests, 'No test run recorded.'),
+    ...section('Rules', rules, 'None.'),
+    ...section('Not checked', gaps, 'Nothing known to be missing.'),
+  ].join('\n');
+  return { ok: true, id, text };
 }
 
 /** The one agent holding every role and backup, or null when the team has two or more. */
@@ -417,6 +608,7 @@ function acceptanceFiles(root, task) {
 
 export function freezeGate(root, id) {
   assertValidTaskId(id);
+  captureLock(root, id);
   if (isOrchestrationOff(root)) {
     return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
   }
@@ -441,6 +633,7 @@ export function freezeGate(root, id) {
 
 export async function verifyGate(root, id, { runVerify = runProjectVerify, runCommand = runVerifyCommand } = {}) {
   assertValidTaskId(id);
+  captureLock(root, id);
   const profile = loadProjectProfile(root);
   if (profile.team?.enabled === false) {
     return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
@@ -643,6 +836,7 @@ function identify(root, name, options, label) {
 export function reviewGate(root, id, options = {}) {
   const { by, standards, spec, selfReview = false } = options;
   assertValidTaskId(id);
+  captureLock(root, id);
   if (isOrchestrationOff(root)) {
     return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
   }
@@ -690,7 +884,11 @@ export function reviewGate(root, id, options = {}) {
 
 export function checkGate(root, id, { readOnly = false } = {}) {
   assertValidTaskId(id);
+  if (!readOnly) captureLock(root, id);
+  const changed = ruleChanges(root, id);
+  // A locked task cannot be released by switching the gate off.
   if (isOrchestrationOff(root)) {
+    if (changed.length) return { ok: false, exitCode: 1, status: 'failed', id, reasons: changed.map(changeReason), warnings: [] };
     return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'], warnings: [] };
   }
   const reasons = [];
@@ -849,6 +1047,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
     } catch {}
   }
 
+  reasons.push(...changed.map(changeReason));
   reasons.push(...riskReasons(root, task, record, id));
 
   // 6. Learning line in .agent/learnings.md
@@ -920,6 +1119,7 @@ const refused = (id, reason) => ({ ok: false, exitCode: 1, status: 'refused', id
 /** A second agent's own reading of the request, recorded before any plan exists. */
 export function askGate(root, id, options = {}) {
   assertValidTaskId(id);
+  captureLock(root, id);
   if (isOrchestrationOff(root)) return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
   const by = canonicalReviewAgent(options.by);
   const asked = redactProse(String(options.asked ?? '').trim());
@@ -967,6 +1167,7 @@ function planHash(root, id) {
 /** Who wrote the acceptance checks: someone who neither leads nor builds. */
 export function checksGate(root, id, options = {}) {
   assertValidTaskId(id);
+  captureLock(root, id);
   if (isOrchestrationOff(root)) return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
   const by = canonicalReviewAgent(options.by);
   if (!by) throw new Error('Checks requires --by <agent>.');
@@ -1051,6 +1252,7 @@ export function listGateTasks(root) {
         tickets: Boolean(record.approvals?.tickets?.at),
       },
       gate,
+      ruleChanges: ruleChanges(root, id),
       review: reviewView(root, id),
       risky: parsed.risky,
       unconfirmed: unconfirmed(root, parsed, readGateRecord(root, id)),

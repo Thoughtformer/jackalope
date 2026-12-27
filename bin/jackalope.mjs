@@ -9,7 +9,7 @@ import { redactSecrets, scanSecrets } from '../src/guards.mjs';
 import { loadProjectProfile } from '../src/project-profile.mjs';
 import { startWorkspace } from '../src/server.mjs';
 import { runProjectVerify } from '../src/verify.mjs';
-import { approveGate, checkGate, reviewView, askGate, checksGate, settleGate, vouchGate, freezeGate, reviewGate, verifyGate } from '../src/gate.mjs';
+import { approveGate, checkGate, reviewView, askGate, checksGate, settleGate, vouchGate, startGate, receiptView, freezeGate, reviewGate, verifyGate } from '../src/gate.mjs';
 import { addAgent, doctorAgents } from '../src/onboard.mjs';
 import { writeClaudeRateLimitsSnapshot } from '../src/claude-usage.mjs';
 import { APP_VERSION } from '../src/version.mjs';
@@ -240,13 +240,13 @@ async function main() {
   if (command === 'gate') {
     const sub = positional[0];
     if (!sub) {
-      console.error('Usage: jackalope gate <id> | freeze <id> | verify <id> | approve <id> <stage> | review <id> --by <agent> --standards pass|fail --spec pass|fail [--verdict accept|send-back] [--findings <text> | --findings-file <path>] [--self] | verdict <id> [--json] | ask <id> --by <agent> --asked <text> | settle <id> | vouch <id> | checks <id> --by <agent>');
+      console.error('Usage: jackalope gate <id> | freeze <id> | verify <id> | approve <id> <stage> | review <id> --by <agent> --standards pass|fail --spec pass|fail [--verdict accept|send-back] [--findings <text> | --findings-file <path>] [--self] | verdict <id> [--json] | ask <id> --by <agent> --asked <text> | start <id> | receipt <id> | settle <id> | vouch <id> | approve-rules <id> | checks <id> --by <agent>');
       process.exitCode = 1;
       return;
     }
     let res;
     // A task that happens to be named like a subcommand is still checked by `gate <id>`.
-    if (['ask', 'settle', 'vouch', 'checks', 'verdict'].includes(sub) && !positional[1] && existsSync(resolve(cwd, '.agent', 'tasks', `${sub}.md`))) {
+    if (['ask', 'settle', 'vouch', 'checks', 'verdict', 'start', 'receipt', 'approve-rules'].includes(sub) && !positional[1] && existsSync(resolve(cwd, '.agent', 'tasks', `${sub}.md`))) {
       res = checkGate(cwd, sub);
     } else if (sub === 'verdict') {
       const review = reviewView(cwd, positional[1]);
@@ -260,6 +260,15 @@ async function main() {
       }
       process.exitCode = review ? 0 : 1;
       return;
+    } else if (sub === 'receipt') {
+      const receipt = receiptView(cwd, positional[1]);
+      console.log(flags.json ? JSON.stringify(receipt, null, 2) : receipt.text);
+      process.exitCode = receipt.ok ? 0 : 1;
+      return;
+    } else if (sub === 'approve-rules') {
+      res = { ok: false, exitCode: 1, status: 'refused', id: positional[1], reasons: ['Refused: only you can approve new rules, with the button on the Tasks screen.'] };
+    } else if (sub === 'start') {
+      res = startGate(cwd, positional[1]);
     } else if (sub === 'verify') {
       res = await verifyGate(cwd, positional[1]);
       if (res.output) console.log(res.output);

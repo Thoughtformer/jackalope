@@ -96,6 +96,8 @@ A cap or limit is reached, a delegate fails the same check twice, an action need
 ## Risky work
 
 Mark a task \`Risk: risky\` when it touches security, data loss, money, public interfaces or anything hard to undo. Then, before you plan:
+Before delegating any task, run `jackalope gate start <id>` to lock its rules. If they must change, ask the user to approve them on the Tasks screen.
+
 1. Put only the user's words in the task file and ask a second agent to run \`jackalope gate ask <id> --by <agent> --asked "<what they think was asked>"\`. Do not show it your plan.
 2. Write the plan. Someone who neither leads nor builds writes the acceptance checks and runs \`jackalope gate checks <id> --by <agent>\`; then \`jackalope gate freeze <id>\`.
 3. The user settles the reading on the Tasks screen. Never settle it for them.

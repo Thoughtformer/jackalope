@@ -258,6 +258,9 @@ test('5: exercise_command runs without a shell in gate verify, stores redacted o
   // Passing exercise_command passes verifyGate & checkGate, and goes stale on edit
   const passCmd = JSON.stringify([process.execPath, 'exercise.mjs', 'literal & echo NO_SHELL', 'ok']);
   writeSmallTask(root, 't-ex', [`exercise_command: ${passCmd}`]);
+  // The command is a locked rule: changing it needs the user's approval.
+  assert.ok(gate.checkGate(root, 't-ex', { readOnly: true }).reasons.some((r) => /Locked rule changed: exercise_command/.test(r)));
+  assert.equal(gate.approveRules(root, 't-ex', { confirmed: true }).ok, true);
   const vp = await gate.verifyGate(root, 't-ex');
   assert.equal(vp.ok, true);
   gate.reviewGate(root, 't-ex', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });

@@ -180,6 +180,29 @@ export async function showStageViewDialog({
           card.append(box);
         }
 
+        if (task.ruleChanges?.length) {
+          const box = el('div', '', 'stage-review');
+          box.append(el('div', 'Rules changed since this task was locked:', 'stage-meta'));
+          for (const c of task.ruleChanges) box.append(el('pre', `${c.label}\nwas: ${c.was}\nnow: ${c.now}`, 'stage-findings'));
+          const approve = btn('Approve new rules', async () => {
+            if (!confirmFn(`Approve the changed rules for ${task.id}?`)) return;
+            approve.disabled = true;
+            try { await post('tool.gateApproveRules', { rangeId, id: task.id, confirmed: true }); tell(`Approved the new rules for ${task.id}.`); }
+            catch (e) { err(e); }
+            finally { await render(); }
+          }, 'btn btn-compact');
+          box.append(approve);
+          card.append(box);
+        }
+
+        const receiptText = el('pre', '', 'stage-findings');
+        const receipt = btn('Receipt', async () => {
+          if (receiptText.textContent) { receiptText.textContent = ''; return; }
+          try { receiptText.textContent = (await post('tool.gateReceipt', { rangeId, id: task.id })).text; }
+          catch (e) { err(e); }
+        }, 'btn btn-compact');
+        card.append(receipt, receiptText);
+
         // The reviewer's own words, shown as text, whatever anyone else reports.
         if (task.review) {
           const box = el('div', '', 'stage-review');
