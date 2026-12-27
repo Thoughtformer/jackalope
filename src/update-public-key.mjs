@@ -1,3 +1,1 @@
-// Ed25519 SPKI PEM public key used to verify release SHA256SUMS.sig files.
-// While empty, one-click self-update is disabled everywhere.
-export const UPDATE_PUBLIC_KEY = '';
+export const UPDATE_PUBLIC_KEY = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAyTCghgwCNHN8lSOA8lrBEBowjaRNiVNxMddf34y0yyM=\n-----END PUBLIC KEY-----\n";

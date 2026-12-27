@@ -67,7 +67,7 @@ How it was designed, built and verified: [docs/HOW-IT-WAS-BUILT.md](docs/HOW-IT-
 
 
 - **Who it is for:** Developers, builders, and hobbyists who already use one or more AI coding assistants and want a single local workspace to route tasks, compare outputs, and enforce project guardrails without a cloud wrapper or extra API billing.
-- **Install on Windows (self-contained ZIP):** Download `jackalope-v0.4.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/Thoughtformer/jackalope/releases), verify the checksum, extract the folder, and double-click `Jackalope.Desktop.exe` to start guided first-run setup (Node.js 24 LTS is bundled; Git is optional).
+- **Install on Windows (self-contained ZIP):** Download `jackalope-v0.5.0-win-x64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/Thoughtformer/jackalope/releases), verify the checksum, extract the folder, and double-click `Jackalope.Desktop.exe` to start guided first-run setup (Node.js 24 LTS is bundled; Git is optional).
 - **Unsigned build note:** `Jackalope.Desktop.exe` is currently unsigned, so Windows SmartScreen may prompt **More info → Run anyway** on first launch; verify the published SHA-256 checksum before running.
 - **Supported agents:** Built-in support and one-click setup for **Claude Code**, **Codex**, and **Antigravity**, plus manifests for Gemini CLI, Aider, docked web chats (ChatGPT, Claude, Gemini, Grok, NotebookLM), and custom CLI agents via `agents/*.json`.
 - **Benchmark note:** Default routing ratings in `allocation.toml` are **provisional** until you measure your own agents with the built-in blind-scored benchmark harness ([docs/BENCHMARK.md](docs/BENCHMARK.md)) and explicitly apply a proposal.

@@ -1,6 +1,6 @@
 # J.A.C.K.A.L.O.P.E. User Guide
 
-*Guide version: `0.4.0` (matches `package.json`). Press **F1** inside the app to open this guide any time.*
+*Guide version: `0.5.0` (matches `package.json`). Press **F1** inside the app to open this guide any time.*
 
 ## Start here
 
@@ -78,7 +78,7 @@ Jackalope does not sell AI credits or host a cloud service. It works with the AI
 
 ## 2. What is in the download
 
-The Windows release ZIP (`jackalope-v0.4.0-win-x64.zip`) is self-contained.
+The Windows release ZIP (`jackalope-v0.5.0-win-x64.zip`) is self-contained.
 
 - It includes `Jackalope.Desktop.exe`, WebView2 loader DLLs, the app source, starter layouts, roles, and its own bundled **Node.js 24 LTS** runtime under `runtime/node/`.
 - You do **not** need to install Node.js separately to run the release ZIP.
@@ -92,7 +92,7 @@ The Windows release ZIP (`jackalope-v0.4.0-win-x64.zip`) is self-contained.
 
 ### Windows release ZIP (recommended for most people)
 
-1. Download `jackalope-v0.4.0-win-x64.zip` from the GitHub Releases page.
+1. Download `jackalope-v0.5.0-win-x64.zip` from the GitHub Releases page.
 2. Extract the ZIP to any folder on your computer (folders with spaces work).
 3. Double-click `Jackalope.Desktop.exe`.
 4. If Windows SmartScreen warns that the app is unrecognized, see [Unsigned download and SmartScreen](#unsigned-download-and-smartscreen) below.
@@ -347,10 +347,10 @@ In **Accounts → Usage** and on **Dogies** sidebar cards, Jackalope can show us
 
 Open **Settings → About & Updates** to see:
 
-- Current version (`v0.4.0`), install type (**release ZIP** or **git clone**), Node.js version, Git version, `herdr-core` version, and your settings/backups folder paths.
+- Current version (`v0.5.0`), install type (**release ZIP** or **git clone**), Node.js version, Git version, `herdr-core` version, and your settings/backups folder paths.
 - **Copy details** copies a redacted diagnostics block (replacing your Windows user profile path with `%USERPROFILE%`).
 - **Check for updates (once a day):** Enabled by default; untick to turn it off completely. Click **Check now** to check on demand.
-- **What the update check sends:** A single HTTPS `GET` request to `https://api.github.com/repos/Thoughtformer/jackalope/releases/latest` with headers `User-Agent: Jackalope/0.4.0` and `Accept: application/vnd.github+json`. No machine ID, no username, no project data, and no analytics are sent.
+- **What the update check sends:** A single HTTPS `GET` request to `https://api.github.com/repos/Thoughtformer/jackalope/releases/latest` with headers `User-Agent: Jackalope/0.5.0` and `Accept: application/vnd.github+json`. No machine ID, no username, no project data, and no analytics are sent.
 - **Updates (never automatic):** Jackalope **never** downloads or installs updates by itself. When a newer stable release is found, a dismissible top-bar **Jackalope** notice opens the update dialog:
   - **One-click update (Release ZIP in the Windows desktop app, starting with updates after v0.5.0):** Click **Update now**. Jackalope downloads the release ZIP, `SHA256SUMS.txt`, and `SHA256SUMS.sig` from GitHub Releases into `%LOCALAPPDATA%\Jackalope\updates\`, verifies the Ed25519 signature and SHA-256 checksum, and then shows **Restart to update** with a list of any running jobs and open agent terminals (plus **Cancel**). After you confirm, a progress window appears while the update runs (about a minute). Jackalope backs up `.jackalope` (leaving out the browser profile folders `desktop-workbench` and `chat-profiles`) and replaced files, never writes inside `.jackalope`, and restores the previous version automatically if anything fails.
   - **Updating from v0.4.0 (or manual ZIP update):** v0.4.0 does not include the one-click updater, so v0.4.0 users update to v0.5.0 by hand (close Jackalope, back up `.jackalope`, extract the new ZIP over the same folder and replace files) or reinstall cleanly.
@@ -417,7 +417,7 @@ All shortcuts can be rebound in **Settings → Keybindings** (with conflict dete
 
 `Jackalope.Desktop.exe` is currently unsigned. On first launch, Windows Defender SmartScreen may show *"Windows protected your PC"*.
 
-1. Verify the ZIP's SHA-256 checksum against the GitHub Releases page (`Get-FileHash jackalope-v0.4.0-win-x64.zip -Algorithm SHA256`).
+1. Verify the ZIP's SHA-256 checksum against the GitHub Releases page (`Get-FileHash jackalope-v0.5.0-win-x64.zip -Algorithm SHA256`).
 2. In the SmartScreen prompt, click **More info** → **Run anyway**.
 
 ### Console window flashes at launch
