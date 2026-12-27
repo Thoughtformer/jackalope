@@ -260,8 +260,7 @@ async function main() {
       }
       process.exitCode = review ? 0 : 1;
       return;
-    }
-    if (sub === 'verify') {
+    } else if (sub === 'verify') {
       res = await verifyGate(cwd, positional[1]);
       if (res.output) console.log(res.output);
     } else if (sub === 'ask') {

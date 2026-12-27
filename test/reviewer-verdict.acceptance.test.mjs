@@ -4,10 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { reviewGate } from '../src/gate.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { showStageViewDialog } from '../public/stage-view.mjs';
 
 const BIN = join(process.cwd(), 'bin', 'jackalope.mjs');
+const DECLARED = { ancestors: [], runHc: () => JSON.stringify({ terminals: [] }) };
 
 function makeRepo(t) {
   const dir = mkdtempSync(join(tmpdir(), 'jk-verdict-'));
@@ -57,7 +59,8 @@ function cli(root, args) {
 }
 
 function recordReview(root, id, { verdict, findings, standards = 'pass', spec = 'pass', by = 'agy' }) {
-  return cli(root, ['gate', 'review', id, '--by', by, '--standards', standards, '--spec', spec, '--verdict', verdict, '--findings', findings]);
+  const reviewed = reviewGate(root, id, { by, standards, spec, verdict, findings, ...DECLARED });
+  return { status: reviewed.ok ? 0 : 1, out: (reviewed.reasons ?? []).join(' ') };
 }
 
 async function stageText(task) {

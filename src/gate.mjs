@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { git, hasOwnRepository } from './git-workspace.mjs';
@@ -622,9 +622,6 @@ function processAncestors() {
 
 /** Confirmed only when the caller runs inside an agent's terminal; otherwise the name is just declared. */
 function identify(root, name, options, label) {
-  const injected = Boolean(options.runHc || options.ancestors);
-  // Tests work in temporary folders; only there may the test runner skip the real lookup.
-  if (!injected && process.env.NODE_TEST_CONTEXT && !relative(realpathSync(tmpdir()), realpathSync(root)).startsWith('..')) return { identity: 'declared' };
   try {
     const ask = (args) => { const raw = (options.runHc ?? hostTerminals)(args); return typeof raw === 'string' ? JSON.parse(raw) : raw; };
     const parsed = ask(['ls', '--json']);

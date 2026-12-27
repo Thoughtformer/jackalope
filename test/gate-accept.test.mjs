@@ -7,6 +7,9 @@ import { test } from 'node:test';
 import * as gate from '../src/gate.mjs';
 import { loadProjectProfile, parseProjectProfile } from '../src/project-profile.mjs';
 
+// Reviews signed as another agent must not depend on which terminal runs the tests.
+const OUTSIDE = { ancestors: [], runHc: () => '{"terminals":[]}' };
+
 const BIN = join(process.cwd(), 'bin', 'jackalope.mjs');
 
 function makeRepo(t, tomlExtra = '') {
@@ -151,7 +154,7 @@ test('3: two builders on separate owned_paths do not cancel each other; unowned 
   // Builder 1 edits src/a.mjs, verifies and gets reviewed
   writeFileSync(join(root, 'src', 'a.mjs'), 'export const a = 2;\n', 'utf8');
   assert.equal((await gate.verifyGate(root, 't-src')).ok, true);
-  gate.reviewGate(root, 't-src', { by: 'agy', standards: 'pass', spec: 'pass' });
+  gate.reviewGate(root, 't-src', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
 
   // Builder 2 edits tracked public/b.mjs and untracked public/new.mjs
   writeFileSync(join(root, 'public', 'b.mjs'), 'export const b = 2;\n', 'utf8');
@@ -168,7 +171,7 @@ test('3: two builders on separate owned_paths do not cancel each other; unowned 
   assert.ok(unownedRes.reasons.some((r) => /stale/i.test(r)), `got: ${unownedRes.reasons.join('; ')}`);
   assert.ok(unownedRes.warnings.some((w) => /README\.md/.test(w)), `got: ${unownedRes.warnings.join('; ')}`);
   assert.equal((await gate.verifyGate(root, 't-src')).ok, true);
-  gate.reviewGate(root, 't-src', { by: 'agy', standards: 'pass', spec: 'pass' });
+  gate.reviewGate(root, 't-src', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const dirtyOk = gate.checkGate(root, 't-src', { readOnly: true });
   assert.equal(dirtyOk.ok, true, `already-dirty unowned file must not block: ${dirtyOk.reasons.join('; ')}`);
   assert.ok(dirtyOk.warnings.some((w) => /README\.md/.test(w)));
@@ -179,7 +182,7 @@ test('3: two builders on separate owned_paths do not cancel each other; unowned 
   addLearning(root, 't-no-owned');
   writeFileSync(join(root, 'README.md'), '# Allowed when task has no owned_paths\n', 'utf8');
   assert.equal((await gate.verifyGate(root, 't-no-owned')).ok, true);
-  gate.reviewGate(root, 't-no-owned', { by: 'agy', standards: 'pass', spec: 'pass' });
+  gate.reviewGate(root, 't-no-owned', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const legacyRes = gate.checkGate(root, 't-no-owned');
   assert.equal(legacyRes.ok, true, `expected legacy no-owned-paths task to pass: ${legacyRes.reasons.join('; ')}`);
 });
@@ -191,7 +194,7 @@ test('4: acceptance_paths and gate freeze enforce untouched frozen acceptance fi
   writeSmallTask(root, 't-acc', ['acceptance_paths: test/acc.test.mjs']);
   addLearning(root, 't-acc');
   assert.equal((await gate.verifyGate(root, 't-acc')).ok, true);
-  gate.reviewGate(root, 't-acc', { by: 'agy', standards: 'pass', spec: 'pass' });
+  gate.reviewGate(root, 't-acc', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
 
   // Refuses before freeze
   let res = gate.checkGate(root, 't-acc');
@@ -202,7 +205,7 @@ test('4: acceptance_paths and gate freeze enforce untouched frozen acceptance fi
   const freezeOut = execFileSync(process.execPath, [BIN, 'gate', 'freeze', 't-acc', '--cwd', root], { encoding: 'utf8', windowsHide: true });
   assert.match(freezeOut, /FROZEN: t-acc/i);
   assert.equal((await gate.verifyGate(root, 't-acc')).ok, true);
-  gate.reviewGate(root, 't-acc', { by: 'agy', standards: 'pass', spec: 'pass' });
+  gate.reviewGate(root, 't-acc', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
 
   // Passes when frozen file is intact
   res = gate.checkGate(root, 't-acc', { readOnly: true });
@@ -235,7 +238,7 @@ test('5: exercise_command runs without a shell in gate verify, stores redacted o
   const failCmd = JSON.stringify([process.execPath, 'exercise.mjs', 'literal & echo NO_SHELL', 'fail']);
   writeSmallTask(root, 't-ex', [`exercise_command: ${failCmd}`]);
   addLearning(root, 't-ex');
-  gate.reviewGate(root, 't-ex', { by: 'agy', standards: 'pass', spec: 'pass' });
+  gate.reviewGate(root, 't-ex', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
 
   // Before verify: missing exercise record
   let res = gate.checkGate(root, 't-ex');
@@ -257,7 +260,7 @@ test('5: exercise_command runs without a shell in gate verify, stores redacted o
   writeSmallTask(root, 't-ex', [`exercise_command: ${passCmd}`]);
   const vp = await gate.verifyGate(root, 't-ex');
   assert.equal(vp.ok, true);
-  gate.reviewGate(root, 't-ex', { by: 'agy', standards: 'pass', spec: 'pass' });
+  gate.reviewGate(root, 't-ex', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   res = gate.checkGate(root, 't-ex', { readOnly: true });
   assert.equal(res.ok, true, res.reasons.join('; '));
 
@@ -336,7 +339,7 @@ test('7: gate check warns (does not refuse) when team has 3+ agents and reviewer
   assert.equal((await gate.verifyGate(root, 't-warn')).ok, true);
 
   // claude is orchestrator + planner; builder is codex; team has 3 agents (claude, codex, agy)
-  gate.reviewGate(root, 't-warn', { by: 'claude', standards: 'pass', spec: 'pass', env: {} });
+  gate.reviewGate(root, 't-warn', { by: 'claude', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const res = gate.checkGate(root, 't-warn');
   assert.equal(res.ok, true, `should warn, not refuse: ${res.reasons.join('; ')}`);
   assert.equal(res.status, 'accepted');
@@ -344,7 +347,7 @@ test('7: gate check warns (does not refuse) when team has 3+ agents and reviewer
   assert.ok(res.warnings.some((w) => /claude/i.test(w) && /(?:orchestrator|planner)/i.test(w)));
 
   // Independent reviewer (agy) does not get the orchestrator/planner warning
-  gate.reviewGate(root, 't-warn', { by: 'agy', standards: 'pass', spec: 'pass', env: {} });
+  gate.reviewGate(root, 't-warn', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const cleanRes = gate.checkGate(root, 't-warn', { readOnly: true });
   assert.equal(cleanRes.ok, true);
   assert.equal(cleanRes.warnings.some((w) => /orchestrator|planner/i.test(w)), false);
@@ -397,7 +400,7 @@ test('gate freeze ignores CRLF vs LF differences on text files after git checkou
   assert.ok(readFileSync(join(root, 'test', 'acc.test.mjs'), 'utf8').includes('\r\n'), 'git checkout with autocrlf=true restored CRLF');
 
   assert.equal((await gate.verifyGate(root, 't-crlf')).ok, true);
-  gate.reviewGate(root, 't-crlf', { by: 'agy', standards: 'pass', spec: 'pass', env: {} });
+  gate.reviewGate(root, 't-crlf', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const textRes = gate.checkGate(root, 't-crlf', { readOnly: true });
   assert.equal(textRes.ok, true, `CRLF vs LF should not fail frozen text file: ${textRes.reasons.join('; ')}`);
 
@@ -420,7 +423,7 @@ test('dropping acceptance_paths after freeze is refused; a failing frozen test f
   writeFileSync(join(root, 'test', 'acc.test.mjs'), 'import test from "node:test";\ntest("acc", () => {});\n', 'utf8');
   gate.freezeGate(root, 't-drop');
   assert.equal((await gate.verifyGate(root, 't-drop')).ok, true);
-  gate.reviewGate(root, 't-drop', { by: 'agy', standards: 'pass', spec: 'pass', env: {} });
+  gate.reviewGate(root, 't-drop', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   writeSmallTask(root, 't-drop', ['exercise_command: ["' + process.execPath.replaceAll('\\', '\\\\') + '", "-e", "process.exit(0)"]']);
   const dropped = gate.checkGate(root, 't-drop');
   assert.equal(dropped.ok, false);
@@ -429,7 +432,7 @@ test('dropping acceptance_paths after freeze is refused; a failing frozen test f
   writeSmallTask(root, 't-warn');
   addLearning(root, 't-warn');
   assert.equal((await gate.verifyGate(root, 't-warn')).ok, true);
-  gate.reviewGate(root, 't-warn', { by: 'agy', standards: 'pass', spec: 'pass', env: {} });
+  gate.reviewGate(root, 't-warn', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const warned = gate.checkGate(root, 't-warn', { readOnly: true });
   assert.equal(warned.ok, true, warned.reasons.join('; '));
   assert.ok(warned.warnings.some((w) => /frozen checks/i.test(w)));
