@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -48,9 +48,9 @@ function makeResponse({ status = 200, body = Buffer.alloc(0), headers = {} } = {
   };
 }
 
-test('committed UPDATE_PUBLIC_KEY is empty and disables self-update by default', () => {
-  assert.equal(UPDATE_PUBLIC_KEY, '');
-  assert.equal(isSelfUpdateEligible({ installType: 'zip', publicKey: UPDATE_PUBLIC_KEY, hostPid: 1234 }), false);
+test('committed UPDATE_PUBLIC_KEY is a valid Ed25519 key; an empty key disables self-update', () => {
+  assert.equal(createPublicKey(UPDATE_PUBLIC_KEY).asymmetricKeyType, 'ed25519');
+  assert.equal(isSelfUpdateEligible({ installType: 'zip', publicKey: '', hostPid: 1234 }), false);
   assert.equal(isSelfUpdateEligible({ installType: 'git', publicKey: 'PEM', hostPid: 1234 }), false);
   assert.equal(isSelfUpdateEligible({ installType: 'zip', publicKey: 'PEM', hostPid: 0 }), false);
   assert.equal(isSelfUpdateEligible({ installType: 'zip', publicKey: 'PEM', hostPid: 1234 }), true);
