@@ -601,9 +601,9 @@ function resolveTerminalAgent(terminal) {
 }
 
 /** hc from its install path: a look-alike earlier on PATH must not be able to invent terminals. */
-function hostTerminals() {
+function hostTerminals(args) {
   const exe = process.platform === 'win32' ? join(homedir(), 'AppData', 'Local', 'Programs', 'herdr-core', 'hc.exe') : 'hc';
-  return execFileSync(exe, ['ls', '--json'], { encoding: 'utf8', timeout: 6000, windowsHide: true, maxBuffer: 1024 * 1024 });
+  return execFileSync(exe, args, { encoding: 'utf8', timeout: 6000, windowsHide: true, maxBuffer: 1024 * 1024 });
 }
 
 /** This process and its parents, nearest first. Unlike a variable, a caller cannot choose these. */
@@ -626,14 +626,16 @@ function identify(root, name, options, label) {
   // Tests work in temporary folders; only there may the test runner skip the real lookup.
   if (!injected && process.env.NODE_TEST_CONTEXT && !relative(realpathSync(tmpdir()), realpathSync(root)).startsWith('..')) return { identity: 'declared' };
   try {
-    const raw = (options.runHc ?? hostTerminals)(['ls', '--json']);
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const terminals = Array.isArray(parsed) ? parsed : parsed?.terminals ?? [];
+    const ask = (args) => { const raw = (options.runHc ?? hostTerminals)(args); return typeof raw === 'string' ? JSON.parse(raw) : raw; };
+    const parsed = ask(['ls', '--json']);
+    // The list carries no process id; each agent terminal has to be asked for its own.
+    const terminals = (Array.isArray(parsed) ? parsed : parsed?.terminals ?? [])
+      .filter((row) => AGENT_NAMES.has(resolveTerminalAgent(row)))
+      .map((row) => (row.pid ? row : { ...row, pid: ask(['get', row.address, '--json'])?.pid }));
     for (const pid of options.ancestors ?? processAncestors()) {
       const terminal = terminals.find((row) => row?.pid === pid);
       if (!terminal) continue;
       const agent = resolveTerminalAgent(terminal);
-      if (!agent || !AGENT_NAMES.has(agent)) break;
       if (agent !== name) return { reason: `${label} --by "${name}" refused: this command is running in "${agent}"'s terminal.` };
       return { identity: 'terminal' };
     }

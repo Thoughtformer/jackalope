@@ -48,3 +48,14 @@ test('risky work: nothing settles early, overwrites, slips past a glob or a risk
   for (const word of ['low', 'none', 'no']) assert.equal(parseTaskFile('Risk: ' + word).risky, false, word);
   for (const word of ['yes', 'risky', 'HIGH', 'medium', 'security']) assert.equal(parseTaskFile('Risk: ' + word).risky, true, word);
 });
+
+test('the real host lists no process ids, so each agent terminal is asked for its own', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'jk-pid-'));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  writeFileSync(join(root, 'jackalope.toml'), 'agents = ["claude", "codex"]\n');
+  const runHc = (args) => JSON.stringify(args[0] === 'get' ? { address: args[1], pid: 77 } : { terminals: [{ address: 't1', agent: 'claude-code' }] });
+  const review = (by) => reviewGate(root, 'p', { by, standards: 'pass', spec: 'pass', runHc, ancestors: [5, 77] });
+  assert.match(review('codex').reasons[0], /claude/);
+  assert.equal(review('claude').review.identity, 'terminal');
+});
