@@ -3,6 +3,15 @@ import { loadProjectProfile } from './project-profile.mjs';
 
 const DEFAULT_OUTPUT_LIMIT = 16 * 1024;
 
+export function sliceTailBytes(text, maxBytes = DEFAULT_OUTPUT_LIMIT) {
+  const str = String(text ?? '');
+  if (Buffer.byteLength(str, 'utf8') <= maxBytes) return str;
+  const buf = Buffer.from(str, 'utf8');
+  let start = buf.length - maxBytes;
+  while (start < buf.length && (buf[start] & 0xc0) === 0x80) start += 1;
+  return buf.subarray(start).toString('utf8');
+}
+
 function killProcessTree(child) {
   if (!child?.pid) return;
   if (process.platform === 'win32') {
@@ -47,9 +56,11 @@ export function runVerifyCommand(cwd, argv, { timeoutMs = 60_000, outputLimit = 
       clearTimeout(forceTimer);
       resolve(result);
     };
+    const collectCap = Math.max(1024, outputLimit * 2);
     const collect = (chunk) => {
-      if (output.length < outputLimit) {
-        output += chunk.toString('utf8').slice(0, outputLimit - output.length);
+      output += chunk.toString('utf8');
+      if (Buffer.byteLength(output, 'utf8') > collectCap) {
+        output = sliceTailBytes(output, collectCap);
       }
     };
     child.stdout.on('data', collect);
@@ -60,13 +71,14 @@ export function runVerifyCommand(cwd, argv, { timeoutMs = 60_000, outputLimit = 
       forceTimer = setTimeout(() => {
         try { child.stdout?.destroy(); } catch {}
         try { child.stderr?.destroy(); } catch {}
+        const text = output.trim();
         finish({
           ran: true,
           passed: false,
           timedOut: true,
           exitCode: 124,
           command: argv.join(' '),
-          output: (output.trim() ? `${output.trim()}\n` : '') + `Timed out after ${timeoutMs}ms`,
+          output: sliceTailBytes((text ? `${text}\n` : '') + `Timed out after ${timeoutMs}ms`, outputLimit),
           durationMs: Date.now() - started,
         });
       }, 500);
@@ -78,20 +90,21 @@ export function runVerifyCommand(cwd, argv, { timeoutMs = 60_000, outputLimit = 
         timedOut: false,
         exitCode: 1,
         command: argv.join(' '),
-        output: error.message,
+        output: sliceTailBytes(error.message, outputLimit),
         durationMs: Date.now() - started,
       });
     });
     child.on('close', (code) => {
       const exitCode = timedOut ? 124 : (typeof code === 'number' ? code : 1);
       const text = output.trim();
+      const combined = timedOut ? (text ? `${text}\n` : '') + `Timed out after ${timeoutMs}ms` : text;
       finish({
         ran: true,
         passed: !timedOut && exitCode === 0,
         timedOut,
         exitCode,
         command: argv.join(' '),
-        output: timedOut ? (text ? `${text}\n` : '') + `Timed out after ${timeoutMs}ms` : text,
+        output: sliceTailBytes(combined, outputLimit),
         durationMs: Date.now() - started,
       });
     });

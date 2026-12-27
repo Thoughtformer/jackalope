@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadProjectProfile } from '../src/project-profile.mjs';
-import { buildRolePreamble, doctorProfile, globToRegExp, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile, upsertTomlKey } from '../src/project-team.mjs';
+import { buildRolePreamble, doctorProfile, globToRegExp, matchCounts, profileVersion, recommendTeam, resolveTeam, rolesForAgent, saveProjectProfile, upsertTomlKey } from '../src/project-team.mjs';
 import { buildStarterProfileToml } from '../src/project-setup.mjs';
 
 function tmp(t) {
@@ -84,6 +84,50 @@ test('starter profile for <name>/public source has no src/**', async (t) => {
   const toml = buildStarterProfileToml({ ownedPaths: detectOwnedPaths(dir) });
   assert.match(toml, /synth\/public\/\*\*/);
   assert.doesNotMatch(toml, /src\/\*\*/);
+});
+
+test('with three or more agents the recommended reviewer is independent of builder, orchestrator and planner', () => {
+  const full = recommendTeam(['codex', 'claude', 'agy']);
+  assert.equal(full.team.builder, 'codex');
+  assert.equal(full.team.orchestrator, 'claude');
+  assert.equal(full.team.planner, 'claude');
+  assert.equal(full.team.reviewer, 'agy');
+  assert.notEqual(full.backup.reviewer, full.team.reviewer);
+  const four = recommendTeam(['codex', 'claude', 'agy', 'grok']);
+  assert.equal(four.team.reviewer, 'agy');
+  assert.equal(four.backup.reviewer, 'grok');
+  const pair = recommendTeam(['codex', 'agy']);
+  assert.equal(pair.team.builder, 'codex');
+  assert.equal(pair.team.reviewer, 'agy');
+  assert.deepEqual([pair.team.orchestrator, pair.team.explorer], ['codex', 'agy']);
+  const solo = recommendTeam(['codex']);
+  assert.deepEqual(solo.team, { orchestrator: 'codex', planner: 'codex', builder: 'codex', explorer: 'codex', reviewer: 'codex', scout: null });
+});
+
+test('backup failover never leaves the reviewer as the builder, and a 3-agent default reviewer is independent', () => {
+  const rec = recommendTeam(['codex', 'claude', 'agy']);
+  const failed = resolveTeam({
+    profile: { agents: ['codex', 'claude', 'agy'], team: { ...rec.team, backup: rec.backup, enabled: true } },
+    unavailable: { codex: '5h quota exhausted' },
+  });
+  assert.equal(failed.builder.agent, 'agy');
+  assert.notEqual(failed.reviewer.agent, failed.builder.agent);
+  assert.equal(failed.reviewer.agent, 'claude');
+
+  const omitted = resolveTeam({ profile: { agents: ['claude', 'codex', 'agy'], team: { enabled: true } } });
+  assert.notEqual(omitted.reviewer.agent, omitted.builder.agent);
+  assert.notEqual(omitted.reviewer.agent, omitted.orchestrator.agent);
+  assert.notEqual(omitted.reviewer.agent, omitted.planner.agent);
+});
+
+test('saved [team] reviewer is left as written', (t) => {
+  const dir = tmp(t);
+  const text = 'agents = ["claude", "codex", "agy"]\n[team]\norchestrator = "claude"\nplanner = "claude"\nbuilder = "codex"\nreviewer = "claude"\n';
+  writeFileSync(join(dir, 'jackalope.toml'), text);
+  recommendTeam(['claude', 'codex', 'agy']);
+  assert.equal(readFileSync(join(dir, 'jackalope.toml'), 'utf8'), text);
+  assert.equal(loadProjectProfile(dir).team.reviewer, 'claude');
+  assert.equal(resolveTeam({ profile: loadProjectProfile(dir) }).reviewer.agent, 'claude');
 });
 
 test('saveProjectProfile skips unchanged fields: no backup, no default protected_paths written', (t) => {

@@ -39,7 +39,7 @@ Work as this team, not as one generalist. For every task, take each occupation i
 ## Workflow
 1. **Understand.** Read the goal, the project's guides and the current state of the owned paths. Restate the goal as an outcome you can test.
 2. **Decompose.** Split into tasks that each change one coherent thing, have a clear owner, and can be verified alone. Mark dependencies and which tasks touch disjoint files.
-3. **Write each task file** (<= 30 lines): goal, `owned_paths`, do-not-touch, acceptance criteria as runnable checks, the verify command, assumptions, open questions for the Explorer, and a `Lean waivers:` line only if the Orchestrator granted one.
+3. **Write each task file** (<= 30 lines): goal, `owned_paths`, do-not-touch, acceptance criteria as runnable checks, the verify command, assumptions, open questions for the Explorer, and a `Lean waivers:` line only if the Orchestrator granted one. Acceptance checks are written by someone other than the builder, listed in `acceptance_paths:`, and frozen with `jackalope gate freeze <id>`. `exercise_command:` names how the real product is exercised. The builder declares any stand-in in the result file.
 4. **Delegate** with a fix note of <= 10 lines in full sentences: what, where, what done looks like.
 5. **Check.** Compare `.agent/results/<id>.md` and the diff to the acceptance criteria. Run the verify command. Send back with specific findings, or accept.
 6. **Commit** only after review and verification pass, staged to owned paths.

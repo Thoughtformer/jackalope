@@ -5,7 +5,7 @@ import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
 import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, normalizeTerminalCandidate, normalizeTerminalUrl, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
 import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
-import { detectCommandAgentHint, detectNeedsPaneMarker, matchesNeedsYouPrompt, resolvePaneAgent, stallDecision,
+import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt, matchesNeedsYouPrompt, modelChangeStillOpen, resolvePaneAgent, stallDecision, stripModelChangePrompt,
   isAgentProcessing,
   nextOutputStreak,
   shouldAlertNeedsYou,
@@ -97,6 +97,7 @@ export function mountTerminalPane({
   let lastNeedsPaneMarker = null;
   let consecutiveShellPrompts = 0;
   let clearedPrompt = '';
+  let answeredModelChange = '';
   let taskOpen = false;
   let outputStreak = { start: 0, last: 0 };
   let nudgedAt = 0;
@@ -514,6 +515,7 @@ export function mountTerminalPane({
         state.lastTypingAt = submitted ? 0 : state.lastInputAt;
         if (submitted) {
           clearedPrompt = needsYouTail();
+          answeredModelChange = extractModelChangePrompt(clearedPrompt) || answeredModelChange;
           if (state.agent) {
             taskOpen = true;
             nudgedAt = 0;
@@ -629,11 +631,21 @@ export function mountTerminalPane({
 
     const fullScreenTail = needsYouTail(rows);
     const agentPatterns = state?.agent ? (agentNeedsYouPatterns[state.agent] ?? []) : [];
-    const needsYou = Boolean(state?.agent) && matchesNeedsYouPrompt(fullScreenTail, {
+    let needsYou = Boolean(state?.agent) && matchesNeedsYouPrompt(fullScreenTail, {
       agent: state?.agent,
       attentionPattern,
       agentPatterns,
     });
+    const openChange = extractModelChangePrompt(fullScreenTail);
+    if (needsYou && openChange && !modelChangeStillOpen(fullScreenTail, answeredModelChange)) {
+      const withoutChange = stripModelChangePrompt(fullScreenTail);
+      needsYou = matchesNeedsYouPrompt(withoutChange, {
+        agent: state?.agent,
+        attentionPattern,
+        agentPatterns,
+      });
+    }
+    if (openChange && modelChangeStillOpen(fullScreenTail, answeredModelChange)) answeredModelChange = '';
     if (state) {
       if (needsYou) {
         if (fullScreenTail !== clearedPrompt) {

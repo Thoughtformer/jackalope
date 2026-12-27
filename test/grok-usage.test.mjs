@@ -8,7 +8,7 @@ import { decodeCodexQuota, decodeGrokQuota, findProviderBinary, readProviderQuot
 const now = new Date('2026-12-26T12:00:00Z');
 const live = {
   status: 'ok', plan: 'Free', period: null, usedPercent: 8.0,
-  resetsAt: '2026-12-27T07:05:17Z', payAsYouGo: { mode: 'disabled' }, partialFailure: null,
+  resetsAt: '2099-01-02T07:05:17Z', payAsYouGo: { mode: 'disabled' }, partialFailure: null,
 };
 
 function unavailable(summary) {
@@ -26,7 +26,7 @@ test('decodeGrokQuota maps the live grok usage payload to one plan window', () =
   assert.equal(summary.windows[0].durationMinutes, 10080);
   assert.equal(summary.windows[0].label, 'Free');
   assert.equal(summary.windows[0].remainingPercent, 92);
-  assert.equal(summary.windows[0].resetAt, '2026-12-27T07:05:17.000Z');
+  assert.equal(summary.windows[0].resetAt, '2099-01-02T07:05:17.000Z');
 });
 
 test('expired Grok quota is absent from the returned windows', () => {

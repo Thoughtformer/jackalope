@@ -1,14 +1,27 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { git, hasOwnRepository } from './git-workspace.mjs';
+import { redactSecrets } from './guards.mjs';
 import { loadProjectProfile, normalizeAgentId } from './project-profile.mjs';
 import { globToRegExp, listProjectFiles, resolveTeam } from './project-team.mjs';
-import { runProjectVerify } from './verify.mjs';
+import { runProjectVerify, runVerifyCommand, sliceTailBytes } from './verify.mjs';
 
 const TASK_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const STAGE_NAME_RE = /^[a-z0-9-]{1,32}$/;
+const MAX_STORED_OUTPUT_BYTES = 16 * 1024;
+const EXTRA_SECRET_RE = /\b(api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|secret|token|password|passwd|pwd)\s*([:=])\s*(?:'[^'\r\n]{3,}'|"[^"\r\n]{3,}"|[^\s'"\r\n]{3,})/gi;
+const TERMINAL_AGENT_ALIASES = {
+  'claude-code': 'claude',
+  antigravity: 'agy',
+  'antigravity-cli': 'agy',
+  'gemini-cli': 'gemini',
+  'lm-studio': 'lmstudio',
+};
+const SHELL_NAMES = new Set(['pwsh', 'powershell', 'cmd', 'bash', 'sh', 'zsh', 'fish', 'nu', 'wsl', 'conhost', 'wt']);
+
 export const FULL_REQUIRED_STAGES = ['align', 'spec', 'tickets', 'build', 'verify', 'review'];
 export const SMALL_REQUIRED_STAGES = ['scope', 'build', 'verify', 'review'];
 
@@ -42,6 +55,12 @@ function writeGateRecord(root, id, record) {
   return file;
 }
 
+export function redactOutputTail(raw, maxBytes = MAX_STORED_OUTPUT_BYTES) {
+  let text = redactSecrets(String(raw ?? ''));
+  text = text.replace(EXTRA_SECRET_RE, '$1$2[credential removed]');
+  return sliceTailBytes(text, maxBytes);
+}
+
 function isOrchestrationOff(root) {
   try {
     return loadProjectProfile(root).team?.enabled === false;
@@ -68,12 +87,77 @@ function splitList(raw) {
   return clean.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
 }
 
+function tokenizeArgv(raw) {
+  const args = [];
+  let cur = '';
+  let quote = null;
+  let hasToken = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"' && (raw[i + 1] === '"' || raw[i + 1] === '\\')) {
+        cur += raw[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        cur += ch;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      hasToken = true;
+    } else if (/\s/.test(ch)) {
+      if (hasToken || cur.length) {
+        args.push(cur);
+        cur = '';
+        hasToken = false;
+      }
+    } else {
+      cur += ch;
+      hasToken = true;
+    }
+  }
+  if (quote) throw new Error('Unclosed quote in exercise_command.');
+  if (hasToken || cur.length) args.push(cur);
+  return args;
+}
+
+function parseExerciseCommand(raw) {
+  const clean = String(raw ?? '').trim();
+  if (!clean || /^(?:none|\(none\)|-)$/i.test(clean)) return { argv: null, error: null };
+  if (/[\r\n\0]/.test(clean)) return { argv: null, error: 'Invalid control characters in exercise_command.' };
+  if (clean.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(clean);
+      if (!Array.isArray(parsed) || !parsed.length || parsed.some((a) => typeof a !== 'string' || !a.length || /[\r\n\0]/.test(a))) {
+        return { argv: null, error: 'Invalid exercise_command: expected a non-empty array of strings.' };
+      }
+      return { argv: parsed, error: null };
+    } catch {
+      return { argv: null, error: 'Invalid JSON array in exercise_command.' };
+    }
+  }
+  try {
+    const argv = tokenizeArgv(clean).filter((a) => a.length > 0);
+    if (!argv.length) return { argv: null, error: 'Invalid exercise_command: command cannot be empty.' };
+    return { argv, error: null };
+  } catch (err) {
+    return { argv: null, error: err.message };
+  }
+}
+
 export function parseTaskFile(text) {
   const result = {
     path: 'full',
     builder: null,
     blockedBy: [],
     ownedPaths: [],
+    hasAcceptanceField: false,
+    acceptancePaths: [],
+    exerciseCommand: null,
+    exerciseCommandError: null,
     stages: new Map(),
   };
   for (const rawLine of String(text ?? '').split(/\r?\n/)) {
@@ -82,7 +166,7 @@ export function parseTaskFile(text) {
     const pathMatch = line.match(/^Path:\s*(.+)$/i);
     if (pathMatch) { result.path = pathMatch[1].trim().toLowerCase(); continue; }
     const builderMatch = line.match(/^Builder:\s*(.+)$/i);
-    if (builderMatch) { result.builder = normalizeAgentId(builderMatch[1]); continue; }
+    if (builderMatch) { result.builder = canonicalReviewAgent(builderMatch[1]); continue; }
     const blockedMatch = line.match(/^Blocked by:\s*(.+)$/i);
     if (blockedMatch) { result.blockedBy = splitList(blockedMatch[1]); continue; }
     const ownedMatch = line.match(/^(?:Owned paths|owned_paths):\s*(.+)$/i);
@@ -91,6 +175,22 @@ export function parseTaskFile(text) {
       result.ownedPaths = !clean || /^(?:none|\(none\)|-)$/i.test(clean)
         ? []
         : clean.split(',').map((s) => s.trim()).filter(Boolean);
+      continue;
+    }
+    const accMatch = line.match(/^(?:Acceptance paths|acceptance_paths):\s*(.*)$/i);
+    if (accMatch) {
+      const clean = accMatch[1].trim();
+      if (!/^(?:none|\(none\)|-)$/i.test(clean)) {
+        result.hasAcceptanceField = true;
+        result.acceptancePaths = clean ? clean.split(',').map((s) => s.trim()).filter(Boolean) : [];
+      }
+      continue;
+    }
+    const exMatch = line.match(/^(?:Exercise command|exercise_command):\s*(.*)$/i);
+    if (exMatch) {
+      const parsed = parseExerciseCommand(exMatch[1]);
+      result.exerciseCommand = parsed.argv;
+      result.exerciseCommandError = parsed.error;
       continue;
     }
     const stageMatch = line.match(/^Stage:\s*(.+)$/i);
@@ -105,11 +205,36 @@ export function parseTaskFile(text) {
   return result;
 }
 
+function isInternalPath(relPath) {
+  const norm = String(relPath ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
+  return !norm || norm.startsWith('.jackalope/') || norm === '.jackalope' || norm.startsWith('.agent/') || norm === '.agent' || norm.startsWith('.git/') || norm === '.git';
+}
+
 function matchesOwned(relPath, regexes) {
-  const norm = relPath.replace(/\\/g, '/');
-  if (norm.startsWith('.jackalope/') || norm === '.jackalope' || norm.startsWith('.agent/') || norm === '.agent' || norm.startsWith('.git/')) return false;
+  const norm = String(relPath ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
+  if (isInternalPath(norm)) return false;
   if (!regexes.length) return true;
   return regexes.some((re) => re.test(norm));
+}
+
+function listChangedTrackedFiles(root) {
+  const head = git(root, ['rev-parse', '--verify', 'HEAD']);
+  const names = new Set();
+  const collect = (args) => {
+    const res = git(root, args, { maxBuffer: 10 * 1024 * 1024 });
+    if (res.status !== 0 && !res.stdout) return;
+    for (const entry of (res.stdout ?? '').split('\0')) {
+      const clean = entry.trim().replace(/\\/g, '/');
+      if (clean && !isInternalPath(clean)) names.add(clean);
+    }
+  };
+  if (head.status === 0) {
+    collect(['diff', '--name-only', '--no-renames', '-z', 'HEAD']);
+  } else {
+    collect(['diff', '--name-only', '--no-renames', '-z', '--cached']);
+    collect(['diff', '--name-only', '--no-renames', '-z']);
+  }
+  return [...names].sort();
 }
 
 export function computeDiffHash(root, ownedPaths = []) {
@@ -118,12 +243,52 @@ export function computeDiffHash(root, ownedPaths = []) {
 
   if (hasOwnRepository(root)) {
     const head = git(root, ['rev-parse', '--verify', 'HEAD']);
-    const headSha = head.status === 0 ? (head.stdout ?? '').trim() : 'NO_HEAD';
-    const diff = head.status === 0
-      ? git(root, ['diff', 'HEAD', '--', '.', ':!.agent', ':!.jackalope']).stdout
-      : `${git(root, ['diff', '--cached', '--', '.', ':!.agent', ':!.jackalope']).stdout}\n${git(root, ['diff', '--', '.', ':!.agent', ':!.jackalope']).stdout}`;
-    hash.update(`HEAD:${headSha}\nTRACKED\n`);
-    hash.update(diff ?? '');
+    if (!regexes.length) {
+      const headSha = head.status === 0 ? (head.stdout ?? '').trim() : 'NO_HEAD';
+      const diff = head.status === 0
+        ? git(root, ['diff', 'HEAD', '--', '.', ':!.agent', ':!.jackalope']).stdout
+        : `${git(root, ['diff', '--cached', '--', '.', ':!.agent', ':!.jackalope']).stdout}\n${git(root, ['diff', '--', '.', ':!.agent', ':!.jackalope']).stdout}`;
+      hash.update(`HEAD:${headSha}\nTRACKED\n`);
+      hash.update(diff ?? '');
+    } else {
+      if (head.status === 0) {
+        const tree = git(root, ['ls-tree', '-r', '-z', 'HEAD'], { maxBuffer: 10 * 1024 * 1024 });
+        const blobs = [];
+        for (const rec of (tree.stdout ?? '').split('\0')) {
+          if (!rec) continue;
+          const tab = rec.indexOf('\t');
+          if (tab < 0) continue;
+          const rel = rec.slice(tab + 1).replace(/\\/g, '/');
+          if (!matchesOwned(rel, regexes)) continue;
+          const oid = rec.slice(0, tab).trim().split(/\s+/)[2] ?? '';
+          blobs.push([rel, oid]);
+        }
+        blobs.sort((a, b) => a[0].localeCompare(b[0]));
+        hash.update('OWNED_HEAD_BLOBS\n');
+        for (const [rel, oid] of blobs) hash.update(`${rel}:${oid}\n`);
+      } else {
+        hash.update('HEAD:NO_HEAD\n');
+      }
+      const changedOwned = listChangedTrackedFiles(root).filter((f) => matchesOwned(f, regexes));
+      hash.update('OWNED_TRACKED_DIFF\n');
+      for (let i = 0; i < changedOwned.length; i += 40) {
+        const slice = changedOwned.slice(i, i + 40).map((f) => `:(literal)${f}`);
+        const diff = head.status === 0
+          ? git(root, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout
+          : `${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--cached', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}\n${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}`;
+        hash.update(diff ?? '');
+      }
+      const allOwned = allDeclaredOwnedRegexes(root);
+      const changedUnowned = listChangedTrackedFiles(root).filter((f) => !allOwned.some((re) => re.test(f)));
+      hash.update('UNOWNED_TRACKED_DIFF\n');
+      for (let i = 0; i < changedUnowned.length; i += 40) {
+        const slice = changedUnowned.slice(i, i + 40).map((f) => `:(literal)${f}`);
+        const diff = head.status === 0
+          ? git(root, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout
+          : `${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--cached', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}\n${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}`;
+        hash.update(diff ?? '');
+      }
+    }
 
     const untracked = (git(root, ['ls-files', '--others', '--exclude-standard']).stdout ?? '')
       .split(/\r?\n/)
@@ -158,39 +323,173 @@ function hasLearningLine(root, id) {
   return readFileSync(file, 'utf8').split(/\r?\n/).some((line) => re.test(line));
 }
 
-function readTaskOwnedPaths(root, id) {
+function readTaskParsed(root, id) {
   const file = join(root, '.agent', 'tasks', `${id}.md`);
-  if (!existsSync(file)) return [];
-  return parseTaskFile(readFileSync(file, 'utf8')).ownedPaths;
+  if (!existsSync(file)) return null;
+  return parseTaskFile(readFileSync(file, 'utf8'));
 }
 
-export async function verifyGate(root, id, { runVerify = runProjectVerify } = {}) {
+function allDeclaredOwnedRegexes(root) {
+  const dir = join(root, '.agent', 'tasks');
+  if (!existsSync(dir)) return [];
+  let entries = [];
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  const regexes = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    const id = entry.name.slice(0, -3);
+    if (!isValidTaskId(id)) continue;
+    try {
+      const parsed = parseTaskFile(readFileSync(join(dir, entry.name), 'utf8'));
+      for (const pat of parsed.ownedPaths) regexes.push(globToRegExp(pat));
+    } catch {}
+  }
+  return regexes;
+}
+
+function safeInsideRoot(root, rel) {
+  const clean = String(rel ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!clean || clean.startsWith('/') || /^[a-zA-Z]:/.test(clean) || clean.split('/').some((p) => !p || p === '.' || p === '..')) {
+    return null;
+  }
+  const absRoot = resolve(root);
+  const absTarget = resolve(root, clean);
+  const relBack = relative(absRoot, absTarget);
+  if (!relBack || relBack.startsWith('..') || /^[a-zA-Z]:/.test(relBack)) return null;
+  return clean;
+}
+
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
+
+function hashFileSha256(fullPath) {
+  const buf = readFileSync(fullPath);
+  if (!buf.includes(0)) {
+    try {
+      const text = UTF8_FATAL.decode(buf).replace(/\r\n/g, '\n');
+      return createHash('sha256').update(text, 'utf8').digest('hex');
+    } catch {}
+  }
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+export function freezeGate(root, id) {
   assertValidTaskId(id);
   if (isOrchestrationOff(root)) {
     return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
   }
-  const res = await runVerify(root);
+  const task = readTaskParsed(root, id);
+  if (!task) {
+    return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Task file not found: .agent/tasks/${id}.md`] };
+  }
+  if (!task.hasAcceptanceField || !task.acceptancePaths.length) {
+    return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`No acceptance_paths declared in .agent/tasks/${id}.md.`] };
+  }
+  const files = {};
+  const projectFiles = task.acceptancePaths.some((p) => /[*?]/.test(p)) ? listProjectFiles(root) : null;
+  for (const rawPat of task.acceptancePaths) {
+    if (/[*?]/.test(rawPat)) {
+      const re = globToRegExp(rawPat);
+      const hits = (projectFiles ?? []).filter((f) => re.test(f));
+      if (!hits.length) {
+        return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Acceptance path pattern "${rawPat}" matched no files.`] };
+      }
+      for (const hit of hits) {
+        const safe = safeInsideRoot(root, hit);
+        if (!safe) return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Invalid acceptance path "${rawPat}".`] };
+        files[safe] = hashFileSha256(join(root, safe));
+      }
+    } else {
+      const safe = safeInsideRoot(root, rawPat);
+      if (!safe) {
+        return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Invalid acceptance path "${rawPat}".`] };
+      }
+      const full = join(root, safe);
+      if (!existsSync(full) || !statSync(full).isFile()) {
+        return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Acceptance file not found: ${safe}`] };
+      }
+      files[safe] = hashFileSha256(full);
+    }
+  }
+  const record = readGateRecord(root, id);
+  record.frozenAcceptance = {
+    patterns: [...task.acceptancePaths],
+    files,
+    at: new Date().toISOString(),
+  };
+  writeGateRecord(root, id, record);
+  return { ok: true, exitCode: 0, status: 'frozen', id, files: Object.keys(files) };
+}
+
+export async function verifyGate(root, id, { runVerify = runProjectVerify, runCommand = runVerifyCommand } = {}) {
+  assertValidTaskId(id);
+  const profile = loadProjectProfile(root);
+  if (profile.team?.enabled === false) {
+    return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
+  }
+  const timeoutMs = (profile.verifyTimeoutSeconds ?? 600) * 1000;
+  const res = await runVerify(root, { profile, timeoutMs });
   if (!res.ran) {
     return { ok: false, exitCode: 1, status: 'failed', id, reasons: ['No verify_command configured in jackalope.toml.'] };
   }
-  const diffHash = computeDiffHash(root, readTaskOwnedPaths(root, id));
+  const task = readTaskParsed(root, id);
+  let exRes = null;
+  if (task?.exerciseCommandError) {
+    exRes = { ran: true, passed: false, exitCode: 1, command: null, output: task.exerciseCommandError };
+  } else if (task?.exerciseCommand?.length) {
+    exRes = await runCommand(root, task.exerciseCommand, { timeoutMs });
+  }
+  const diffHash = computeDiffHash(root, task?.ownedPaths ?? []);
   const record = readGateRecord(root, id);
+  const nowIso = new Date().toISOString();
+  const frozenFiles = record.frozenAcceptance?.files && typeof record.frozenAcceptance.files === 'object'
+    ? Object.keys(record.frozenAcceptance.files)
+    : [];
+  const acceptanceRuns = [];
+  for (const rel of frozenFiles) {
+    if (!/\.(?:mjs|js|cjs)$/i.test(rel)) continue;
+    acceptanceRuns.push(await runCommand(root, [process.execPath, '--test', rel], { timeoutMs }));
+  }
+  const acceptancePassed = acceptanceRuns.every((run) => run.passed);
   record.verify = {
     passed: Boolean(res.passed),
     exitCode: res.exitCode ?? (res.passed ? 0 : 1),
     command: res.command,
+    output: redactOutputTail(res.output ?? ''),
     diffHash,
-    at: new Date().toISOString(),
+    at: nowIso,
   };
+  if (exRes) {
+    record.exercise = {
+      passed: Boolean(exRes.passed),
+      exitCode: exRes.exitCode ?? (exRes.passed ? 0 : 1),
+      command: exRes.command,
+      output: redactOutputTail(exRes.output ?? ''),
+      diffHash,
+      at: nowIso,
+    };
+  }
+  if (frozenFiles.length) {
+    record.acceptance = {
+      passed: acceptancePassed,
+      files: frozenFiles,
+      output: redactOutputTail(acceptanceRuns.map((run) => run.output ?? '').join('\n')),
+      diffHash,
+      at: nowIso,
+    };
+  }
   writeGateRecord(root, id, record);
+  const overallOk = Boolean(res.passed && (!exRes || exRes.passed) && acceptancePassed);
+  const skipped = frozenFiles.filter((rel) => !/\.(?:mjs|js|cjs)$/i.test(rel));
+  const combinedOutput = [res.output ?? '', exRes?.output ?? '', ...acceptanceRuns.map((run) => run.output ?? ''), ...skipped.map((rel) => `WARN: Jackalope did not run frozen file ${rel}.`)].filter(Boolean).join('\n');
   return {
-    ok: Boolean(res.passed),
-    exitCode: res.passed ? 0 : (res.exitCode || 1),
-    status: res.passed ? 'passed' : 'failed',
+    ok: overallOk,
+    exitCode: overallOk ? 0 : (!res.passed ? (res.exitCode || 1) : (exRes?.exitCode || 1)),
+    status: overallOk ? 'passed' : 'failed',
     id,
     diffHash,
     command: res.command,
-    output: res.output ?? '',
+    output: combinedOutput,
+    ...(exRes ? { exercise: record.exercise } : {}),
   };
 }
 
@@ -241,12 +540,52 @@ export function approveGateConfirmed(root, id, stage, { confirmed = false } = {}
   return { ok: true, exitCode: 0, status: 'approved', id, stage: stageName };
 }
 
-export function reviewGate(root, id, { by, standards, spec, selfReview = false } = {}) {
+function canonicalReviewAgent(raw) {
+  const key = String(raw ?? '').trim().toLowerCase();
+  if (!key) return '';
+  if (Object.hasOwn(TERMINAL_AGENT_ALIASES, key)) return TERMINAL_AGENT_ALIASES[key];
+  return normalizeAgentId(key);
+}
+
+function hcExecutable(env = process.env) {
+  if (process.platform === 'win32' && env?.LOCALAPPDATA) {
+    const installed = join(env.LOCALAPPDATA, 'Programs', 'herdr-core', 'hc.exe');
+    if (existsSync(installed)) return installed;
+  }
+  return process.platform === 'win32' ? 'hc.exe' : 'hc';
+}
+
+function defaultRunHcSync(argv, env = process.env) {
+  const childEnv = { ...env };
+  delete childEnv.HC_TERMINAL_ID;
+  delete childEnv.JACKALOPE_API_TOKEN;
+  const res = spawnSync(hcExecutable(env), argv, {
+    encoding: 'utf8',
+    timeout: 5000,
+    maxBuffer: 512000,
+    windowsHide: true,
+    env: childEnv,
+  });
+  if (res.error || res.status !== 0) return null;
+  return res.stdout ?? '';
+}
+
+function resolveTerminalAgent(terminal) {
+  const raw = String(terminal?.labels?.jk_agent || terminal?.agent || '').trim();
+  if (!raw) return null;
+  const base = basename(raw.replace(/\\/g, '/')).toLowerCase().replace(/\.(?:exe|cmd|bat)$/i, '');
+  if (!base || SHELL_NAMES.has(base)) return null;
+  if (Object.hasOwn(TERMINAL_AGENT_ALIASES, base)) return TERMINAL_AGENT_ALIASES[base];
+  return normalizeAgentId(base);
+}
+
+export function reviewGate(root, id, options = {}) {
+  const { by, standards, spec, selfReview = false } = options;
   assertValidTaskId(id);
   if (isOrchestrationOff(root)) {
     return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
   }
-  const reviewer = normalizeAgentId(by);
+  const reviewer = canonicalReviewAgent(by);
   if (!reviewer) throw new Error('Review requires --by <agent>.');
   const std = String(standards ?? '').trim().toLowerCase();
   const sp = String(spec ?? '').trim().toLowerCase();
@@ -257,9 +596,51 @@ export function reviewGate(root, id, { by, standards, spec, selfReview = false }
     throw new Error('--self is only for a team where one agent holds every role. Ask a different agent to review.');
   }
 
-  const diffHash = computeDiffHash(root, readTaskOwnedPaths(root, id));
+  const hasExplicitEnv = Object.hasOwn(options, 'env') || Object.hasOwn(options, 'runHc');
+  const effectiveEnv = hasExplicitEnv
+    ? (options.env ?? {})
+    : (process.env.NODE_TEST_CONTEXT ? {} : process.env);
+  const terminalRef = String(effectiveEnv.HC_TERMINAL_ID ?? '').trim();
+  let identity = 'declared';
+  if (terminalRef) {
+    const runHc = options.runHc ?? defaultRunHcSync;
+    let rawList = null;
+    try { rawList = runHc(['ls', '--json'], effectiveEnv); } catch { rawList = null; }
+    if (rawList) {
+      let parsed = null;
+      try { parsed = typeof rawList === 'string' ? JSON.parse(rawList) : rawList; } catch { parsed = null; }
+      const terminals = Array.isArray(parsed) ? parsed : parsed?.terminals;
+      const terminal = Array.isArray(terminals)
+        ? terminals.find((row) => row?.address === terminalRef || row?.name === terminalRef || row?.id === terminalRef)
+        : null;
+      const termAgent = resolveTerminalAgent(terminal);
+      if (termAgent) {
+        if (termAgent !== reviewer) {
+          return {
+            ok: false,
+            exitCode: 1,
+            status: 'refused',
+            id,
+            reasons: [`Review --by "${reviewer}" refused: terminal ${terminalRef} belongs to "${termAgent}".`],
+          };
+        }
+        identity = 'terminal';
+      }
+    }
+  }
+
+  const task = readTaskParsed(root, id);
+  const diffHash = computeDiffHash(root, task?.ownedPaths ?? []);
   const record = readGateRecord(root, id);
-  record.review = { by: reviewer, standards: std, spec: sp, ...(selfReview ? { selfReview: true } : {}), diffHash, at: new Date().toISOString() };
+  record.review = {
+    by: reviewer,
+    identity,
+    standards: std,
+    spec: sp,
+    ...(selfReview ? { selfReview: true } : {}),
+    diffHash,
+    at: new Date().toISOString(),
+  };
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'recorded', id, review: record.review };
 }
@@ -267,12 +648,13 @@ export function reviewGate(root, id, { by, standards, spec, selfReview = false }
 export function checkGate(root, id, { readOnly = false } = {}) {
   assertValidTaskId(id);
   if (isOrchestrationOff(root)) {
-    return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
+    return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'], warnings: [] };
   }
   const reasons = [];
+  const warnings = [];
   const taskFile = join(root, '.agent', 'tasks', `${id}.md`);
   if (!existsSync(taskFile)) {
-    return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Task file not found: .agent/tasks/${id}.md`] };
+    return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Task file not found: .agent/tasks/${id}.md`], warnings: [] };
   }
   const task = parseTaskFile(readFileSync(taskFile, 'utf8'));
   if (!['full', 'small'].includes(task.path)) {
@@ -310,6 +692,44 @@ export function checkGate(root, id, { readOnly = false } = {}) {
   const record = readGateRecord(root, id);
   const currentDiffHash = computeDiffHash(root, task.ownedPaths);
 
+  // 2b. Unowned tracked changes are hashed and named, not refused.
+  if (task.ownedPaths.length > 0 && hasOwnRepository(root)) {
+    const allOwned = allDeclaredOwnedRegexes(root);
+    const unowned = listChangedTrackedFiles(root).filter((rel) => !allOwned.some((re) => re.test(rel)));
+    if (unowned.length) warnings.push(`Tracked files changed and not owned by any task: ${unowned.join(', ')}.`);
+  }
+
+  // 2c. Frozen acceptance_paths check
+  if (record.frozenAcceptance?.files && !task.hasAcceptanceField) {
+    reasons.push(`acceptance_paths were dropped after freeze in .agent/tasks/${id}.md.`);
+  }
+  if (!task.hasAcceptanceField || !record.frozenAcceptance?.files) {
+    warnings.push('No frozen checks are recorded for this task.');
+  }
+  if (task.hasAcceptanceField) {
+    const frozenFiles = record.frozenAcceptance?.files;
+    if (!frozenFiles || typeof frozenFiles !== 'object' || !Object.keys(frozenFiles).length) {
+      reasons.push(`acceptance_paths in .agent/tasks/${id}.md were never frozen (run \`jackalope gate freeze ${id}\`).`);
+    } else {
+      if (JSON.stringify(record.frozenAcceptance.patterns ?? []) !== JSON.stringify(task.acceptancePaths)) {
+        reasons.push(`acceptance_paths changed since freeze (run \`jackalope gate freeze ${id}\`).`);
+      }
+      for (const [rel, expectedHash] of Object.entries(frozenFiles)) {
+        const safe = safeInsideRoot(root, rel);
+        if (!safe) {
+          reasons.push(`Invalid frozen acceptance path "${rel}".`);
+          continue;
+        }
+        const full = join(root, safe);
+        if (!existsSync(full) || !statSync(full).isFile()) {
+          reasons.push(`Frozen acceptance file "${safe}" vanished.`);
+        } else if (hashFileSha256(full) !== expectedHash) {
+          reasons.push(`Frozen acceptance file "${safe}" changed since freeze.`);
+        }
+      }
+    }
+  }
+
   // 3. Full-path approvals for spec and tickets
   if (task.path === 'full') {
     if (!record.approvals?.spec?.at) reasons.push('Missing user approval for stage "spec".');
@@ -324,11 +744,42 @@ export function checkGate(root, id, { readOnly = false } = {}) {
     if (record.verify.diffHash !== currentDiffHash) reasons.push('Verify record is stale (diff changed since verify).');
   }
 
+  const frozenNames = record.frozenAcceptance?.files && typeof record.frozenAcceptance.files === 'object'
+    ? Object.keys(record.frozenAcceptance.files)
+    : [];
+  const runnable = frozenNames.filter((rel) => /\.(?:mjs|js|cjs)$/i.test(rel));
+  for (const rel of frozenNames.filter((name) => !/\.(?:mjs|js|cjs)$/i.test(name))) {
+    warnings.push(`Jackalope did not run frozen file ${rel}.`);
+  }
+  if (runnable.length) {
+    if (!record.acceptance) reasons.push('Missing frozen acceptance run (run `jackalope gate verify <id>`).');
+    else {
+      if (!record.acceptance.passed) reasons.push('Frozen acceptance tests failed.');
+      if (record.acceptance.diffHash !== currentDiffHash) reasons.push('Frozen acceptance run is stale (diff changed since verify).');
+    }
+  }
+
+  // 4b. Exercise command record (when declared in task file)
+  if (!task.exerciseCommand?.length && !task.exerciseCommandError) {
+    warnings.push('No exercise_command is declared for this task.');
+  }
+  if (task.exerciseCommandError) {
+    reasons.push(task.exerciseCommandError);
+  } else if (task.exerciseCommand?.length) {
+    if (!record.exercise) {
+      reasons.push('Missing exercise record (run `jackalope gate verify <id>`).');
+    } else {
+      if (!record.exercise.passed) reasons.push(`Exercise command failed (exit ${record.exercise.exitCode}).`);
+      if (record.exercise.diffHash !== currentDiffHash) reasons.push('Exercise record is stale (diff changed since verify).');
+    }
+  }
+
   // 5. Review record: present, standards+spec pass, matches current diff, reviewer != Builder
   let selfReviewed = false;
   if (!record.review) {
     reasons.push('Missing review record (run `jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail`).');
   } else {
+    if (record.review.identity !== 'terminal') warnings.push('Reviewer identity is declared rather than confirmed by terminal.');
     if (record.review.standards !== 'pass') reasons.push('Review standards check did not pass.');
     if (record.review.spec !== 'pass') reasons.push('Review spec check did not pass.');
     if (record.review.diffHash !== currentDiffHash) reasons.push('Review record is stale (diff changed since review).');
@@ -338,6 +789,20 @@ export function checkGate(root, id, { readOnly = false } = {}) {
         reasons.push(`Review cannot be performed by the Builder ("${task.builder}"). With a one-agent team, review in a fresh session and add --self.`);
       }
     }
+    try {
+      const profile = loadProjectProfile(root);
+      const resolved = resolveTeam({ profile });
+      const distinct = new Set([
+        ...(profile.agents ?? []).map((a) => canonicalReviewAgent(a)),
+        ...Object.values(resolved).flatMap((r) => [r.agent, r.backup]).map((a) => (a ? canonicalReviewAgent(a) : '')),
+      ].filter(Boolean));
+      if (distinct.size >= 3) {
+        const shared = ['orchestrator', 'planner'].filter((role) => canonicalReviewAgent(resolved[role]?.agent) === record.review.by);
+        if (shared.length) {
+          warnings.push(`Reviewer "${record.review.by}" is also the ${shared.join(' and ')} on a ${distinct.size}-agent team; prefer an independent reviewer.`);
+        }
+      }
+    } catch {}
   }
 
   // 6. Learning line in .agent/learnings.md
@@ -346,7 +811,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
   }
 
   if (reasons.length) {
-    return { ok: false, exitCode: 1, status: 'failed', id, diffHash: currentDiffHash, reasons };
+    return { ok: false, exitCode: 1, status: 'failed', id, diffHash: currentDiffHash, reasons, warnings };
   }
 
   if (readOnly) {
@@ -360,6 +825,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
       diffHash: currentDiffHash,
       acceptedAt: alreadyAccepted ? record.accepted.at : null,
       reasons: [],
+      warnings,
     };
   }
 
@@ -368,7 +834,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
     record.accepted = { at: new Date().toISOString(), diffHash: currentDiffHash };
     writeGateRecord(root, id, record);
   }
-  return { ok: true, exitCode: 0, status: 'accepted', selfReview: selfReviewed, id, diffHash: currentDiffHash, acceptedAt: record.accepted.at, reasons: [] };
+  return { ok: true, exitCode: 0, status: 'accepted', selfReview: selfReviewed, id, diffHash: currentDiffHash, acceptedAt: record.accepted.at, reasons: [], warnings };
 }
 
 export function listGateTasks(root) {

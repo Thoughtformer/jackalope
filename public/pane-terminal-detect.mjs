@@ -175,6 +175,8 @@ export const DEFAULT_NEEDS_YOU_PATTERNS = [
   /\[y\/n\]/i,
   /\(y\/n\)/i,
   /\bpress enter(?:\s+to\s+(?:continue|confirm|proceed))?/i,
+  // Jackalope's model-switch question, at the start of a row (TUI bullets allowed), any agent.
+  /^[^\w\n]{0,6}MODEL CHANGE:[^\n]*(?:\n[^\n]*){0,5}?\(yes\/no\)/m,
 ];
 
 /** @type {Record<string, RegExp[]>} */
@@ -212,6 +214,26 @@ export const AGENT_NEEDS_YOU_PATTERNS = {
  * @param {{ agent?: string, attentionPattern?: RegExp | null, agentPatterns?: Array<RegExp | string> }} [options]
  * @returns {boolean}
  */
+const MODEL_CHANGE_RE = /^[^\w\n]{0,6}MODEL CHANGE:[^\n]*(?:\n[^\n]*){0,5}?\(yes\/no\)/m;
+
+/** @param {string} text @returns {string} */
+export function extractModelChangePrompt(text) {
+  const match = MODEL_CHANGE_RE.exec(String(text ?? ''));
+  return match ? match[0].replace(/\s+/g, ' ').trim() : '';
+}
+
+/** An answered MODEL CHANGE stays quiet until a different question appears. */
+export function modelChangeStillOpen(text, answered) {
+  const current = extractModelChangePrompt(text);
+  if (!current) return false;
+  return current !== String(answered ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/** @param {string} text */
+export function stripModelChangePrompt(text) {
+  return String(text ?? '').replace(MODEL_CHANGE_RE, '');
+}
+
 export function matchesNeedsYouPrompt(text, { agent, attentionPattern = null, agentPatterns = [] } = {}) {
   if (typeof text !== 'string' || !text.trim()) return false;
   for (const pattern of DEFAULT_NEEDS_YOU_PATTERNS) {

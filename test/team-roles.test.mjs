@@ -50,8 +50,8 @@ test('a backup covers a role only while its primary is unavailable, and never ov
 
 test('the recommended team fills the core roles with a primary and a backup, and the reviewer never reviews its own build', () => {
   const full = recommendTeam(['codex', 'claude', 'agy']);
-  assert.deepEqual(full.team, { orchestrator: 'claude', planner: 'claude', builder: 'codex', explorer: 'agy', reviewer: 'claude', scout: null });
-  assert.deepEqual(full.backup, { orchestrator: 'codex', planner: 'codex', builder: 'agy', explorer: 'codex', reviewer: 'agy', scout: null });
+  assert.deepEqual(full.team, { orchestrator: 'claude', planner: 'claude', builder: 'codex', explorer: 'agy', reviewer: 'agy', scout: null });
+  assert.deepEqual(full.backup, { orchestrator: 'codex', planner: 'codex', builder: 'agy', explorer: 'codex', reviewer: 'claude', scout: null });
   const pair = recommendTeam(['codex', 'agy']);
   assert.equal(pair.team.builder, 'codex');
   assert.notEqual(pair.team.reviewer, pair.team.builder);
@@ -179,6 +179,8 @@ test('muster writes every charter and the roster into the project, and says whic
     const roster = readFileSync(join(root, '.agent', 'muster.md'), 'utf8');
     assert.match(roster, /\| Orchestrator \| claude \| codex \|/);
     assert.match(roster, /never read or write another project/);
+    assert.match(roster, /Model check: node "/);
+    assert.match(roster, /jackalope\.mjs" model check --task <kind>/);
     const again = await workbench.handle('tool.muster', {});
     assert.equal(readFileSync(join(root, '.agent', 'muster.md'), 'utf8'), roster, 'unchanged team leaves the roster as is');
     assert.equal(again.missing.length, 5);
@@ -266,7 +268,8 @@ test('an orchestrator is briefed automatically: charters and roster are on disk 
     assert.equal(done.prepared, true);
     assert.equal(existsSync(join(root, '.agent', 'roles', 'orchestrator.md')), true);
     const roster = readFileSync(join(root, '.agent', 'muster.md'), 'utf8');
-    assert.match(roster, /## Who is who\n- claude: Orchestrator \(`\.agent\/roles\/orchestrator\.md`\), Planner[^\n]*Reviewer/);
+    assert.match(roster, /## Who is who\n- claude: Orchestrator \(`\.agent\/roles\/orchestrator\.md`\), Planner/);
+    assert.match(roster, /- agy: [^\n]*Reviewer/);
     assert.match(roster, /- codex: Builder/);
     assert.equal(prepareProjectTeam(root, { roles, profile }).files.length, 0, 'second call changes nothing');
 

@@ -170,7 +170,9 @@ export function resolveTeam({ profile, allocation = null, registry = null, paneA
   const profileAgents = (profile?.agents ?? []).map((a) => normalizeAgentId(a, registry));
   const roles = {};
   const defaults = { orchestrator: profileAgents[0], planner: profileAgents[0], builder: profileAgents[1] ?? profileAgents[0], explorer: profileAgents[2] ?? profileAgents[0] };
-  defaults.reviewer = profileAgents.find((a) => a !== defaults.builder) ?? profileAgents[0];
+  defaults.reviewer = profileAgents.find((a) => a !== defaults.builder && (profileAgents.length < 3 || (a !== defaults.orchestrator && a !== defaults.planner)))
+    ?? profileAgents.find((a) => a !== defaults.builder)
+    ?? profileAgents[0];
   for (const role of TEAM_ROLES) {
     const pane = paneAssignments?.[role] ? normalizeAgentId(paneAssignments[role], registry) : null;
     let agent = null; let rule = 'unassigned'; let why = `No agent is assigned to ${ROLE_LABELS[role]}.`;
@@ -191,6 +193,17 @@ export function resolveTeam({ profile, allocation = null, registry = null, paneA
     }
     roles[role] = { role, label: ROLE_LABELS[role], agent, rule, why, charter: ROLE_FILES[role], teamValue: team?.[role] ?? null, backup, usedBackup };
   }
+  const reviewer = roles.reviewer;
+  const builder = roles.builder?.agent;
+  if (reviewer?.agent && builder && reviewer.agent === builder) {
+    const pool = [...new Set([reviewer.backup, ...profileAgents].filter((id) => id && id !== builder && !unavailable[id]))];
+    const pick = pool.find((id) => id !== roles.orchestrator?.agent && id !== roles.planner?.agent) ?? pool[0] ?? null;
+    if (pick) {
+      reviewer.why = `Reviewer cannot be the builder (${builder}). ${pick} is reviewing instead.`;
+      reviewer.agent = pick;
+      reviewer.rule = 'backup';
+    }
+  }
   return roles;
 }
 
@@ -209,7 +222,9 @@ const ROLE_PREFERENCE = {
 
 /**
  * One-click team for whichever agents are ready: a primary and a backup per role. The reviewer
- * differs from the builder whenever two agents exist, and a backup is never the primary itself.
+ * differs from the builder whenever two agents exist, and from the orchestrator and planner when
+ * three or more agents exist. A backup is never the primary itself. Saved [team] settings are not
+ * rewritten here.
  * @param {string[]} available agent ids that are installed, signed in and not out of usage
  */
 export function recommendTeam(available) {
@@ -217,12 +232,32 @@ export function recommendTeam(available) {
   const order = (role) => [...new Set([...ROLE_PREFERENCE[role].filter((id) => ids.includes(id)), ...ids])];
   const team = {};
   const backup = {};
+  const reviewerBlocked = () => {
+    const blocked = new Set();
+    if (ids.length >= 2 && team.builder) blocked.add(team.builder);
+    if (ids.length >= 3) {
+      if (team.orchestrator) blocked.add(team.orchestrator);
+      if (team.planner) blocked.add(team.planner);
+    }
+    return blocked;
+  };
   for (const role of TEAM_ROLES) {
     if (role === 'scout') continue;
     let candidates = order(role);
-    if (role === 'reviewer' && team.builder && ids.length >= 2) candidates = candidates.filter((id) => id !== team.builder);
+    if (role === 'reviewer') {
+      const blocked = reviewerBlocked();
+      const independent = candidates.filter((id) => !blocked.has(id));
+      if (independent.length) candidates = independent;
+      else if (team.builder && ids.length >= 2) candidates = candidates.filter((id) => id !== team.builder);
+    }
     team[role] = role === 'planner' && team.orchestrator ? team.orchestrator : (candidates[0] ?? null);
-    backup[role] = order(role).filter((id) => id !== team[role] && !(role === 'reviewer' && id === team.builder && ids.length >= 2))[0] ?? null;
+    let backups = order(role).filter((id) => id !== team[role]);
+    if (role === 'reviewer' && ids.length >= 2) {
+      const blocked = reviewerBlocked();
+      const independent = backups.filter((id) => !blocked.has(id));
+      backups = independent.length ? independent : backups.filter((id) => id !== team.builder);
+    }
+    backup[role] = backups[0] ?? null;
   }
   const assigned = new Set(Object.values(team));
   team.scout = ids.includes('grok') ? 'grok' : (ids.slice(3).find((id) => !assigned.has(id)) ?? null);
@@ -416,6 +451,7 @@ export function buildMusterRoster({ roles, project, profile }) {
     '## Who is who',
     ...whoIsWho(roles),
     '',
+    `- Model check: node "${fileURLToPath(new URL('../bin/jackalope.mjs', import.meta.url))}" model check --task <kind>`,
     `- Verify: ${profile?.verifyCommand?.length ? profile.verifyCommand.join(' ') : '(none set)'}`,
     `- Owned paths: ${list(profile?.ownedPaths)}`,
     `- Protected paths: ${list(profile?.protectedPaths)}`,

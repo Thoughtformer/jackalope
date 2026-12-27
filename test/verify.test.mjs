@@ -46,3 +46,15 @@ test('runVerifyCommand kills the full process tree on timeout including grandchi
   assert.equal(res.exitCode, 124);
   assert.ok(res.durationMs < 5000, `expected timeout to settle promptly, took ${res.durationMs}ms`);
 });
+
+test('runVerifyCommand keeps the tail of output when stdout exceeds outputLimit', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'jackalope-verify-tail-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const script = 'process.stdout.write("HEAD_START\\n" + "x".repeat(25000) + "\\nTAIL_END\\n");';
+  const res = await runVerifyCommand(dir, [process.execPath, '-e', script], { outputLimit: 16 * 1024 });
+  assert.equal(res.passed, true);
+  assert.ok(Buffer.byteLength(res.output, 'utf8') <= 16 * 1024);
+  assert.match(res.output, /TAIL_END/);
+  assert.doesNotMatch(res.output, /HEAD_START/);
+});

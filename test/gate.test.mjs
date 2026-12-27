@@ -356,6 +356,8 @@ test('one-agent team passes with --self review; teams with two agents cannot use
     ...['orchestrator', 'planner', 'builder', 'explorer', 'reviewer'].map((r) => `${r} = "claude"`),
     '',
   ].join('\n'), 'utf8');
+  execFileSync('git', ['add', 'jackalope.toml'], { cwd: root });
+  execFileSync('git', ['commit', '-q', '-m', 'solo team'], { cwd: root });
   await verifyGate(root, 't1');
   reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass' });
   assert.ok(checkGate(root, 't1').reasons.some((r) => /add --self/.test(r)));
