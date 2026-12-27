@@ -110,7 +110,7 @@ try {
     pane.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 220, clientY: 220 }));
   })()`);
   await wait('!document.querySelector(".pane-menu")?.hidden', 'Context menu opened for Load Layout');
-  await clickElement('.pane-menu-group-trigger:last-of-type');
+  await clickElement('.pane-menu-group-trigger:has(+ .pane-flyout .pane-menu-submenu-trigger)');
   await clickElement('.pane-menu-submenu-trigger');
   await wait('!document.querySelector(".pane-submenu")?.hidden && document.querySelector(".pane-submenu")?.textContent.includes("Proof Layout")', 'Load Layout submenu shows saved layout');
   await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
