@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { appSigner } from '../src/app-seal.mjs';
 import { askGate, checkGate, checksGate, readGateRecord, reviewGate, verifyGate } from '../src/gate.mjs';
 
 const BIN = join(process.cwd(), 'bin', 'jackalope.mjs');
@@ -160,7 +161,7 @@ test('a risky declared record blocks acceptance until the user vouches, and a la
   writeFileSync(join(root, checksFile), 'import test from "node:test";\ntest("ok", () => {});\n');
   writePlan(root, 't-vouch', { risk: 'risky', acceptance: checksFile });
   const { settleGate, freezeGate } = await import('../src/gate.mjs');
-  assert.equal(settleGate(root, 't-vouch', { confirmed: true }).ok, true);
+  assert.equal(settleGate(root, 't-vouch', { confirmed: true, signer: appSigner(root) }).ok, true);
   assert.equal(checksGate(root, 't-vouch', { by: 'agy', ancestors: [], runHc: hc() }).ok, true);
   assert.equal(freezeGate(root, 't-vouch').ok, true);
   assert.equal((await verifyGate(root, 't-vouch')).ok, true);
@@ -176,7 +177,7 @@ test('a risky declared record blocks acceptance until the user vouches, and a la
   assert.doesNotMatch(noTty.out, /tasks\/vouch\.md/);
 
   const { vouchGate } = await import('../src/gate.mjs');
-  assert.equal(vouchGate(root, 't-vouch', { confirmed: true }).ok, true);
+  assert.equal(vouchGate(root, 't-vouch', { confirmed: true, signer: appSigner(root) }).ok, true);
   assert.equal(checkGate(root, 't-vouch', { readOnly: true }).ok, true);
 
   assert.equal(reviewGate(root, 't-vouch', { by: 'agy', standards: 'pass', spec: 'pass', findings: 'Later declared review.', ancestors: [], runHc: hc() }).ok, true);

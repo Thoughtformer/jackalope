@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path';
-import { createInterface } from 'node:readline/promises';
+import { homedir } from 'node:os';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+import { insideTemp, intact, sealed } from './seal.mjs';
 import { git, hasOwnRepository } from './git-workspace.mjs';
 import { redactSecrets } from './guards.mjs';
 import { loadProjectProfile, normalizeAgentId } from './project-profile.mjs';
@@ -82,9 +82,7 @@ function isOrchestrationOff(root) {
 /** Where a task's locked rules live: outside the project, so deleting project files does not remove them. */
 export function lockPath(root, id) {
   const full = resolve(root);
-  const fromTemp = relative(resolve(tmpdir()), full); // absolute when the drives differ
-  const inTemp = fromTemp !== '' && !fromTemp.startsWith('..') && !isAbsolute(fromTemp);
-  return inTemp
+  return insideTemp(full)
     ? join(full, '.jackalope', 'locks', `${id}.json`)
     : join(homedir(), '.jackalope', 'locks', createHash('sha256').update(full.toLowerCase()).digest('hex').slice(0, 24), `${id}.json`);
 }
@@ -94,7 +92,8 @@ function readLock(root, id) {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
 }
 
-function writeLock(root, id, lock) {
+function writeLock(root, id, content) {
+  const lock = sealed(root, id, 'lock', content);
   const file = lockPath(root, id);
   mkdirSync(dirname(file), { recursive: true });
   const temp = `${file}.${process.pid}.tmp`;
@@ -147,6 +146,7 @@ function currentRules(root, id) {
 function captureLock(root, id, { reopen = true } = {}) {
   let lock = readLock(root, id);
   if (!lock && isOrchestrationOff(root)) return null;
+  if (lock && !intact(root, id, 'lock', lock)) return lock;
   const now = currentRules(root, id);
   lock ??= { at: new Date().toISOString(), rules: {}, history: [] };
   if (lock.closed) {
@@ -164,7 +164,7 @@ function captureLock(root, id, { reopen = true } = {}) {
 
 function ruleChanges(root, id) {
   const lock = readLock(root, id);
-  if (!lock || lock.closed) return [];
+  if (!lock || (lock.closed && intact(root, id, 'lock', lock))) return [];
   const now = currentRules(root, id);
   return Object.keys(lock.rules)
     .filter((key) => lock.rules[key] !== (now[key] ?? REMOVED))
@@ -210,13 +210,14 @@ export function startGate(root, id) {
 }
 
 /** The user accepting new rules for a task. Only the app offers it. */
-export function approveRules(root, id, { confirmed = false } = {}) {
+export function approveRules(root, id, { confirmed = false, signer = null } = {}) {
   assertValidTaskId(id);
-  if (confirmed !== true) return refused(id, 'Explicit user confirmation is required: use the button on the Tasks screen.');
+  if (confirmed !== true || !fromApp(root, id, signer)) return refused(id, APP_ONLY);
   const changes = ruleChanges(root, id);
   if (!changes.length) return refused(id, 'No locked rule has changed.');
   const lock = readLock(root, id);
-  lock.history.push({ at: new Date().toISOString(), changes });
+  if (!intact(root, id, 'lock', lock)) return refused(id, `The rule lock was edited or written by hand. Delete ${lockPath(root, id)} to lock the rules again.`);
+  lock.history.push(signer(id, 'rules', { at: new Date().toISOString(), changes }));
   const next = currentRules(root, id);
   for (const key of Object.keys(lock.rules)) next[key] ??= REMOVED;
   lock.rules = next;
@@ -256,7 +257,7 @@ export function receiptView(root, id) {
   const words = rest.slice(0, end < 0 ? rest.length : end).filter(Boolean).slice(0, 20).map(redactProse);
 
   const asked = record.ask
-    ? [`${record.ask.asked}`, `(second reading by ${record.ask.by}; ${record.ask.settledAt ? 'you settled it' : 'not settled by you'})`]
+    ? [`${record.ask.asked}`, `(second reading by ${record.ask.by}; ${settled(root, id, record) ? 'you settled it' : 'not settled by you'})`]
     : words.length ? words : lines.filter((l) => l && !/^(?:#|[A-Za-z_ ]{2,24}:)/.test(l)).slice(0, 5).map(redactProse);
 
   const who = [
@@ -300,7 +301,11 @@ export function receiptView(root, id) {
     outside = !task.ownedPaths.length ? 'No owned paths are declared, so changes outside them cannot be named.'
       : loose.length ? `Changes outside owned paths: ${loose.join(', ')}.` : null;
   }
+  const bad = tampered(root, id, record);
+  const tree = computeDiffHash(root, []);
+  const moved = ran.some((r) => r.diffHash !== current) || [record.verify, record.review].some((r) => r?.treeHash && r.treeHash !== tree);
   const gaps = [
+    bad.length && `Unsealed, ${UNTRUSTED}: ${bad.join(', ')}.`,
     notRun.length && `Frozen files not run: ${notRun.join(', ')}.`,
     !record.ask && 'No second reading of the request.',
     !record.checks && 'No independent checks are recorded.',
@@ -308,7 +313,7 @@ export function receiptView(root, id) {
     !record.verify?.passed && 'No passing test run is recorded.',
     !record.review && 'No review is recorded.',
     unsure.length && `Unconfirmed names: ${unsure.map(([what, r]) => `${what} by ${r.by}`).join(', ')}.`,
-    ran.some((r) => r.diffHash !== current) && 'The code changed after the tests or review ran.',
+    moved && 'The code changed after the tests or review ran.',
     outside,
     'New files that git does not track yet are only covered inside owned paths.',
   ].filter(Boolean).map((g) => `- ${g}`);
@@ -324,6 +329,45 @@ export function receiptView(root, id) {
     ...section('Not checked', gaps, 'Nothing known to be missing.'),
   ].join('\n');
   return { ok: true, id, text };
+}
+
+const APP_ONLY = 'Explicit user confirmation is required: use the button on the Tasks screen.';
+const UNTRUSTED = 'edited or written by hand (or made before sealing)';
+
+function fromApp(root, id, signer) {
+  return typeof signer === 'function' && intact(root, id, 'probe', signer(id, 'probe', { id }), 'app');
+}
+
+/** The second reading without the user's decision about it, which the app seals on its own. */
+function readingOf(ask) {
+  const { settledAt, planHash, settleSeal, ...reading } = ask;
+  return reading;
+}
+const settlementOf = (ask) => ({ rid: ask.rid, settledAt: ask.settledAt, planHash: ask.planHash, seal: ask.settleSeal });
+const settled = (root, id, record) => Boolean(record.ask?.settledAt) && intact(root, id, 'settle', settlementOf(record.ask), 'app');
+const vouchedFor = (root, id, record) => new Set(record.vouched && intact(root, id, 'vouch', record.vouched, 'app') ? record.vouched.rids : []);
+const approved = (root, id, record, stage) => Boolean(record.approvals?.[stage]?.at) && intact(root, id, `approve:${stage}`, record.approvals[stage], 'app');
+
+/** Each review carries the seal of the one before it, so an earlier one cannot quietly disappear. */
+function reviewsIntact(root, id, record) {
+  const history = record.reviews ?? [];
+  if (!record.review) return !history.length;
+  if (history.at(-1)?.seal !== record.review.seal || !intact(root, id, 'review', record.review)) return false;
+  return history.every((r, i) => intact(root, id, 'review', r) && (i ? r.prev === history[i - 1].seal : r.prev === null || history.length === 20));
+}
+
+/** Names of everything on file for a task whose seal does not hold. */
+function tampered(root, id, record) {
+  const bad = ['verify', 'exercise', 'acceptance', 'frozenAcceptance', 'checks', 'accepted']
+    .filter((key) => record[key] && !intact(root, id, key, record[key]));
+  if (record.ask && !intact(root, id, 'ask', readingOf(record.ask))) bad.push('second reading');
+  if (record.ask?.settledAt && !settled(root, id, record)) bad.push('settlement');
+  if (record.vouched && !intact(root, id, 'vouch', record.vouched, 'app')) bad.push('vouch');
+  for (const stage of Object.keys(record.approvals ?? {})) if (!approved(root, id, record, stage)) bad.push(`${stage} approval`);
+  if (!reviewsIntact(root, id, record)) bad.push('review');
+  const lock = readLock(root, id);
+  if (lock && (!intact(root, id, 'lock', lock) || lock.history.some((h) => !intact(root, id, 'rules', h, 'app')))) bad.push('rule lock');
+  return bad;
 }
 
 /** The one agent holding every role and backup, or null when the team has two or more. */
@@ -678,11 +722,11 @@ export function freezeGate(root, id) {
   const { files, reason } = acceptanceFiles(root, task);
   if (reason) return { ok: false, exitCode: 1, status: 'failed', id, reasons: [reason] };
   const record = readGateRecord(root, id);
-  record.frozenAcceptance = {
+  record.frozenAcceptance = sealed(root, id, 'frozenAcceptance', {
     patterns: [...task.acceptancePaths],
     files,
     at: new Date().toISOString(),
-  };
+  });
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'frozen', id, files: Object.keys(files) };
 }
@@ -748,6 +792,9 @@ export async function verifyGate(root, id, { runVerify = runProjectVerify, runCo
   const altered = new Set(ruleChanges(root, id).map((c) => c.label));
   if (altered.has(RULE_LABELS.verify)) record.verify.unapproved = true;
   if (exRes && altered.has(RULE_LABELS.exercise)) record.exercise.unapproved = true;
+  record.verify = sealed(root, id, 'verify', { ...record.verify, treeHash: computeDiffHash(root, []) });
+  if (exRes) record.exercise = sealed(root, id, 'exercise', record.exercise);
+  if (frozenFiles.length) record.acceptance = sealed(root, id, 'acceptance', record.acceptance);
   writeGateRecord(root, id, record);
   const overallOk = Boolean(res.passed && (!exRes || exRes.passed) && acceptancePassed);
   const skipped = frozenFiles.filter((rel) => !/\.(?:mjs|js|cjs)$/i.test(rel));
@@ -764,49 +811,16 @@ export async function verifyGate(root, id, { runVerify = runProjectVerify, runCo
   };
 }
 
-export async function approveGate(root, id, stage, {
-  isTTY = Boolean(process.stdin.isTTY && process.stdout.isTTY),
-  prompt = null,
-} = {}) {
+export function approveGateConfirmed(root, id, stage, { confirmed = false, signer = null } = {}) {
   assertValidTaskId(id);
   const stageName = String(stage ?? '').trim().toLowerCase();
   if (!STAGE_NAME_RE.test(stageName)) throw new Error(`Invalid stage "${stage ?? ''}".`);
   if (isOrchestrationOff(root)) {
     return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, stage: stageName, reasons: ['Orchestration is off (not checked).'] };
   }
-  if (!isTTY) {
-    return { ok: false, exitCode: 1, status: 'refused', id, stage: stageName, reasons: ['Approval requires an interactive terminal with typed confirmation.'] };
-  }
-  const question = `Type "approve" to confirm ${stageName} for ${id}: `;
-  let answer = '';
-  if (prompt) {
-    answer = String(await prompt(question) ?? '');
-  } else {
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    try { answer = await rl.question(question); }
-    finally { rl.close(); }
-  }
-  if (answer.trim().toLowerCase() !== 'approve') {
-    return { ok: false, exitCode: 1, status: 'refused', id, stage: stageName, reasons: ['Confirmation did not match "approve".'] };
-  }
+  if (confirmed !== true || !fromApp(root, id, signer)) return { ...refused(id, APP_ONLY), stage: stageName };
   const record = readGateRecord(root, id);
-  record.approvals = { ...(record.approvals ?? {}), [stageName]: { at: new Date().toISOString() } };
-  writeGateRecord(root, id, record);
-  return { ok: true, exitCode: 0, status: 'approved', id, stage: stageName };
-}
-
-export function approveGateConfirmed(root, id, stage, { confirmed = false } = {}) {
-  assertValidTaskId(id);
-  const stageName = String(stage ?? '').trim().toLowerCase();
-  if (!['spec', 'tickets'].includes(stageName)) throw new Error(`Invalid approval stage "${stage ?? ''}" (expected spec or tickets).`);
-  if (isOrchestrationOff(root)) {
-    return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, stage: stageName, reasons: ['Orchestration is off (not checked).'] };
-  }
-  if (confirmed !== true) {
-    return { ok: false, exitCode: 1, status: 'refused', id, stage: stageName, reasons: ['Explicit user confirmation is required.'] };
-  }
-  const record = readGateRecord(root, id);
-  record.approvals = { ...(record.approvals ?? {}), [stageName]: { at: new Date().toISOString() } };
+  record.approvals = { ...(record.approvals ?? {}), [stageName]: signer(id, `approve:${stageName}`, { at: new Date().toISOString() }) };
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'approved', id, stage: stageName };
 }
@@ -922,8 +936,13 @@ export function reviewGate(root, id, options = {}) {
   const task = readTaskParsed(root, id);
   const diffHash = computeDiffHash(root, task?.ownedPaths ?? []);
   const record = readGateRecord(root, id);
-  const earlier = Array.isArray(record.reviews) ? record.reviews : (record.review ? [record.review] : []);
+  if (!reviewsIntact(root, id, record)) {
+    return refused(id, `The review history was ${UNTRUSTED}. Delete ${gateRecordPath(root, id)} and redo the steps.`);
+  }
+  const earlier = record.reviews ?? [];
   record.review = {
+    prev: earlier.at(-1)?.seal ?? null,
+    treeHash: computeDiffHash(root, []),
     rid: randomUUID(),
     by: reviewer,
     verdict,
@@ -936,6 +955,7 @@ export function reviewGate(root, id, options = {}) {
     at: new Date().toISOString(),
   };
   // Every review is kept, so a later pass cannot hide an earlier send-back.
+  record.review = sealed(root, id, 'review', record.review);
   record.reviews = [...earlier, record.review].slice(-20);
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'recorded', id, review: record.review };
@@ -968,7 +988,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
       continue;
     }
     const blockerRec = readGateRecord(root, blockerId);
-    if (!blockerRec.accepted?.at) reasons.push(`Blocker "${blockerId}" is not accepted.`);
+    if (!blockerRec.accepted?.at || !intact(root, blockerId, 'accepted', blockerRec.accepted)) reasons.push(`Blocker "${blockerId}" is not accepted.`);
   }
 
   // 2. Builder line required; stages: required stages present, done needs detail, skip needs reason
@@ -1032,8 +1052,8 @@ export function checkGate(root, id, { readOnly = false } = {}) {
 
   // 3. Full-path approvals for spec and tickets
   if (task.path === 'full') {
-    if (!record.approvals?.spec?.at) reasons.push('Missing user approval for stage "spec".');
-    if (!record.approvals?.tickets?.at) reasons.push('Missing user approval for stage "tickets".');
+    if (!approved(root, id, record, 'spec')) reasons.push('Missing user approval for stage "spec".');
+    if (!approved(root, id, record, 'tickets')) reasons.push('Missing user approval for stage "tickets".');
   }
 
   // 4. Verify record: present, passed, matches current diff
@@ -1107,6 +1127,8 @@ export function checkGate(root, id, { readOnly = false } = {}) {
   }
 
   reasons.push(...changed.map(changeReason));
+  const bad = tampered(root, id, record);
+  if (bad.length) reasons.push(`Unsealed: the ${bad.join(', ')} ${bad.length > 1 ? 'were' : 'was'} ${UNTRUSTED}. Delete the file and redo the steps.`);
   reasons.push(...riskReasons(root, task, record, id));
 
   // 6. Learning line in .agent/learnings.md
@@ -1138,7 +1160,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
 
   // Idempotent acceptance record
   if (record.accepted?.diffHash !== currentDiffHash) {
-    record.accepted = { at: new Date().toISOString(), diffHash: currentDiffHash };
+    record.accepted = sealed(root, id, 'accepted', { at: new Date().toISOString(), diffHash: currentDiffHash });
     writeGateRecord(root, id, record);
   }
   return { ok: true, exitCode: 0, status: 'accepted', selfReview: selfReviewed, id, diffHash: currentDiffHash, acceptedAt: record.accepted.at, reasons: [], warnings };
@@ -1193,22 +1215,23 @@ export function askGate(root, id, options = {}) {
   if (who.reason) return refused(id, who.reason);
   const record = readGateRecord(root, id);
   if (record.ask) return refused(id, `A second reading by "${record.ask.by}" is already recorded and is not overwritten.`);
-  record.ask = { rid: randomUUID(), by, identity: who.identity, asked, at: new Date().toISOString() };
+  record.ask = sealed(root, id, 'ask', { rid: randomUUID(), by, identity: who.identity, asked, at: new Date().toISOString() });
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'recorded', id };
 }
 
 /** The user's decision that the plan matches what they asked. */
-export function settleGate(root, id, { confirmed = false } = {}) {
+export function settleGate(root, id, { confirmed = false, signer = null } = {}) {
   assertValidTaskId(id);
   if (isOrchestrationOff(root)) return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
-  if (confirmed !== true) return refused(id, 'Explicit user confirmation is required.');
+  if (confirmed !== true || !fromApp(root, id, signer)) return refused(id, APP_ONLY);
   const record = readGateRecord(root, id);
   if (!record.ask) return refused(id, 'There is no second reading to settle.');
   const task = readTaskParsed(root, id);
   if (!task || !(task.ownedPaths.length || task.stages.size)) return refused(id, 'There is no plan to compare the reading with yet.');
   record.ask.settledAt = new Date().toISOString();
   record.ask.planHash = planHash(root, id);
+  record.ask.settleSeal = signer(id, 'settle', settlementOf(record.ask)).seal;
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'settled', id };
 }
@@ -1242,44 +1265,44 @@ export function checksGate(root, id, options = {}) {
   const hashes = acceptanceHashes(root, task);
   if (!hashes) return refused(id, 'Every acceptance path must match an existing file.');
   const record = readGateRecord(root, id);
-  record.checks = { rid: randomUUID(), by, identity: who.identity, hashes, at: new Date().toISOString() };
+  record.checks = sealed(root, id, 'checks', { rid: randomUUID(), by, identity: who.identity, hashes, at: new Date().toISOString() });
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'recorded', id };
 }
 
-function secondOpinions({ ask, checks }) {
+function secondOpinions({ ask, checks }, isSettled) {
   return {
-    ask: ask ? { by: ask.by, identity: ask.identity, asked: ask.asked, settled: Boolean(ask.settledAt) } : null,
+    ask: ask ? { by: ask.by, identity: ask.identity, asked: ask.asked, settled: isSettled } : null,
     checks: checks ? { by: checks.by, identity: checks.identity } : null,
   };
 }
 
 /** Risky work on a team: names nobody could confirm, and that the user has not vouched for. */
-function unconfirmed(root, task, record) {
+function unconfirmed(root, id, task, record) {
   if (!task?.risky || soloAgent(root)) return [];
-  const vouched = new Set(record.vouched?.rids ?? []);
+  const vouched = vouchedFor(root, id, record);
   return [['second reading', record.ask], ['acceptance checks', record.checks], ['review', record.review]]
     .filter(([, r]) => r && r.identity !== 'terminal' && !vouched.has(r.rid))
     .map(([what, r]) => ({ what, by: r.by }));
 }
 
 /** The user's own word for names Jackalope could not confirm. Only the app offers it. */
-export function vouchGate(root, id, { confirmed = false } = {}) {
+export function vouchGate(root, id, { confirmed = false, signer = null } = {}) {
   assertValidTaskId(id);
   if (isOrchestrationOff(root)) return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
-  if (confirmed !== true) return refused(id, 'Explicit user confirmation is required: use the button on the Tasks screen.');
+  if (confirmed !== true || !fromApp(root, id, signer)) return refused(id, APP_ONLY);
   const record = readGateRecord(root, id);
-  record.vouched = { rids: [record.ask, record.checks, record.review].map((r) => r?.rid).filter(Boolean), at: new Date().toISOString() };
+  record.vouched = signer(id, 'vouch', { rids: [record.ask, record.checks, record.review].map((r) => r?.rid).filter(Boolean), at: new Date().toISOString() });
   writeGateRecord(root, id, record);
   return { ok: true, exitCode: 0, status: 'vouched', id };
 }
 
 function riskReasons(root, task, record, id) {
   if (!task.risky) return [];
-  const reasons = unconfirmed(root, task, record).map((u) => `Risky task: the ${u.what} by "${u.by}" is unconfirmed (declared). Vouch for it on the Tasks screen if it is genuine.`);
+  const reasons = unconfirmed(root, id, task, record).map((u) => `Risky task: the ${u.what} by "${u.by}" is unconfirmed (declared). Vouch for it on the Tasks screen if it is genuine.`);
   if (!record.ask) reasons.push('Risky task: no second reading of the request (`jackalope gate ask`, before the plan).');
-  else if (record.ask.settledAt && record.ask.planHash !== planHash(root, id)) reasons.push('Risky task: the plan changed after you settled it; settle again.');
-  else if (!record.ask.settledAt) reasons.push('Risky task: you have not settled the second reading (Tasks screen, or `jackalope gate settle`).');
+  else if (settled(root, id, record) && record.ask.planHash !== planHash(root, id)) reasons.push('Risky task: the plan changed after you settled it; settle again.');
+  else if (!settled(root, id, record)) reasons.push('Risky task: you have not settled the second reading (the button on the Tasks screen).');
   if (!task.acceptancePaths.length) reasons.push('Risky task: acceptance_paths are required.');
   else if (!record.checks) reasons.push('Risky task: nobody independent is recorded as author of the checks (`jackalope gate checks`).');
   else if (record.checks.hashes !== acceptanceHashes(root, task)) reasons.push('Risky task: the acceptance checks changed since their author recorded them.');
@@ -1310,15 +1333,15 @@ export function listGateTasks(root) {
       ownedPaths: parsed.ownedPaths,
       stages: [...parsed.stages.values()],
       approvals: {
-        spec: Boolean(record.approvals?.spec?.at),
-        tickets: Boolean(record.approvals?.tickets?.at),
+        spec: approved(root, id, record, 'spec'),
+        tickets: approved(root, id, record, 'tickets'),
       },
       gate,
       ruleChanges: ruleChanges(root, id),
       review: reviewView(root, id),
       risky: parsed.risky,
-      unconfirmed: unconfirmed(root, parsed, readGateRecord(root, id)),
-      ...secondOpinions(readGateRecord(root, id)),
+      unconfirmed: unconfirmed(root, id, parsed, readGateRecord(root, id)),
+      ...secondOpinions(readGateRecord(root, id), settled(root, id, readGateRecord(root, id))),
     });
   }
   return tasks.sort((a, b) => a.id.localeCompare(b.id));

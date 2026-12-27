@@ -16,6 +16,7 @@ import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runProjectSetup } from './project-setup.mjs';
 import { recommendNextStep, validateProjectName } from './project-recommend.mjs';
+import { appSigner } from './app-seal.mjs';
 import { approveGateConfirmed, listGateTasks, settleGate, vouchGate, approveRules, receiptView } from './gate.mjs';
 import { detectMattPocockSkillVersions } from './skill-status.mjs';
 import { SKILL_ALIASES, SKILL_OFFER_VERSION, SKILL_PACKS, installSkills, isSkillOfferDismissed, skillStatus } from './skill-install.mjs';
@@ -1577,7 +1578,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
       const root = rangeRoot(rangeId);
       let res;
-      try { res = approveGateConfirmed(root, id, stage, { confirmed: true }); }
+      try { res = approveGateConfirmed(root, id, stage, { confirmed: true, signer: appSigner(root) }); }
       catch (error) { throw fault(400, error.message); }
       if (res.skipped) throw fault(409, 'Orchestration is off for this project (not checked).');
       if (!res.ok) throw fault(400, (res.reasons ?? ['Approval refused.']).join(' '));
@@ -1586,7 +1587,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     'tool.gateApproveRules': ({ rangeId, id, confirmed }) => {
       if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
       let res;
-      try { res = approveRules(rangeRoot(rangeId), id, { confirmed: true }); }
+      try { const root = rangeRoot(rangeId); res = approveRules(root, id, { confirmed: true, signer: appSigner(root) }); }
       catch (error) { throw fault(400, error.message); }
       if (!res.ok) throw fault(400, (res.reasons ?? ['Refused.']).join(' '));
       return res;
@@ -1598,7 +1599,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     'tool.gateVouch': ({ rangeId, id, confirmed }) => {
       if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
       let res;
-      try { res = vouchGate(rangeRoot(rangeId), id, { confirmed: true }); }
+      try { const root = rangeRoot(rangeId); res = vouchGate(root, id, { confirmed: true, signer: appSigner(root) }); }
       catch (error) { throw fault(400, error.message); }
       if (res.skipped) throw fault(409, 'Orchestration is off for this project (not checked).');
       return res;
@@ -1606,7 +1607,7 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     'tool.gateSettle': ({ rangeId, id, confirmed }) => {
       if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
       let res;
-      try { res = settleGate(rangeRoot(rangeId), id, { confirmed: true }); }
+      try { const root = rangeRoot(rangeId); res = settleGate(root, id, { confirmed: true, signer: appSigner(root) }); }
       catch (error) { throw fault(400, error.message); }
       if (res.skipped) throw fault(409, 'Orchestration is off for this project (not checked).');
       if (!res.ok) throw fault(400, (res.reasons ?? ['Refused.']).join(' '));

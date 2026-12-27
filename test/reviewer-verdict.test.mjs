@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { appSigner } from '../src/app-seal.mjs';
 import { askGate, checkGate, checksGate, parseTaskFile, reviewGate, reviewView, settleGate } from '../src/gate.mjs';
 
 // Signing as another agent must not depend on which terminal runs the tests.
@@ -37,10 +38,10 @@ test('risky work: nothing settles early, overwrites, slips past a glob or a risk
   task('do the thing\n');
   assert.equal(askGate(root, 'r', { by: 'agy', asked: 'first', ...OUTSIDE }).ok, true);
   assert.equal(askGate(root, 'r', { by: 'codex', asked: 'second', ...OUTSIDE }).ok, false, 'not overwritten');
-  assert.equal(settleGate(root, 'r', { confirmed: true }).ok, false, 'no plan yet');
+  assert.equal(settleGate(root, 'r', { confirmed: true, signer: appSigner(root) }).ok, false, 'no plan yet');
   writeFileSync(join(root, 'checks', 'one.acceptance.mjs'), 'export const a = 1;\n');
   task('Risk: yes\nPath: small\nBuilder: codex\nOwned paths: src/**\nacceptance_paths: checks/*.acceptance.mjs\nStage: build | pending\n');
-  assert.equal(settleGate(root, 'r', { confirmed: true }).ok, true);
+  assert.equal(settleGate(root, 'r', { confirmed: true, signer: appSigner(root) }).ok, true);
   assert.equal(checksGate(root, 'r', { by: 'agy', ...OUTSIDE }).ok, true);
   const risk = () => checkGate(root, 'r', { readOnly: true }).reasons.filter((x) => x.startsWith('Risky task') && !/unconfirmed/.test(x));
   assert.deepEqual(risk(), []);

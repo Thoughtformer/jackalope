@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { approveGate, approveRules, checkGate, gateRecordPath, readGateRecord, reviewGate, verifyGate } from '../src/gate.mjs';
+import { appSigner } from '../src/app-seal.mjs';
+import { approveGateConfirmed, approveRules, checkGate, gateRecordPath, readGateRecord, reviewGate, verifyGate } from '../src/gate.mjs';
 
 // Reviews signed as another agent must not depend on which terminal runs the tests.
 const OUTSIDE = { ancestors: [], runHc: () => '{"terminals":[]}' };
@@ -68,8 +69,8 @@ async function preparePassingTask(root, id = 't1', overrides = {}) {
   writeLearnings(root, existing ? [existing, `- ${id}: none`] : [`- ${id}: none`]);
   writeFileSync(join(root, 'src', 'app.mjs'), 'export const x = 2;\n', 'utf8');
   if ((overrides.path ?? 'full') === 'full') {
-    await approveGate(root, id, 'spec', { isTTY: true, prompt: async () => 'approve' });
-    await approveGate(root, id, 'tickets', { isTTY: true, prompt: async () => 'approve' });
+    approveGateConfirmed(root, id, 'spec', { confirmed: true, signer: appSigner(root) });
+    approveGateConfirmed(root, id, 'tickets', { confirmed: true, signer: appSigner(root) });
   }
   const v = await verifyGate(root, id);
   assert.equal(v.ok, true);
@@ -81,7 +82,7 @@ test('bad task id is rejected (no path traversal)', async (t) => {
   for (const bad of ['', '../escape', 'a/b', 'a\\b', '.hidden', 'a..b']) {
     assert.throws(() => checkGate(root, bad), /Invalid task id/);
     await assert.rejects(() => verifyGate(root, bad), /Invalid task id/);
-    await assert.rejects(() => approveGate(root, bad, 'spec', { isTTY: true, prompt: async () => 'approve' }), /Invalid task id/);
+    assert.throws(() => approveGateConfirmed(root, bad, 'spec', { confirmed: true }), /Invalid task id/);
     assert.throws(() => reviewGate(root, bad, { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE }), /Invalid task id/);
   }
 });
@@ -99,7 +100,7 @@ test('orchestration Off reports "not checked", exits 2, and records nothing', as
   assert.equal(v.status, 'not checked');
   assert.equal(existsSync(gateRecordPath(root, 't1')), false);
 
-  const a = await approveGate(root, 't1', 'spec', { isTTY: true, prompt: async () => 'approve' });
+  const a = approveGateConfirmed(root, 't1', 'spec', { confirmed: true, signer: appSigner(root) });
   assert.equal(a.exitCode, 2);
   assert.equal(existsSync(gateRecordPath(root, 't1')), false);
 
@@ -163,12 +164,9 @@ test('missing approval for spec/tickets on full path fails; approve refuses non-
   await verifyGate(root, 't1');
   reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
 
-  const nonTty = await approveGate(root, 't1', 'spec', { isTTY: false });
-  assert.equal(nonTty.ok, false);
-  assert.match(nonTty.reasons[0], /interactive terminal/i);
-
-  const wrong = await approveGate(root, 't1', 'spec', { isTTY: true, prompt: async () => 'nope' });
-  assert.equal(wrong.ok, false);
+  // Without the app's signer, "confirmed" alone approves nothing.
+  assert.equal(approveGateConfirmed(root, 't1', 'spec', { confirmed: true }).ok, false);
+  assert.equal(approveGateConfirmed(root, 't1', 'spec', { confirmed: false, signer: appSigner(root) }).ok, false);
 
   const fail = checkGate(root, 't1');
   assert.equal(fail.ok, false);
@@ -363,7 +361,7 @@ test('one-agent team passes with --self review; teams with two agents cannot use
   execFileSync('git', ['commit', '-q', '-m', 'solo team'], { cwd: root });
   // The team is a locked rule: changing it needs the user's approval.
   assert.ok(checkGate(root, 't1', { readOnly: true }).reasons.some((r) => /Locked rule changed: team/.test(r)));
-  assert.equal(approveRules(root, 't1', { confirmed: true }).ok, true);
+  assert.equal(approveRules(root, 't1', { confirmed: true, signer: appSigner(root) }).ok, true);
   await verifyGate(root, 't1');
   reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass', ...OUTSIDE });
   assert.ok(checkGate(root, 't1').reasons.some((r) => /add --self/.test(r)));

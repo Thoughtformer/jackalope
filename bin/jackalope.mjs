@@ -9,7 +9,7 @@ import { redactSecrets, scanSecrets } from '../src/guards.mjs';
 import { loadProjectProfile } from '../src/project-profile.mjs';
 import { startWorkspace } from '../src/server.mjs';
 import { runProjectVerify } from '../src/verify.mjs';
-import { approveGate, checkGate, reviewView, askGate, checksGate, settleGate, vouchGate, startGate, receiptView, freezeGate, reviewGate, verifyGate } from '../src/gate.mjs';
+import { checkGate, reviewView, askGate, checksGate, settleGate, vouchGate, startGate, receiptView, freezeGate, reviewGate, verifyGate } from '../src/gate.mjs';
 import { addAgent, doctorAgents } from '../src/onboard.mjs';
 import { writeClaudeRateLimitsSnapshot } from '../src/claude-usage.mjs';
 import { APP_VERSION } from '../src/version.mjs';
@@ -50,7 +50,7 @@ function usage() {
     '  jackalope gate <id> [--cwd <dir>]            Check task evidence gate (records accepted on pass)',
     '  jackalope gate freeze <id> [--cwd <dir>]     Freeze acceptance_paths hashes before building',
     '  jackalope gate verify <id> [--cwd <dir>]     Run verify_command and record result + diff hash',
-    '  jackalope gate approve <id> <stage>          Record user approval (interactive confirmation required)',
+    '  jackalope gate approve <id> <stage>          Refused: approve on the Tasks screen',
     '  jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail [--self]',
     '  jackalope model check --task <kind> [--simple] [--failed] [--agent <id>] [--current <model>] [--terminal <ref>]',
     '  jackalope skills [install [pack...]]         Show or install skill packs: jackalope, mattpocock, pstack',
@@ -283,7 +283,7 @@ async function main() {
     } else if (sub === 'freeze') {
       res = freezeGate(cwd, positional[1]);
     } else if (sub === 'approve') {
-      res = await approveGate(cwd, positional[1], positional[2]);
+      res = { ok: false, exitCode: 1, status: 'refused', id: positional[1], reasons: ['Refused: only you can approve a stage, with the button on the Tasks screen.'] };
     } else if (sub === 'review') {
       res = reviewGate(cwd, positional[1], { by: flags.by, standards: flags.standards, spec: flags.spec, selfReview: flags.self === true, verdict: flags.verdict,
         findings: typeof flags['findings-file'] === 'string' ? readFileSync(resolve(cwd, flags['findings-file']), 'utf8') : flags.findings });

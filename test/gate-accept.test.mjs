@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import * as gate from '../src/gate.mjs';
+import { appSigner } from '../src/app-seal.mjs';
 import { loadProjectProfile, parseProjectProfile } from '../src/project-profile.mjs';
 
 // Reviews signed as another agent must not depend on which terminal runs the tests.
@@ -260,7 +261,7 @@ test('5: exercise_command runs without a shell in gate verify, stores redacted o
   writeSmallTask(root, 't-ex', [`exercise_command: ${passCmd}`]);
   // The command is a locked rule: changing it needs the user's approval.
   assert.ok(gate.checkGate(root, 't-ex', { readOnly: true }).reasons.some((r) => /Locked rule changed: exercise_command/.test(r)));
-  assert.equal(gate.approveRules(root, 't-ex', { confirmed: true }).ok, true);
+  assert.equal(gate.approveRules(root, 't-ex', { confirmed: true, signer: appSigner(root) }).ok, true);
   const vp = await gate.verifyGate(root, 't-ex');
   assert.equal(vp.ok, true);
   gate.reviewGate(root, 't-ex', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });

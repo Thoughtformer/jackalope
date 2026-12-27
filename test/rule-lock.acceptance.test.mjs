@@ -99,7 +99,8 @@ test('only confirmed app approval accepts changed rules and the CLI always refus
   assert.equal(typeof gate.approveRules, 'function');
   assert.equal(gate.startGate(root, ID).ok, true);
   mutate(join(root, 'jackalope.toml'), 'verify_timeout_seconds = 60', 'verify_timeout_seconds = 90');
-  const refused = gate.approveRules(root, ID, { confirmed: false });
+  const { appSigner } = await import('../src/app-seal.mjs');
+  const refused = gate.approveRules(root, ID, { confirmed: false, signer: appSigner(root) });
   assert.equal(refused.ok, false);
   const shell = cli(root, ['gate', 'approve-rules', ID], 'approve\n');
   assert.notEqual(shell.status, 0, shell.stdout + shell.stderr);

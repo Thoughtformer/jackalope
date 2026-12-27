@@ -74,11 +74,12 @@ test('a root on another Windows drive keeps its lock outside the project', { ski
   assert.ok(!lock.toLowerCase().startsWith(otherRoot.toLowerCase()), 'lock is not inside the other-drive project');
 });
 
-test('approving removal locks the rule as removed until another approval', (t) => {
+test('approving removal locks the rule as removed until another approval', async (t) => {
   const root = fixture(t), task = join(root, '.agent/tasks', `${ID}.md`);
   gate.startGate(root, ID);
   replace(task, 'acceptance_paths: test/notes.md\n', '');
-  assert.equal(gate.approveRules(root, ID, { confirmed: true }).ok, true);
+  const { appSigner } = await import('../src/app-seal.mjs');
+  assert.equal(gate.approveRules(root, ID, { confirmed: true, signer: appSigner(root) }).ok, true);
   gate.startGate(root, ID);
   replace(task, 'Owned paths: src/**', 'Owned paths: src/**\nacceptance_paths: test/weaker.md');
   const changes = gate.listGateTasks(root).find((item) => item.id === ID).ruleChanges;
