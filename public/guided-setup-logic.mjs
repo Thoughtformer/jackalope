@@ -616,7 +616,10 @@ export const SKILL_PACK_OPTIONS = [
 
 const PACK_AGENTS = new Set(['claude', 'codex', 'agy', 'antigravity', 'claude-code', 'grok', 'gemini', 'ollama', 'lmstudio']);
 
-/** True when at least one chosen or detected helper has a skill system the packs support. */
+/**
+ * True when at least one chosen or detected helper has a skill system the packs support.
+ * @param {{ selectedHelpers?: string[], helpers?: Array<{ id: string, unsupported?: boolean, found?: boolean, ready?: boolean }> }} state
+ */
 export function canInstallSkillPacks(state) {
   const ids = [...(state.selectedHelpers ?? []), ...(state.helpers ?? []).filter((h) => h && !h.unsupported && (h.found || h.ready)).map((h) => h.id)];
   return ids.some((id) => PACK_AGENTS.has(String(id).toLowerCase()));
@@ -1185,7 +1188,8 @@ export async function applyWizardPlan(state, handlers) {
 
   // 4. Skills
   if (!signal?.aborted && handlers.installSkillPacks && canInstallSkillPacks(state) && state.skillPacks.length) {
-    await runTask('skill-packs', 'Install workflow skill packs', () => handlers.installSkillPacks([...state.skillPacks]),
+    const installPacks = handlers.installSkillPacks;
+    await runTask('skill-packs', 'Install workflow skill packs', () => installPacks([...state.skillPacks]),
     { initialPhase: 'Installing', timeoutMs: null });
   }
   if (!signal?.aborted && state.useSkills && state.selectedSkills.length) {

@@ -544,6 +544,7 @@ Missing manifests show `not found`.
 | [pstack](https://github.com/cursor/plugins/tree/main/pstack) by poteto (MIT) | Rigorous investigate, design, verify and review playbooks | Claude Code, Codex, Antigravity (Grok Build uses Claude Code's copy) |
 
 - **Using them together:** start with `trailhead`, shape ideas with `kindling` and `roundup`, build with Matt Pocock's skills, and reach for pstack when a problem needs more rigor. Leave `setup-pstack` alone if you use Jackalope's roles and routing, which already decide who does what.
+- **In the Engineering loop:** pstack is never required. The loop suggests `how` and `why` when facts about existing code are missing, and `architect` (one design) for new module boundaries. You start these yourself, for example `/pstack:how` in Claude Code.
 - **Know before you tick pstack:** it is large (about 60 skills), and some modes keep working without stopping to ask. Keep your agent's permission prompts on.
 - **Gemini CLI:** pstack is left out because its `tdd` and `teach` skills would overwrite Matt Pocock's.
 - **From a terminal:** `jackalope skills install` installs all packs; add names to choose, for example `jackalope skills install jackalope pstack`.
