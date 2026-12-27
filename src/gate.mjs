@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { git, hasOwnRepository } from './git-workspace.mjs';
 import { redactSecrets } from './guards.mjs';
@@ -80,9 +80,10 @@ function isOrchestrationOff(root) {
 }
 
 /** Where a task's locked rules live: outside the project, so deleting project files does not remove them. */
-function lockPath(root, id) {
+export function lockPath(root, id) {
   const full = resolve(root);
-  const inTemp = !relative(resolve(tmpdir()), full).startsWith('..');
+  const fromTemp = relative(resolve(tmpdir()), full); // absolute when the drives differ
+  const inTemp = fromTemp !== '' && !fromTemp.startsWith('..') && !isAbsolute(fromTemp);
   return inTemp
     ? join(full, '.jackalope', 'locks', `${id}.json`)
     : join(homedir(), '.jackalope', 'locks', createHash('sha256').update(full.toLowerCase()).digest('hex').slice(0, 24), `${id}.json`);
@@ -105,6 +106,7 @@ const RULE_LABELS = {
   enabled: 'orchestration enabled', verify: 'verify_command', timeout: 'verify_timeout_seconds', team: 'team',
   path: 'path', builder: 'builder', risk: 'risk', acceptance: 'acceptance_paths', owned: 'owned_paths', exercise: 'exercise_command',
 };
+const REMOVED = '\u0000removed';
 const TASK_RULES = ['path', 'builder', 'risk', 'acceptance', 'owned', 'exercise'];
 const TASK_RULE_LINES = {
   path: /^Path:\s*(.+)$/i,
@@ -165,19 +167,34 @@ function ruleChanges(root, id) {
   if (!lock || lock.closed) return [];
   const now = currentRules(root, id);
   return Object.keys(lock.rules)
-    .filter((key) => lock.rules[key] !== now[key])
-    .map((key) => ({ label: RULE_LABELS[key] ?? key, was: shownRule(key, lock.rules[key]), now: now[key] === undefined ? 'removed' : shownRule(key, now[key]) }));
+    .filter((key) => lock.rules[key] !== (now[key] ?? REMOVED))
+    .map((key) => ({ label: RULE_LABELS[key] ?? key, was: shownRule(key, lock.rules[key], now[key]), now: shownRule(key, now[key], lock.rules[key]) }));
 }
 
-/** A locked value as a person would read it. */
-function shownRule(key, value) {
+/** Every team setting as "name=value", so a change to any of them can be named. */
+function teamSettings(value) {
+  const out = new Map();
+  const walk = (node, name) => {
+    if (Array.isArray(node)) { if (node.length) out.set(name, node.join(', ')); }
+    else if (node && typeof node === 'object') for (const [k, v] of Object.entries(node)) walk(v, name ? `${name}.${k}` : k);
+    else if (node !== null && node !== undefined) out.set(name, String(node));
+  };
+  const { team, agents } = JSON.parse(value);
+  walk(team, '');
+  walk(agents, 'agents');
+  return out;
+}
+
+/** A locked value as a person would read it. With `other`, a team shows only what differs from it. */
+function shownRule(key, value, other) {
+  if (value === undefined || value === REMOVED) return 'removed';
   try {
     if (key === 'verify') return (JSON.parse(value) ?? ['none']).join(' ');
     if (key === 'team') {
-      const { team, agents } = JSON.parse(value);
-      const roles = Object.entries(team ?? {}).filter(([, v]) => typeof v === 'string' && v).map(([k, v]) => `${k}=${v}`);
-      const backup = Object.entries(team?.backup ?? {}).map(([k, v]) => `${k}=${v}`);
-      return [roles.join(', '), backup.length && `backups: ${backup.join(', ')}`, agents.length && `agents: ${agents.join(', ')}`].filter(Boolean).join('; ') || 'no team';
+      const mine = teamSettings(value);
+      const theirs = other === undefined ? null : teamSettings(other);
+      const names = [...mine.keys()].filter((k) => !theirs || theirs.get(k) !== mine.get(k));
+      return redactProse(names.map((k) => `${k}=${mine.get(k)}`).join('; ') || 'not set');
     }
   } catch {}
   return redactProse(value);
@@ -200,9 +217,20 @@ export function approveRules(root, id, { confirmed = false } = {}) {
   if (!changes.length) return refused(id, 'No locked rule has changed.');
   const lock = readLock(root, id);
   lock.history.push({ at: new Date().toISOString(), changes });
-  lock.rules = currentRules(root, id);
+  const next = currentRules(root, id);
+  for (const key of Object.keys(lock.rules)) next[key] ??= REMOVED;
+  lock.rules = next;
   writeLock(root, id, lock);
   return { ok: true, exitCode: 0, status: 'approved', id };
+}
+
+function otherClaims(root, id) {
+  let names = [];
+  try { names = readdirSync(join(root, '.agent', 'tasks')); } catch {}
+  return names.filter((n) => n.endsWith('.md') && n !== `${id}.md`).map((n) => {
+    const other = readTaskParsed(root, n.slice(0, -3));
+    return { id: n.slice(0, -3), owned: (other?.ownedPaths ?? []).map(globToRegExp) };
+  });
 }
 
 /** One page per change: what was asked, who did what, and what nobody checked. Reading writes nothing. */
@@ -240,12 +268,15 @@ export function receiptView(root, id) {
 
   const verdicts = reviews.flatMap((r, i) => [`${i === reviews.length - 1 ? 'Latest' : 'Earlier'}: ${r.by} said ${r.verdict}`, r.findings || 'Findings were not recorded.', '']);
 
-  const tests = [['Test command', record.verify], ['Exercise command', record.exercise], ['Frozen checks', record.acceptance]]
+  const frozen = record.acceptance?.files ?? Object.keys(record.frozenAcceptance?.files ?? {});
+  const notRun = frozen.filter((rel) => !record.acceptance || !/\.(?:mjs|js|cjs)$/i.test(rel));
+  const ranFrozen = frozen.length > notRun.length;
+  const tests = [['Test command', record.verify], ['Exercise command', record.exercise], ['Frozen checks', ranFrozen ? record.acceptance : null]]
     .filter(([, r]) => r)
     .flatMap(([name, r]) => [
-      `- ${name}: ${r.passed ? 'PASS' : 'FAIL'}${r.command ? ` (${redactProse(Array.isArray(r.command) ? r.command.join(' ') : r.command)})` : ''}`,
+      `- ${name}: ${r.passed ? 'PASS' : 'FAIL'}${r.unapproved ? ', unapproved command' : ''}${r.command ? ` (${redactProse(Array.isArray(r.command) ? r.command.join(' ') : r.command)})` : ''}`,
       ...redactOutputTail(r.output ?? '').split(/\r?\n/).filter(Boolean).slice(-15).map((l) => `    ${l}`),
-    ]);
+    ]).concat(notRun.map((rel) => `- Frozen file ${rel}: not run`));
 
   const rules = [
     ...(lock?.closed ? [`Accepted ${lock.closed.at}; the lock ended then. These are the rules it was accepted under.`] : []),
@@ -258,12 +289,19 @@ export function receiptView(root, id) {
   const unsure = [['second reading', record.ask], ['acceptance checks', record.checks], ['review', record.review]].filter(([, r]) => r && r.identity !== 'terminal');
   let outside = 'Changes outside owned paths could not be checked (no git repository).';
   if (hasOwnRepository(root)) {
-    const owned = allDeclaredOwnedRegexes(root);
-    const loose = task.ownedPaths.length ? listChangedTrackedFiles(root).filter((rel) => !owned.some((re) => re.test(rel))) : [];
+    const owned = task.ownedPaths.map(globToRegExp);
+    const others = otherClaims(root, id);
+    const loose = owned.length
+      ? listChangedTrackedFiles(root).filter((rel) => !owned.some((re) => re.test(rel))).map((rel) => {
+        const by = others.filter((o) => o.owned.some((re) => re.test(rel))).map((o) => o.id);
+        return by.length ? `${rel} (claimed by ${by.join(', ')})` : rel;
+      })
+      : [];
     outside = !task.ownedPaths.length ? 'No owned paths are declared, so changes outside them cannot be named.'
       : loose.length ? `Changes outside owned paths: ${loose.join(', ')}.` : null;
   }
   const gaps = [
+    notRun.length && `Frozen files not run: ${notRun.join(', ')}.`,
     !record.ask && 'No second reading of the request.',
     !record.checks && 'No independent checks are recorded.',
     !record.exercise && 'No exercise command has been run.',
@@ -707,6 +745,9 @@ export async function verifyGate(root, id, { runVerify = runProjectVerify, runCo
       at: nowIso,
     };
   }
+  const altered = new Set(ruleChanges(root, id).map((c) => c.label));
+  if (altered.has(RULE_LABELS.verify)) record.verify.unapproved = true;
+  if (exRes && altered.has(RULE_LABELS.exercise)) record.exercise.unapproved = true;
   writeGateRecord(root, id, record);
   const overallOk = Boolean(res.passed && (!exRes || exRes.passed) && acceptancePassed);
   const skipped = frozenFiles.filter((rel) => !/\.(?:mjs|js|cjs)$/i.test(rel));
