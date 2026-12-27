@@ -4,10 +4,13 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-26
+
 ### Added
 - Four Jackalope skills, `blaze`, `tracker`, `showdown` and `campfire` (suite 0.3.0), adapted from mattpocock/skills and pstack (MIT) and used by engineering loop v4. Older copies of the pack are updated.
 - [pstack](https://github.com/cursor/plugins/tree/main/pstack) as a third optional workflow skill pack (automatic for Claude Code, Codex and Antigravity).
 - Engineering loop: shared principles, stricter review of risky changes, and repeated problems turned into checks. Unedited copies update in place.
+- A skill guide (`.agent/skills.md`) placed in every team project and named in each agent's first message, saying which skill to use when and which only you can start. Press **Muster team** once to brief agents already open.
 - Tick boxes for each skill pack in guided setup and in the offer to existing users, and `jackalope skills install <pack...>`.
 
 ### Changed

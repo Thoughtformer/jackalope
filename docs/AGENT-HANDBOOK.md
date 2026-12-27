@@ -1,6 +1,6 @@
 # J.A.C.K.A.L.O.P.E. Agent Handbook
 
-*Target version: `0.5.0` (`package.json`). Audience: coding agents (Claude Code, Codex, Antigravity, Gemini CLI, Grok, Aider, local models, or any file-capable model) helping a person configure, customize, or troubleshoot Jackalope.*
+*Target version: `0.5.1` (`package.json`). Audience: coding agents (Claude Code, Codex, Antigravity, Gemini CLI, Grok, Aider, local models, or any file-capable model) helping a person configure, customize, or troubleshoot Jackalope.*
 
 ## Read this first
 
@@ -278,6 +278,7 @@ Subcommands: `install`, `init`, `doctor`, `route`, `ledger`, `import-reply`, `ac
 1. **Work with no workflow:** Toggle **Orchestration** off in the Dogies sidebar (or set `[team] enabled = false` in `jackalope.toml`), pick `focus` or `flow-state` layout, and use terminals/files/chats directly.
 2. **Work solo with one agent:** Assign that agent in **Project team** (or skip team setup). If using `engineering-loop`, review in a fresh session and pass `--self` to `jackalope gate review`.
 3. **Work with several agents:** Open **Project team → Use recommended team → Save → Muster team**, then tell the Orchestrator `muster`. Note: when 2+ ready agents exist, Reviewer must differ from Builder. Use **Compare** for 2–4 parallel worktrees or `mux task --swarm` for 3+ disjoint owned paths.
+   Each team project also gets `.agent/skills.md` (source `kit/SKILLS.md`): which skill fits each step, what to borrow from Matt Pocock's and pstack packs, and which skills only the person can start. Read it before choosing a skill. It does not apply with orchestration off.
 4. **Use local models (`ollama` / `lmstudio`):** Ensure Codex plus `ollama` or `lms` is installed, then pick **Ollama (local)** or **LM Studio (local)** in **Accounts** (they share Codex's skills).
 5. **Add a custom agent:** Use **Accounts → Add an agent** for built-ins, or run `node bin/jackalope.mjs agents add <id> --binary <bin> --dry-run`, inspect the manifest, then run without `--dry-run`.
 6. **Change routing:** Use **Accounts → CLI providers → Advanced: task routing (optional)**, or call `allocation.routesSave` / edit `[routes]` in `%USERPROFILE%\.mux\allocation.toml` (auto-backed up) and verify with `node bin/jackalope.mjs routes --json`.
