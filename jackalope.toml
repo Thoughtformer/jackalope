@@ -12,6 +12,7 @@ planner = "claude"
 builder = "agy"
 explorer = "agy"
 reviewer = "claude"
+researcher = "grok"
 workflow = "engineering-loop"
 
 [team.backup]
