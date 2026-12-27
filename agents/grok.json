@@ -1,6 +1,6 @@
 {
   "id": "grok",
-  "label": "Grok",
+  "label": "Grok Build",
   "providerId": "grok",
   "mode": "cli",
   "protocol": "pty",

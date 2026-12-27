@@ -413,8 +413,9 @@ export function discoverProviders({ refresh = false, registry = null } = {}) {
       ...cli,
       ...manualSurfaces.map(({ id, label, url }) => ({
         id, label, url, mode: 'manual', available: true, availability: 'handoff',
-        ...(id === 'grok' && grokInstalled ? { installed: true, usagePoll: true } : {}),
         version: null, models: [], modelDetails: [], plan: null, supportsWorkspaceWrite: false,
+        // With the CLI installed this entry is Grok Build, not the free web chat.
+        ...(id === 'grok' && grokInstalled ? { label: 'Grok Build', installed: true, usagePoll: true } : {}),
       })),
     ]);
     if (!useCache) return result;

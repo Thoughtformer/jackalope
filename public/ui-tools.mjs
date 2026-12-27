@@ -265,7 +265,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const releasingChats = new Map();
   const openingChats = new Set();
   let chatAccounts;
-  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
+  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok Build', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
   const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/, ollama: /OpenAI Codex \(v\d/, lmstudio: /OpenAI Codex \(v\d/ };
   const agentNeedsYouPatterns = {};
   const agentManifestMap = new Map();
@@ -992,6 +992,24 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   });
   window.addEventListener?.('focus', () => { if (ready) void syncOrchestration(); });
 
+  // Which agents each Range had open. Closing the app keeps the list; closing a pane removes its agent.
+  const recentAgents = new Map();
+  function recentFor(range) {
+    if (!recentAgents.has(range.id)) {
+      recentAgents.set(range.id, Promise.resolve(post('tool.projectSettingsGet', { rangeId: range.id }))
+        .then((saved) => new Set(saved?.recentAgents ?? [])).catch(() => new Set()));
+    }
+    return recentAgents.get(range.id);
+  }
+  async function changeRecent(range, add = [], drop = []) {
+    if (!add.length && !drop.length) return;
+    const set = await recentFor(range);
+    const before = [...set].join();
+    for (const id of add) set.add(id);
+    for (const id of drop) set.delete(id);
+    if ([...set].join() !== before) await Promise.resolve(post('tool.projectSettingsSave', { rangeId: range.id, recentAgents: [...set] })).catch(() => {});
+  }
+
   function renderDogies() {
     if (ready && orchestrationRange !== data.activeRange) void syncOrchestration();
     const entries = dogieEntries().map((entry) => ({
@@ -999,6 +1017,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       isConnected: Boolean(leaves.get(entry.pane.id)?.section.isConnected),
     }));
     const group = activeRange();
+    if (ready) void changeRecent(group, entries.filter((entry) => !entry.account && entry.agent && terminalAgents.get(paneSession(entry.pane))?.agent).map((entry) => entry.agent));
     const visible = workbenchVisible();
     const folder = group.root.split(/[\\/]/).filter(Boolean).at(-1) ?? group.name;
     const { display, signature } = buildDogiesRenderState({
@@ -1212,6 +1231,25 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
           selectRange(range);
           return promptOpenAgentTerminals(range, { ignoreDontAsk: true });
         }));
+        const reopenBtn = button('Reopen recent terminals', () => {});
+        reopenBtn.hidden = true;
+        menu.append(reopenBtn);
+        safe(async () => {
+          const running = new Set();
+          visitPanes(range.id === data.activeRange ? layout : range.layout, (pane) => {
+            const agent = terminalAgents.get(paneSession(pane))?.agent;
+            if (agent) running.add(agent);
+          });
+          const missing = [...await recentFor(range)].filter((id) => !running.has(id));
+          if (!missing.length) return;
+          reopenBtn.textContent = `Reopen ${missing.map((id) => agentLabels[id] ?? id).join(', ')}`;
+          reopenBtn.onclick = safe(async () => {
+            menu.hidden = true;
+            selectRange(range);
+            await openAgentTabs(missing.map((id) => ({ id, approvalMode: 'ask' })), { waitReady: false });
+          });
+          reopenBtn.hidden = false;
+        })();
         menu.append(button('Activity', () => showActivityDialog({
           folderName: range.name,
           rangeId: range.id,
@@ -1402,12 +1440,18 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }
 
   function closePane(pane) {
+    const closing = terminalAgents.get(paneSession(pane))?.agent ?? pane.startedAgent;
     unlinkPane(pane);
     const group = groupFor(pane);
     if (group) removeTab(group, pane);
     else layout = collapse(layout, pane) ?? newPane('empty');
     if (zoomed === pane.id) zoomed = null;
     if (focused === pane) focused = group?.tabs.length ? activePane(group) : null;
+    if (closing) {
+      let stillOpen = false;
+      visitPanes(layout, (other) => { if ((terminalAgents.get(paneSession(other))?.agent ?? other.startedAgent) === closing) stillOpen = true; });
+      if (!stillOpen) void changeRecent(activeRange(), [], [closing]);
+    }
     void safe(disposePane)(pane);
     update();
   }

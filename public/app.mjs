@@ -290,7 +290,7 @@ function windowFor(entry, period) {
     return { percent: lowest.remainingPercent, resetAt: lowest.resetAt ?? null };
   }
   // A provider that reports timed windows has no figure for a period it has none for.
-  if (list(entry?.windows).some((w) => w.durationMinutes) && !entry?.limited) return { percent: null, resetAt: null };
+  if (list(entry?.windows).some((w) => w.durationMinutes) && !entry?.limited) return { percent: null, resetAt: null, none: period === 'day' ? 'No daily limit' : 'No weekly limit' };
   const percent = Number.isFinite(entry?.remaining) ? entry.remaining : entry?.limited ? 0 : null;
   return { percent, resetAt: entry?.resetAt ?? null };
 }
@@ -402,7 +402,9 @@ function renderProviders() {
     const focus = /** @type {HTMLInputElement} */ (item('input')); focus.type = 'checkbox'; focus.checked = Boolean(usageSettings(provider.id).autoFocusFallback); focus.addEventListener('change', () => saveUsageSettings(provider.id, { autoFocusFallback: focus.checked })); const focusLabel = item('label', null, 'check provider-usage-toggle'); focusLabel.append(focus, ' Auto-focus fallback on handoff');
     const details = item('div', null, 'provider-details');
     const info = item('div', null, 'provider-info');
-    info.append(item('span', status), item('span', provider.auth || provider.signIn || provider.authMode || ''));
+    // Grok reports its plan name with its usage, not with discovery.
+    const grokPlan = provider.id === 'grok' && usage?.windows?.[0]?.label;
+    info.append(item('span', status), item('span', grokPlan ? `${grokPlan} plan` : provider.auth || provider.signIn || provider.authMode || ''));
     details.append(workbenchPanes.paneMark(provider.id), item('span', provider.label, 'provider-name'), info);
     row.append(details);
     if (measurable(usage)) row.append(showLabel, bell);
@@ -445,14 +447,14 @@ function renderUsage() {
   const hasClaudeCodeUsage = cliUsage.some((entry) => entry.providerId === 'claude-code');
   const dedupedUsage = cliUsage.filter((entry) => !(entry.providerId === 'claude' && hasClaudeCodeUsage));
   for (const entry of dedupedUsage) {
-    const displayLabel = (entry.providerId === 'claude' || entry.providerId === 'claude-code') ? 'Claude Code' : (entry.label || entry.providerId);
+    const displayLabel = (entry.providerId === 'claude' || entry.providerId === 'claude-code') ? 'Claude Code' : (entry.label || getProviders().find((p) => p.id === entry.providerId)?.label || entry.providerId);
     const row = item('tr');
     if (measurable(entry)) {
       row.append(item('th', displayLabel));
       for (const period of ['day', 'week']) {
         const cell = item('td');
-        const { percent, resetAt } = windowFor(entry, period);
-        cell.append(usageBar(percent, { resetAt, showPercent: true }));
+        const { percent, resetAt, none } = windowFor(entry, period);
+        cell.append(none ? item('span', none, 'usage-local-note') : usageBar(percent, { resetAt, showPercent: true }));
         row.append(cell);
       }
     } else if (hasLocalUsageData(entry)) {
@@ -679,8 +681,8 @@ function updateDogieUsage() {
       row.append(wrap);
       continue;
     }
-    const fmtWin = ({ percent, resetAt }) => {
-      if (!Number.isFinite(percent)) return 'No data';
+    const fmtWin = ({ percent, resetAt, none }) => {
+      if (!Number.isFinite(percent)) return none ?? 'No data';
       const n = Math.max(0, Math.min(100, percent));
       const resetText = resetAt ? when(resetAt) : '';
       return resetText ? `${n.toFixed(1)}% remaining · Resets ${resetText}` : `${n.toFixed(1)}% remaining`;
@@ -698,7 +700,7 @@ function updateDogieUsage() {
         bar.dataset.tip = tip;
         bar.title = tip;
       }
-      line.append(label, bar);
+      line.append(label, win.none ? item('span', 'none', 'dogie-usage-token-text') : bar);
       bars.append(line);
     }
     row.append(bars);
@@ -1388,7 +1390,7 @@ const workbenchPanes = createWorkbenchPanes({
   pickFolder: () => pick('pickFolder', { description: 'Choose a Range folder' }),
   onAgentChange: (session, agent) => { post('provider.detected', { session, agent }).then(refresh).catch((error) => tell(error.message, true)); },
   onAlert: (type, paneEl, agentId) => alertController.fireAlert(type, paneEl, agentId),
-  getReadyAgents: () => getProviders().filter((p) => p.available && p.mode === 'cli').map((p) => ({
+  getReadyAgents: () => getProviders().filter((p) => p.available && (p.mode === 'cli' || p.usagePoll)).map((p) => ({
     id: p.id === 'gemini' ? 'agy' : p.id === 'gemini-cli' ? 'gemini' : p.id,
     label: p.label,
   })),

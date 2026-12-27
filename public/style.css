@@ -1080,9 +1080,17 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .alert-flash-burst { animation: alert-flash-burst 360ms ease-in-out 6; }
 .alert-flash-static { box-shadow: inset 0 0 0 3px var(--alert-flash-color, var(--attention)); }
 .alerts-settings { display: grid; gap: 8px; }
-.alert-type-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
-.alert-type-name { min-width: 110px; font-weight: 600; }
-.alert-sound-label { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* One name column on the left, one button column on the right. */
+.alert-agent-sounds { font-size: 12px; }
+.alert-agent-sounds p { margin: 8px 0 4px; font-weight: 600; }
+.alert-agent-sounds .row { display: grid; grid-template-columns: minmax(0, 1fr) 56px; align-items: center; gap: 8px; margin: 0; padding: 2px 0; }
+.alert-agent-sounds .btn { width: 100%; }
+.alert-type-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.alert-type-name { grid-column: 1 / -1; font-weight: 600; }
+.alert-type-row input[type="range"] { grid-column: 1 / -1; width: 100%; margin: 0; }
+.alert-sound-label { grid-column: 1 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alert-type-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 6px; }
+.alert-type-actions .btn { min-width: 64px; }
 .zoom-notice { position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); z-index:2147483647; pointer-events:none; padding:16px 28px; border:1px solid var(--phosphor); border-radius:10px; background:rgba(16, 46, 26, .88); color:var(--phosphor-bright); font:700 32px var(--mono); }
 .test-threshold-button { font-size: 11px; padding: 3px 6px; }
 .test-tools-section { grid-column: 1 / -1; display: grid; justify-items: start; gap: 8px; font-size: 12px; line-height: 1.35; }

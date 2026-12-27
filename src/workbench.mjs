@@ -636,12 +636,17 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
     return data && typeof data === 'object' && data.projects && typeof data.projects === 'object' ? data.projects : {};
   }
 
+  function agentIdList(value) {
+    return Array.isArray(value) ? [...new Set(value.filter((id) => typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(id)))].slice(0, 12) : [];
+  }
+
   function getProjectSettings(projectRoot) {
     const all = readAllProjectSettings();
     const entry = all[normalizeProjectKey(projectRoot)] ?? {};
     return {
       approvalModes: entry.approvalModes && typeof entry.approvalModes === 'object' ? { ...entry.approvalModes } : {},
       dontAskOpenTerminals: Boolean(entry.dontAskOpenTerminals),
+      recentAgents: agentIdList(entry.recentAgents),
     };
   }
 
@@ -1461,10 +1466,11 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
       const root = rangeRoot(rangeId);
       return { root, ...getProjectSettings(root) };
     },
-    'tool.projectSettingsSave': ({ rangeId, dontAskOpenTerminals }) => {
+    'tool.projectSettingsSave': ({ rangeId, dontAskOpenTerminals, recentAgents }) => {
       const root = rangeRoot(rangeId);
       const patch = {};
       if (typeof dontAskOpenTerminals === 'boolean') patch.dontAskOpenTerminals = dontAskOpenTerminals;
+      if (Array.isArray(recentAgents)) patch.recentAgents = agentIdList(recentAgents);
       return { root, ...saveProjectSettings(root, patch) };
     },
     'tool.projectApprovalSet': ({ rangeId, agentId, mode, confirmed = false }) => {
