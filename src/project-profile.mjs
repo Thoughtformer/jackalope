@@ -197,3 +197,9 @@ export function loadProjectProfile(root, options = {}) {
     ...parseProjectProfile(content, options),
   };
 }
+
+/** Team features are on unless jackalope.toml says `enabled = false`; an unreadable file counts as on. */
+export function isOrchestrationEnabled(root) {
+  try { return loadProjectProfile(root).team?.enabled !== false; }
+  catch { return true; }
+}

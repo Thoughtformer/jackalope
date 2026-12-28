@@ -21,15 +21,16 @@ import { recommendNextStep, validateProjectName } from './project-recommend.mjs'
 import { appSigner } from './app-seal.mjs';
 import { approveGateConfirmed, listGateTasks, settleGate, vouchGate, approveRules, receiptView, confirmMoved } from './gate.mjs';
 import { detectMattPocockSkillVersions } from './skill-status.mjs';
+import { pidAlive } from './pid-alive.mjs';
 import { SKILL_ALIASES, SKILL_OFFER_VERSION, SKILL_PACKS, installSkills, isSkillOfferDismissed, skillStatus } from './skill-install.mjs';
 import { resolveAgentCommand } from './providers.mjs';
-import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
+import { TEAM_ROLES, isOrchestrationEnabled, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
 import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, backupRolesForAgent, buildRolePreamble, buildStandbyPreamble, prepareProjectTeam, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { loadAllocation } from './allocation-config.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
-import { detectedSkillAgents } from './control.mjs';
+import { detectedSkillAgents } from './skill-detect.mjs';
 import { redactSecrets, scanSecrets } from './guards.mjs';
 import { createAlertSoundStore } from './alert-sounds.mjs';
 import { resolveAgentHandbookPath, userDataDir } from './version.mjs';
@@ -378,10 +379,6 @@ function callHerdr(argv) {
   delete env.JACKALOPE_API_TOKEN;
   return execute(herdrExecutable(), argv, { env, timeout: 6000, maxBuffer: 512000, windowsHide: true })
     .then(({ stdout }) => JSON.parse(stdout));
-}
-
-function pidAlive(pid) {
-  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
 }
 
 const sameFolder = (a, b) => typeof a === 'string' && typeof b === 'string' &&
@@ -1100,13 +1097,6 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
   function readyAgentIds(registry, unavailable) {
     const present = agentInstalled ?? ((id) => Boolean(resolveAgentCommand(id, registry).command));
     return registry.agents.filter((a) => a.source !== 'project' && !unavailable[a.id] && present(a.id)).map((a) => a.id);
-  }
-
-  function isOrchestrationEnabled(projectRoot) {
-    try {
-      const profile = loadProjectProfile(projectRoot);
-      return profile.team?.enabled !== false;
-    } catch { return true; }
   }
 
   function deliverRoleText(session, text, onSent, opts = {}) {

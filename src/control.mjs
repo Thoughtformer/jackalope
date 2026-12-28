@@ -11,7 +11,10 @@ import { getGitInstallPlan, installGitWithWinget } from './git-install.mjs';
 import { isHeadlessActive, loadTrustedRegistry } from './agent-registry.mjs';
 import { launch, resolveProviderCommand } from './providers.mjs';
 import { createRaceManager } from './race.mjs';
-import { loadProjectProfile } from './project-profile.mjs';
+import { isOrchestrationEnabled, loadProjectProfile } from './project-profile.mjs';
+import { pidAlive } from './pid-alive.mjs';
+import { AGENT_SKILL_DIRS, detectedSkillAgents, normalizeSkillAgent } from './skill-detect.mjs';
+export { detectedSkillAgents } from './skill-detect.mjs';
 import { redactSecrets } from './guards.mjs';
 import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
 import { learnStats } from './learning.mjs';
@@ -162,38 +165,7 @@ function usageView(provider, jobs, observation, now) {
   };
 }
 
-const AGENT_SKILL_DIRS = {
-  codex: ['%USERPROFILE%/.codex/skills', '%USERPROFILE%/.agents/skills', '<range root>/.agents/skills'],
-  claude: ['%USERPROFILE%/.claude/skills', '<range root>/.claude/skills'],
-  grok: ['%USERPROFILE%/.agents/skills', '<range root>/.agents/skills'],
-  gemini: ['%USERPROFILE%/.gemini/skills', '<range root>/.gemini/skills'],
-  agy: ['<range root>/.agents/skills', '%USERPROFILE%/.gemini/antigravity-cli/skills', '%USERPROFILE%/.gemini/config/skills'],
-};
-
 const CATALOG = [{ id: 'anthropic', label: 'Anthropic', repo: 'anthropics/skills', path: 'skills' }, { id: 'openai', label: 'OpenAI', repo: 'openai/skills', path: 'skills/.curated' }, { id: 'gemini', label: 'Google Gemini', repo: 'google-gemini/gemini-skills', path: 'auto' }];
-
-const SKILL_AGENT_ALIASES = {
-  'claude-code': 'claude',
-  antigravity: 'agy',
-};
-
-function normalizeSkillAgent(agent) {
-  if (typeof agent !== 'string') return '';
-  const clean = agent.trim().toLowerCase();
-  return SKILL_AGENT_ALIASES[clean] || clean;
-}
-
-export function detectedSkillAgents(root, running) {
-  const directories = (agent) => AGENT_SKILL_DIRS[agent].map((path) =>
-    path.replace('%USERPROFILE%', () => process.env.USERPROFILE ?? '').replace('<range root>', () => root));
-  const available = Object.keys(AGENT_SKILL_DIRS).filter((agent) => {
-    const paths = agent === 'grok' ? [...directories(agent), ...directories('claude'), ...directories('codex')] : directories(agent);
-    const names = agent === 'agy' ? ['agy', 'antigravity'] : [agent];
-    const extensions = process.platform === 'win32' ? (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';') : [''];
-    return paths.some((path) => statSync(path, { throwIfNoEntry: false })?.isDirectory()) || (process.env.PATH || '').split(process.platform === 'win32' ? ';' : ':').some((folder) => names.some((name) => extensions.some((ext) => statSync(join(folder, name + ext), { throwIfNoEntry: false })?.isFile())));
-  });
-  return [...new Set([...running, ...available])];
-}
 
 export const CONTROL_SCHEMA_VERSION = 1;
 
@@ -233,17 +205,6 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     ? adapters.onboardingLockAbsoluteMaxMs
     : 35 * 60 * 1000;
 
-  function isPidAlive(pid) {
-    if (!Number.isInteger(pid) || pid <= 0) return false;
-    if (pid === process.pid) return true;
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (error) {
-      return error?.code === 'EPERM';
-    }
-  }
-
   function inspectLockEntry(lockMap, key) {
     const lock = lockMap.get(key);
     if (!lock) return null;
@@ -252,7 +213,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     const isWaitingForUser = Boolean(run?.state?.waitingForUser);
     const idleExpired = !isWaitingForUser && (now - lock.lastHeartbeatAt) > onboardingLockMaxAgeMs;
     const absoluteExpired = (now - lock.startedAt) > onboardingLockAbsoluteMaxMs;
-    const deadOwner = !isPidAlive(lock.pid);
+    const deadOwner = !pidAlive(lock.pid);
     const finished = !run || run.state.status !== 'running';
     if (finished || deadOwner || idleExpired || absoluteExpired) {
       if (run && run.state.status === 'running') {
@@ -1019,11 +980,6 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
       skills && `Vetted project skills\n${skills}`,
       job.handoff && `Saved checkpoint\n${job.handoff.text.slice(0, 5000)}`,
     ].filter(Boolean).join('\n\n'));
-  }
-
-  function isOrchestrationEnabled(projectDir = root) {
-    try { return loadProjectProfile(projectDir).team?.enabled !== false; }
-    catch { return true; }
   }
 
   function dispatch(id, fromWorkflow = false) {
