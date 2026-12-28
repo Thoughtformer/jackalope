@@ -6,13 +6,65 @@ const SECRET_RULES = [
   { kind: 'aws-key', regex: /\bAKIA[0-9A-Z]{16}\b/g, replacement: '[credential removed]' },
   { kind: 'bearer-token', regex: /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/gi, replacement: 'Bearer [credential removed]' },
   { kind: 'jwt', regex: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, replacement: '[credential removed]' },
-  { kind: 'secret-assignment', regex: /\b(?:api_key|apikey|secret_key|access_token|auth_token|refresh_token|token|password)\s*[:=]\s*(?:'([A-Za-z0-9._~+/=-]{16,})'|"([A-Za-z0-9._~+/=-]{16,})"|[A-Za-z0-9._~+/=-]{16,})/gi, replacement: '[credential removed]' },
+  { kind: 'package-token', regex: /\b(?:npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,})/g, replacement: '[credential removed]' },
+  {
+    kind: 'url-password',
+    regex: /(?<=\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/:@'"]{0,100}:)[^\s/@'"]{3,200}(?=@)/gi,
+    replacement: '[credential removed]',
+    accept: (value) => !isPlaceholder(value),
+  },
+  {
+    // No leading \b, so GITHUB_TOKEN, DB_PASSWORD and OPENAI_API_KEY match too. Only the value is replaced.
+    kind: 'secret-assignment',
+    regex: /(?<key>api[_-]?key|secret(?:[_-]?access)?(?:[_-]?key)?|token|password|passwd)(?<separator>["']?\]?[ \t]*[:=][ \t]*)(?<quote>["'`]?)(?<value>(?<=["'`])[^\s"'`]+(?=["'`])|(?<!["'`])[^\s"'`,;&<>(){}[\]]+)/gid,
+    replacement: '[credential removed]',
+    accept: isAssignedSecret,
+  },
 ];
+
+function isPlaceholder(value) {
+  return /^(?:[$%<[{*]|x+$|\.+$)|\$\{|^(?:your|my|example|placeholder|change[_-]?me|replace|dummy|fake|sample|redacted|insert|todo)(?:$|[_.-])|^(?:(?:current|new|old|confirm)[_-])?password$/i.test(value);
+}
+
+// Tells a written-out secret from ordinary code such as `password = input.value`.
+function isAssignedSecret(value, match) {
+  const { key, separator, quote } = match.groups;
+  // Punctuation that ends a sentence is not part of the value: "password: refused."
+  if (!quote) value = value.replace(/[.:]+$/, '');
+  if (value.length < (/^pass/i.test(key) ? 8 : 16) || isPlaceholder(value)) return false;
+  // A quoted name of an environment variable is a reference, not the secret.
+  if (quote) return !/^[A-Z]+(?:_[A-Z]+)+$/.test(value);
+  // A call or lookup: `token = makeToken(...)`, `token = headers[...]`.
+  if (/^[([]/.test(match.input.slice(match.indices.groups.value[1]))) return false;
+  // .env style (`NAME=value`) is always a literal value.
+  if (separator === '=' && (key === key.toUpperCase() || !/[._]|[a-z][A-Z]/.test(value))) return true;
+  // A name or property chain without digits, or with only short digit-bearing parts, is code.
+  const parts = value.split(/\??\./);
+  if (!parts.every((part) => /^[A-Za-z_$][\w$]*!?$/.test(part))) return true;
+  if (parts.length > 1) return parts.some((part) => part.length >= 20 && /\d/.test(part));
+  return /\d/.test(value);
+}
+
+// Each rule's matches as [start, end] of the text to remove.
+function secretSpans(rule, text) {
+  const spans = [];
+  for (const match of text.matchAll(rule.regex)) {
+    const [start, end] = match.indices?.groups?.value ?? [match.index, match.index + match[0].length];
+    if (!rule.accept || rule.accept(text.slice(start, end), match)) spans.push([start, end]);
+  }
+  return spans;
+}
 
 export function redactSecrets(value) {
   let text = String(value ?? '');
   for (const rule of SECRET_RULES) {
-    text = text.replace(rule.regex, rule.replacement);
+    let next = '';
+    let from = 0;
+    for (const [start, end] of secretSpans(rule, text)) {
+      next += text.slice(from, start) + rule.replacement;
+      from = end;
+    }
+    text = next + text.slice(from);
   }
   return text;
 }
@@ -21,10 +73,8 @@ export function scanSecrets(value) {
   const text = String(value ?? '');
   const findings = [];
   for (const rule of SECRET_RULES) {
-    rule.regex.lastIndex = 0;
-    let match;
-    while ((match = rule.regex.exec(text)) !== null) {
-      const raw = match[0];
+    for (const [start, end] of secretSpans(rule, text)) {
+      const raw = text.slice(start, end);
       const preview = raw.length > 10 ? `${raw.slice(0, 6)}...` : '***';
       findings.push({ kind: rule.kind, preview });
       if (findings.length >= 25) return findings;

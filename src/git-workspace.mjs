@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, closeSync, fstatSync, openSync } from 'node:fs';
-import { delimiter, dirname, join, relative } from 'node:path';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, closeSync, fstatSync, openSync, statSync } from 'node:fs';
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { checkMergeGuards, scanSecrets } from './guards.mjs';
 import { loadProjectProfile } from './project-profile.mjs';
 
@@ -57,9 +57,37 @@ export function prependProcessPath(dir, env = process.env, platform = process.pl
   return true;
 }
 
+// Windows looks in the child's folder before PATH for a bare program name, so a project could
+// plant its own git.exe. Resolve from the absolute PATH entries only, never from that folder.
+function resolveGit(env, cwd = process.cwd()) {
+  const windows = process.platform === 'win32';
+  const pathKey = Object.keys(env).find((key) => (windows ? key.toLowerCase() === 'path' : key === 'PATH'));
+  const fold = (path) => (windows ? resolve(path).toLowerCase() : resolve(path));
+  const folder = fold(cwd);
+  for (const entry of String(env[pathKey] ?? '').split(delimiter)) {
+    const dir = entry.trim().replace(/^"|"$/g, '');
+    if (!isAbsolute(dir) || fold(dir) === folder || fold(dir).startsWith(fold(join(cwd, 'node_modules')))) continue;
+    for (const name of windows ? ['git.exe', 'git.com'] : ['git']) {
+      const candidate = join(dir, name);
+      try {
+        if (statSync(candidate).isFile()) return candidate;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+// The app's API token is never handed to git or to anything git starts.
+function gitEnv(env = process.env) {
+  const clean = Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== 'JACKALOPE_API_TOKEN'));
+  clean.NoDefaultCurrentDirectoryInExePath = '1';
+  return clean;
+}
+
 function probeGitExecutable(executable, { env = process.env } = {}) {
+  if (!executable) return null;
   const result = spawnSync(executable, ['--version'], {
-    encoding: 'utf8', timeout: 5000, windowsHide: true, env,
+    encoding: 'utf8', timeout: 5000, windowsHide: true, env: gitEnv(env),
   });
   if (result.error || result.status !== 0) return null;
   const line = String(result.stdout || '').split(/\r?\n/).find((entry) => entry.trim())?.trim() || '';
@@ -84,7 +112,7 @@ export function getGitCapability({
     return { ...cachedGitCapability };
   }
   let capability = null;
-  const onPath = probeGitExecutable('git', { env });
+  const onPath = probeGitExecutable(resolveGit(env), { env });
   if (onPath) {
     capability = {
       available: true,
@@ -146,10 +174,100 @@ export function isPrivateSegment(segment) {
   return privateSegmentNames.has(lower) || lower === '.env' || lower.startsWith('.env.');
 }
 
+// Commands that never run a filter, hook or other configured program.
+const inertCommands = new Set(['rev-parse', 'config', 'init', 'ls-files', 'ls-tree', 'rev-list', 'symbolic-ref', 'branch']);
+const writingCommands = new Set(['add', 'am', 'apply', 'checkout', 'cherry-pick', 'commit', 'merge', 'mv', 'pull', 'rebase', 'reset', 'restore', 'revert', 'rm', 'stash', 'switch', 'worktree']);
+
+// Settings that switch off the programs named in the repository's own config. Settings the user
+// made globally (Git LFS, signing) are theirs and stay in force.
+function repositoryOverrides(entries, command) {
+  const repository = new Set(['local', 'worktree']);
+  const trusted = new Set(entries.filter(([scope]) => !repository.has(scope)).map(([, key, value]) => `${key}\n${value}`));
+  const overrides = new Map();
+  for (const [scope, key, value] of entries) {
+    if (!repository.has(scope) || trusted.has(`${key}\n${value}`)) continue;
+    const [, section, name, variable] = /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [];
+    if (section === 'filter' && ['clean', 'smudge', 'process'].includes(variable)) {
+      overrides.set(key, '');
+      // A write must fail rather than silently store a file its filter should have converted.
+      overrides.set(`filter.${name}.required`, String(writingCommands.has(command)));
+    } else if (section === 'merge' && variable === 'driver') {
+      overrides.set(key, 'false');
+    } else if (section === 'hook' && name) {
+      overrides.set(`hook.${name}.enabled`, 'false');
+    } else if (section === 'lfs' && key.startsWith('lfs.customtransfer.') && variable === 'path') {
+      overrides.set(key, 'false');
+    } else if ((section === 'gpg' && ['program', 'defaultkeycommand'].includes(variable)) || key === 'log.showsignature') {
+      for (const off of ['commit.gpgsign', 'tag.gpgsign', 'log.showsignature', 'merge.verifysignatures']) overrides.set(off, 'false');
+    } else if (key === 'gc.recentobjectshook') {
+      overrides.set('gc.auto', '0');
+      overrides.set('maintenance.auto', 'false');
+    }
+  }
+  return [...overrides];
+}
+
+// GIT_CONFIG_PARAMETERS is how `-c` itself travels: unlike `-c` it can express a name containing
+// "=", and unlike GIT_CONFIG_COUNT git keeps it when it steps into a submodule.
+function withConfig(env, settings) {
+  const quote = (text) => `'${text.replace(/['!]/g, (char) => `'\\${char}'`)}'`;
+  const added = settings.map(([key, value]) => `${quote(key)}=${quote(value)}`);
+  return { ...env, GIT_CONFIG_PARAMETERS: [env.GIT_CONFIG_PARAMETERS, ...added].filter(Boolean).join(' ') };
+}
+
+// The config git would read in this repository and in every checked-out submodule below it.
+function listConfig(executable, prefix, options, inSubmodule = false) {
+  const read = (args) => spawnSync(executable, [...prefix, ...args], { ...options, maxBuffer: 50 * 1024 * 1024 });
+  const listed = read(['config', '--list', '--show-scope', '--includes', '-z']);
+  if (listed.error || listed.status !== 0) return { failed: listed };
+  const fields = listed.stdout.split('\0');
+  const entries = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const [key, ...value] = fields[index + 1].split('\n');
+    entries.push([fields[index], key, value.join('\n')]);
+  }
+  const top = read(['rev-parse', '--show-toplevel']);
+  if (top.status !== 0) return { entries };
+  const root = top.stdout.trim();
+  const index = read(['-C', root, 'ls-files', '--stage', '-z']);
+  if (index.error) return { failed: index };
+  const links = new Set(String(index.stdout).split('\0').filter((row) => row.startsWith('160000 ')).map((row) => row.slice(row.indexOf('\t') + 1)));
+  for (const link of links) {
+    const folder = join(root, link);
+    if (!existsSync(join(folder, '.git'))) continue;
+    const nested = listConfig(executable, prefix, { ...options, cwd: folder }, true);
+    if (nested.failed) return nested;
+    entries.push(...nested.entries);
+  }
+  return { entries };
+}
+
 export function git(cwd, args, { maxBuffer = 256000 } = {}) {
-  return spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${nullHooks}`, ...args], {
-    cwd, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer,
-  });
+  const executable = resolveGit(process.env, cwd);
+  if (!executable) {
+    const error = Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' });
+    return { pid: 0, status: null, signal: null, output: null, stdout: null, stderr: null, error };
+  }
+  let at = 0;
+  while (args[at]?.startsWith('-')) at += args[at] === '-c' || args[at] === '-C' ? 2 : 1;
+  const command = args[at];
+  const prefix = ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${nullHooks}`, ...args.slice(0, at)];
+  const options = { cwd, encoding: 'utf8', timeout: 10000, windowsHide: true };
+  let env = { ...gitEnv(), GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' };
+  if (command && !inertCommands.has(command)) {
+    // Without the list there is no way to tell what the command would run, so do not run it.
+    const { entries, failed } = listConfig(executable, prefix, { ...options, env });
+    if (failed) return failed;
+    env = withConfig(env, [
+      ...repositoryOverrides(entries, command),
+      ['submodule.recurse', 'false'],
+      // A full submodule diff runs git inside it without the --no-ext-diff given here.
+      ['diff.submodule', 'short'],
+    ]);
+  }
+  const rest = args.slice(at + 1);
+  if (['diff', 'show', 'log'].includes(command)) rest.unshift('--no-ext-diff', '--no-textconv');
+  return spawnSync(executable, [...prefix, ...args.slice(at, at + 1), ...rest], { ...options, env, maxBuffer });
 }
 
 function failure(message) {
