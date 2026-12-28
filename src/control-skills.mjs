@@ -4,6 +4,9 @@ import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { normalizeSkillAgent } from './skill-detect.mjs';
 import { isKnownTask } from './workflows.mjs';
 
+// lstat sees a link even when its target is missing; existsSync follows it and reports nothing there.
+const isLink = (path) => Boolean(lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink());
+
 export async function handleSkills(action, input, context) {
   const { markdownFiles, rolesFolder, readMarkdown, localSkillsFolder, state, oneLine, text, slug, saveMarkdown, mutate, roleTarget, CATALOG, makeError, stateDirectory, clock, skillDetails, skillLibrary, validateSkill, copySkill, timestamp, root } = context;
   switch (action) {
@@ -201,14 +204,14 @@ export async function handleSkills(action, input, context) {
           if (!slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw makeError(400, 'Skill needs a name usable as a folder');
           const parent = join(root, '.agents', 'skills');
           for (const directory of [join(root, '.agents'), parent]) {
-            if (existsSync(directory) && lstatSync(directory).isSymbolicLink()) throw makeError(403, 'Linked skill directories are not supported');
+            if (isLink(directory)) throw makeError(403, 'Linked skill directories are not supported');
             mkdirSync(directory, { recursive: true });
           }
           const directory = join(parent, slug);
-          if (existsSync(directory) && lstatSync(directory).isSymbolicLink()) throw makeError(403, 'Linked skill directories are not supported');
+          if (isLink(directory)) throw makeError(403, 'Linked skill directories are not supported');
           mkdirSync(directory, { recursive: true });
           const file = join(directory, 'SKILL.md');
-          if (existsSync(file) && (!skill.path || lstatSync(file).isSymbolicLink())) throw makeError(409, 'A skill already exists in that folder');
+          if (isLink(file) || (existsSync(file) && !skill.path)) throw makeError(409, 'A skill already exists in that folder');
           const header = ['---', `name: ${JSON.stringify(skill.name)}`, `description: ${JSON.stringify(skill.summary || skill.name)}`,
             `agents: ${JSON.stringify(skill.agents ?? [])}`, `task: ${JSON.stringify(skill.task)}`, '---', ''].join('\n');
           writeFileSync(file, header + skill.text + '\n', 'utf8');
