@@ -196,7 +196,8 @@ test('probeAgentSignInStatus uses documented CLI status commands only, handles n
   assert.equal(noDocCmd.signInCommand, 'agy');
 
   // Static guard: onboarding, control, and install-log code must NEVER read credential files
-  for (const rel of ['src/onboard.mjs', 'src/control.mjs', 'src/install-log.mjs']) {
+  const controlFiles = (await fs.readdir('src')).filter((name) => /^control.*\.mjs$/.test(name)).map((name) => `src/${name}`);
+  for (const rel of ['src/onboard.mjs', ...controlFiles, 'src/install-log.mjs']) {
     const src = await fs.readFile(path.resolve(rel), 'utf8');
     assert.doesNotMatch(src, /auth\.json|\.credentials\.json|keychain|credentials\.json/i, `${rel} must never read credential files`);
   }
