@@ -10,6 +10,7 @@ import {
   SKILL_INSTALL_STEPS,
   SKILL_OFFER_VERSION,
   SKILL_PACK_STEPS,
+  SKILL_PACK_COMMITS,
   installSkills,
   isSkillOfferDismissed,
   skillStatus,
@@ -41,18 +42,18 @@ test('installs both packs for present agents, ignores optional steps, and isolat
 
 test('install commands match spec for every agent (agy, grok, gemini, claude, codex)', () => {
   assert.deepEqual(SKILL_PACK_STEPS.jackalope.claude.map((s) => s.args), [
-    ['plugin', 'marketplace', 'add', JACKALOPE_SKILL_SOURCE],
+    ['plugin', 'marketplace', 'add', `${JACKALOPE_SKILL_SOURCE}@${SKILL_PACK_COMMITS.jackalope}`],
     ['plugin', 'install', 'jackalope@jackalope'],
   ]);
   assert.deepEqual(SKILL_PACK_STEPS.jackalope.codex.map((s) => s.args), [
-    ['plugin', 'marketplace', 'add', JACKALOPE_SKILL_SOURCE],
+    ['plugin', 'marketplace', 'add', JACKALOPE_SKILL_SOURCE, '--ref', SKILL_PACK_COMMITS.jackalope],
     ['plugin', 'add', 'jackalope@jackalope'],
   ]);
   assert.deepEqual(SKILL_PACK_STEPS.jackalope.agy.map((s) => s.args), [
     ['plugin', 'install', `https://github.com/${JACKALOPE_SKILL_SOURCE}`],
   ]);
   assert.deepEqual(SKILL_PACK_STEPS.jackalope.grok.map((s) => s.args), [
-    ['plugin', 'install', JACKALOPE_SKILL_SOURCE, '--trust'],
+    ['plugin', 'install', `${JACKALOPE_SKILL_SOURCE}@${SKILL_PACK_COMMITS.jackalope}`, '--trust'],
   ]);
   assert.deepEqual(SKILL_PACK_STEPS.jackalope.gemini.map((s) => s.args), [
     ['skills', 'install', `https://github.com/${JACKALOPE_SKILL_SOURCE}.git`, '--path', 'skills', '--consent'],
@@ -60,8 +61,8 @@ test('install commands match spec for every agent (agy, grok, gemini, claude, co
 });
 
 test('pstack uses the official repository, skips Gemini and Grok, and only chosen packs install', async (t) => {
-  assert.deepEqual(SKILL_PACK_STEPS.pstack.claude.map((s) => s.args), [['plugin', 'marketplace', 'add', 'cursor/plugins'], ['plugin', 'install', 'pstack@cursor-plugins']]);
-  assert.deepEqual(SKILL_PACK_STEPS.pstack.codex.map((s) => s.args), [['plugin', 'marketplace', 'add', 'cursor/plugins'], ['plugin', 'add', 'pstack@cursor-plugins']]);
+  assert.deepEqual(SKILL_PACK_STEPS.pstack.claude.map((s) => s.args), [['plugin', 'marketplace', 'add', `cursor/plugins@${SKILL_PACK_COMMITS.pstack}`], ['plugin', 'install', 'pstack@cursor-plugins']]);
+  assert.deepEqual(SKILL_PACK_STEPS.pstack.codex.map((s) => s.args), [['plugin', 'marketplace', 'add', 'cursor/plugins', '--ref', SKILL_PACK_COMMITS.pstack], ['plugin', 'add', 'pstack@cursor-plugins']]);
   assert.deepEqual(SKILL_PACK_STEPS.pstack.agy.map((s) => s.args), [['plugin', 'install', 'https://github.com/cursor/plugins/tree/main/pstack']]);
   assert.deepEqual([SKILL_PACK_STEPS.pstack.gemini, SKILL_PACK_STEPS.pstack.grok], [[], []]);
   const homeDir = mkdtempSync(join(tmpdir(), 'jk-skills-pick-'));
