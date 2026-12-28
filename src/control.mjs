@@ -1492,7 +1492,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
         let checked;
         if (requestedCheck === 'project') {
           if (!profile.verifyCommand) throw makeError(400, 'Declare verify_command in jackalope.toml to run project verification.');
-          const res = await runVerifyCommand(cwd, profile.verifyCommand, { timeoutMs: 60_000 });
+          const res = await runVerifyCommand(cwd, profile.verifyCommand, { timeoutMs: (profile.verifyTimeoutSeconds ?? 600) * 1000 });
           checked = { status: res.exitCode, stdout: res.output, stderr: '', error: null };
         } else {
           let command = process.execPath;

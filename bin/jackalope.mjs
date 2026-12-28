@@ -15,6 +15,8 @@ import { writeClaudeRateLimitsSnapshot } from '../src/claude-usage.mjs';
 import { APP_VERSION } from '../src/version.mjs';
 import { installSkills, skillStatus } from '../src/skill-install.mjs';
 
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 function parseFlags(argv) {
   const flags = {};
   const positional = [];

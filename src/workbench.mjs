@@ -33,6 +33,8 @@ import { redactSecrets, scanSecrets } from './guards.mjs';
 import { createAlertSoundStore } from './alert-sounds.mjs';
 import { resolveAgentHandbookPath, userDataDir } from './version.mjs';
 
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 const execute = promisify(execFile);
 const windows = process.platform === 'win32';
 const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview', 'compare', 'ledger', 'tasks']);
@@ -921,12 +923,14 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       throw fault(400, 'Choose a valid file path.');
     }
     let candidate = path.trim();
+    if (/^[\\/]{2}/.test(candidate)) throw fault(403, 'Path is outside this Range.');
     if (/^file:\/\/\//i.test(candidate)) {
       try {
         const decoded = decodeURIComponent(candidate.replace(/^file:\/\//i, ''));
         candidate = windows && /^\/[A-Za-z]:/.test(decoded) ? decoded.slice(1) : decoded;
       } catch { throw fault(400, 'Invalid file URL.'); }
     }
+    if (/^[\\/]{2}/.test(candidate)) throw fault(403, 'Path is outside this Range.');
     candidate = candidate.replace(/#L\d+(?:-L?\d+)?$/i, '').replace(/:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/, '');
     let resolvedPath;
     if (isAbsolute(candidate) || /^[A-Za-z]:/.test(candidate)) {
@@ -1805,7 +1809,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       const root = rangeRoot(rangeId);
       const profile = loadProjectProfile(root);
       if (!profile.verifyCommand) throw fault(400, 'No verify_command is set in jackalope.toml.');
-      const res = await runVerifyCommand(root, profile.verifyCommand, { timeoutMs: 60_000 });
+      const res = await runVerifyCommand(root, profile.verifyCommand, { timeoutMs: (profile.verifyTimeoutSeconds ?? 600) * 1000 });
       return { exitCode: res.exitCode, output: redactSecrets(String(res.output ?? '')).slice(-4000), at: new Date().toISOString() };
     },
     'tool.teamDoctor': async ({ rangeId, runVerify = false }) => {
@@ -1866,6 +1870,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       });
       const baseEnv = sanitizedEnv();
       const terminalEnv = prependPathEnv(baseEnv, shim.shimDir);
+      delete terminalEnv.NoDefaultCurrentDirectoryInExePath; // protects the app itself, not the user's own shell
       const currentPath = baseEnv[Object.keys(baseEnv).find((k) => k.toLowerCase() === 'path') ?? 'PATH'] ?? '';
       const posixShell = process.env.SHELL && isAbsolute(process.env.SHELL) && existsSync(process.env.SHELL) ? process.env.SHELL : '/bin/sh';
       const shell = windows ? 'pwsh.exe' : posixShell;

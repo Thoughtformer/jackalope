@@ -24,6 +24,8 @@ import { getGitCapability } from './git-workspace.mjs';
 import { createWorkbench } from './workbench.mjs';
 import { prepareShowcaseEnvironment } from './showcase.mjs';
 
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 const root = fileURLToPath(new URL('../', import.meta.url));
 const chatSkin = fileURLToPath(new URL('../browser-skin/', import.meta.url));
 const checkFile = fileURLToPath(new URL('./check-baseline.mjs', import.meta.url));
@@ -95,6 +97,7 @@ function resolveTerminalImage(rawPath, rangeRoot, allowedRoots) {
   const ext = extname(candidate).toLowerCase();
   const contentType = terminalImageTypes.get(ext);
   if (!contentType) return null;
+  if (/^[\\/]{2}/.test(candidate)) return null;
   const target = isAbsolute(candidate) ? resolve(candidate) : resolve(rangeRoot, candidate);
   if (!existsSync(target)) return null;
   let real;
@@ -352,6 +355,7 @@ export async function startWorkspace({
   hostDrainMaxMs = 2 * 60 * 60 * 1000,
   onHostGone,
 } = {}) {
+  process.env.NoDefaultCurrentDirectoryInExePath = '1';
   const showcaseMode = Boolean(showcase);
   if (showcaseMode) {
     const isolated = prepareShowcaseEnvironment({ dataDir, showcaseProject, reset: resetShowcase });
@@ -419,6 +423,7 @@ export async function startWorkspace({
   // fixed name lets a second instance overwrite the first one's session token.
   let cookieName = 'jackalope_session';
   const apiToken = process.env.JACKALOPE_API_TOKEN || randomUUID();
+  const sessionId = randomUUID();
   let bootstrapNonce = randomUUID();
   const readCookie = (request, name) => {
     const raw = request.headers.cookie;
@@ -447,7 +452,7 @@ export async function startWorkspace({
         bootstrapNonce = null;
         response.writeHead(302, {
           location: '/',
-          'set-cookie': `${cookieName}=${apiToken}; HttpOnly; SameSite=Strict; Path=/`,
+          'set-cookie': `${cookieName}=${sessionId}; HttpOnly; SameSite=Strict; Path=/`,
           'cache-control': 'no-store',
         });
         response.end();
@@ -462,7 +467,11 @@ export async function startWorkspace({
         const headerToken = request.headers['x-jackalope-token'];
         const cookieToken = readCookie(request, cookieName);
         const legacyCookieToken = readCookie(request, 'jackalope_session');
-        if (!tokenMatches(headerToken, apiToken) && !tokenMatches(cookieToken, apiToken) && !tokenMatches(legacyCookieToken, apiToken)) {
+        const cookieOk = tokenMatches(cookieToken, sessionId) || tokenMatches(cookieToken, apiToken) || tokenMatches(legacyCookieToken, apiToken);
+        const fetchSite = request.headers['sec-fetch-site'];
+        const cookieOriginOk = (fetchSite === undefined || fetchSite === 'same-origin' || fetchSite === 'none')
+          && (request.headers.origin === undefined || request.headers.origin === origin);
+        if (!tokenMatches(headerToken, apiToken) && !(cookieOk && cookieOriginOk)) {
           return send(response, 403, { error: 'Missing or invalid workspace token' });
         }
       }

@@ -533,7 +533,7 @@ export async function doctorProfile(root, { registry = null, openAgents = null, 
     if (!profile.verifyCommand) add('warn', 'no-verify', 'verify_command is not set: needs a verify command.');
     else if (runVerify) {
       try {
-        const res = await runVerifyCommand(root, profile.verifyCommand, { timeoutMs: 60_000 });
+        const res = await runVerifyCommand(root, profile.verifyCommand, { timeoutMs: (profile.verifyTimeoutSeconds ?? 600) * 1000 });
         if (res.exitCode !== 0) add('warn', 'verify-failed', `verify_command exited ${res.exitCode} on the current tree.`);
       } catch (error) { add('error', 'verify-start', `verify_command could not start: ${error.message}`); }
     }
