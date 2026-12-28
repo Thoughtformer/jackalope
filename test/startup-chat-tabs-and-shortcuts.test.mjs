@@ -42,12 +42,6 @@ test('startup with installed agents has no uncaught errors, registers Alt+Space 
       browser = await browserSession(path.join(dir, 'edge'));
       const { cdp, evaluate, wait, key } = browser;
       await cdp('Network.enable');
-      await cdp('Network.setCookie', {
-        name: 'jackalope_session',
-        value: runtime.token,
-        url: runtime.origin,
-        httpOnly: true,
-      });
       await cdp('Page.addScriptToEvaluateOnNewDocument', {
         source: `
           window.__wvMessages = [];
@@ -67,7 +61,7 @@ test('startup with installed agents has no uncaught errors, registers Alt+Space 
         `,
       });
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1200, height: 820, deviceScaleFactor: 1, mobile: false });
-      await cdp('Page.navigate', { url: runtime.origin });
+      await cdp('Page.navigate', { url: runtime.bootstrapUrl });
       await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
       await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'chat pane rendered');
 

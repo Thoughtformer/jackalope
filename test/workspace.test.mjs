@@ -137,7 +137,7 @@ test('/api/terminal-image enforces token, nosniff+CSP headers, SVG attachment, a
   assert.equal(okPng.headers.get('content-disposition'), null);
 
   const okSvg = await fetch(`${origin}/api/terminal-image?path=${encodeURIComponent(svgPath)}`, {
-    headers: { cookie: `jackalope_session=${token}` },
+    headers: { 'x-jackalope-token': token },
   });
   assert.equal(okSvg.status, 200);
   assert.equal(okSvg.headers.get('x-content-type-options'), 'nosniff');
@@ -151,7 +151,10 @@ test('/api/terminal-image enforces token, nosniff+CSP headers, SVG attachment, a
 
   const unauthStatus = await fetch(`${origin}/api/status`);
   assert.equal(unauthStatus.status, 403);
-  const authStatus = await fetch(`${origin}/api/status`, { headers: { cookie: `jackalope_session=${token}` } });
+  // The API token is not a cookie any more, under the old name or any other.
+  const oldCookie = await fetch(`${origin}/api/status`, { headers: { cookie: `jackalope_session=${token}` } });
+  assert.equal(oldCookie.status, 403);
+  const authStatus = await fetch(`${origin}/api/status`, { headers: { 'x-jackalope-token': token } });
   assert.equal(authStatus.status, 200);
   const statusJson = await authStatus.json();
   assert.ok(Array.isArray(statusJson.agents) && statusJson.agents.length >= 6);
