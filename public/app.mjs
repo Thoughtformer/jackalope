@@ -2240,7 +2240,7 @@ if (window.chrome?.webview) {
 }
 
 function appendInlineMarkdown(parent, text) {
-  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s)]+)/g;
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s)]+)/g;
   let last = 0;
   let match;
   while ((match = tokenRe.exec(text)) !== null) {
@@ -2248,16 +2248,17 @@ function appendInlineMarkdown(parent, text) {
     const tok = match[0];
     if (tok.startsWith('**') && tok.endsWith('**')) {
       const strong = document.createElement('strong');
-      strong.textContent = tok.slice(2, -2);
+      appendInlineMarkdown(strong, tok.slice(2, -2));
       parent.append(strong);
     } else if (tok.startsWith('`') && tok.endsWith('`')) {
       const code = document.createElement('code');
       code.textContent = tok.slice(1, -1);
       parent.append(code);
     } else {
+      const link = tok.match(/^\[([^\]]+)\]\((.+)\)$/);
       const a = document.createElement('a');
-      a.href = tok;
-      a.textContent = tok;
+      a.href = link ? link[2] : tok;
+      a.textContent = link ? link[1] : tok;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
       parent.append(a);
