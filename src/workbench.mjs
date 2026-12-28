@@ -688,22 +688,58 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
   const layoutRevisions = new Map();
   const pendingTerminals = new Set();
   let shutdown;
+  let backupNotice = '';
+  function checkSavedSchema(parsed) {
+    if (parsed && typeof parsed === 'object' && typeof parsed.schemaVersion === 'number' && parsed.schemaVersion > LAYOUT_SCHEMA_VERSION) {
+      throw fault(500, `Unsupported layout schema version ${parsed.schemaVersion} (max supported: ${LAYOUT_SCHEMA_VERSION}).`);
+    }
+    return parsed;
+  }
+  function readBackup(path) {
+    try { return checkSavedSchema(JSON.parse(readFileSync(path + '.bak', 'utf8'))); }
+    catch (error) {
+      if (error?.statusCode) throw error;
+      return undefined;
+    }
+  }
+  function recoverFromBackup(path, fallback) {
+    const bak = readBackup(path);
+    if (bak === undefined) return fallback;
+    try {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify(bak), 'utf8');
+    } catch {}
+    backupNotice = `Restored ${basename(path)} from backup.`;
+    return bak;
+  }
+  function takeNotice(result) {
+    if (!backupNotice) return result;
+    const notice = backupNotice;
+    backupNotice = '';
+    if (result && typeof result === 'object') return { ...result, notice };
+    return result;
+  }
   function readSaved(path, fallback) {
     try {
-      const parsed = JSON.parse(readFileSync(path, 'utf8'));
-      if (parsed && typeof parsed === 'object' && typeof parsed.schemaVersion === 'number' && parsed.schemaVersion > LAYOUT_SCHEMA_VERSION) {
-        throw fault(500, `Unsupported layout schema version ${parsed.schemaVersion} (max supported: ${LAYOUT_SCHEMA_VERSION}).`);
-      }
-      return parsed;
+      return checkSavedSchema(JSON.parse(readFileSync(path, 'utf8')));
     }
     catch (error) {
-      if (error.code === 'ENOENT') return fallback;
+      if (error?.statusCode) throw error;
+      if (error.code === 'ENOENT') return recoverFromBackup(path, fallback);
       if (error instanceof SyntaxError) {
         try { renameSync(path, `${path}.corrupt-${Date.now()}`); } catch {}
-        try { return JSON.parse(readFileSync(path + '.bak', 'utf8')); } catch {}
-        return fallback;
+        return recoverFromBackup(path, fallback);
       }
       throw error;
+    }
+  }
+  function shapeLoadedState(state) {
+    if (!state) return null;
+    if (!Array.isArray(state.ranges)) return undefined;
+    try {
+      return { ...state, ranges: state.ranges.map((range) => ({ ...range, layout: paneShape(range.layout) })) };
+    } catch {
+      return undefined;
     }
   }
 
@@ -969,20 +1005,26 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
   let coreUpdate;
   const actions = {
     'state.load': () => {
-      const state = readSaved(layoutFile, null);
-      if (state) {
-        state.ranges = state.ranges.map((range) => ({ ...range, layout: paneShape(range.layout) }));
-        for (const { id, name, root } of state.ranges ?? []) {
+      let state = readSaved(layoutFile, null);
+      let shaped = shapeLoadedState(state);
+      if (state && shaped === undefined) {
+        try { renameSync(layoutFile, `${layoutFile}.corrupt-${Date.now()}`); } catch {}
+        state = recoverFromBackup(layoutFile, null);
+        shaped = shapeLoadedState(state);
+        if (shaped === undefined) shaped = null;
+      }
+      if (shaped) {
+        for (const { id, name, root } of shaped.ranges ?? []) {
           if (!registeredRanges.has(id)) registeredRanges.set(id, { id, name, root });
         }
-        return state;
+        return takeNotice(shaped);
       }
       if (pendingFirstLaunchLayout) {
         const starterLayout = paneShape(pendingFirstLaunchLayout);
         pendingFirstLaunchLayout = null;
-        return { firstLaunchLayout: starterLayout };
+        return takeNotice({ firstLaunchLayout: starterLayout });
       }
-      return null;
+      return takeNotice(null);
     },
     'state.save': ({ state, writer, revision }) => {
       if (validId(writer) && Number.isSafeInteger(revision) && revision <= (layoutRevisions.get(writer) ?? 0)) return { saved: true };
@@ -1993,11 +2035,11 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
         }))
         .filter((entry) => !userNames.has(entry.name.toLowerCase()));
       const defaultStarter = loadShippedStarterLayout('flow-state');
-      return {
+      return takeNotice({
         layouts,
         starters,
         defaultLayout: defaultStarter ? paneShape(defaultStarter.layout) : null,
-      };
+      });
     },
     'tool.savedLayoutSave': ({ name, layout }) => {
       const trimmed = typeof name === 'string' ? name.trim() : '';
@@ -2014,7 +2056,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       if (idx >= 0) layouts[idx] = entry;
       else layouts.push(entry);
       save(savedLayoutsFile, { layouts });
-      return { layouts };
+      return takeNotice({ layouts });
     },
     'tool.savedLayoutDelete': ({ name }) => {
       const trimmed = typeof name === 'string' ? name.trim() : '';
@@ -2022,7 +2064,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       const layouts = (Array.isArray(data?.layouts) ? data.layouts : [])
         .filter((entry) => entry.name.toLowerCase() !== trimmed.toLowerCase());
       save(savedLayoutsFile, { layouts });
-      return { layouts };
+      return takeNotice({ layouts });
     },
     'tool.alertSoundSet': (input) => alertSoundStore.set(input),
     'tool.alertSoundGet': (input) => alertSoundStore.get(input),

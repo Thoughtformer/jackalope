@@ -378,6 +378,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   async function refreshSavedLayouts() {
     try {
       const result = await post('tool.savedLayoutsList');
+      if (result?.notice) tell(result.notice, true);
       savedLayoutsCache = Array.isArray(result?.layouts) ? result.layouts : [];
       starterLayoutsCache = Array.isArray(result?.starters) ? result.starters : [];
       if (result?.defaultLayout) defaultFlowStateLayout = result.defaultLayout;
@@ -3244,6 +3245,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     initialized = true;
     safe(async () => {
       const savedState = await post('state.load');
+      if (savedState?.notice) tell(savedState.notice, true);
       let firstLaunchLayout = null;
       if (savedState?.ranges) data = savedState;
       else if (savedState?.firstLaunchLayout) firstLaunchLayout = savedState.firstLaunchLayout;
