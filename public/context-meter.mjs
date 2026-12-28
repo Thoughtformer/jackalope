@@ -39,7 +39,8 @@ export function paintContextMeter(header, context, onClick) {
     header.insertBefore(meter, header.querySelector(':scope > .pane-toggle'));
   }
   meter.onclick = onClick;
-  const label = contextLabel(context.value);
+  // Grok stays silent until its status line is turned on, so the pill says how to get one.
+  const label = !context.value && context.grok === 'off' ? 'ctx off · turn on' : contextLabel(context.value);
   if (meter.textContent !== label) meter.textContent = label;
   meter.dataset.level = contextLevel(context.value, readThresholds());
   meter.title = 'Context window used. Click for Compact, New session and warning levels.';

@@ -1,6 +1,6 @@
 // How full each agent's context window is, from the agent's own numbers only.
 // Claude Code, Antigravity and Grok send them to a status line command; Codex logs them.
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,12 +68,14 @@ export function readCodexContext(conversationId, { env = process.env } = {}) {
   rollouts.set(key, file);
   let text;
   try {
-    const size = statSync(file).size;
-    const length = Math.min(size, 256 * 1024);
-    const buffer = Buffer.alloc(length);
     const handle = openSync(file, 'r');
-    try { readSync(handle, buffer, 0, length, size - length); } finally { closeSync(handle); }
-    text = buffer.toString('utf8');
+    try {
+      const size = fstatSync(handle).size;
+      const length = Math.min(size, 256 * 1024);
+      const buffer = Buffer.alloc(length);
+      readSync(handle, buffer, 0, length, size - length);
+      text = buffer.toString('utf8');
+    } finally { closeSync(handle); }
   } catch { return null; }
   const lines = text.split('\n');
   for (let index = lines.length - 1; index >= 0; index--) {
@@ -143,9 +145,13 @@ export function setGrokStatusLine(on, { env = process.env, nodePath, cliPath } =
   const state = inspectGrokStatusLine({ env });
   if (state === 'foreign') return { ok: false, state, reason: 'Your Grok config already has a status line, so it was left alone.' };
   if (on === (state === 'ours')) return { ok: true, state };
-  const exists = existsSync(file);
-  const text = exists ? readFileSync(file, 'utf8') : '';
-  if (exists) copyFileSync(file, `${file}.jackalope-backup`);
+  let text = '';
+  try {
+    text = readFileSync(file, 'utf8');
+    writeFileSync(`${file}.jackalope-backup`, text, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
   const block = `${GROK_MARK}\n[ui.status_line]\ntype = "command"\ncommand = '${buildContextStatusCommand({ nodePath, cliPath })}'\n`;
   const next = on
     ? `${text}${text && !text.endsWith('\n') ? '\n' : ''}${text ? '\n' : ''}${block}`
