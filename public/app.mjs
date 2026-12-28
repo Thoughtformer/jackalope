@@ -1,5 +1,6 @@
 import { setupLaunchSplash, createUsageHelpers, createWorkflowUi, createUsageUi, createUsageAlertQueue } from './app-helpers.mjs';
-import { createWorkbenchPanes, createWorkbenchUi, defaultLogoChroma, logoChromaValue, noticeLifetime, setLogoChroma, startVersionHistory, syncTerminalTheme, versionHistoryMessage } from './ui-tools.mjs';
+import { createWorkbenchUi } from './pane-files.mjs';
+import { createWorkbenchPanes, defaultLogoChroma, logoChromaValue, noticeLifetime, setLogoChroma, startVersionHistory, syncTerminalTheme, versionHistoryMessage } from './ui-tools.mjs';
 import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController, providerAlertAgentId } from './alerts.mjs';
