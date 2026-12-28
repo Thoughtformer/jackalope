@@ -72,7 +72,7 @@ export function createTeamActions(context) {
     'tool.gateTasksStamp': ({ rangeId }) => {
       const root = rangeRoot(rangeId);
       const parts = [];
-      for (const folder of [join(root, '.agent', 'tasks'), join(root, '.agent', 'results'), join(root, '.jackalope', 'gate')]) {
+      for (const folder of [join(root, '.agent', 'tasks'), join(root, '.agent', 'results'), join(root, '.agent', 'audit'), join(root, '.agent', 'review'), join(root, '.jackalope', 'gate')]) {
         let names = [];
         try { names = readdirSync(folder).sort(); } catch {}
         for (const name of names) {

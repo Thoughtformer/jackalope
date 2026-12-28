@@ -1510,12 +1510,14 @@ const resultSummary = (text) => redactProse(text.split(/\r?\n/).map((l) => l.tri
 
 /** Title and result of a task, from .agent/tasks and .agent/results. */
 export function taskSummary(root, id) {
-  const read = (folder) => {
-    const path = join(root, '.agent', folder, `${id}.md`);
+  const read = (folder, name = `${id}.md`) => {
+    const path = join(root, '.agent', folder, name);
     try { return { text: readFileSync(path, 'utf8'), at: statSync(path).mtime.toISOString() }; } catch { return null; }
   };
   const task = read('tasks');
-  const result = read('results');
+  // Audits and reviews write the report their task owns, such as .agent/audit/gaps.md, not a result file.
+  const report = task?.text.match(/^owned_paths:\s*\.agent\/((?:audit|review)\/[\w-]+\.md)\s*$/m)?.[1];
+  const result = read('results') ?? (report ? read(...report.split('/')) : null);
   return {
     title: heading(task?.text ?? '') || heading(result?.text ?? '') || id,
     result: result ? { at: result.at, line: firstFact(result.text), summary: resultSummary(result.text), text: redactProse(result.text.slice(0, 1500)) } : null,

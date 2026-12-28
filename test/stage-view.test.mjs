@@ -121,6 +121,10 @@ async function assertStageViewReady(t) {
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
   // A task without Stage lines is listed but not gate-checked
   writeFileSync(join(root, '.agent', 'tasks', 'no-stages.md'), '# Plain task\nGoal: test\n', 'utf8');
+  // An audit writes the report it owns instead of a result file
+  mkdirSync(join(root, '.agent', 'audit'), { recursive: true });
+  writeFileSync(join(root, '.agent', 'audit', 'gaps.md'), '# Gaps\nTwo findings.\n', 'utf8');
+  writeFileSync(join(root, '.agent', 'tasks', 'audit-gaps.md'), 'owned_paths: .agent/audit/gaps.md\n', 'utf8');
   // Small passing task (ready, not yet accepted)
   writeFileSync(join(root, '.agent', 'tasks', 't-ready.md'), [
     '# Task t-ready',
@@ -157,7 +161,8 @@ async function assertStageViewReady(t) {
 
   const view = await wb.handle('tool.stageViewGet', {});
   assert.equal(view.isEngineeringLoop, true);
-  assert.deepEqual(view.tasks.map((x) => x.id).sort(), ['no-stages', 't-full', 't-ready']);
+  assert.deepEqual(view.tasks.map((x) => x.id).sort(), ['audit-gaps', 'no-stages', 't-full', 't-ready']);
+  assert.equal(view.tasks.find((x) => x.id === 'audit-gaps').result.line, 'Two findings.');
   assert.equal(view.tasks.find((x) => x.id === 'no-stages').plain, true);
   const readyTask = view.tasks.find((x) => x.id === 't-ready');
   assert.equal(readyTask.gate.ok, true);
