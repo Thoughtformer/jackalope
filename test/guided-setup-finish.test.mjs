@@ -77,9 +77,10 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1024, height: 760, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome opened');
+      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
 
       // Path 1: Walk all 11 steps from Welcome, answer No everywhere, Back from S11 then Next, click "Set it up"
+      await evaluate('document.getElementById("first-run-skip")?.click()');
       await evaluate('document.getElementById("welcome-guided-setup").click()');
       await wait('document.getElementById("guided-setup-dialog")?.open === true', 'wizard opened');
 

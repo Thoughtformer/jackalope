@@ -1104,6 +1104,33 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       .sort((a, b) => activity(b) - activity(a))[0];
     return selected ? { sessionId: selected.id, paneId: selected.entry.pane.id, rangeId: data.activeRange } : {};
   }, activeRangeId() { return ready ? data.activeRange : null; },
+    /** Picks a folder and makes it the active Range. */
+    async openFolder() {
+      const root = (await pickFolder())?.[0];
+      if (!ready || !root) return false;
+      let range = data.ranges.find((entry) => entry.root === root);
+      if (!range) {
+        range = await post('tool.rangeSave', { id: crypto.randomUUID(), root });
+        range.layout = null;
+        data.ranges.push(range);
+      }
+      selectRange(range);
+      return true;
+    },
+    /** Opens the New project dialog and reports whether a project came of it. */
+    async newProject() {
+      if (!ready || !newProjectDialog) return false;
+      const before = data.activeRange;
+      openNewProjectDialog();
+      await new Promise((resolve) => newProjectDialog.addEventListener('close', resolve, { once: true }));
+      return data.activeRange !== before;
+    },
+    async useStarterLayout(name) {
+      if (name === 'empty') { scope.applyLoadedLayout(newPane('empty')); return; }
+      await scope.refreshSavedLayouts();
+      const entry = scope.starterLayoutsCache.find((item) => item.name === name);
+      if (entry) scope.applyLoadedLayout(entry.layout);
+    },
     roleTargets() {
       return [
         ...dogieEntries().filter(({ account }) => !account).map(({ pane, name }) => terminalTarget(pane, activeRange(), name)),

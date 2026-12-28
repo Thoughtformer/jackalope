@@ -155,11 +155,11 @@ test('New user gets flow-state when skipping wizard, and wizard chat setup write
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 780, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome opened');
+      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
 
       // 1. Skipping the wizard still gets flow-state layout with chat pane and zero errors
-      await evaluate('document.getElementById("welcome-start").click()');
-      await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+      await evaluate('document.getElementById("first-run-skip").click()');
+      await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
       await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'flow-state chat pane rendered');
 
       const paneKinds = await evaluate(`Array.from(document.querySelectorAll('.workbench-pane')).map((p) => p.dataset.kind).sort()`);

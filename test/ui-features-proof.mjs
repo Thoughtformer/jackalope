@@ -42,11 +42,11 @@ try {
   await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'flow-state chat pane mounted');
 
   // 1b. First-run Welcome modal appears with backronym, dismisses cleanly, and F1 opens Guide
-  await wait('document.getElementById("welcome-dialog")?.open === true', 'first-run Welcome modal opened');
-  const welcomeText = await evaluate('document.getElementById("welcome-dialog-body")?.textContent || ""');
-  assert.match(welcomeText, /Joint/, 'Welcome modal renders J.A.C.K.A.L.O.P.E. backronym');
-  await evaluate('document.getElementById("welcome-start").click()');
-  await wait('document.getElementById("welcome-dialog")?.open === false', 'Welcome modal dismissed');
+  await wait('document.getElementById("first-run-dialog")?.open === true', 'first-run Welcome modal opened');
+  const welcomeText = await evaluate('document.getElementById("first-run-dialog")?.textContent || ""');
+  assert.match(welcomeText, /What are you working on\?/, 'first run asks its first question');
+  await evaluate('document.getElementById("first-run-skip").click()');
+  await wait('document.getElementById("first-run-dialog")?.open === false', 'Welcome modal dismissed');
   await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "F1", bubbles: true, cancelable: true }))');
   await wait('document.getElementById("guide-dialog")?.open === true', 'F1 opened Guide modal');
   await evaluate('document.getElementById("guide-close").click()');

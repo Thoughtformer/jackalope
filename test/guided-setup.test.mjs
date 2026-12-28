@@ -235,9 +235,10 @@ test('Guided setup modal opens from Welcome, navigates Back/Next at 900px, traps
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 760, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome opened');
+      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
 
       // Click "I'm new - help me set up"
+      await evaluate('document.getElementById("first-run-skip")?.click()');
       await evaluate('document.getElementById("welcome-guided-setup").click()');
       await wait('document.getElementById("guided-setup-dialog")?.open === true', 'guided setup opened');
 

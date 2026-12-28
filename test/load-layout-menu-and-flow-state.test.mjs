@@ -71,9 +71,9 @@ test('Load Layout submenu shows names only, dark tooltip on hover & focus (not c
       await cdp('Emulation.setDeviceMetricsOverride', { width: 960, height: 720, deviceScaleFactor: 1, mobile: false });
       await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome opened');
-      await evaluate('document.getElementById("welcome-start").click()');
-      await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
+      await evaluate('document.getElementById("first-run-skip").click()');
+      await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
       await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'flow-state mounted');
 
       // Save one custom user layout ("custom-one") via API

@@ -121,9 +121,9 @@ test('Part 1 & Part 2 UI: wizard choices visibly select/confirm/highlight Next +
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 740, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome opened');
-      await evaluate('document.getElementById("welcome-start").click()');
-      await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
+      await evaluate('document.getElementById("first-run-skip").click()');
+      await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
 
       // PART 1 UI: test every question screen (chats, workflows, roles, routing, skills),
       // Back preserving selection, switching Yes -> No, routing preview, summary, and zero disk writes
