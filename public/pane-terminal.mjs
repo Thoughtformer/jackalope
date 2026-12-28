@@ -3,7 +3,7 @@
 import { Terminal } from './vendor/xterm.mjs';
 import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
-import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, normalizeTerminalCandidate, normalizeTerminalUrl, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
+import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
 import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
 import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt, matchesNeedsYouPrompt, modelChangeStillOpen, resolvePaneAgent, stallDecision, stripModelChangePrompt,
   isAgentProcessing,
@@ -830,20 +830,21 @@ export function mountTerminalPane({
     if (col < 0 || row < 0 || col >= terminal.cols || row >= terminal.rows) return null;
     const buf = terminal.buffer.active;
     const targetRow = buf.viewportY + row;
-    const line = buf.getLine(targetRow);
-    if (!line) return null;
-    let startRow = targetRow;
-    while (startRow > 0 && buf.getLine(startRow)?.isWrapped) startRow -= 1;
-    let endRow = targetRow;
-    while (endRow + 1 < buf.length && buf.getLine(endRow + 1)?.isWrapped) endRow += 1;
-    let combined = '';
-    let offsetCol = col;
-    for (let r = startRow; r <= endRow; r += 1) {
-      const segment = buf.getLine(r)?.translateToString(r === endRow) ?? '';
-      if (r < targetRow) offsetCol += segment.length;
-      combined += segment;
+    if (!buf.getLine(targetRow)) return null;
+    let windowStart = Math.max(0, targetRow - 16);
+    while (windowStart > 0 && buf.getLine(windowStart)?.isWrapped) windowStart -= 1;
+    let windowEnd = Math.min(buf.length - 1, targetRow + 16);
+    while (windowEnd + 1 < buf.length && buf.getLine(windowEnd + 1)?.isWrapped) windowEnd += 1;
+    /** @type {Array<{ text: string, isWrapped: boolean }>} */
+    const rows = [];
+    for (let r = windowStart; r <= windowEnd; r += 1) {
+      const nextWrapped = r + 1 <= windowEnd && Boolean(buf.getLine(r + 1)?.isWrapped);
+      rows.push({
+        text: buf.getLine(r)?.translateToString(!nextWrapped) ?? '',
+        isWrapped: r > windowStart && Boolean(buf.getLine(r)?.isWrapped),
+      });
     }
-    return { line: combined, col: offsetCol };
+    return joinWrappedTerminalRows(rows, targetRow - windowStart, col, terminal.cols);
   }
   /** @param {MouseEvent} event */
   function urlCandidateAtEvent(event) {

@@ -223,6 +223,11 @@ export function normalizeTerminalUrl(raw) {
   }
 }
 
+/** @param {string} ch */
+function isTerminalUrlChar(ch) {
+  return !/[\s"'`<>]/.test(ch);
+}
+
 /**
  * Extract an HTTP/HTTPS URL at the given 0-based column in a terminal line.
  * @param {string} line
@@ -231,18 +236,174 @@ export function normalizeTerminalUrl(raw) {
  */
 export function extractTerminalUrlCandidate(line, col) {
   if (typeof line !== 'string' || !line.length || !Number.isInteger(col) || col < 0 || col >= line.length) return null;
-  /** @param {string} ch */
-  const isUrlChar = (ch) => !/[\s"'`<>]/.test(ch);
   let anchor = col;
-  if (!isUrlChar(line[anchor])) {
-    if (anchor > 0 && isUrlChar(line[anchor - 1])) anchor -= 1;
+  if (!isTerminalUrlChar(line[anchor])) {
+    if (anchor > 0 && isTerminalUrlChar(line[anchor - 1])) anchor -= 1;
     else return null;
   }
   let left = anchor;
-  while (left > 0 && isUrlChar(line[left - 1])) left -= 1;
+  while (left > 0 && isTerminalUrlChar(line[left - 1])) left -= 1;
   let right = anchor + 1;
-  while (right < line.length && isUrlChar(line[right])) right += 1;
+  while (right < line.length && isTerminalUrlChar(line[right])) right += 1;
   return normalizeTerminalUrl(line.slice(left, right));
+}
+
+const MAX_HARD_WRAP_LINES = 8;
+
+/**
+ * @param {number} endRowLength
+ * @param {number} cols
+ */
+function reachesHardWrapMargin(endRowLength, cols) {
+  const width = Number.isInteger(cols) && cols > 0 ? cols : 80;
+  const margin = Math.min(12, Math.max(4, Math.floor(width * 0.15)));
+  return width >= 24 && endRowLength >= width - margin;
+}
+
+/**
+ * @param {{ text: string, endRowLength: number }} logicalLine
+ * @param {number} cols
+ */
+function extractHardWrapUrlStart(logicalLine, cols) {
+  const { text, endRowLength } = logicalLine;
+  if (!text.length || !isTerminalUrlChar(text[text.length - 1])) return null;
+  let left = text.length;
+  while (left > 0 && isTerminalUrlChar(text[left - 1])) left -= 1;
+  const raw = text.slice(left);
+  if (raw.startsWith('(') && raw.endsWith(')')) {
+    const opens = (raw.match(/\(/g) ?? []).length;
+    const closes = (raw.match(/\)/g) ?? []).length;
+    if (opens <= closes) return null;
+  }
+  if ((raw.startsWith('[') && raw.endsWith(']')) || (raw.startsWith('{') && raw.endsWith('}'))) return null;
+  const stripped = raw.replace(/^[(<[{]+/, '');
+  if (!/^https?:\/\//i.test(stripped)) return null;
+  if (!reachesHardWrapMargin(endRowLength, cols)) return null;
+  return { raw };
+}
+
+/**
+ * @param {{ text: string, endRowLength: number }} logicalLine
+ * @param {number} cols
+ */
+function parseHardWrapUrlContinuation(logicalLine, cols) {
+  const { text, endRowLength } = logicalLine;
+  const indentMatch = text.match(/^( +)/);
+  if (!indentMatch) return null;
+  const indent = indentMatch[1].length;
+  if (indent > 24 || indent >= text.length) return null;
+  const rest = text.slice(indent);
+  if (/^(?:[-*•⏺›>]|(?:\d+[.)]))\s/.test(rest)) return null;
+  if (!isTerminalUrlChar(rest[0])) return null;
+  let end = 0;
+  while (end < rest.length && isTerminalUrlChar(rest[end])) end += 1;
+  const token = rest.slice(0, end);
+  const unbraced = token.replace(/^[(<[{]+/, '');
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(unbraced)) return null;
+  if (token.includes('\\') || /^[A-Za-z]:/.test(token) || token.startsWith('[')) return null;
+  const canContinueFurther = end === rest.length && reachesHardWrapMargin(endRowLength, cols);
+  return { indent, token, rest, canContinueFurther };
+}
+
+/**
+ * Join xterm soft-wrapped rows and agent hard-wrapped (newline + indent) HTTP(S) URL rows
+ * around `targetRow`, returning the combined line and adjusted 0-based column.
+ * @param {ReadonlyArray<string | { text: string, isWrapped?: boolean }>} rows
+ * @param {number} targetRow
+ * @param {number} col
+ * @param {number} [cols]
+ * @returns {{ line: string, col: number } | null}
+ */
+export function joinWrappedTerminalRows(rows, targetRow, col, cols = 80) {
+  if (!Array.isArray(rows) || !Number.isInteger(targetRow) || targetRow < 0 || targetRow >= rows.length) return null;
+  if (!Number.isInteger(col) || col < 0) return null;
+  /** @type {Array<{ text: string, isWrapped: boolean }>} */
+  const physical = rows.map((entry, idx) => (typeof entry === 'string'
+    ? { text: entry, isWrapped: false }
+    : { text: String(entry?.text ?? ''), isWrapped: idx > 0 && Boolean(entry?.isWrapped) }));
+
+  /** @type {Array<{ text: string, endRowLength: number }>} */
+  const lines = [];
+  let targetLogicalIdx = 0;
+  let logicalCol = col;
+  let r = 0;
+  while (r < physical.length) {
+    const startR = r;
+    while (r + 1 < physical.length && physical[r + 1].isWrapped) r += 1;
+    const endR = r;
+    let combined = '';
+    for (let i = startR; i <= endR; i += 1) {
+      const seg = i === endR ? physical[i].text.trimEnd() : physical[i].text;
+      if (targetRow >= startR && targetRow <= endR && i < targetRow) logicalCol += seg.length;
+      combined += seg;
+    }
+    if (targetRow >= startR && targetRow <= endR) targetLogicalIdx = lines.length;
+    lines.push({
+      text: combined,
+      endRowLength: physical[endR].text.trimEnd().length,
+    });
+    r += 1;
+  }
+
+  const targetLine = lines[targetLogicalIdx];
+  if (logicalCol >= targetLine.text.length) {
+    return { line: targetLine.text, col: logicalCol };
+  }
+
+  let urlStartIdx = -1;
+  if (extractHardWrapUrlStart(targetLine, cols)) {
+    urlStartIdx = targetLogicalIdx;
+  } else {
+    const targetCont = parseHardWrapUrlContinuation(targetLine, cols);
+    if (targetCont && logicalCol >= targetCont.indent) {
+      const minIdx = Math.max(0, targetLogicalIdx - MAX_HARD_WRAP_LINES);
+      for (let idx = targetLogicalIdx - 1; idx >= minIdx; idx -= 1) {
+        if (extractHardWrapUrlStart(lines[idx], cols)) {
+          urlStartIdx = idx;
+          break;
+        }
+        const midCont = parseHardWrapUrlContinuation(lines[idx], cols);
+        if (!midCont || !midCont.canContinueFurther) break;
+      }
+    }
+  }
+  if (urlStartIdx === -1) return { line: targetLine.text, col: logicalCol };
+
+  const startInfo = extractHardWrapUrlStart(lines[urlStartIdx], cols);
+  if (!startInfo) return { line: targetLine.text, col: logicalCol };
+
+  /** @type {Array<{ indent: number, token: string, rest: string }>} */
+  const continuations = [];
+  let urlEndIdx = urlStartIdx;
+  const maxIdx = Math.min(lines.length - 1, urlStartIdx + MAX_HARD_WRAP_LINES);
+  for (let idx = urlStartIdx + 1; idx <= maxIdx; idx += 1) {
+    const cont = parseHardWrapUrlContinuation(lines[idx], cols);
+    if (!cont) break;
+    continuations.push(cont);
+    urlEndIdx = idx;
+    if (!cont.canContinueFurther) break;
+  }
+  if (urlEndIdx === urlStartIdx || targetLogicalIdx > urlEndIdx) {
+    return { line: targetLine.text, col: logicalCol };
+  }
+
+  let urlToken = startInfo.raw;
+  for (const cont of continuations) urlToken += cont.token;
+  if (!normalizeTerminalUrl(urlToken)) {
+    return { line: targetLine.text, col: logicalCol };
+  }
+
+  let joined = lines[urlStartIdx].text;
+  let mappedCol = logicalCol;
+  let prefixLen = joined.length;
+  for (let k = 0; k < continuations.length; k += 1) {
+    const lineIdx = urlStartIdx + 1 + k;
+    const cont = continuations[k];
+    if (lineIdx < targetLogicalIdx) prefixLen += cont.rest.length;
+    else if (lineIdx === targetLogicalIdx) mappedCol = prefixLen + (logicalCol - cont.indent);
+    joined += cont.rest;
+  }
+  return { line: joined, col: mappedCol };
 }
 
 /** @type {HTMLDialogElement | undefined} */
