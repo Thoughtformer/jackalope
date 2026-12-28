@@ -41,6 +41,8 @@ test('every child_process spawn/execFile call in src/ and bin/ passes windowsHid
 
       // Allow the GUI chat browser launch in src/server.mjs (windowsHide: true passes SW_HIDE to Edge/Chrome)
       if (file.replace(/\\/g, '/').endsWith('/src/server.mjs') && /spawn\(executable,\s*fullArgs,/.test(lineText)) continue;
+      // File Explorer must open a visible window
+      if (file.replace(/\\/g, '/').endsWith('/src/workbench-files.mjs') && /windowsHide: !windows/.test(lineText)) continue;
       // Inspect a window of up to 12 lines around the call for `windowsHide: true` or `options` carrying it
       const snippet = lines.slice(Math.max(0, lineIdx - 8), Math.min(lines.length, lineIdx + 12)).join('\n');
       if (!/windowsHide\s*:\s*true/.test(snippet)) {
