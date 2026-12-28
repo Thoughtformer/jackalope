@@ -19,6 +19,26 @@ function btn(label, onClick, cls = 'btn btn-compact') {
 
 const OLDER_THAN_MS = 7 * 24 * 60 * 60 * 1000;
 
+function noteJackalopeContact(ok) {
+  let banner = document.getElementById('lost-contact-banner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'lost-contact-banner';
+    banner.className = 'away-digest-banner';
+    banner.hidden = true;
+    banner.textContent = 'Lost contact with Jackalope';
+    document.body.prepend(banner);
+  }
+  const fails = ok ? 0 : Number(banner.dataset.fails || 0) + 1;
+  banner.dataset.fails = String(fails);
+  banner.hidden = fails < 3;
+}
+
+function isLostContactError(error) {
+  const text = String(error?.message || error || '');
+  return error?.name === 'TypeError' || /Failed to fetch|NetworkError|ECONNREFUSED|Missing or invalid workspace token/i.test(text);
+}
+
 const when = (/** @type {string} */ at) => (Date.parse(at)
   ? new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
   : 'no date');
@@ -94,8 +114,12 @@ export function mountTasksPane({ section, ...opts }) {
     busy = true;
     try {
       const { stamp } = await opts.post('tool.gateTasksStamp', { rangeId: opts.rangeId });
+      noteJackalopeContact(true);
       if (stamp !== seen) { await render(); seen = stamp; }
-    } catch {} finally { busy = false; }
+    } catch (error) {
+      if (isLostContactError(error)) noteJackalopeContact(false);
+      else noteJackalopeContact(true);
+    } finally { busy = false; }
   };
   void look();
   const timer = setInterval(look, 3000);

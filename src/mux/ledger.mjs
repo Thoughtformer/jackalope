@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  assertInsideProject,
   failureReportPath,
   generateTaskId,
   writeEnvelope,
@@ -93,6 +94,7 @@ export function validateFailureReport(markdownText) {
 
 export async function readFailureReport(projectDir, taskId) {
   const filePath = failureReportPath(projectDir, String(taskId));
+  await assertInsideProject(projectDir, filePath);
   try {
     const content = await fs.readFile(filePath, 'utf8');
     const validation = validateFailureReport(content);

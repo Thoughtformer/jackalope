@@ -37,6 +37,28 @@ export function assertValidMuxId(id, label = 'task') {
   return id;
 }
 
+export async function assertInsideProject(projectDir, targetPath) {
+  const projectReal = await fs.realpath(path.resolve(projectDir));
+  let current = path.resolve(targetPath);
+  const missing = [];
+  while (true) {
+    try {
+      const real = await fs.realpath(current);
+      const resolved = missing.length ? path.resolve(real, ...missing) : real;
+      const rel = path.relative(projectReal, resolved);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('Refusing path outside the project');
+      return resolved;
+    } catch (error) {
+      if (error?.message === 'Refusing path outside the project') throw error;
+      if (error?.code !== 'ENOENT') throw error;
+      const parent = path.dirname(current);
+      if (parent === current) throw new Error('Refusing path outside the project');
+      missing.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
 export function envelopePath(projectDir, taskId) {
   assertValidMuxId(taskId);
   return path.join(projectDir, '.agent', 'tasks', taskId, 'envelope.md');
@@ -398,7 +420,9 @@ export async function writeEnvelope(projectDir, envelope, body = envelope.body |
   if (envelope.parent !== null && envelope.parent !== undefined) assertValidMuxId(envelope.parent, 'parent');
   const full = { ...envelope, id };
   const target = envelopePath(projectDir, id);
+  await assertInsideProject(projectDir, target);
   await fs.mkdir(path.dirname(target), { recursive: true });
+  await assertInsideProject(projectDir, target);
   await fs.writeFile(target, serializeEnvelope(full, body), 'utf8');
   return { id, path: target, envelope: full };
 }

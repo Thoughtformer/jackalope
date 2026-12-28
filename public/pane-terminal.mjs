@@ -11,6 +11,26 @@ import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt
   shouldAlertNeedsYou,
 } from './pane-terminal-detect.mjs';
 
+function noteJackalopeContact(ok) {
+  let banner = document.getElementById('lost-contact-banner');
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'lost-contact-banner';
+    banner.className = 'away-digest-banner';
+    banner.hidden = true;
+    banner.textContent = 'Lost contact with Jackalope';
+    document.body.prepend(banner);
+  }
+  const fails = ok ? 0 : Number(banner.dataset.fails || 0) + 1;
+  banner.dataset.fails = String(fails);
+  banner.hidden = fails < 3;
+}
+
+function isLostContactError(error) {
+  const text = String(error?.message || error || '');
+  return error?.name === 'TypeError' || /Failed to fetch|NetworkError|ECONNREFUSED|Missing or invalid workspace token/i.test(text);
+}
+
 /**
  * @param {{
  *   section: HTMLElement,
@@ -432,6 +452,7 @@ export function mountTerminalPane({
     const id = pane.session;
     try {
       const result = await post('tool.terminalRead', { id, offset });
+      noteJackalopeContact(true);
       if (pane.session !== id) return;
       offset = result.nextOffset;
       if (result.output) {
@@ -499,7 +520,10 @@ export function mountTerminalPane({
         }
       }
       if (!result.active) end();
-    } catch { }
+    } catch (error) {
+      if (isLostContactError(error)) noteJackalopeContact(false);
+      else noteJackalopeContact(true);
+    }
     finally {
       polling = false;
       if (pane.session) scheduleRead(!visible ? 500 : performance.now() < interactiveUntil ? 16 : 150);
