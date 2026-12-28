@@ -50,6 +50,7 @@ function fullTaskLines(overrides = {}) {
     `Builder: ${overrides.builder ?? 'codex'}`,
     `Blocked by: ${overrides.blockedBy ?? 'none'}`,
     `Owned paths: ${overrides.ownedPaths ?? 'src/**'}`,
+    'Gate waiver: existing fixture has no frozen checks',
     ...(overrides.stages ?? [
       'Stage: align | done | .agent/align.md',
       'Stage: explore | skipped | small known seam',

@@ -41,7 +41,8 @@ export function summarizeTask(/** @type {any} */ task, enabled = true) {
   if (has(/^(?:Verify failed|Frozen acceptance tests failed|Exercise command failed)/)) return say('failed', 'fail', 'Its tests failed.');
   if (task.unconfirmed?.length) return say('needs you', 'need', 'Jackalope could not confirm who did part of it.');
   if (task.ask && !task.ask.settled && task.ownedPaths?.length) return say('needs you', 'need', 'Check that the plan matches your request.');
-  if (has(/^Unsealed/)) return say('out of date', 'stale', 'Its records can no longer be trusted. Run the checks again.');
+  if (has(/^Unsealed: .*older records created before sealing/)) return say('out of date', 'stale', 'These records may be from before sealing. Delete the record and redo the steps.');
+  if (has(/^Unsealed/)) return say('out of date', 'stale', 'The records could not be verified. Open the details for the next step.');
   if (has(/Frozen acceptance file/)) return say('failed', 'fail', 'The agreed checks were changed.');
   if (has(/is stale/)) return say('out of date', 'stale', 'The code changed after it was tested or reviewed.');
   if (has(/Missing user approval/)) return say('needs you', 'need', 'Waiting for your approval.');

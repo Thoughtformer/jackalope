@@ -44,7 +44,7 @@ function makeRepo(t, tomlExtra = '') {
   return root;
 }
 
-function writeSmallTask(root, id, extraLines = [], { ownedPaths = 'src/**', builder = 'codex' } = {}) {
+function writeSmallTask(root, id, extraLines = [], { ownedPaths = 'src/**', builder = 'codex', waiver = true } = {}) {
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
   const lines = [
     `# Task ${id}`,
@@ -52,6 +52,7 @@ function writeSmallTask(root, id, extraLines = [], { ownedPaths = 'src/**', buil
     `Builder: ${builder}`,
     'Blocked by: none',
     ...(ownedPaths !== null ? [`Owned paths: ${ownedPaths}`] : []),
+    ...(waiver ? ['Gate waiver: test fixture without frozen checks'] : []),
     ...extraLines,
     'Stage: scope | done | ok',
     'Stage: build | done | ok',
@@ -336,25 +337,44 @@ test('6: gate review --by matches the calling process to its terminal, maps clau
   assert.equal(gate.readGateRecord(root, 't-rev2').review.identity, 'declared');
 });
 
-test('7: gate check warns (does not refuse) when team has 3+ agents and reviewer is also orchestrator or planner', async (t) => {
+test('7: planner review on a 3-agent team requires a waiver', async (t) => {
   const root = makeRepo(t);
-  writeSmallTask(root, 't-warn');
+  writeSmallTask(root, 't-warn', ['acceptance_paths: test/acc.test.mjs'], { waiver: false });
   addLearning(root, 't-warn');
+  assert.equal(gate.freezeGate(root, 't-warn').ok, true);
   assert.equal((await gate.verifyGate(root, 't-warn')).ok, true);
 
   // claude is orchestrator + planner; builder is codex; team has 3 agents (claude, codex, agy)
   gate.reviewGate(root, 't-warn', { by: 'claude', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const res = gate.checkGate(root, 't-warn');
-  assert.equal(res.ok, true, `should warn, not refuse: ${res.reasons.join('; ')}`);
-  assert.equal(res.status, 'accepted');
-  assert.ok(Array.isArray(res.warnings) && res.warnings.length > 0, 'expected a warning');
-  assert.ok(res.warnings.some((w) => /claude/i.test(w) && /(?:orchestrator|planner)/i.test(w)));
+  assert.equal(res.ok, false);
+  assert.ok(res.reasons.some((w) => /claude/i.test(w) && /planner/i.test(w)));
+
+  writeSmallTask(root, 't-warn', ['acceptance_paths: test/acc.test.mjs', 'Gate waiver: planner review approved for this task'], { waiver: false });
+  const waived = gate.checkGate(root, 't-warn', { readOnly: true });
+  assert.equal(waived.ok, true, waived.reasons.join('; '));
 
   // Independent reviewer (agy) does not get the orchestrator/planner warning
   gate.reviewGate(root, 't-warn', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const cleanRes = gate.checkGate(root, 't-warn', { readOnly: true });
   assert.equal(cleanRes.ok, true);
   assert.equal(cleanRes.warnings.some((w) => /orchestrator|planner/i.test(w)), false);
+});
+
+test('7b: missing frozen checks require a waiver on a 3-agent team', async (t) => {
+  const root = makeRepo(t);
+  writeSmallTask(root, 't-no-freeze', [], { waiver: false });
+  addLearning(root, 't-no-freeze');
+  assert.equal((await gate.verifyGate(root, 't-no-freeze')).ok, true);
+  gate.reviewGate(root, 't-no-freeze', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
+  const blocked = gate.checkGate(root, 't-no-freeze', { readOnly: true });
+  assert.equal(blocked.ok, false);
+  assert.ok(blocked.reasons.some((reason) => /No frozen checks/.test(reason)));
+  writeSmallTask(root, 't-no-freeze', ['Gate waiver: none'], { waiver: false });
+  assert.ok(gate.checkGate(root, 't-no-freeze', { readOnly: true }).reasons.some((reason) => /No frozen checks/.test(reason)));
+  writeSmallTask(root, 't-no-freeze', ['Gate waiver: no frozen checks for this task'], { waiver: false });
+  const waived = gate.checkGate(root, 't-no-freeze', { readOnly: true });
+  assert.equal(waived.ok, true, waived.reasons.join('; '));
 });
 
 test('9: bin/jackalope.mjs supports model check lazily and lists help lines', async (t) => {

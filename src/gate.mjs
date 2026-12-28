@@ -441,6 +441,16 @@ function trustProblem(root, id, record) {
   const bad = tampered(root, id, record);
   if (!bad.length) return null;
   const names = bad.join(', ');
+  const oldRecord = (name) => {
+    if (name === 'second reading') return record.ask && !record.ask.seal;
+    if (name === 'settlement') return record.ask && !record.ask.settleSeal;
+    if (name === 'vouch') return record.vouched && !record.vouched.seal;
+    if (name === 'review') return [record.review, ...(record.reviews ?? [])].filter(Boolean).every((entry) => !entry.seal);
+    if (name === 'rule lock') return lock && !lock.seal && (lock.history ?? []).every((entry) => !entry.seal);
+    if (name.endsWith(' approval')) return !record.approvals?.[name.slice(0, -9)]?.seal;
+    return record[name] && !record[name].seal;
+  };
+  if (bad.every(oldRecord)) return `Unsealed: ${names} may be older records created before sealing. Their history cannot be verified. Delete the record file and redo the steps.`;
   const key = keyStatus(root);
   if (key.state !== 'ok') return `Unsealed: the seal key is ${key.state} (${key.file}), so these cannot be verified: ${names}.`;
   const stamps = [...COMMAND_SECTIONS.map((k) => record[k]), record.ask, record.review, record.vouched, lock].map((v) => v?.kid).filter(Boolean);
@@ -588,11 +598,14 @@ export function parseTaskFile(text) {
     acceptancePaths: [],
     exerciseCommand: null,
     exerciseCommandError: null,
+    gateWaiver: false,
     stages: new Map(),
   };
   for (const rawLine of String(text ?? '').split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
+    const waiverMatch = line.match(/^Gate waiver:\s*(.+)$/i);
+    if (waiverMatch) { result.gateWaiver = !/^(?:no|none|-)$/i.test(waiverMatch[1].trim()); continue; }
     const pathMatch = line.match(/^Path:\s*(.+)$/i);
     if (pathMatch) { result.path = pathMatch[1].trim().toLowerCase(); continue; }
     const riskMatch = line.match(/^Risk:\s*(.*)$/i);
@@ -867,11 +880,12 @@ export async function verifyGate(root, id, { runVerify = runProjectVerify, runCo
     return { ok: false, skipped: true, exitCode: 2, status: 'not checked', id, reasons: ['Orchestration is off (not checked).'] };
   }
   const timeoutMs = (profile.verifyTimeoutSeconds ?? 600) * 1000;
+  const task = readTaskParsed(root, id);
+  const beforeHash = computeDiffHash(root, []);
   const res = await runVerify(root, { profile, timeoutMs });
   if (!res.ran) {
     return { ok: false, exitCode: 1, status: 'failed', id, reasons: ['No verify_command configured in jackalope.toml.'] };
   }
-  const task = readTaskParsed(root, id);
   let exRes = null;
   if (task?.exerciseCommandError) {
     exRes = { ran: true, passed: false, exitCode: 1, command: null, output: task.exerciseCommandError };
@@ -889,12 +903,13 @@ export async function verifyGate(root, id, { runVerify = runProjectVerify, runCo
     if (!/\.(?:mjs|js|cjs)$/i.test(rel)) continue;
     acceptanceRuns.push(await runCommand(root, [process.execPath, '--test', rel], { timeoutMs }));
   }
+  const changedDuringVerify = beforeHash !== computeDiffHash(root, []);
   const acceptancePassed = acceptanceRuns.every((run) => run.passed);
   record.verify = {
-    passed: Boolean(res.passed),
+    passed: Boolean(res.passed && !changedDuringVerify),
     exitCode: res.exitCode ?? (res.passed ? 0 : 1),
     command: res.command,
-    output: redactOutputTail(res.output ?? ''),
+    output: redactOutputTail([res.output ?? '', changedDuringVerify ? 'Files changed while checks were running; run them again.' : ''].filter(Boolean).join('\n')),
     diffHash,
     at: nowIso,
   };
@@ -924,9 +939,9 @@ export async function verifyGate(root, id, { runVerify = runProjectVerify, runCo
   if (exRes) record.exercise = sealed(root, id, 'exercise', record.exercise);
   if (frozenFiles.length) record.acceptance = sealed(root, id, 'acceptance', record.acceptance);
   writeGateRecord(root, id, record);
-  const overallOk = Boolean(res.passed && (!exRes || exRes.passed) && acceptancePassed);
+  const overallOk = Boolean(res.passed && !changedDuringVerify && (!exRes || exRes.passed) && acceptancePassed);
   const skipped = frozenFiles.filter((rel) => !/\.(?:mjs|js|cjs)$/i.test(rel));
-  const combinedOutput = [res.output ?? '', exRes?.output ?? '', ...acceptanceRuns.map((run) => run.output ?? ''), ...skipped.map((rel) => `WARN: Jackalope did not run frozen file ${rel}.`)].filter(Boolean).join('\n');
+  const combinedOutput = [res.output ?? '', exRes?.output ?? '', ...acceptanceRuns.map((run) => run.output ?? ''), changedDuringVerify ? 'Files changed while checks were running; run them again.' : '', ...skipped.map((rel) => `WARN: Jackalope did not run frozen file ${rel}.`)].filter(Boolean).join('\n');
   return {
     ok: overallOk,
     exitCode: overallOk ? 0 : (!res.passed ? (res.exitCode || 1) : (exRes?.exitCode || 1)),
@@ -1140,6 +1155,12 @@ export function checkGate(root, id, { readOnly = false } = {}) {
 
   const record = readGateRecord(root, id);
   const currentDiffHash = computeDiffHash(root, task.ownedPaths);
+  const profile = loadProjectProfile(root);
+  const resolved = resolveTeam({ profile });
+  const distinct = new Set([
+    ...(profile.agents ?? []).map((a) => canonicalReviewAgent(a)),
+    ...Object.values(resolved).flatMap((r) => [r.agent, r.backup]).map((a) => (a ? canonicalReviewAgent(a) : '')),
+  ].filter(Boolean));
 
   // 2b. Unowned tracked changes are hashed and named, not refused.
   if (task.ownedPaths.length > 0 && hasOwnRepository(root)) {
@@ -1153,7 +1174,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
     reasons.push(`acceptance_paths were dropped after freeze in .agent/tasks/${id}.md.`);
   }
   if (!task.hasAcceptanceField || !record.frozenAcceptance?.files) {
-    warnings.push('No frozen checks are recorded for this task.');
+    (distinct.size >= 3 && !task.gateWaiver ? reasons : warnings).push('No frozen checks are recorded for this task.');
   }
   if (task.hasAcceptanceField) {
     const frozenFiles = record.frozenAcceptance?.files;
@@ -1240,16 +1261,12 @@ export function checkGate(root, id, { readOnly = false } = {}) {
       }
     }
     try {
-      const profile = loadProjectProfile(root);
-      const resolved = resolveTeam({ profile });
-      const distinct = new Set([
-        ...(profile.agents ?? []).map((a) => canonicalReviewAgent(a)),
-        ...Object.values(resolved).flatMap((r) => [r.agent, r.backup]).map((a) => (a ? canonicalReviewAgent(a) : '')),
-      ].filter(Boolean));
       if (distinct.size >= 3) {
-        const shared = ['orchestrator', 'planner'].filter((role) => canonicalReviewAgent(resolved[role]?.agent) === record.review.by);
+        const shared = ['planner'].filter((role) => canonicalReviewAgent(resolved[role]?.agent) === record.review.by);
         if (shared.length) {
-          warnings.push(`Reviewer "${record.review.by}" is also the ${shared.join(' and ')} on a ${distinct.size}-agent team; prefer an independent reviewer.`);
+          (task.gateWaiver ? warnings : reasons).push(`Reviewer "${record.review.by}" is also the planner on a ${distinct.size}-agent team; an independent reviewer or a Gate waiver is required.`);
+        } else if (canonicalReviewAgent(resolved.orchestrator?.agent) === record.review.by) {
+          warnings.push(`Reviewer "${record.review.by}" is also the orchestrator on a ${distinct.size}-agent team; prefer an independent reviewer.`);
         }
       }
     } catch {}
