@@ -108,7 +108,19 @@ function usageBar(percent, { resetAt = null, showPercent = false } = {}) {
   const resetText = resetAt ? when(resetAt) : '';
   const tip = resetText ? `${n.toFixed(1)}% remaining · Resets ${resetText}` : `${n.toFixed(1)}% remaining`;
   const bar = item('span', null, 'usage-bar');
-  bar.style.setProperty('--usage-color', `hsl(${Math.round(n * 1.2)} 70% ${30 + n * .18}%)`);
+  let startColor;
+  let endColor;
+  if (n >= 40) {
+    const w = Math.round(((n - 40) / 60) * 100);
+    startColor = `color-mix(in oklch, color-mix(in oklch, var(--phosphor) 65%, var(--olive)) ${w}%, color-mix(in oklch, var(--attention) 72%, var(--problem)))`;
+    endColor = `color-mix(in oklch, var(--phosphor-bright) ${w}%, var(--attention))`;
+  } else {
+    const w = Math.round((n / 40) * 100);
+    startColor = `color-mix(in oklch, var(--attention) ${Math.round(w * 0.72)}%, var(--problem))`;
+    endColor = `color-mix(in oklch, var(--attention) ${Math.max(25, w)}%, var(--problem))`;
+  }
+  bar.style.setProperty('--usage-start', startColor);
+  bar.style.setProperty('--usage-end', endColor);
   bar.style.setProperty('--usage-width', `${n}%`);
   bar.dataset.tip = tip;
   bar.title = tip;
