@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { existsSync, rmSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { CONTEXT_AGENTS, CONTEXT_FILE_ENV, contextLaunchArgs, inspectGrokStatusLine, readCodexContext, readContextSnapshot, setGrokStatusLine } from './context-usage.mjs';
 import { ensureCliShim, powershellTerminalBootstrap, prependPathEnv } from './cli-shim.mjs';
 import { isAutoApproveAvailable, isValidConversationId, loadTrustedRegistry } from './agent-registry.mjs';
 import { appendActivity } from './activity-record.mjs';
@@ -12,6 +13,33 @@ import { sessionLog, terminalState, findAdoptableTerminal, startHerdrTerminal, a
 
 export function createTerminalActions(context) {
   const { validateTerminalSize, agentRegistry, rangeRoot, stateDirectory, getProjectSettings, sessions, listCapturedConversationIds, buildAgentLaunchLine, appRoot, cliNodePath, cliShimBaseDir, startTerminal, persistConversationsToSavedLayout, isClosing, prepareTeamFiles, sendRoleToSession, pendingTerminals, item, resolveSessionConversation, redactExportedScrollback, keyBytes } = context;
+  const contextDirectory = join(stateDirectory, 'context');
+  /** Undefined for panes with nothing to measure; `value` stays null until the agent reports. */
+  function sessionContext(session, conversation) {
+    const agent = session.contextAgent;
+    if (!agent || !session.active) return undefined;
+    if (!session.context || Date.now() - session.context.readAt >= 2000) {
+      const value = agent === 'codex' ? readCodexContext(conversation?.id)
+        : session.contextFile ? readContextSnapshot(session.contextFile) : null;
+      session.context = { readAt: Date.now(), agent, value, ...(agent === 'grok' ? { grok: inspectGrokStatusLine() } : {}) };
+    }
+    const { readAt, ...context } = session.context;
+    return context;
+  }
+  function readSession(session, { offset, tail }) {
+    const conversation = resolveSessionConversation(session, { throttled: true });
+    return {
+      ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)),
+      active: session.active,
+      format: session.format,
+      state: terminalState(session),
+      lastOutputAt: session.log.lastOutputAt,
+      resume: session.log.resume,
+      conversation,
+      context: sessionContext(session, conversation),
+      settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)),
+    };
+  }
   return {
     'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28, agent, terminalName, approvalMode, paneId, conversationId, resumeConversation = false }) => {
       validateTerminalSize(cols, rows);
@@ -63,8 +91,24 @@ export function createTerminalActions(context) {
           };
         }
       }
+      // Each session writes its own file, so two panes of one agent never share a number.
+      const contextAgent = manifest && CONTEXT_AGENTS.has(manifest.binary) ? manifest.binary : undefined;
+      let contextFile;
+      let contextArgs = [];
+      if (contextAgent && contextAgent !== 'codex') {
+        try {
+          const extra = contextLaunchArgs(contextAgent, { directory: contextDirectory, projectRoot: folder.path, ...(cliNodePath ? { nodePath: cliNodePath } : {}) });
+          if (extra) {
+            contextArgs = extra;
+            contextFile = join(contextDirectory, `${randomUUID()}.json`);
+          }
+        } catch {}
+      }
+      const contextPrefix = !contextFile ? ''
+        : windows ? `$env:${CONTEXT_FILE_ENV}='${contextFile.replaceAll("'", "''")}'; ` : `${CONTEXT_FILE_ENV}='${contextFile.replaceAll("'", `'\\''`)}' `;
       const launchLine = manifest
-        ? buildAgentLaunchLine(manifest, effectiveMode, {
+        ? contextPrefix + buildAgentLaunchLine(manifest, effectiveMode, {
+          extraArgs: contextArgs,
           conversationId: initialConversation?.id ?? null,
           resumeConversation: isResuming,
         })
@@ -96,6 +140,7 @@ export function createTerminalActions(context) {
           ? await startTerminal({ cwd: folder.path, shell, args: interactiveArgs, env: terminalEnv, shimDir: shim.shimDir, log, cols, rows, terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode })
           : await startHerdrTerminal(folder.path, herdrShell, herdrArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode }).catch(() =>
             startPipeTerminal(folder.path, shell, args, log, terminalEnv));
+        if (resolvedName && session.transport === 'herdr') resolvedName = session.name;
         const id = randomUUID();
         sessions.set(id, Object.assign(session, {
           id,
@@ -109,6 +154,8 @@ export function createTerminalActions(context) {
           approvalMode: effectiveMode,
           conversation: initialConversation,
           captureTracker,
+          contextAgent,
+          contextFile,
           startedAt: Date.now(),
           lastInputAt: 0,
           profileVersion: profileVersion(folder.path),
@@ -173,7 +220,7 @@ export function createTerminalActions(context) {
         const id = randomUUID();
         sessions.set(id, Object.assign(session, {
           id, rangeId, projectRoot: root, path: '', shell: record.argv?.[0] ?? (windows ? 'pwsh.exe' : '/bin/sh'),
-          agent, terminalName: undefined, approvalMode, lastInputAt: 0, profileVersion: profileVersion(root),
+          agent, terminalName: undefined, approvalMode, contextAgent: CONTEXT_AGENTS.has(manifest?.binary) && agent ? manifest.binary : undefined, lastInputAt: 0, profileVersion: profileVersion(root),
         }));
         try {
           appendActivity(root, { agentId: agent ?? '', paneName: '', eventType: 'terminal.opened', detail: 'Reattached to a terminal that kept running after the window closed' });
@@ -188,14 +235,71 @@ export function createTerminalActions(context) {
       finally { pendingTerminals.delete(starting); }
     },
 
+    'tool.contextGrok': ({ on }) => setGrokStatusLine(on === true, cliNodePath ? { nodePath: cliNodePath } : {}),
+
     'tool.terminalList': () => [...sessions.values()].map((session) =>
       ({ id: session.id, path: session.path, shell: session.shell, active: session.active, transport: session.transport, format: session.format, state: terminalState(session),
         agent: session.agent ?? null, terminalName: session.terminalName ?? null,
         settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) })),
     'tool.terminalRead': ({ id, offset, tail }) => {
       const session = item(sessions, id, 'Terminal');
-      const conversation = resolveSessionConversation(session);
-      return { ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)), active: session.active, format: session.format, state: terminalState(session), lastOutputAt: session.log.lastOutputAt, resume: session.log.resume, conversation, settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) };
+      return readSession(session, { offset, tail });
+    },
+    'tool.terminalWait': ({ reads, waitMs = 500 }) => {
+      if (!Array.isArray(reads) || reads.length > 256) throw fault(400, 'Invalid terminal wait list.');
+      if (waitMs !== undefined && (!Number.isFinite(waitMs) || waitMs < 0)) throw fault(400, 'Invalid wait duration.');
+      const cappedWait = Math.min(500, Math.max(0, Math.floor(waitMs)));
+      const normalized = reads.map((entry) => {
+        const id = entry && typeof entry === 'object' ? entry.id : undefined;
+        const offset = entry && typeof entry === 'object' && entry.offset !== undefined ? entry.offset : 0;
+        return { id, offset };
+      });
+      const snapshot = () => normalized.map(({ id, offset }) => {
+        if (typeof id !== 'string' || !sessions.has(id)) {
+          return { id, error: 'Terminal is not open in this workspace.' };
+        }
+        try {
+          return { id, ...readSession(sessions.get(id), { offset }) };
+        } catch (err) {
+          return { id, error: err instanceof Error ? err.message : String(err) };
+        }
+      });
+      const hasImmediate = normalized.some(({ id, offset }) => {
+        if (typeof id !== 'string' || !sessions.has(id)) return false;
+        if (!Number.isSafeInteger(offset) || offset < 0) return true;
+        const s = sessions.get(id);
+        if (!s.active) return true;
+        const r = s.log.read(offset);
+        return r.output.length > 0 || r.truncated || r.nextOffset !== offset;
+      });
+      if (cappedWait === 0 || isClosing()) return { results: snapshot() };
+      return new Promise((resolveWait, rejectWait) => {
+        let settled = false;
+        let coalesceTimer;
+        const unsubs = [];
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutTimer);
+          clearTimeout(coalesceTimer);
+          while (unsubs.length) unsubs.pop()();
+          // Shutdown stops every terminal: reporting that would make panes forget what to reconnect to.
+          if (isClosing()) rejectWait(fault(503, 'Workspace is closing.'));
+          else resolveWait({ results: snapshot() });
+        };
+        const wake = () => {
+          if (settled || coalesceTimer !== undefined) return;
+          coalesceTimer = setTimeout(finish, 8);
+        };
+        for (const { id } of normalized) {
+          if (typeof id === 'string' && sessions.has(id)) {
+            const sub = sessions.get(id).log.subscribe;
+            if (typeof sub === 'function') unsubs.push(sub(wake));
+          }
+        }
+        const timeoutTimer = setTimeout(finish, cappedWait);
+        if (hasImmediate) wake();
+      });
     },
     'tool.terminalExport': ({ id, rangeId }) => {
       rangeRoot(rangeId);
@@ -236,7 +340,10 @@ export function createTerminalActions(context) {
         resolveSessionConversation(session);
         if (session.conversation) persistConversationsToSavedLayout([session]);
         await session.stop();
+        session.active = false;
         sessions.delete(id);
+        if (session.contextFile) rmSync(session.contextFile, { force: true });
+        session.log.notify?.();
         try {
           appendActivity(session.projectRoot || rangeRoot(rangeId), {
             agentId: session.agent ?? '',

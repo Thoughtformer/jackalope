@@ -60,6 +60,16 @@ export function setupLaunchSplash({
   return { playing: true, skippable: seenBefore, skip: finish };
 }
 
+// Remaining percent to colour, using the selected theme's own colours (see usageRoles in theme-editor.mjs):
+// full above 70, turning to mid at 40, then to low at 10 and below.
+export function usageColor(percent) {
+  const [from, to, share] = percent >= 40
+    ? ['full', 'mid', (percent - 40) / 30]
+    : ['mid', 'low', (percent - 10) / 30];
+  const turn = from === 'full' ? ' var(--usage-turn)' : '';
+  return `color-mix(in oklch${turn}, var(--usage-${from}) ${Math.round(Math.max(0, Math.min(1, share)) * 100)}%, var(--usage-${to}))`;
+}
+
 export function createUsageHelpers({ list, item, state, usageSettings, when, $ }) {
 function measurable(entry) { return Number.isFinite(entry?.remaining) || entry?.limited || list(entry?.windows).some((window) => Number.isFinite(window.remainingPercent)); }
 function usageNotReported(entry) {
@@ -108,7 +118,7 @@ function usageBar(percent, { resetAt = null, showPercent = false } = {}) {
   const resetText = resetAt ? when(resetAt) : '';
   const tip = resetText ? `${n.toFixed(1)}% remaining · Resets ${resetText}` : `${n.toFixed(1)}% remaining`;
   const bar = item('span', null, 'usage-bar');
-  bar.style.setProperty('--usage-color', `hsl(${Math.round(n * 1.2)} 70% ${30 + n * .18}%)`);
+  bar.style.setProperty('--usage-color', usageColor(n));
   bar.style.setProperty('--usage-width', `${n}%`);
   bar.dataset.tip = tip;
   bar.title = tip;

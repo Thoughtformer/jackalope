@@ -39,6 +39,56 @@ export function isLightColor(hex) {
   return relativeLuminance(hex) > 0.4;
 }
 
+/** @param {string} a @param {string} b */
+function colorDistance(a, b) {
+  const other = oklab(b);
+  return Math.hypot(...oklab(a).map((value, i) => value - other[i]));
+}
+
+/** @param {string} hex */
+function oklab(hex) {
+  const [r, g, blue] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * blue);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * blue);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * blue);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+
+/**
+ * Which theme colours a usage bar runs through: `low` is always the problem colour, `full` is the
+ * accent unless that looks too much like it, and `mid` is the attention colour unless `full` took it.
+ * @param {Record<string, string>} colors
+ */
+export function usageRoles(colors) {
+  /** @param {string[]} names @param {(color: string) => number} score */
+  const farthest = (names, score) => names.reduce((best, name) => (score(colors[name]) > score(colors[best]) ? name : best));
+  /** @param {string} color */
+  const fromLow = (color) => colorDistance(color, colors.problem);
+  const full = fromLow(colors.phosphor) >= 0.2 ? 'phosphor' : farthest(['phosphor', 'olive', 'attention'], fromLow);
+  const mid = colors.attention !== colors[full] ? 'attention'
+    : farthest(['phosphor', 'olive'], (color) => Math.min(fromLow(color), colorDistance(color, colors[full])));
+  // Blue to amber goes through green, never the long way through pink and purple.
+  /** @param {string} name */
+  const hue = (name) => {
+    const [, a, b] = oklab(colors[name]);
+    return (Math.atan2(b, a) * 180 / Math.PI + 360) % 360;
+  };
+  const turn = hue(full) > hue(mid) ? 'decreasing hue' : 'shorter hue';
+  return { full, mid, low: 'problem', turn };
+}
+
+/** @param {Record<string, string>} colors */
+function applyUsageRoles(colors) {
+  const { turn, ...roles } = usageRoles(colors);
+  for (const [role, token] of Object.entries(roles)) {
+    document.documentElement.style.setProperty(`--usage-${role}`, `var(--${token})`);
+  }
+  document.documentElement.style.setProperty('--usage-turn', turn);
+}
+
 /** @type {Record<string, ThemeEntry>} */
 export const presets = {
   'green-crt': { name: 'Green CRT Theme', colors: palette(['#050806','#0a100c','#101913','#040705','#1f3b27','#3a6e4a','#d4f7dc','#7eb58c','#5de084','#46ff7c','#7aff9e','#102e1a','#041208','#b6ff2e','#ff8e80']), logo: '#46ff7c' },
@@ -205,6 +255,7 @@ export function createThemeEditor({
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) themeMeta.setAttribute('content', themeColors.background);
     for (const key of tokenNames) document.documentElement.style.setProperty('--' + key, themeColors[key]);
+    applyUsageRoles(themeColors);
     const logoReady = setLogoChroma(themeLogo);
     syncTerminalTheme();
     themeRows.replaceChildren();
@@ -226,6 +277,7 @@ export function createThemeEditor({
         input.addEventListener('input', () => {
           themeColors[key] = input.value;
           document.documentElement.style.setProperty('--' + key, input.value);
+          applyUsageRoles(themeColors);
           if (key === 'background') {
             const scheme = isLightColor(input.value) ? 'light' : 'dark';
             document.documentElement.dataset.colorScheme = scheme;

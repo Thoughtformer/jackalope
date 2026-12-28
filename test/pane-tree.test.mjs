@@ -8,6 +8,7 @@ import {
   findNode,
   groupFor,
   hasPane,
+  keepTerminals,
   linkedMembers,
   linkedSplit,
   migrateLayout,
@@ -116,4 +117,37 @@ test('pane-tree: createLayoutHistory enforces 20-step cap, undo/redo bounds, and
   history.record('r1', cur);
   assert.equal(history.step('r1', cur, 1), null);
   assert.equal(history.step('r1', cur, -1).id, 'p7');
+});
+
+test('pane-tree: keepTerminals never drops an open terminal when the layout changes', () => {
+  const open = ['a', 'b', 'c'].map((id) => ({ id, kind: 'terminal', session: `s-${id}` }));
+  const ids = (tree) => {
+    const found = [];
+    visitPanes(tree, (pane) => { if (pane.kind === 'terminal') found.push(pane.id); });
+    return found;
+  };
+  const slot = () => ({ id: 'g1', tabs: [{ id: 'new1', kind: 'terminal' }], active: 'new1' });
+
+  // Fewer slots than terminals: the slot takes the first and the rest become its tabs.
+  const one = keepTerminals({ direction: 'right', children: [slot(), { id: 'f', kind: 'files' }] }, [...open]);
+  assert.deepEqual(ids(one), ['a', 'b', 'c']);
+  assert.equal(one.children[0].active, 'a');
+
+  // A named slot stays; the running terminal joins it as the tab in front.
+  const named = keepTerminals({ id: 'g4', tabs: [{ id: 'new4', kind: 'terminal', label: 'Planner' }], active: 'new4' }, [{ ...open[0] }]);
+  assert.deepEqual(ids(named), ['new4', 'a']);
+  assert.equal(named.active, 'a');
+
+  // No terminal pane in the new layout, and "Clear all panes".
+  assert.deepEqual(ids(keepTerminals({ id: 'f', kind: 'files' }, [...open])), ['a', 'b', 'c']);
+  assert.deepEqual(ids(keepTerminals({ id: 'e', kind: 'empty' }, [...open])), ['a', 'b', 'c']);
+
+  // More slots than terminals: the spare slot stays.
+  const two = keepTerminals({ direction: 'down', children: [slot(), { id: 'g2', tabs: [{ id: 'new2', kind: 'terminal' }], active: 'new2' }] }, [open[0]]);
+  assert.deepEqual(ids(two), ['a', 'new2']);
+
+  // Undo and redo: panes already there stay where they are.
+  const same = { id: 'g3', tabs: [open[0]], active: 'a' };
+  assert.equal(keepTerminals(same, [open[0]]), same);
+  assert.deepEqual(ids(same), ['a']);
 });

@@ -1,3 +1,4 @@
+import { paintContextMeter, showContextDialog } from './context-meter.mjs';
 import { alertAgentId } from './alerts.mjs';
 import { activePane, addAgentTabsToLayout, assignAgentTerminalsToPlaceholders, groupFor as groupForIn, visitPanes } from './pane-tree.mjs';
 import { confirmProjectSetupDialog, openAgentTerminalsDialog, workflowRequirementsDialog } from './agent-dialogs.mjs';
@@ -47,7 +48,7 @@ export function defineSessionPanes(scope) {
       if (leaf && state && (state.agent || includeShells)) {
         if (state.agent && !state.startedAt) state.startedAt = state.activity || Date.now();
         entries.push({ pane, agent: state.agent, name: scope.agentLabels[state.agent] ?? 'Shell',
-          model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
+          model: state.model, attention: state.attention || state.contextAlert, seen: state.seen, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
       }
       else if (leaf && plannedAgent) entries.push({ pane, agent: plannedAgent, name: scope.agentLabels[plannedAgent] ?? pane.label ?? plannedAgent,
         model: '', attention: false, working: false, risky: false, approvalMode: 'ask', startedAt: 0, activity: 0 });
@@ -80,6 +81,7 @@ export function defineSessionPanes(scope) {
   scope.focusDogie = function focusDogie({ pane, account }) {
     scope.showWorkbench();
     const leaf = scope.leaves.get(pane.id);
+    leaf.acknowledge?.();
     if (account) leaf.selectAccount(account);
     if (scope.groupFor(pane)) {
       if (scope.zoomed && scope.groupFor(pane) !== scope.groupFor(scope.leaves.get(scope.zoomed)?.pane)) scope.zoomed = null;
@@ -305,6 +307,7 @@ export function defineSessionPanes(scope) {
         const row = scope.button('', () => scope.focusDogie(entry));
         row.className = 'sidebar-row dogie-row';
         if (entry.needs) row.dataset.attention = '';
+        if (entry.needs && entry.seen) row.dataset.seen = '';
         if (account) row.dataset.accountId = account;
         else row.dataset.agentId = entry.agent;
         if (entry.current) row.setAttribute('aria-current', 'true');
@@ -361,16 +364,37 @@ export function defineSessionPanes(scope) {
       icon.replaceWith(scope.paneMark(agent, running));
     }
     leaf.section.querySelector('.pane-name').textContent = scope.agentLabels[agent] ?? (leaf.pane.label || 'Terminal');
-    const needsAttention = Boolean(state?.agent && state.attention);
-    leaf.section.querySelector('.pane-attention').hidden = !needsAttention;
+    const needsAttention = Boolean(state?.agent && (state.attention || state.contextAlert));
+    leaf.section.querySelector('.pane-attention').hidden = !(state?.agent && state.attention);
     leaf.section.toggleAttribute('data-attention', needsAttention);
+    leaf.section.toggleAttribute('data-seen', needsAttention && Boolean(state.seen));
     leaf.section.querySelector('.terminal-jackalope')?.setAttribute('data-running', String(running));
     const group = scope.groupFor(leaf.pane);
     const groupHeader = leaf.section.closest('.pane-group')?.querySelector(':scope > .pane-header');
+    const openContext = () => scope.openContextDialog(leaf);
+    paintContextMeter(leaf.section.querySelector(':scope > .pane-header'), leaf.context, openContext);
+    if (groupHeader && group && activePane(group) === leaf.pane) paintContextMeter(groupHeader, leaf.context, openContext);
     if (groupHeader && group && activePane(group) === leaf.pane) {
       groupHeader.querySelector('.terminal-jackalope')?.setAttribute('data-running', String(running));
     }
     if (group) scope.updateTabLabels(group);
+  };
+
+  scope.openContextDialog = function openContextDialog(leaf) {
+    const id = leaf.pane.session;
+    if (!id || !leaf.context) return;
+    showContextDialog({
+      context: leaf.context,
+      label: scope.agentLabels[scope.terminalAgents.get(id)?.agent ?? leaf.pane.startedAgent] ?? 'Agent',
+      post: scope.post,
+      tell: scope.tell,
+      send: async (command) => {
+        // The pause keeps the agent from reading Enter as part of a paste.
+        await scope.post('tool.terminalInput', { id, text: command });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await scope.post('tool.terminalKeys', { id, keys: ['enter'] });
+      },
+    });
   };
 
   scope.renderAgentActivity = function renderAgentActivity() {

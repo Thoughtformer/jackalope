@@ -1,5 +1,6 @@
 // @ts-check
 // @ts-ignore vendored xterm bundle
+import { contextLabel, contextLevel, readThresholds } from './context-meter.mjs';
 import { Terminal } from './vendor/xterm.mjs';
 import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
@@ -10,6 +11,7 @@ import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt
   nextOutputStreak,
   shouldAlertNeedsYou,
 } from './pane-terminal-detect.mjs';
+import { defaultTerminalFeed } from './terminal-feed.mjs';
 
 /** @param {boolean} ok */
 function noteJackalopeContact(ok) {
@@ -69,6 +71,7 @@ function isLostContactError(error) {
  *   availableTargets?: (opts?: any) => any[],
  *   canAgentResume?: (agentId: string) => boolean,
  *   store: () => void,
+ *   feed?: ReturnType<typeof import('./terminal-feed.mjs').createTerminalFeed>,
  * }} deps
  */
 export function mountTerminalPane({
@@ -106,12 +109,11 @@ export function mountTerminalPane({
   availableTargets,
   canAgentResume = () => true,
   store,
+  feed = defaultTerminalFeed,
 }) {
+  const feedToken = {};
   /** @type {any} */
   let terminal;
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let timer;
-  let polling = false;
   let command = '';
   /** @type {string | undefined} */
   let agentHint;
@@ -127,7 +129,6 @@ export function mountTerminalPane({
   let nudgedAt = 0;
   let stalledAlerted = false;
   let lastSeenOutputAt = 0;
-  let interactiveUntil = 0;
   let offset = 0;
   let inputQueue = Promise.resolve();
   /** @type {string | undefined} */
@@ -204,6 +205,17 @@ export function mountTerminalPane({
     terminal.focus();
     terminal.paste(quoted);
   });
+  // Clicking or typing here says "seen it": the moving light stops.
+  leaf.acknowledge = () => {
+    const state = terminalAgents.get(pane.session);
+    if (!state || state.seen || !(state.attention || state.contextAlert)) return;
+    state.seen = true;
+    state.contextAlert = false;
+    renderAgent(leaf);
+    renderDogies();
+  };
+  section.addEventListener('pointerdown', () => leaf.acknowledge(), true);
+  section.addEventListener('keydown', () => leaf.acknowledge(), true);
   let starting = false;
   leaf.adopting = false;
   function canResumePane() {
@@ -212,9 +224,12 @@ export function mountTerminalPane({
     return Boolean(conv?.id && agentId && canAgentResume(agentId));
   }
   function resetStoppedUi() {
-    clearTimeout(timer);
+    feed.unregister(feedToken);
     pane.session = null;
     firstOutput = false;
+    delete leaf.context;
+    delete leaf.contextKey;
+    delete leaf.contextLevel;
     leaf.updateRole();
     terminal?.dispose();
     terminal = undefined;
@@ -308,7 +323,7 @@ export function mountTerminalPane({
     renderDogies();
     store();
     queueResize();
-    scheduleRead(0);
+    syncFeed();
     if (resume && pane.transport === 'pipe') terminal.write(resume);
     return session;
   }
@@ -447,101 +462,117 @@ export function mountTerminalPane({
   }));
   staleBadge.hidden = true;
   section.append(limited, roleNotice, staleBadge, empty, output, mediaStrip);
-  async function poll() {
-    if (polling || !pane.session) return;
-    const visible = !document.hidden && section.getClientRects().length;
-    polling = true;
-    const id = pane.session;
-    try {
-      const result = await post('tool.terminalRead', { id, offset });
-      noteJackalopeContact(true);
-      if (pane.session !== id) return;
-      offset = result.nextOffset;
-      if (result.output) {
-        scanTerminalImages(result.output);
-        terminal.write(result.output, () => {
-          if (!firstOutput && pane.session === id) { firstOutput = true; leaf.updateRole(); queueResize(); }
-        });
+  /** @param {any} result @param {string} id */
+  function processResult(result, id) {
+    if (disposed || pane.session !== id || !terminal) return;
+    offset = result.nextOffset;
+    if (result.output) {
+      scanTerminalImages(result.output);
+      terminal.write(result.output, () => {
+        if (!firstOutput && pane.session === id) { firstOutput = true; leaf.updateRole(); queueResize(); }
+      });
+    }
+    staleBadge.hidden = !result.settingsStale;
+    const meterKey = result.context ? `${contextLabel(result.context.value)}|${result.context.grok ?? ''}` : '';
+    if (meterKey !== (leaf.contextKey ?? '')) {
+      const level = contextLevel(result.context?.value, readThresholds());
+      const turnedRed = level === 'red' && leaf.contextLevel !== 'red';
+      leaf.contextKey = meterKey;
+      leaf.contextLevel = level;
+      leaf.context = result.context;
+      const measured = terminalAgents.get(pane.session);
+      if (measured) {
+        if (turnedRed) { measured.contextAlert = true; measured.seen = false; }
+        else if (level !== 'red') measured.contextAlert = false;
       }
-      staleBadge.hidden = !result.settingsStale;
-      if (result.conversation?.id && (pane.conversation?.id !== result.conversation.id || pane.conversation?.agentId !== result.conversation.agentId)) {
-        pane.conversation = result.conversation;
-        if (result.conversation.agentId && !pane.startedAgent) {
-          startedAgent = result.conversation.agentId;
-          pane.startedAgent = result.conversation.agentId;
-        }
-        store();
+      renderAgent(leaf);
+      renderDogies();
+      if (turnedRed) {
+        notifyDesktop('Context window nearly full', `${contextLabel(result.context.value)}. Compact or start a new session.`, 'warning');
+        onTerminalAlert?.('attention', pane.session, pane.id);
       }
-      if (result.resume && pane.resume !== result.resume) {
-        pane.resume = result.resume;
-        store();
+    }
+    if (result.conversation?.id && (pane.conversation?.id !== result.conversation.id || pane.conversation?.agentId !== result.conversation.agentId)) {
+      pane.conversation = result.conversation;
+      if (result.conversation.agentId && !pane.startedAgent) {
+        startedAgent = result.conversation.agentId;
+        pane.startedAgent = result.conversation.agentId;
       }
-      const state = terminalAgents.get(id);
-      if (!state) return;
-      const now = Date.now();
-      const nudgeEcho = Boolean(nudgedAt && result.lastOutputAt && result.lastOutputAt - nudgedAt <= 500);
-      if (result.lastOutputAt && result.lastOutputAt > lastSeenOutputAt && !nudgeEcho) {
-        lastSeenOutputAt = result.lastOutputAt;
-        if (nudgedAt || state.stalled) {
-          nudgedAt = 0;
-          stalledAlerted = false;
-          state.stalled = false;
-          delete section.dataset.stalled;
-          if (state.agent) { renderAgent(leaf); renderDogies(); }
-        }
-      }
-      state.activity = result.lastOutputAt;
-      const typingEcho = Boolean(state.lastTypingAt && result.lastOutputAt - state.lastTypingAt <= 400);
-      if (!typingEcho) outputStreak = nextOutputStreak(outputStreak, result.lastOutputAt ?? 0);
-      const indicator = processingPattern.test(needsYouTail());
-      const working = Boolean(state.agent && !state.attention) && isAgentProcessing({ now, streak: outputStreak, indicator });
-      if (state.working !== working) {
-        state.working = working;
+      store();
+    }
+    if (result.resume && pane.resume !== result.resume) {
+      pane.resume = result.resume;
+      store();
+    }
+    const state = terminalAgents.get(id);
+    if (!state) {
+      if (!result.active) end();
+      return;
+    }
+    const now = Date.now();
+    const nudgeEcho = Boolean(nudgedAt && result.lastOutputAt && result.lastOutputAt - nudgedAt <= 500);
+    if (result.lastOutputAt && result.lastOutputAt > lastSeenOutputAt && !nudgeEcho) {
+      lastSeenOutputAt = result.lastOutputAt;
+      if (nudgedAt || state.stalled) {
+        nudgedAt = 0;
+        stalledAlerted = false;
+        state.stalled = false;
+        delete section.dataset.stalled;
         if (state.agent) { renderAgent(leaf); renderDogies(); }
       }
-      if (result.active && state.agent) {
-        const decision = stallDecision({
-          now,
-          lastOutputAt: lastSeenOutputAt || state.activity || 0,
-          hasApprovalPrompt: Boolean(state.attention),
-          taskOpen,
-          nudgedAt,
-        });
-        if (decision === 'nudge') {
-          // Never type into an agent terminal: quiet often means finished, and Enter accepts an open menu.
-          nudgedAt = now;
-        } else if (decision === 'stalled' && !stalledAlerted && indicator) {
-          // Silent with no busy indicator means finished, so only a frozen spinner is worth a flash.
-          stalledAlerted = true;
-          state.stalled = true;
-          section.dataset.stalled = 'true';
-          renderAgent(leaf);
-          renderDogies();
-          notifyDesktop(`${agentLabels[state.agent] ?? state.agent} stalled`, 'Agent terminal has been silent for a while. It may be finished, or waiting for you.', 'warning');
-          onTerminalAlert?.('attention', pane.session, pane.id);
-        }
+    }
+    state.activity = result.lastOutputAt;
+    const typingEcho = Boolean(state.lastTypingAt && result.lastOutputAt - state.lastTypingAt <= 400);
+    if (!typingEcho) outputStreak = nextOutputStreak(outputStreak, result.lastOutputAt ?? 0);
+    const indicator = processingPattern.test(needsYouTail());
+    const working = Boolean(state.agent && !state.attention) && isAgentProcessing({ now, streak: outputStreak, indicator });
+    if (state.working !== working) {
+      state.working = working;
+      if (state.agent) { renderAgent(leaf); renderDogies(); }
+    }
+    if (result.active && state.agent) {
+      const decision = stallDecision({
+        now,
+        lastOutputAt: lastSeenOutputAt || state.activity || 0,
+        hasApprovalPrompt: Boolean(state.attention),
+        taskOpen,
+        nudgedAt,
+      });
+      if (decision === 'nudge') {
+        // Never type into an agent terminal: quiet often means finished, and Enter accepts an open menu.
+        nudgedAt = now;
+      } else if (decision === 'stalled' && !stalledAlerted && indicator) {
+        // Silent with no busy indicator means finished, so only a frozen spinner is worth a flash.
+        stalledAlerted = true;
+        state.stalled = true;
+        section.dataset.stalled = 'true';
+        renderAgent(leaf);
+        renderDogies();
+        notifyDesktop(`${agentLabels[state.agent] ?? state.agent} stalled`, 'Agent terminal has been silent for a while. It may be finished, or waiting for you.', 'warning');
+        onTerminalAlert?.('attention', pane.session, pane.id);
       }
-      if (!result.active) end();
-    } catch (error) {
-      if (isLostContactError(error)) noteJackalopeContact(false);
-      else noteJackalopeContact(true);
     }
-    finally {
-      polling = false;
-      if (pane.session) scheduleRead(!visible ? 500 : performance.now() < interactiveUntil ? 16 : 150);
+    if (!result.active) end();
+  }
+  function syncFeed() {
+    if (disposed || !pane.session) {
+      feed.unregister(feedToken);
+      return;
     }
-  }
-  /** @param {number} delay */
-  function scheduleRead(delay) {
-    clearTimeout(timer);
-    timer = setTimeout(poll, delay);
-  }
-  function readAfterInput() {
-    interactiveUntil = performance.now() + 160;
-    if (!polling) scheduleRead(0);
+    const id = pane.session;
+    feed.register(feedToken, {
+      id,
+      offset,
+      onResult: (result) => processResult(result, id),
+      onContact: (ok, error) => {
+        if (ok) noteJackalopeContact(true);
+        else if (isLostContactError(error)) noteJackalopeContact(false);
+        else noteJackalopeContact(true);
+      },
+    });
   }
   function end() {
-    clearTimeout(timer);
+    feed.unregister(feedToken);
     const endingAgent = terminalAgents.get(pane.session)?.agent;
     if (endingAgent) {
       onAgentChange(pane.session, null);
@@ -659,12 +690,12 @@ export function mountTerminalPane({
       renderDogies();
       inputQueue = inputQueue.then(async () => {
         await post('tool.terminalInput', { id, text });
-        if (pane.session === id) readAfterInput();
+        if (pane.session === id) feed.nudge();
       })
         .catch((error) => tell(error.message, true));
     });
     if (section.getClientRects().length) terminal.focus();
-    scheduleRead(0);
+    syncFeed();
   }
   function visibleRows() {
     const buffer = terminal.buffer.active;
@@ -776,6 +807,7 @@ export function mountTerminalPane({
         if (fullScreenTail !== clearedPrompt) {
           const wasAttention = state.attention;
           state.attention = true;
+          if (!wasAttention) state.seen = false;
           if (!wasAttention && shouldAlertNeedsYou({ now: Date.now(), alertedAt: state.alertedAt ?? 0, lastInputAt: state.lastInputAt ?? 0 })) {
             state.alertedAt = Date.now();
             notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
@@ -929,5 +961,5 @@ export function mountTerminalPane({
   leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;
   leaf.resize = queueResize;
   document.fonts.ready.then(() => { if (!disposed) queueResize(); });
-  return () => { disposed = true; observer.disconnect(); clearTimeout(timer); clearTimeout(resizeTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
+  return () => { disposed = true; feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
 }

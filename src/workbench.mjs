@@ -78,6 +78,46 @@ export function validateExternalUrl(url) {
   return parsed.href;
 }
 
+function quotePowerShellArg(arg) {
+  return `'${String(arg).replaceAll("'", "''")}'`;
+}
+
+function quotePosixArg(arg) {
+  return `'${String(arg).replaceAll("'", "'\\''")}'`;
+}
+
+function hasEnvValue(env, name, isWindows = windows) {
+  const keys = isWindows ? Object.keys(env).filter((k) => k.toLowerCase() === name.toLowerCase()) : [name];
+  return keys.some((k) => env[k] !== undefined && env[k] !== '');
+}
+
+export function buildAgentLaunchLine(manifest, approvalMode, { conversationId = null, resumeConversation = false, extraArgs = [], env = process.env, isWindows = windows } = {}) {
+  if (conversationId !== null && conversationId !== undefined && !isValidConversationId(conversationId)) {
+    throw fault(400, 'Invalid conversation id.');
+  }
+  const args = [...(manifest.launchArgs ?? [])];
+  if (approvalMode === 'auto' && isAutoApproveAvailable(manifest)) {
+    args.push(...manifest.autoApprove.args);
+  }
+  if (conversationId && manifest.session) {
+    const template = resumeConversation ? manifest.session.resumeArgs : manifest.session.newArgs;
+    for (const token of template ?? []) {
+      args.push(token === '{session}' ? conversationId : token);
+    }
+  }
+  args.push(...extraArgs);
+  const envEntries = manifest.launchEnv && typeof manifest.launchEnv === 'object'
+    ? Object.entries(manifest.launchEnv).filter(([k, v]) =>
+      /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && typeof v === 'string' && !hasEnvValue(env, k, isWindows))
+    : [];
+  if (isWindows) {
+    const envPrefix = envEntries.map(([k, v]) => `$env:${k}=${quotePowerShellArg(v)}; `).join('');
+    return envPrefix + [manifest.binary, ...args.map(quotePowerShellArg)].join(' ');
+  }
+  const envPrefix = envEntries.map(([k, v]) => `${k}=${quotePosixArg(v)} `).join('');
+  return envPrefix + [manifest.binary, ...args.map(quotePosixArg)].join(' ');
+}
+
 function validateTerminalSize(cols, rows) {
   if (![cols, rows].every((value) => Number.isInteger(value) && value >= 2 && value <= 300)) {
     throw fault(400, 'Invalid terminal size.');
@@ -85,8 +125,9 @@ function validateTerminalSize(cols, rows) {
 }
 
 const STAGE_SKILLS = ['grill-with-docs', 'to-spec', 'to-tickets', 'handoff', 'improve-codebase-architecture'];
+const CODEX_SEARCH_INTERVAL_MS = 2000;
 
-export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cliShimBaseDir, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null, verifySessionProcess = null }) {
+export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cliShimBaseDir, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null, verifySessionProcess = null, codexSearchIntervalMs = CODEX_SEARCH_INTERVAL_MS }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -141,34 +182,6 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     all[key] = next;
     save(projectSettingsFile, { projects: all });
     return next;
-  }
-
-  function quotePowerShellArg(arg) {
-    return `'${String(arg).replaceAll("'", "''")}'`;
-  }
-
-  function quotePosixArg(arg) {
-    return `'${String(arg).replaceAll("'", "'\\''")}'`;
-  }
-
-  function buildAgentLaunchLine(manifest, approvalMode, { conversationId = null, resumeConversation = false } = {}) {
-    if (conversationId !== null && conversationId !== undefined && !isValidConversationId(conversationId)) {
-      throw fault(400, 'Invalid conversation id.');
-    }
-    const args = [...(manifest.launchArgs ?? [])];
-    if (approvalMode === 'auto' && isAutoApproveAvailable(manifest)) {
-      args.push(...manifest.autoApprove.args);
-    }
-    if (conversationId && manifest.session) {
-      const template = resumeConversation ? manifest.session.resumeArgs : manifest.session.newArgs;
-      for (const token of template ?? []) {
-        args.push(token === '{session}' ? conversationId : token);
-      }
-    }
-    if (windows) {
-      return [manifest.binary, ...args.map(quotePowerShellArg)].join(' ');
-    }
-    return [manifest.binary, ...args.map(quotePosixArg)].join(' ');
   }
 
   const effectiveHome = homeDir ? resolve(homeDir) : homedir();
@@ -342,7 +355,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     }
   }
 
-  function resolveSessionConversation(session) {
+  function resolveSessionConversation(session, { throttled = false } = {}) {
     if (!session) return null;
     if (session.conversation) return session.conversation;
     if (!session.captureTracker || !session.agent || !session.projectRoot) return null;
@@ -354,6 +367,12 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     if (session.captureTracker.strategy !== 'codex-jsonl') return null;
     const shellPid = session.shellPid;
     if (!Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
+    const now = Date.now();
+    if (throttled && session.captureTracker.lastSearchAt !== undefined) {
+      const elapsed = now - session.captureTracker.lastSearchAt;
+      if (elapsed >= 0 && elapsed < codexSearchIntervalMs) return null;
+    }
+    session.captureTracker.lastSearchAt = now;
     const current = listCodexConversations(session.projectRoot, session.startedAt - 15000);
     const claimed = claimedConversationIds({ excludeSessionId: session.id, excludePaneId: session.paneId });
     const candidates = current.filter((record) =>
@@ -1025,7 +1044,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       if (!Object.hasOwn(actions, action)) throw fault(404, 'Unknown workbench action.');
       return actions[action](input);
     },
-    // keepTerminals: leave terminals running in the herdr daemon (used when the window is already gone).
+    // keepTerminals: leave terminals running in the herdr daemon.
     async close({ keepTerminals = false } = {}) {
       closing = true;
       await Promise.allSettled([

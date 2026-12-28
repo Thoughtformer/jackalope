@@ -12,6 +12,7 @@ import { runProjectVerify } from '../src/verify.mjs';
 import { checkGate, reviewView, askGate, checksGate, settleGate, vouchGate, startGate, receiptView, freezeGate, reviewGate, verifyGate } from '../src/gate.mjs';
 import { addAgent, doctorAgents } from '../src/onboard.mjs';
 import { writeClaudeRateLimitsSnapshot } from '../src/claude-usage.mjs';
+import { CONTEXT_FILE_ENV, writeContextSnapshot } from '../src/context-usage.mjs';
 import { APP_VERSION } from '../src/version.mjs';
 import { installSkills, skillStatus } from '../src/skill-install.mjs';
 
@@ -89,6 +90,27 @@ async function main() {
       console.log(guidePath);
     }
     if (!exists) process.exitCode = 1;
+    return;
+  }
+
+  // Run by an agent's status line. Writes only the context window numbers, and only inside Jackalope.
+  if (command === 'context-status') {
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of process.stdin) {
+      total += chunk.length;
+      if (total > 64 * 1024) break;
+      chunks.push(chunk);
+    }
+    try {
+      const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const file = process.env[CONTEXT_FILE_ENV];
+      const context = file ? writeContextSnapshot(file, parsed) : null;
+      const line = flags.usage ? writeClaudeRateLimitsSnapshot(parsed) : '';
+      if (line || context) console.log(line || `ctx ${Math.round(context.percent)}%`);
+    } catch {
+      // Fail silently so the agent's status line never breaks
+    }
     return;
   }
 

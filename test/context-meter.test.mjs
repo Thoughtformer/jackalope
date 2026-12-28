@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createWorkbench } from '../src/workbench.mjs';
+import { buildContextStatusCommand, contextLaunchArgs, inspectGrokStatusLine, parseContextPayload, readCodexContext, setGrokStatusLine } from '../src/context-usage.mjs';
+import { contextLabel, contextLevel, DEFAULT_THRESHOLDS } from '../public/context-meter.mjs';
+
+test('context: each agent payload is read from its own numbers, and no number means not reported', () => {
+  const claude = { context_window: { total_input_tokens: 126_000, context_window_size: 200_000, used_percentage: 63 } };
+  assert.deepEqual(parseContextPayload(claude), { tokens: 126_000, windowSize: 200_000, percent: 63 });
+  const grok = { context_window: { context_tokens: 5000, session_input_tokens: 900_000, context_window_size: 500_000, used_percentage: 1 } };
+  assert.equal(parseContextPayload(grok).tokens, 5000);
+  assert.equal(parseContextPayload({ context_window: { total_input_tokens: 0, used_percentage: null } }), null);
+  assert.equal(parseContextPayload({}), null);
+  assert.equal(contextLabel({ tokens: 126_000, percent: 63 }), 'ctx 63% · 126k');
+  assert.equal(contextLabel(null), 'ctx not reported');
+});
+
+test('context: warning levels trip on percent or tokens, whichever comes first', () => {
+  assert.equal(contextLevel({ percent: 10, tokens: 1000 }, DEFAULT_THRESHOLDS), '');
+  assert.equal(contextLevel({ percent: 60, tokens: 1000 }, DEFAULT_THRESHOLDS), 'amber');
+  assert.equal(contextLevel({ percent: 21, tokens: 200_000 }, DEFAULT_THRESHOLDS), 'amber');
+  assert.equal(contextLevel({ percent: 80, tokens: 1000 }, DEFAULT_THRESHOLDS), 'red');
+  assert.equal(contextLevel({ percent: 40, tokens: 400_000 }, DEFAULT_THRESHOLDS), 'red');
+});
+
+test('context: Codex numbers come from the last token count in its own session log', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'jk-ctx-codex-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const id = '11111111-2222-3333-4444-555555555555';
+  const day = join(home, 'sessions', '2026', '12', '28');
+  await mkdir(day, { recursive: true });
+  const line = (tokens) => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: tokens }, model_context_window: 475_000 } } });
+  await writeFile(join(day, `rollout-2026-12-28T00-00-00-${id}.jsonl`), `${line(100)}\n${line(42_771)}\n`);
+  assert.equal(readCodexContext(id, { env: { CODEX_HOME: home } }).tokens, 42_771);
+  assert.equal(readCodexContext('99999999-2222-3333-4444-555555555555', { env: { CODEX_HOME: home } }), null);
+});
+
+test('context: a status line of the person\'s own is never replaced', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'jk-ctx-home-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { USERPROFILE: home };
+  const options = { directory: join(home, 'ctx'), projectRoot: join(home, 'project'), env };
+  const [flag, file] = contextLaunchArgs('claude', options);
+  assert.equal(flag, '--settings');
+  assert.match(JSON.parse(await readFile(file, 'utf8')).statusLine.command, /context-status$/);
+  assert.deepEqual(contextLaunchArgs('grok', options), []);
+  await mkdir(join(home, '.claude'), { recursive: true });
+  await writeFile(join(home, '.claude', 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: 'my-own-line' } }));
+  assert.equal(contextLaunchArgs('claude', options), null);
+  assert.doesNotMatch(buildContextStatusCommand({ nodePath: 'C:\\Program Files\\nodejs\\node.exe' }), /^"/);
+
+  await mkdir(join(home, '.grok'), { recursive: true });
+  const config = join(home, '.grok', 'config.toml');
+  await writeFile(config, '[ui]\ntheme = "dark"\n');
+  assert.equal(setGrokStatusLine(true, { env }).state, 'ours');
+  assert.equal(inspectGrokStatusLine({ env }), 'ours');
+  setGrokStatusLine(false, { env });
+  assert.equal(await readFile(config, 'utf8'), '[ui]\ntheme = "dark"\n');
+  await writeFile(config, '[ui.status_line]\ntype = "builtin"\n');
+  assert.equal(setGrokStatusLine(true, { env }).ok, false);
+});
+
+test('context: a launched agent is told where to report, and its pane then reads the number', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'jk-ctx-wb-'));
+  const root = join(dir, 'project');
+  const stateDirectory = join(dir, 'state');
+  await mkdir(root, { recursive: true });
+  await mkdir(stateDirectory, { recursive: true });
+  const inputs = [];
+  const startTerminal = async ({ log, terminalName }) => ({
+    transport: 'herdr', format: 'ansi', active: true, log, name: terminalName,
+    input: (text) => inputs.push(text), resize() {}, async stop() {},
+  });
+  const workbench = createWorkbench({ root, stateDirectory, homeDir: dir, startTerminal, roleDelivery: { delayMs: 5, maxWaitMs: 15, pollMs: 5 } });
+  t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
+
+  const { id } = await workbench.handle('tool.terminalStart', { agent: 'agy' });
+  const line = inputs[0];
+  const file = /JACKALOPE_CONTEXT_FILE='([^']+)'/.exec(line)?.[1];
+  assert.ok(file, `launch line names the report file: ${line}`);
+  assert.match(line, /--settings/);
+  assert.equal((await workbench.handle('tool.terminalRead', { id, offset: 0 })).context.value, null);
+
+  const cli = fileURLToPath(new URL('../bin/jackalope.mjs', import.meta.url));
+  const run = spawnSync(process.execPath, [cli, 'context-status'], {
+    input: JSON.stringify({ context_window: { total_input_tokens: 9000, context_window_size: 10_000, used_percentage: 90 } }),
+    env: { ...process.env, JACKALOPE_CONTEXT_FILE: file }, encoding: 'utf8',
+  });
+  assert.equal(run.stdout.trim(), 'ctx 90%');
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  assert.equal((await workbench.handle('tool.terminalRead', { id, offset: 0 })).context.value.percent, 90);
+  await workbench.handle('tool.terminalStop', { id });
+});

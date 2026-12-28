@@ -303,11 +303,13 @@ Right-click any tab header and open **Layouts** → **Load Layout** to switch be
 - Click **+** in a panel header to add a new tab (Terminal, Chat, Files, Editor, Changes, Compare, Ledger, Preview, Tasks).
 - Layouts support **20-step undo/redo** (`Ctrl+Z` / `Ctrl+Y`).
 - Empty placeholder terminal tabs and `Add a chat` slots are filled automatically when you open agent terminals or connect chats.
-- **Resuming agent conversations after a close, crash, or update:** Each agent terminal pane remembers its agent and conversation ID (`--session-id` / `--resume` chosen at launch for Claude Code and Grok Build; captured from `~/.codex/sessions/**/rollout-*.jsonl` for Codex only when the writer lock belongs to that pane). Antigravity uses a shared daemon, so a conversation cannot be tied to one pane and those panes show no **Resume** button. If a `herdr` terminal is still running after a window restart, Jackalope reattaches to it; otherwise, **no agent ever launches automatically**. Each saved agent pane shows a **Resume** button (plus one **Resume all** button in the **Dogies** sidebar) that reopens that pane's own conversation only when you click it. If a conversation ID could not be captured unambiguously (for example, an agent closed before writing a session file, two simultaneous uncaptured panes of the same agent in one folder, or a Codex session that cannot be tied to this pane), no **Resume** button is shown for that pane and a short note says why.
+- **Resuming agent conversations after a close, crash, or update:** Closing the app saves each conversation and closes its terminals. Each agent terminal pane remembers its agent and conversation ID (`--session-id` / `--resume` chosen at launch for Claude Code and Grok Build; captured from `~/.codex/sessions/**/rollout-*.jsonl` for Codex only when the writer lock belongs to that pane). Antigravity uses a shared daemon, so a conversation cannot be tied to one pane and those panes show no **Resume** button. If a `herdr` terminal is still running after a window restart, Jackalope reattaches to it; otherwise, **no agent ever launches automatically**. Each saved agent pane shows a **Resume** button (plus one **Resume all** button in the **Dogies** sidebar) that reopens that pane's own conversation only when you click it. If a conversation ID could not be captured unambiguously (for example, an agent closed before writing a session file, two simultaneous uncaptured panes of the same agent in one folder, or a Codex session that cannot be tied to this pane), no **Resume** button is shown for that pane and a short note says why.
 
 > **Details (developers):** Built-in layouts live in `kit/layouts/` with manifest `kit/layouts/index.json`. User layouts live in `.jackalope/saved-layouts.json` (user layouts with the same name override built-ins). Export a cleaned layout (stripped of personal IDs/profiles) with `npm run export:layout -- <name>` (`scripts/export-layout.mjs`).
 
 ---
+
+Changing a layout never closes or hides a running terminal. Open terminals fill the new layout's terminal panes, extras become tabs in the last one, and a pane is added if the layout has none. Only **×** or **Close pane** closes a terminal.
 
 ## 12. Themes and appearance
 
@@ -320,6 +322,8 @@ Fresh installs start in **Default Dark** (`#68b8ff` blue accent on `#111318` / `
 > **Details (developers):** Presets live in `public/theme-editor.mjs`. Themed `.ico` files are generated deterministically by `src/themed-icon.mjs` and applied by `desktop/ThemedIcon.cs` + `desktop/WorkbenchHost.cs` under `%LOCALAPPDATA%\Jackalope\icons\<theme>-<chroma>.ico` with metadata in `%LOCALAPPDATA%\Jackalope\icon-settings.json`.
 
 ---
+
+When an agent needs you, a frame of light flows around its pane and Dogie. Click or type in the pane, or click its Dogie, to stop the movement; an outline stays until the agent no longer needs you. With reduced motion turned on in Windows, the frame does not move.
 
 ## 13. The desktop window
 
@@ -345,6 +349,14 @@ In **Accounts → Usage** and on **Dogies** sidebar cards, Jackalope can show us
 > **Details (developers):** Implemented in `src/claude-usage.mjs` and `bin/jackalope.mjs` (`jackalope claude-statusline`).
 
 ---
+
+Each bar is one solid color taken from the selected theme: the accent while there is plenty left, the attention color around 40%, and the problem color at 10% and below.
+
+**Context window meter.** An agent pane shows how full its context window is, for example `ctx 63% · 126k`. Amber starts at 60% or 200k tokens and red at 80% or 400k; click the meter to change these or to send **Compact** or **New session** to that agent. Numbers are the agent's own, so it reads `ctx not reported` until the agent replies.
+
+- Claude Code and Antigravity: Jackalope passes a status line to each session it starts. If you have a status line of your own, it is left alone and that pane is not measured.
+- Codex: read from its session log.
+- Grok Build: click the meter and choose **Turn on for Grok**, which adds a status line to `~/.grok/config.toml`, then restart Grok.
 
 ## 15. About & Updates
 

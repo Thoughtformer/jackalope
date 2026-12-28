@@ -15,6 +15,10 @@
   --phosphor-ink: #071521;
   --attention: #ffd166;
   --problem: #ff928a;
+  --usage-full: var(--phosphor);
+  --usage-mid: var(--attention);
+  --usage-low: var(--problem);
+  --usage-turn: shorter hue;
   --mono: "Cascadia Mono", "IBM Plex Mono", "Consolas", monospace;
   --body: "Segoe UI", system-ui, sans-serif;
 }
@@ -78,7 +82,7 @@ button:disabled { opacity: .54; cursor: default; }
 .settings-btn-full { width: 100%; }
 a { color: var(--phosphor); text-underline-offset: 3px; }
 
-input:not([type="checkbox"]), select, textarea {
+input:not([type="checkbox"]):not([type="range"]), select, textarea {
   min-width: 0;
   max-width: 100%;
   padding: 8px 10px;
@@ -92,6 +96,63 @@ input:not([type="checkbox"]), textarea { width: 100%; }
 textarea { resize: vertical; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: .88; }
 input[type="checkbox"] { accent-color: var(--phosphor); }
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  accent-color: var(--phosphor);
+  cursor: pointer;
+}
+input[type="range"]:disabled { opacity: .54; cursor: default; }
+input[type="range"]:focus-visible { outline: 2px solid var(--phosphor); outline-offset: 2px; border-radius: 4px; }
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: linear-gradient(90deg, color-mix(in oklch, var(--phosphor-dim) 55%, var(--well)), color-mix(in oklch, var(--phosphor) 38%, var(--phosphor-dim)));
+}
+input[type="range"]:not(:disabled):hover::-webkit-slider-runnable-track { border-color: var(--line-strong); }
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--phosphor);
+  border: 2px solid var(--phosphor-bright);
+  box-shadow: 0 0 0 1px var(--well);
+}
+input[type="range"]:not(:disabled):hover::-webkit-slider-thumb {
+  background: var(--phosphor-bright);
+  border-color: var(--phosphor);
+}
+input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: linear-gradient(90deg, color-mix(in oklch, var(--phosphor-dim) 55%, var(--well)), color-mix(in oklch, var(--phosphor) 38%, var(--phosphor-dim)));
+}
+input[type="range"]::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--phosphor), var(--phosphor-bright));
+}
+input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--phosphor);
+  border: 2px solid var(--phosphor-bright);
+  box-shadow: 0 0 0 1px var(--well);
+}
+input[type="range"]:not(:disabled):hover::-moz-range-thumb {
+  background: var(--phosphor-bright);
+  border-color: var(--phosphor);
+}
 
 h1, h2, h3, p { margin: 0; }
 h1, h2 { font-family: var(--mono); }
@@ -569,7 +630,7 @@ body {
 }
 #workbench-panes { position: relative; height: 100%; min-width: 0; min-height: 0; }
 #workbench-panes > * { height: 100%; }
-#workbench-panes.pane-zoomed-active .workbench-pane:not(.pane-zoomed-target):not(:has(.pane-zoomed-target)),
+#workbench-panes.pane-zoomed-active .workbench-pane:not(.pane-zoomed-target, .pane-zoomed-target *, :has(.pane-zoomed-target)),
 #workbench-panes.pane-zoomed-active .pane-divider { visibility: hidden; }
 #workbench-panes.pane-zoomed-active .pane-zoomed-target {
   position: absolute !important;
@@ -610,7 +671,7 @@ body {
 .pane-menu-arrow { color: var(--muted); font-size: 13px; line-height: 1; }
 .pane-submenu { z-index: 1001; min-width: 140px; }
 .pane-menu .account-popover { display: grid; padding: 0; gap: 4px; }
-#view-providers :is(button, select, input:not([type="checkbox"])), .account-popover :is(button, select, input) {
+#view-providers :is(button, select, input:not([type="checkbox"]):not([type="range"])), .account-popover :is(button, select, input:not([type="range"])) {
   height: 28px;
   min-height: 28px;
   padding-block: 2px;
@@ -736,9 +797,42 @@ body.is-pane-dragging :is(.pane-body, .pane-output, .xterm, .native-chat-surface
 .xterm .xterm-rows .xterm-cursor-bar { border-inline-start: 1px solid var(--ink); }
 .xterm .xterm-rows .xterm-cursor-underline { border-bottom: 1px solid var(--ink); }
 .meter-row { display: grid; grid-template-columns: 5ch minmax(30px, 1fr) 10ch; align-items: center; gap: 7px; margin-top: 8px; font: .8rem var(--mono); }
-meter { width: 100%; height: 12px; accent-color: var(--olive); }
-meter::-webkit-meter-optimum-value, meter::-webkit-meter-suboptimum-value, meter::-webkit-meter-even-less-good-value { background: var(--olive); }
-meter::-webkit-meter-bar { border: 1px solid var(--line); background: var(--well); border-radius: 3px; }
+meter {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  background: none;
+  border: 0;
+  accent-color: var(--phosphor);
+}
+meter::-webkit-meter-inner-element { display: block; height: 100%; }
+meter::-webkit-meter-bar {
+  height: 100%;
+  border: 1px solid var(--line);
+  background: var(--well);
+  border-radius: 999px;
+  overflow: hidden;
+}
+meter::-webkit-meter-optimum-value {
+  background: var(--usage-full);
+  border-radius: 999px;
+}
+meter::-webkit-meter-suboptimum-value {
+  background: var(--usage-mid);
+  border-radius: 999px;
+}
+meter::-webkit-meter-even-less-good-value {
+  background: var(--usage-low);
+  border-radius: 999px;
+}
+@supports selector(::-moz-meter-bar) {
+  meter { border: 1px solid var(--line); background: var(--well); border-radius: 999px; overflow: hidden; }
+  meter::-moz-meter-bar { border-radius: 999px; }
+  meter:-moz-meter-optimum::-moz-meter-bar { background: var(--usage-full); }
+  meter:-moz-meter-sub-optimum::-moz-meter-bar { background: var(--usage-mid); }
+  meter:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--usage-low); }
+}
 .usage-quota { margin-top: 10px; }
 .usage-quota[data-low="true"] { color: var(--attention); }
 .steps { margin: 7px 0 8px; padding-inline-start: 21px; color: var(--muted); }
@@ -1049,32 +1143,80 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 #view-providers .claude-statusline-repair { height: 22px; min-height: 22px; padding: 0 8px; font-size: 11px; }
 .usage-bar-cell { display:flex; align-items:center; gap:6px; width:100%; }
 .usage-pct { flex:none; min-width:40px; text-align:right; font-variant-numeric:tabular-nums; font-size:11px; color:var(--muted); }
-.usage-bar { display:inline-block; flex:1 1 auto; min-width:48px; width:100%; height:10px; border-radius:5px; background:linear-gradient(to right, var(--usage-color) var(--usage-width), var(--surface-raised) var(--usage-width)); }
+.usage-bar { display:inline-block; flex:1 1 auto; min-width:48px; width:100%; height:10px; border-radius:999px; border:1px solid var(--line); background-color:var(--well); background-image:linear-gradient(var(--usage-color, var(--usage-full)), var(--usage-color, var(--usage-full))); background-size:var(--usage-width, 0%) 100%; background-repeat:no-repeat; }
 .dogie-row.dogie-has-usage { height:auto; flex-wrap:wrap; }
 .dogie-usage { display:flex; flex:0 0 100%; flex-direction:column; gap:2px; padding-left:22px; color:var(--muted); font-size:11px; }
 .dogie-usage-line { display:grid; grid-template-columns:42px minmax(0, 1fr); align-items:center; gap:4px; width:100%; line-height:1; text-align:right; }
-.dogie-usage .usage-bar { width:100%; height:6px; }
+.dogie-usage .usage-bar { width:100%; height:7px; }
 .account-usage-toggle { display:flex; align-items:center; gap:5px; padding:4px 7px; font-size:12px; }
 #usage-alert:not([hidden]) { display:flex; position:fixed; top:76px; right:12px; z-index:1100; align-items:center; gap:8px; padding:8px; border:2px solid var(--phosphor); background:var(--surface-raised); }
 @keyframes alert-pulse { 50% { opacity: .35; } }
 .alert-pulse { animation: alert-pulse .4s ease-in-out 3; }
+/* A frame of light that flows around whatever needs you, in the theme's warning colours, until you acknowledge it. */
+@property --flow-turn { syntax: '<angle>'; inherits: true; initial-value: 0deg; }
 @keyframes attention-glow {
-  0%, 100% { box-shadow: inset 0 0 0 1px var(--attention), 0 0 8px color-mix(in srgb, var(--attention) 45%, transparent); }
-  50% { box-shadow: inset 0 0 0 1px var(--attention), 0 0 14px color-mix(in srgb, var(--attention) 75%, transparent); }
+  0% { --flow-turn: 0deg; box-shadow: 0 0 10px 1px color-mix(in srgb, var(--attention) 70%, transparent); }
+  50% { --flow-turn: 180deg; box-shadow: 0 0 20px 3px color-mix(in srgb, var(--problem) 80%, transparent); }
+  100% { --flow-turn: 360deg; box-shadow: 0 0 10px 1px color-mix(in srgb, var(--attention) 70%, transparent); }
 }
-.workbench-pane[data-attention],
-.pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden])),
-.dogie-row[data-attention],
-.group-tab[data-attention] > button:first-child {
+.workbench-pane[data-attention]:not([data-seen]),
+.pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen])),
+.dogie-row[data-attention]:not([data-seen]),
+.group-tab[data-attention]:not([data-seen]) > button:first-child {
+  position: relative;
   border-color: var(--attention);
-  box-shadow: inset 0 0 0 1px var(--attention), 0 0 10px color-mix(in srgb, var(--attention) 55%, transparent);
-  animation: attention-glow 2.4s ease-in-out infinite;
+  box-shadow: 0 0 12px 1px color-mix(in srgb, var(--attention) 70%, transparent);
+  animation: attention-glow 3s linear infinite;
+  --flow-depth: 26px;
 }
+.dogie-row[data-attention]:not([data-seen]),
+.group-tab[data-attention]:not([data-seen]) > button:first-child { --flow-depth: 8px; }
+.workbench-pane[data-attention]:not([data-seen])::before,
+.pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen]))::before,
+.dogie-row[data-attention]:not([data-seen])::before,
+.group-tab[data-attention]:not([data-seen]) > button:first-child::before,
+.workbench-pane[data-attention]:not([data-seen])::after,
+.pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen]))::after,
+.dogie-row[data-attention]:not([data-seen])::after,
+.group-tab[data-attention]:not([data-seen]) > button:first-child::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  border-radius: inherit;
+  pointer-events: none;
+}
+/* The bright edge. */
+.workbench-pane[data-attention]:not([data-seen])::after,
+.pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen]))::after,
+.dogie-row[data-attention]:not([data-seen])::after,
+.group-tab[data-attention]:not([data-seen]) > button:first-child::after {
+  padding: 3px;
+  background: conic-gradient(from var(--flow-turn), var(--attention), var(--phosphor-bright) 18%, var(--attention) 32%, var(--problem) 52%, var(--attention) 66%, var(--phosphor-bright) 82%, var(--attention));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* The soft spill behind it, turning the other way so the light seems to move like liquid. */
+.workbench-pane[data-attention]:not([data-seen])::before,
+.pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen]))::before,
+.dogie-row[data-attention]:not([data-seen])::before,
+.group-tab[data-attention]:not([data-seen]) > button:first-child::before {
+  opacity: .6;
+  background: conic-gradient(from calc(var(--flow-turn) * -2), var(--problem), transparent 14%, var(--attention) 30%, transparent 44%, var(--phosphor-bright) 62%, transparent 76%, var(--attention) 88%, var(--problem));
+  -webkit-mask: linear-gradient(to bottom, #000, transparent var(--flow-depth)), linear-gradient(to top, #000, transparent var(--flow-depth)), linear-gradient(to right, #000, transparent var(--flow-depth)), linear-gradient(to left, #000, transparent var(--flow-depth));
+  mask: linear-gradient(to bottom, #000, transparent var(--flow-depth)), linear-gradient(to top, #000, transparent var(--flow-depth)), linear-gradient(to right, #000, transparent var(--flow-depth)), linear-gradient(to left, #000, transparent var(--flow-depth));
+}
+/* Acknowledged but still waiting: a still outline. */
+.workbench-pane[data-attention][data-seen],
+.pane-group[data-multiple]:has(> .workbench-pane[data-attention][data-seen]:not([hidden])),
+.dogie-row[data-attention][data-seen],
+.group-tab[data-attention][data-seen] > button:first-child { border-color: var(--attention); }
 @media (prefers-reduced-motion: reduce) {
-  .workbench-pane[data-attention],
-  .pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden])),
-  .dogie-row[data-attention],
-  .group-tab[data-attention] > button:first-child {
+  .workbench-pane[data-attention]:not([data-seen]),
+  .pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen])),
+  .dogie-row[data-attention]:not([data-seen]),
+  .group-tab[data-attention]:not([data-seen]) > button:first-child {
     animation: none;
   }
 }
@@ -2460,3 +2602,10 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .stage-findings { margin: 0; max-height: 200px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; }
 .stage-reasons { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--problem); }
 .stage-findings:empty { display: none; }
+
+.context-meter { flex: none; margin-left: auto; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-raised); font-size: 11px; white-space: nowrap; }
+.context-meter[data-level="amber"] { color: var(--attention); border-color: var(--attention); }
+.context-meter[data-level="red"] { color: var(--problem); border-color: var(--problem); font-weight: 700; }
+.context-actions { display: flex; gap: 8px; margin-block: 8px; }
+.context-thresholds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-block: 8px; font-size: 12px; }
+.context-thresholds input { width: 100%; }
