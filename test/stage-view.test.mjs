@@ -106,7 +106,7 @@ test('1. detectMattPocockSkillVersions reads plugin manifests from injected home
   });
 });
 
-test('2. stageViewGet lists only tasks with Stage lines, never records acceptance (read-only), and gateApprove requires confirmation', async (t) => {
+test('2. stageViewGet lists every task file, never records acceptance (read-only), and gateApprove requires confirmation', async (t) => {
   for (const envCase of [
     { HC_TERMINAL_ID: undefined, CLAUDECODE: undefined },
     { HC_TERMINAL_ID: 't-hermetic', CLAUDECODE: '1' },
@@ -119,7 +119,7 @@ test('2. stageViewGet lists only tasks with Stage lines, never records acceptanc
 async function assertStageViewReady(t) {
   const { root, stateDir, fakeHome } = makeTempRepo(t);
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
-  // Task without Stage lines should be ignored
+  // A task without Stage lines is listed but not gate-checked
   writeFileSync(join(root, '.agent', 'tasks', 'no-stages.md'), '# Plain task\nGoal: test\n', 'utf8');
   // Small passing task (ready, not yet accepted)
   writeFileSync(join(root, '.agent', 'tasks', 't-ready.md'), [
@@ -157,7 +157,8 @@ async function assertStageViewReady(t) {
 
   const view = await wb.handle('tool.stageViewGet', {});
   assert.equal(view.isEngineeringLoop, true);
-  assert.deepEqual(view.tasks.map((x) => x.id).sort(), ['t-full', 't-ready']);
+  assert.deepEqual(view.tasks.map((x) => x.id).sort(), ['no-stages', 't-full', 't-ready']);
+  assert.equal(view.tasks.find((x) => x.id === 'no-stages').plain, true);
   const readyTask = view.tasks.find((x) => x.id === 't-ready');
   assert.equal(readyTask.gate.ok, true);
   assert.equal(readyTask.gate.status, 'ready');
@@ -235,7 +236,7 @@ test('4. Off: stageViewGet shows "not checked"; gateApprove and stageSkillSend a
   assert.equal(existsSync(gateRecordPath(root, 't1')), false);
 });
 
-test('5. showStageViewDialog renders skill versions, Copy-only buttons for non-Claude, confirmation on Approve, and disabled controls when Off', async () => {
+test('5. showStageViewDialog renders no skills section, asks for confirmation on Approve, and disabled controls when Off', async () => {
   class FakeEl {
     constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {}; this.disabled = false; this.textContent = ''; this.open = false; this.className = ''; }
     setAttribute(k, v) { this.attrs[k] = String(v); }
@@ -256,7 +257,6 @@ test('5. showStageViewDialog renders skill versions, Copy-only buttons for non-C
   try {
     let approvedSpec = false;
     let enabled = true;
-    const copied = [];
     const calls = [];
     const post = async (action, payload) => {
       calls.push({ action, payload });
@@ -279,26 +279,23 @@ test('5. showStageViewDialog renders skill versions, Copy-only buttons for non-C
     };
 
     // Cancel confirmation -> does not call tool.gateApprove
-    await showStageViewDialog({ folderName: 'demo', rangeId: 'r1', post, tell: () => {}, confirmFn: () => false, copyFn: async (t) => copied.push(t) });
+    await showStageViewDialog({ folderName: 'demo', rangeId: 'r1', post, tell: () => {}, confirmFn: () => false });
     const dlg = globalThis.document.getElementById('jackalope-stage-dialog');
-    const copyBtns = dlg.findAll((n) => n.tagName === 'BUTTON' && n.textContent.startsWith('Copy '));
-    assert.equal(copyBtns.length, 2, 'Codex planner gets Copy buttons only');
-    await copyBtns[0].listeners.click[0]();
-    assert.equal(copied[0], '$grill-with-docs');
+    assert.equal(dlg.findAll((n) => n.className.startsWith('stage-skill')).length, 0, 'no skills section');
 
     const approveSpecBtn = dlg.findAll((n) => n.tagName === 'BUTTON' && n.textContent === 'Approve spec')[0];
     await approveSpecBtn.listeners.click[0]();
     assert.equal(calls.some((c) => c.action === 'tool.gateApprove'), false);
 
     // Confirm -> calls tool.gateApprove
-    await showStageViewDialog({ folderName: 'demo', rangeId: 'r1', post, tell: () => {}, confirmFn: () => true, copyFn: async () => {} });
+    await showStageViewDialog({ folderName: 'demo', rangeId: 'r1', post, tell: () => {}, confirmFn: () => true });
     const approveSpecBtn2 = dlg.findAll((n) => n.tagName === 'BUTTON' && n.textContent === 'Approve spec')[0];
     await approveSpecBtn2.listeners.click[0]();
     assert.equal(calls.some((c) => c.action === 'tool.gateApprove' && c.payload.confirmed === true), true);
 
     // Off -> Approve buttons disabled and "not checked" shown
     enabled = false;
-    await showStageViewDialog({ folderName: 'demo', rangeId: 'r1', post, tell: () => {}, confirmFn: () => true, copyFn: async () => {} });
+    await showStageViewDialog({ folderName: 'demo', rangeId: 'r1', post, tell: () => {}, confirmFn: () => true });
     const badges = dlg.findAll((n) => n.className.includes('stage-badge'));
     assert.equal(badges[0].textContent, 'not checked');
     const approveTicketsBtn = dlg.findAll((n) => n.tagName === 'BUTTON' && n.textContent === 'Approve tickets')[0];

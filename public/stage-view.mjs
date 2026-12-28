@@ -1,5 +1,5 @@
 // @ts-check
-/** Compact Tasks & Stage View dialog for engineering-loop projects. Pure DOM + textContent. */
+/** The Tasks dialog and pane: every task and result, grouped by what it needs. Pure DOM + textContent. */
 
 /** @param {string} tag @param {string} [text] @param {string} [cls] */
 function el(tag, text = '', cls = '') {
@@ -17,7 +17,8 @@ function btn(label, onClick, cls = 'btn btn-compact') {
   return b;
 }
 
-const OLDER_THAN_MS = 7 * 24 * 60 * 60 * 1000;
+// A task with no result counts as in progress only this long; after that nobody can tell.
+const RUNNING_WINDOW_MS = 2 * 60 * 60 * 1000;
 
 function noteJackalopeContact(ok) {
   let banner = document.getElementById('lost-contact-banner');
@@ -71,6 +72,29 @@ export function summarizeTask(/** @type {any} */ task, enabled = true) {
   return say('blocked', 'fail', reasons[0] ?? 'Open it to see why.');
 }
 
+/** Which group a row belongs to, and its one line. */
+function rowState(/** @type {any} */ task, enabled) {
+  const recent = Date.now() - (Date.parse(task.at) || 0) < RUNNING_WINDOW_MS;
+  if (task.plain) {
+    if (task.result) return { badge: 'done', tone: 'ok', kind: 'done', line: task.result.line || 'Result written.' };
+    return recent
+      ? { badge: 'in progress', tone: 'ready', kind: 'running', line: 'No result yet.' }
+      : { badge: 'no result', tone: 'muted', kind: 'other', line: 'No result was written.' };
+  }
+  const state = summarizeTask(task, enabled);
+  const kind = state.tone === 'need' ? 'need' : task.gate?.ok ? 'done' : state.badge === 'unfinished' && recent ? 'running' : 'other';
+  return { ...state, kind };
+}
+
+function dayName(/** @type {string} */ at) {
+  const time = Date.parse(at);
+  if (!time) return 'No date';
+  const day = (ms) => new Date(ms).toDateString();
+  if (day(time) === day(Date.now())) return 'Today';
+  if (day(time) === day(Date.now() - 86_400_000)) return 'Yesterday';
+  return new Date(time).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+}
+
 /** @param {string} agent @param {string} skill */
 export function commandForStageSkill(agent, skill) {
   if (agent === 'claude') return `/mattpocock-skills:${skill}`;
@@ -99,7 +123,7 @@ export async function showStageViewDialog(opts) {
 }
 
 /**
- * The Tasks pane: the same rows as a live feed, newest at the bottom.
+ * The Tasks pane: the same rows, newest first.
  * It redraws only when a task or its record changes on disk.
  * @param {any} opts
  */
@@ -138,12 +162,12 @@ function tasksView(root, {
   post,
   tell,
   confirmFn = (msg) => window.confirm(msg),
-  copyFn = (text) => navigator.clipboard.writeText(text),
   close,
   openPane,
   feed = false,
 }) {
   const opened = new Set();
+  let filter = 'all';
   /** A collapsible block that stays open across a refresh. */
   const fold = (key, cls) => {
     const box = /** @type {HTMLDetailsElement} */ (el('details', '', cls));
@@ -156,8 +180,6 @@ function tasksView(root, {
   async function render() {
     /** @type {any} */ let data;
     try { data = await post('tool.stageViewGet', { rangeId }); } catch (e) { err(e); return; }
-    // A feed follows the newest entry unless the reader has scrolled up.
-    const follow = feed && (!root.firstChild || root.scrollHeight - root.scrollTop - root.clientHeight < 24);
     const scrolled = root.scrollTop;
     root.replaceChildren();
 
@@ -174,66 +196,7 @@ function tasksView(root, {
       root.append(el('p', 'Orchestration is off: gate status is not checked; approvals and skill sends are disabled.', 'stage-off-notice'));
     }
 
-    // Skill versions per agent
-    const sv = data.skillVersions ?? {};
-    const skillsLine = el('div', '', 'stage-skill-versions');
-    skillsLine.append(
-      el('strong', 'mattpocock-skills:'),
-      el('span', `Claude ${sv.claude ?? 'not found'}`),
-      el('span', `Codex ${sv.codex ?? 'not found'}`),
-      el('span', `Antigravity ${sv.agy ?? 'not found'}`),
-      el('span', `Grok ${sv.grok ?? 'not found'}`),
-      el('span', `Gemini ${sv.gemini ?? 'not found'}`),
-    );
-
-    // Stage buttons (user-only skills)
-    const skillsSec = el('section', '', 'stage-skills-section');
-    const plannerAgent = data.planner?.agent ?? '';
-    const isClaude = plannerAgent === 'claude';
-    const skillsHint = isClaude
-      ? 'User-only skills: sends /mattpocock-skills:<skill> to the open Claude planner pane (never into a prompted pane). Sending records no stage or evidence.'
-      : `User-only skills: command form for ${plannerAgent || 'this planner'} is unproven, so Copy command is offered instead of typing. Copying records no stage or evidence.`;
-    skillsSec.append(el('h4', 'User-only stage skills'), el('p', skillsHint, 'stage-hint'));
-
-    const btnBar = el('div', '', 'stage-skill-buttons');
-    for (const skill of data.stageSkills ?? []) {
-      const cmd = commandForStageSkill(plannerAgent, skill);
-      if (isClaude) {
-        const sendBtn = btn(skill, async () => {
-          sendBtn.disabled = true;
-          try {
-            const res = await post('tool.stageSkillSend', { rangeId, skill });
-            tell(res.sent ? `Sent ${res.command} to Claude planner pane.` : `Copied command: ${res.command}`);
-          } catch (e) { err(e); }
-          finally { await render(); }
-        }, 'btn btn-compact');
-        if (!data.enabled || !data.planner?.canSend) {
-          sendBtn.disabled = true;
-          sendBtn.title = !data.enabled
-            ? 'Orchestration is off.'
-            : (!data.planner?.paneId ? 'Open a Claude planner pane first.' : 'Claude planner pane is waiting at a prompt.');
-        } else {
-          sendBtn.title = `Send ${cmd} to Claude planner pane`;
-        }
-        btnBar.append(sendBtn);
-      } else {
-        const copyBtn = btn(`Copy ${skill}`, async () => {
-          try {
-            await copyFn(cmd);
-            tell(`Copied ${cmd}`);
-          } catch (e) { err(e); }
-        }, 'btn btn-compact');
-        copyBtn.title = `Copy ${cmd}`;
-        btnBar.append(copyBtn);
-      }
-    }
-    skillsSec.append(btnBar);
-    const extras = fold('skills', 'stage-extras');
-    extras.append(el('summary', 'Skills'), skillsLine, skillsSec);
-
-    // Tasks list
-    const listSec = el('section', '', 'stage-tasks-section');
-    const tasks = feed ? [...(data.tasks ?? [])].reverse() : data.tasks ?? [];
+    const tasks = data.tasks ?? [];
     const from = tasks.find((task) => task.moved)?.moved;
     if (from) {
       const box = el('div', '', 'stage-review');
@@ -246,31 +209,51 @@ function tasksView(root, {
         finally { await render(); }
       }, 'btn btn-compact');
       box.append(confirm);
-      listSec.append(box);
+      root.append(box);
     }
-    if (!tasks.length) {
-      listSec.append(el('p', 'No tasks with Stage lines in .agent/tasks/*.md yet.', 'stage-hint'));
-    } else {
+
+    const rows = tasks.map((task) => ({ task, state: rowState(task, data.enabled) }));
+    const counts = (kind) => rows.filter((row) => kind === 'all' || row.state.kind === kind).length;
+    const tabs = el('div', '', 'stage-tabs');
+    for (const [kind, label] of [['all', 'All'], ['need', 'Needs you'], ['running', 'In progress'], ['done', 'Done']]) {
+      const tab = btn(`${label} ${counts(kind)}`, () => { filter = kind; void render(); }, 'stage-tab');
+      tab.ariaPressed = String(filter === kind);
+      tabs.append(tab);
+    }
+    root.append(tabs);
+
+    const listSec = el('section', '', 'stage-tasks-section');
+    const shown = rows.filter((row) => filter === 'all' || row.state.kind === filter);
+    if (!shown.length) listSec.append(el('p', tasks.length ? 'Nothing here.' : 'No tasks in .agent/tasks or .agent/results yet.', 'stage-hint'));
+    const groups = new Map([['Needs you', []], ['In progress', []]]);
+    for (const row of shown) {
+      const name = row.state.kind === 'need' ? 'Needs you' : row.state.kind === 'running' ? 'In progress' : dayName(row.task.at);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(row);
+    }
+    for (const [name, group] of groups) {
+      if (!group.length) continue;
       const list = el('ul', '', 'stage-list');
-      const olderList = el('ul', '', 'stage-list');
-      let olderCount = 0;
-      for (const task of tasks) {
-        const state = summarizeTask(task, data.enabled);
+      for (const { task, state } of group) {
         const item = el('li', '', `stage-item stage-tone-${state.tone}`);
         const card = fold(`task:${task.id}`, 'stage-task-card');
         const top = el('summary', '', 'stage-task-head');
-        const title = el('div', '', 'stage-task-title');
-        title.append(el('strong', task.id), el('span', task.why || 'No reason written down.', 'stage-why'), el('span', state.badge, `stage-badge stage-badge-${state.tone}`));
-        const facts = el('div', '', 'stage-task-facts');
-        const lead = task.orderedBy ? `${task.orderedBy.name}${task.orderedBy.fromTeam ? ' (team lead)' : ''}` : 'not recorded';
-        facts.append(
-          el('time', when(task.at), 'stage-when'),
-          el('span', `ran by ${task.builder ?? 'not recorded'}`),
-          el('span', `ordered by ${lead}`),
-          el('span', state.line, 'stage-line'),
-        );
-        top.append(title, facts);
+        const text = el('div', '', 'stage-task-text');
+        text.append(el('strong', task.title || task.why || task.id), el('span', state.line, 'stage-line'));
+        const side = el('div', '', 'stage-task-facts');
+        side.append(el('span', task.builder ?? ''), el('time', when(task.at), 'stage-when'));
+        top.append(text, side);
         card.append(top);
+        card.append(el('span', state.badge, `stage-badge stage-badge-${state.tone}`));
+        if (task.result?.text) card.append(el('pre', task.result.text, 'stage-findings'));
+        if (task.plain) {
+          card.append(el('div', `${task.id}${task.why ? ` · ${task.why}` : ''}`, 'stage-meta'));
+          item.append(card);
+          list.append(item);
+          continue;
+        }
+        const lead = task.orderedBy ? `${task.orderedBy.name}${task.orderedBy.fromTeam ? ' (team lead)' : ''}` : 'not recorded';
+        card.append(el('div', `${task.id} · ran by ${task.builder ?? 'not recorded'} · ordered by ${lead}${task.why ? ` · ${task.why}` : ''}`, 'stage-meta'));
 
         const about = el('div', `path: ${task.path}${task.blockedBy?.length ? ` · blocked by: ${task.blockedBy.join(', ')}` : ''}`, 'stage-meta');
         card.append(about);
@@ -382,20 +365,12 @@ function tasksView(root, {
           card.append(ul);
         }
         item.append(card);
-        const old = !feed && state.tone !== 'need' && Date.now() - (Date.parse(task.at) || Date.now()) > OLDER_THAN_MS;
-        if (old) olderCount += 1;
-        (old ? olderList : list).append(item);
+        list.append(item);
       }
-      listSec.append(list);
-      if (olderCount) {
-        const older = fold('older', 'stage-older');
-        older.append(el('summary', `Older (${olderCount})`), olderList);
-        listSec.append(older);
-      }
+      listSec.append(el('h4', `${name} (${group.length})`, 'stage-group'), list);
     }
     root.append(listSec);
-    if (!feed) root.append(extras);
-    else root.scrollTop = follow ? root.scrollHeight : scrolled;
+    root.scrollTop = scrolled;
   }
 
   return render;

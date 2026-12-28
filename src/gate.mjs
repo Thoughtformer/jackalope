@@ -1497,6 +1497,44 @@ function orderedBy(root, text, task) {
   return orchestrator ? { name: orchestrator, fromTeam: true } : null;
 }
 
+/** The heading of a task or result file without its "Task:" style lead, else ''. */
+const heading = (text) => redactProse(text.match(/^#\s+(?:(?:Task|Result|Research)\b[^:\n]*:\s*)?(.+)$/m)?.[1].split(/ \((?:Builder|branch)\b| - branch /)[0].replace(/[*`]/g, '').trim() ?? '');
+
+/** The first line of a result that says something, without list marks. */
+const firstFact = (text) => redactProse(text.split(/\r?\n/).map((l) => l.trim().replace(/^(?:[-*>]|\d+\.)\s+/, ''))
+  .find((l) => l && !/^(?:#|```|\|)/.test(l)) ?? '').replace(/[*`]/g, '').slice(0, 140);
+
+/** Title and result of a task, from .agent/tasks and .agent/results. */
+export function taskSummary(root, id) {
+  const read = (folder) => {
+    const path = join(root, '.agent', folder, `${id}.md`);
+    try { return { text: readFileSync(path, 'utf8'), at: statSync(path).mtime.toISOString() }; } catch { return null; }
+  };
+  const task = read('tasks');
+  const result = read('results');
+  return {
+    title: heading(task?.text ?? '') || heading(result?.text ?? '') || id,
+    result: result ? { at: result.at, line: firstFact(result.text), text: redactProse(result.text.slice(0, 1500)) } : null,
+    taskAt: task?.at ?? null,
+    why: task ? taskWhy(task.text) : '',
+  };
+}
+
+/** Task and result files the gate does not check (no Stage lines), so that nothing finished goes missing. */
+export function listPlainTasks(root, checked = []) {
+  const skip = new Set(checked);
+  const ids = new Set();
+  for (const folder of ['tasks', 'results']) {
+    let names = [];
+    try { names = readdirSync(join(root, '.agent', folder)); } catch {}
+    for (const name of names) if (name.endsWith('.md')) ids.add(name.slice(0, -3));
+  }
+  return [...ids].filter((id) => isValidTaskId(id) && !skip.has(id)).map((id) => {
+    const summary = taskSummary(root, id);
+    return { id, plain: true, ...summary, at: summary.result?.at ?? summary.taskAt };
+  });
+}
+
 export function listGateTasks(root) {
   asked = new Map();
   try { return buildTaskList(root); } finally { asked = null; }

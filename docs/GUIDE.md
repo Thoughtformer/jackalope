@@ -548,16 +548,10 @@ Commands (records live in `.jackalope/gate/<id>.json`):
 - One-agent teams: when one agent holds every role and backup, review in a fresh session and add `--self`. It shows as `(self-review)`. Jackalope cannot check that the session is fresh. Teams with two or more agents still need a different reviewer.
 - `jackalope gate <id>`: checks blockers, required stages (`done` needs detail, `skipped` needs a reason), `Builder:` line, full-path `spec`/`tickets` approvals, passing current verify, passing current non-Builder review (or a one-agent self-review), and a learning line for `<id>` in `.agent/learnings.md` (`none` allowed). On teams of three or more, missing frozen checks or a reviewer who is also the planner blocks acceptance unless the task includes a line such as `Gate waiver: planner review approved for this task`. It warns about missing `exercise_command`, unconfirmed reviewer identity, and tracked files changed that no task owns. With `Owned paths`, the diff hash covers this task's owned paths plus tracked changes that no task owns, so another task's files do not stale this review. Passing records `accepted` idempotently.
 
-### Tasks dialog and per-agent support
-For `engineering-loop` projects, a compact **Tasks** button sits beside the **Orchestration** switch in the Dogies sidebar. Viewing is read-only and never records acceptance. It shows each task with `Stage:` lines, blockers, gate reasons, confirmed **Approve spec** / **Approve tickets** buttons (the dialog itself sends nothing to agent terminals; the `gate approve` command asks for typed confirmation but cannot prove a person typed it), detected `mattpocock-skills` versions, and user-only stage skill buttons (`grill-with-docs`, `to-spec`, `to-tickets`, `handoff`, `improve-codebase-architecture`).
+### Tasks
+For `engineering-loop` projects, a compact **Tasks** button sits beside the **Orchestration** switch in the Dogies sidebar. It lists every task in `.agent/tasks` and `.agent/results`, newest first, under **Needs you**, **In progress** and then by day, with filters for each. Open a row for its result, and for checked tasks (those with `Stage:` lines) its stages, blockers, gate reasons, reviews, receipt and the confirmed **Approve spec** / **Approve tickets** buttons. It updates as task and result files change. Viewing is read-only and never records acceptance.
 
-| Agent | Skill manifest checked | Stage button behavior |
-|---|---|---|
-| Claude Code (`claude`) | `~/.claude/plugins/installed_plugins.json` (cache fallback) | Sends `/mattpocock-skills:<skill>` to open, unblocked Claude planner pane; never types into a prompted pane |
-| Codex (`codex`) | `~/.codex/plugins/cache/mattpocock/mattpocock-skills/*` | Copy command only (`$<skill>`); live CLI command form unverified |
-| Antigravity (`agy`) | `~/.gemini/config/plugins/mattpocock-skills/` | Copy command only (`/<skill>`); live CLI command form unverified |
-
-Missing manifests show `not found`.
+The pack's user-only skills (`grill-with-docs`, `to-spec`, `to-tickets`, `handoff`, `improve-codebase-architecture`) are typed in the agent's own terminal: `/mattpocock-skills:<skill>` in Claude Code, `$<skill>` in Codex, `/<skill>` elsewhere.
 
 **Installing the skill packs (optional, highly recommended):** Tick the packs you want during guided setup, or in the offer shown to existing users. Jackalope uses each agent's own installer and installs only what is missing.
 

@@ -4,7 +4,7 @@ import { getGitCapability } from './git-workspace.mjs';
 import { loadTrustedRegistry } from './agent-registry.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { appSigner } from './app-seal.mjs';
-import { approveGateConfirmed, listGateTasks, settleGate, vouchGate, approveRules, receiptView, confirmMoved } from './gate.mjs';
+import { approveGateConfirmed, listGateTasks, listPlainTasks, taskSummary, settleGate, vouchGate, approveRules, receiptView, confirmMoved } from './gate.mjs';
 import { detectMattPocockSkillVersions } from './skill-status.mjs';
 import { SKILL_ALIASES } from './skill-install.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
@@ -33,9 +33,11 @@ export function createTeamActions(context) {
         enabled,
         workflow,
         isEngineeringLoop: workflow === 'engineering-loop',
-        tasks: listGateTasks(root),
-        skillVersions: detectMattPocockSkillVersions(homeDir ? { homeDir } : {}),
-        stageSkills: STAGE_SKILLS,
+        tasks: (() => {
+          const checked = listGateTasks(root).map((task) => ({ ...task, ...taskSummary(root, task.id), why: task.why }));
+          return [...checked, ...listPlainTasks(root, checked.map((task) => task.id))]
+            .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || a.id.localeCompare(b.id));
+        })(),
         planner: {
           agent: plannerAgent,
           paneId: plannerPane?.id ?? null,
@@ -70,7 +72,7 @@ export function createTeamActions(context) {
     'tool.gateTasksStamp': ({ rangeId }) => {
       const root = rangeRoot(rangeId);
       const parts = [];
-      for (const folder of [join(root, '.agent', 'tasks'), join(root, '.jackalope', 'gate')]) {
+      for (const folder of [join(root, '.agent', 'tasks'), join(root, '.agent', 'results'), join(root, '.jackalope', 'gate')]) {
         let names = [];
         try { names = readdirSync(folder).sort(); } catch {}
         for (const name of names) {
