@@ -13,7 +13,7 @@ If this is your first time opening Jackalope, follow these four steps:
 3. Follow the guided setup. Jackalope installs the AI helpers you pick, sets up your starting layout, and opens a closing **Sign in to your agents** panel when it finishes.
 4. Click **Open a project** to add a folder (called a **Range**) and start working.
 
-Nothing leaves your computer except requests to the AI tools you choose and an optional once-a-day check for new Jackalope releases. You can turn off the update check in **Settings**.
+Nothing leaves your computer except requests to the AI tools you choose, GitHub skill catalog and skill-pack downloads, optional agent or Git installs you approve, and an optional once-a-day check for new Jackalope releases. You can turn off the update check in **Settings**.
 
 - **Start here** → [Getting quick answers from an agent](#getting-quick-answers-from-an-agent)
 
@@ -21,7 +21,7 @@ Nothing leaves your computer except requests to the AI tools you choose and an o
 
 Pick what matches how you want to work — Jackalope never forces a workflow or a multi-agent setup:
 
-- **Start a brand-new project or open an existing folder:** Click **+** beside **Ranges** → choose **New project** or **Open existing**. After setup, read the **next-step recommendation card** (it suggests one skill and waits for you; nothing runs automatically). See [New project, next-step recommendations, and the twelve Jackalope skills](#new-project-next-step-recommendations-and-the-eight-jackalope-skills).
+- **Start a brand-new project or open an existing folder:** Click **+** beside **Ranges** → choose **New project** or **Open existing**. After setup, read the **next-step recommendation card** (it suggests one skill and waits for you; nothing runs automatically). See [New project, next-step recommendations, and the fifteen Jackalope skills](#new-project-next-step-recommendations-and-the-fifteen-jackalope-skills).
 - **Just use terminals, files, and chats with no workflow at all:** Leave **Orchestration** off (in the Dogies sidebar or **Project team**), pick the `focus` or `flow-state` layout, and use any pane you like. See [Layouts](#11-layouts).
 - **Work alone with one AI agent:** Assign that agent in **Project team** (or skip team setup). If you use the Engineering loop, a one-agent team can pass review in a fresh session with `jackalope gate review <id> --by <agent> --standards pass --spec pass --self`. See [Engineering loop and evidence gate](#25-engineering-loop-and-evidence-gate).
 - **Work with several agents (with backups and side-by-side compare):** Open **Project team → Use recommended team → Save → Muster team**, or open a **Compare** pane to run 2–4 agents on the same task in isolated Git copies. See [The team template (roles and workflow)](#7-the-team-template-roles-and-workflow) and [Roles, backups and lean mode](#24-roles-backups-and-lean-mode).
@@ -86,7 +86,7 @@ The Windows release ZIP (`jackalope-v0.5.1-win-x64.zip`) is self-contained.
 - You do **not** need to install Node.js separately to run the release ZIP.
 - **Git is optional.** Jackalope starts and works without Git. Without Git, Git-dependent features (**Changes**, **Compare**, and **Ledger**) show a plain notice with an **Install Git** button. Installing Git turns on change tracking, safe worktree copies, and side-by-side comparison.
 
-> **Details (developers):** `desktop/package-release.ps1` verifies the bundled Node.js archive against `desktop/node-runtime.json` (`desktop/node-runtime-verify.ps1`), compiles `desktop/WorkbenchHost.cs` + `desktop/NodeRuntime.cs` + `desktop/ThemedIcon.cs` + `desktop/WindowChromeHitTest.cs` with `/win32icon:desktop/jackalope.ico`, and copies runtime files into `output/release/jackalope-v0.4.0-win-x64.zip`. At launch, `desktop/NodeRuntime.cs` prefers the bundled `runtime/node/node.exe` and falls back to `PATH` Node.js >= 24.
+> **Details (developers):** `desktop/package-release.ps1` verifies the bundled Node.js archive against `desktop/node-runtime.json` (`desktop/node-runtime-verify.ps1`), compiles `desktop/WorkbenchHost.cs` + `desktop/NodeRuntime.cs` + `desktop/ThemedIcon.cs` + `desktop/WindowChromeHitTest.cs` with `/win32icon:desktop/jackalope.ico`, and copies runtime files into `output/release/jackalope-v<package.json version>-win-x64.zip`. At launch, `desktop/NodeRuntime.cs` prefers the bundled `runtime/node/node.exe` and falls back to `PATH` Node.js >= 24.
 
 ---
 
@@ -144,7 +144,7 @@ Jackalope runs on Linux and macOS in **browser workbench** mode (`npm start` or 
 
 On a fresh install, the Welcome dialog offers **I'm new - help me set up** and **I know my way around - skip setup**. You can re-run the wizard at any time from **Settings → Run setup again**.
 
-Nothing is installed or written to disk until you click **Set it up** on the review step.
+Clicking **Install Git** on the Git step can install Git before the review. Click **Next** to skip Git; skipping does not install Git. Other choices are applied when you click **Set it up** on the review step.
 
 ### Step by step
 
@@ -161,7 +161,7 @@ Nothing is installed or written to disk until you click **Set it up** on the rev
 ### Progress step and closing Sign-in panel
 
 1. The heading changes to **Setting everything up for you...** above the animated progress bar.
-2. Jackalope lists **one automatic row per item**: each agent being installed (**Claude Code**, **Codex**, **Antigravity**, moving from `Installing` to `Installed` with elapsed time), each browser chat, saving helper jobs and routing, saving the chosen look, and **Git** when Git is missing. There are no separate "Connect" rows and no warnings for agents you have not signed in to yet.
+2. Jackalope lists **one automatic row per item**: each agent being installed (**Claude Code**, **Codex**, **Antigravity**, moving from `Installing` to `Installed` with elapsed time), each browser chat, saving helper jobs and routing, saving the chosen look, and **Git** only when Git is still missing and was not skipped. There are no separate "Connect" rows and no warnings for agents you have not signed in to yet.
 3. A row shows a warning only if Jackalope itself failed to complete it, with **Try again**, **Copy details**, and **Open log folder**.
 4. If every automatic row succeeded, the summary says **You're all set!**. If one or more automatic rows failed, it says **Almost there: N thing(s) need attention** (never "all set") with **Continue without these**.
 5. When automatic rows finish, a closing **Sign in to your agents** panel appears with each installed agent, its live status pill, one compact **Sign in** button each, and one **I'll do this later** button for all of them. Signing in is optional and never blocks the wizard.
@@ -300,7 +300,7 @@ Right-click any tab header and open **Layouts** → **Load Layout** to switch be
 ### Saving, resetting, and exporting
 
 - Right-click any tab header and open **Layouts** for **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**.
-- Click **+** in a panel header to add a new tab (Terminal, Chat, Files, Editor, Changes, Compare, Ledger, Preview).
+- Click **+** in a panel header to add a new tab (Terminal, Chat, Files, Editor, Changes, Compare, Ledger, Preview, Tasks).
 - Layouts support **20-step undo/redo** (`Ctrl+Z` / `Ctrl+Y`).
 - Empty placeholder terminal tabs and `Add a chat` slots are filled automatically when you open agent terminals or connect chats.
 - **Resuming agent conversations after a close, crash, or update:** Each agent terminal pane remembers its agent and conversation ID (`--session-id` / `--resume` chosen at launch for Claude Code and Grok Build; captured from `~/.codex/sessions/**/rollout-*.jsonl` for Codex only when the writer lock belongs to that pane). Antigravity uses a shared daemon, so a conversation cannot be tied to one pane and those panes show no **Resume** button. If a `herdr` terminal is still running after a window restart, Jackalope reattaches to it; otherwise, **no agent ever launches automatically**. Each saved agent pane shows a **Resume** button (plus one **Resume all** button in the **Dogies** sidebar) that reopens that pane's own conversation only when you click it. If a conversation ID could not be captured unambiguously (for example, an agent closed before writing a session file, two simultaneous uncaptured panes of the same agent in one folder, or a Codex session that cannot be tied to this pane), no **Resume** button is shown for that pane and a short note says why.
@@ -313,7 +313,7 @@ Right-click any tab header and open **Layouts** → **Load Layout** to switch be
 
 Fresh installs start in **Default Dark** (`#68b8ff` blue accent on `#111318` / `#0c0e12`, no CRT green or scanline tint). The splash screen, Welcome dialog, guided setup, favicon, installed `Jackalope.Desktop.exe`, and Windows shortcuts all use the Default Dark blue icon out of the box.
 
-- Open **Settings → Appearance** to pick from **10 built-in presets** (`Default Dark`, `Green CRT Theme`, `High Contrast`, `Midnight`, `Herdr-inspired`, `Synthwave`, `Cyberpunk Neon`, `Nord`, `Dracula`, `Tokyo Night`), change **Logo Chroma**, edit any color token, or import/export palettes.
+- Open **Settings → Appearance** to pick from **15 built-in presets** (`Default Dark`, `Green CRT Theme`, `High Contrast`, `Midnight`, `Herdr-inspired`, `Synthwave`, `Cyberpunk Neon`, `Nord`, `Dracula`, `Tokyo Night`, `High Desert`, `Observatory`, `Field Notebook`, `Daylight`, `Risograph`), change **Logo Chroma**, edit any color token, or import/export palettes.
 - **Saved themes are preserved.** If you already chose `Green CRT Theme` or a custom theme, Jackalope keeps your saved colors and chroma exactly.
 - Changing theme or chroma updates the running window icon, taskbar icon, and shortcut icon automatically.
 
@@ -562,11 +562,11 @@ Missing manifests show `not found`.
 - **Gemini CLI:** pstack is left out because its `tdd` and `teach` skills would overwrite Matt Pocock's.
 - **From a terminal:** `jackalope skills install` installs all packs; add names to choose, for example `jackalope skills install jackalope pstack`.
 
-### New project, next-step recommendations, and the eight Jackalope skills
+### New project, next-step recommendations, and the fifteen Jackalope skills
 - **New project:** Click **+** beside **Ranges** to choose **Open existing** or **New project** (project name plus parent folder picker). Creating a new project makes the folder, registers it as a Range, starts Git version history, and runs project onboarding. Names containing path separators, `..`, reserved Windows device names, or trailing dots/spaces are rejected, and non-empty existing folders are never reused.
 - **Version history leaves secrets out:** Starting version history and committing changes exclude private/secret files (such as `.env*`, private keys, and local agent state) instead of committing them to Git.
 - **Next-step recommendation card:** Right after onboarding, Jackalope inspects the folder read-only and shows one dismissible card naming what was found, the recommended skill, why, what you approve before it acts, and how to call it (`/jackalope:<skill>` in Claude Code, `$<skill>` in Codex, `/<skill>` in others). Nothing runs automatically.
-- **The twelve Jackalope skills (`Thoughtformer/jackalope-skills`):**
+- **The fifteen Jackalope skills (`Thoughtformer/jackalope-skills`):**
   - `blaze`: a short spec and ordered task files, with your approval at each.
   - `tracker`: how code works or why, with cited evidence.
   - `showdown`: a review that runs things and labels each finding proven or suspected.
@@ -600,7 +600,7 @@ The sliding **Orchestration** switch (Dogies row and **Project team**, stored as
 - **Kept working:** user-started chat, single jobs, `terminalInput`, manual skills, settings, and other projects. Running terminals are not reset; already-briefed sessions keep their instructions until restarted. Re-enabling resumes held workflow jobs once each and updates each unblocked open pane at most once (prompted panes are skipped and stay stale).
 
 ### Available panes and starter layouts
-Every window is built from draggable, linkable panes. Ten pane kinds are available: **Empty**, **Terminal** (interactive shell with agent tabs and inline image previews), **Files** (project file tree), **Editor** (plain-text editor up to 1 MiB), **Chat** (docked web chats on the Windows desktop app), **Changes** (Git status and secret-safe commits), **Log Editor** (Git diffs with an inline edit toggle), **Live preview** (HTML/CSS/JS or Node.js preview with a selector check), **Compare** (parallel 2–4 agent Git worktree comparison), and **Ledger** (searchable timeline of project activity).
+Every window is built from draggable, linkable panes. Eleven pane kinds are available: **Empty**, **Terminal** (interactive shell with agent tabs and inline image previews), **Files** (project file tree), **Editor** (plain-text editor up to 1 MiB), **Chat** (docked web chats on the Windows desktop app), **Changes** (Git status and secret-safe commits), **Log Editor** (Git diffs with an inline edit toggle), **Live preview** (HTML/CSS/JS or Node.js preview with a selector check), **Compare** (parallel 2–4 agent Git worktree comparison), **Ledger** (searchable timeline of project activity), and **Tasks** (one row per task, newest first).
 
 Jackalope ships **7 starter layouts** (`flow-state`, `solo`, `crew`, `review-desk`, `face-off`, `think-tank`, `focus`). Right-click any pane header and open **Layouts** to **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**, and press `Ctrl+Z` / `Ctrl+Y` to undo or redo up to 20 layout changes.
 
