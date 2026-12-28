@@ -50,6 +50,7 @@ const assets = new Map([
   ['/panes-session.mjs', ['panes-session.mjs', 'text/javascript; charset=utf-8']],
   ['/panes-chat.mjs', ['panes-chat.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-tree.mjs', ['pane-tree.mjs', 'text/javascript; charset=utf-8']],
+  ['/context-meter.mjs', ['context-meter.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-theme.mjs', ['terminal-theme.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-media.mjs', ['terminal-media.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-feed.mjs', ['terminal-feed.mjs', 'text/javascript; charset=utf-8']],
@@ -957,10 +958,9 @@ export async function startWorkspace({
       const busy = control.activeJobCount() + running.size;
       if (busy > 0 && Date.now() - goneSince < hostDrainMaxMs) return;
       clearInterval(hostTimer);
-      // Terminals live in the herdr daemon and are deliberately left running.
       if (onHostGone) await onHostGone(workspace);
       else {
-        await workspace.close({ keepTerminals: true }).catch(() => {});
+        await workspace.close().catch(() => {});
         process.exit(0);
       }
     }, hostWatchMs);

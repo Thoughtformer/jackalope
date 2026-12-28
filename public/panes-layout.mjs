@@ -1,4 +1,4 @@
-import { activePane, cloneCleanLayout, collapse, hasPane, linkedMembers, migrateLayout, newPane, paneGroup, replace, tabKinds, visitPanes } from './pane-tree.mjs';
+import { activePane, cloneCleanLayout, collapse, hasPane, keepTerminals, linkedMembers, migrateLayout, newPane, paneGroup, replace, tabKinds, visitPanes } from './pane-tree.mjs';
 import { confirmAutoApproveDialog, showActivityDialog } from './agent-dialogs.mjs';
 import { showProjectTeamDialog } from './project-team-dialog.mjs';
 import { mountTasksPane } from './stage-view.mjs';
@@ -92,12 +92,24 @@ export function defineLayoutPanes(scope) {
 
   scope.applyLoadedLayout = function applyLoadedLayout(nextLayout) {
     scope.zoomed = null;
+    scope.zoomedPaneId = null;
     scope.linkOrigin = undefined;
     scope.clearLinkPreview();
-    scope.layout = migrateLayout(cloneCleanLayout(nextLayout));
+    scope.layout = keepTerminals(migrateLayout(cloneCleanLayout(nextLayout)), scope.openTerminals());
     scope.focused = activePane(scope.layout);
     scope.update();
     scope.saveLayout();
+  };
+
+  /** Terminal panes holding something: a running shell, or a conversation to resume. */
+  scope.openTerminals = function openTerminals() {
+    const open = [];
+    visitPanes(scope.layout, (pane) => {
+      if (pane.kind === 'terminal' && (scope.paneSession(pane) || pane.terminalRef || pane.conversation || pane.startedAgent)) {
+        open.push(scope.leaves.get(pane.id)?.pane ?? pane);
+      }
+    });
+    return open;
   };
 
   scope.hideLayoutTooltip = function hideLayoutTooltip() {
@@ -267,9 +279,10 @@ export function defineLayoutPanes(scope) {
     scope.replayingHistory = true;
     try {
       scope.zoomed = null;
+      scope.zoomedPaneId = null;
       scope.linkOrigin = undefined;
       scope.clearLinkPreview();
-      scope.layout = scope.reconcileLivePanes(next);
+      scope.layout = keepTerminals(scope.reconcileLivePanes(next), scope.openTerminals());
       scope.focused = activePane(scope.layout);
       scope.update();
       scope.saveLayout();
@@ -330,6 +343,7 @@ export function defineLayoutPanes(scope) {
     scope.layout = range.layout ?? newPane('empty');
     scope.focused = null;
     scope.zoomed = null;
+    scope.zoomedPaneId = null;
     scope.update();
     scope.detectAgents();
   };
@@ -1110,9 +1124,10 @@ export function defineLayoutPanes(scope) {
       } else {
         existingYolo?.remove();
       }
-      const needsAttention = Boolean(state?.attention);
+      const needsAttention = Boolean(state?.attention || state?.contextAlert);
       attention.hidden = !needsAttention;
       tab.toggleAttribute('data-attention', needsAttention);
+      tab.toggleAttribute('data-seen', needsAttention && Boolean(state.seen));
     }
     const firstSelect = scope.groupViews.get(group)?.[0]?.select;
     const strip = firstSelect?.closest('.terminal-group-tabs');
@@ -1508,6 +1523,7 @@ export function defineLayoutPanes(scope) {
     if (filesPane && scope.root.contains(scope.leaves.get(filesPane.id)?.section)) scope.onFiles(filesPane, scope.store);
     scope.activateChats();
     scope.resizeTerminals();
+    if (scope.zoomedPaneId || scope.root.classList.contains('pane-zoomed-active')) scope.applyZoom();
   };
 
   scope.styleToggle = function styleToggle(toggle, collapsed) {

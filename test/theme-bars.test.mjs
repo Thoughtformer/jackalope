@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createUsageHelpers } from '../public/app-helpers.mjs';
+import { presets, usageRoles } from '../public/theme-editor.mjs';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
 import { decodePngRgba } from '../src/themed-icon.mjs';
@@ -98,17 +99,23 @@ test('usageBar, range sliders, and meter CSS use only theme tokens with no hard-
   const mid = helpers.usageBar(45);
   const low = helpers.usageBar(8);
 
-  for (const [name, bar] of [['full', full], ['mid', mid], ['low', low]]) {
-    assert.match(bar.style.props['--usage-start'], /var\(--/, `${name} --usage-start uses theme tokens`);
-    assert.match(bar.style.props['--usage-end'], /var\(--/, `${name} --usage-end uses theme tokens`);
-    assert.notEqual(bar.style.props['--usage-start'], bar.style.props['--usage-end'], `${name} fill has distinct gradient stops`);
-    assert.doesNotMatch(bar.style.props['--usage-start'], /hsl\(|rgb\(|#/i);
-    assert.doesNotMatch(bar.style.props['--usage-end'], /hsl\(|rgb\(|#/i);
+  // One solid colour per bar, walking through the theme's own colours as the usage runs out.
+  const color = (percent) => helpers.usageBar(percent).style.props['--usage-color'];
+  assert.equal(full.style.props['--usage-color'], 'color-mix(in oklch var(--usage-turn), var(--usage-full) 100%, var(--usage-mid))');
+  assert.equal(color(55), 'color-mix(in oklch var(--usage-turn), var(--usage-full) 50%, var(--usage-mid))');
+  assert.equal(mid.style.props['--usage-color'], 'color-mix(in oklch var(--usage-turn), var(--usage-full) 17%, var(--usage-mid))');
+  assert.equal(color(25), 'color-mix(in oklch, var(--usage-mid) 50%, var(--usage-low))');
+  assert.equal(low.style.props['--usage-color'], 'color-mix(in oklch, var(--usage-mid) 0%, var(--usage-low))');
+
+  // In every theme the two ends are clearly different colours.
+  for (const [id, { colors }] of Object.entries(presets)) {
+    const roles = usageRoles(colors);
+    assert.equal(roles.low, 'problem');
+    assert.notEqual(colors[roles.full], colors[roles.mid], `${id} full and mid differ`);
+    assert.notEqual(colors[roles.full], colors.problem, `${id} full and low differ`);
   }
-  assert.notEqual(full.style.props['--usage-start'], low.style.props['--usage-start'], 'full vs low start token mix differs');
-  assert.notEqual(full.style.props['--usage-end'], low.style.props['--usage-end'], 'full vs low end token mix differs');
-  assert.notEqual(full.style.props['--usage-start'], mid.style.props['--usage-start'], 'full vs mid differs');
-  assert.match(low.style.props['--usage-start'], /var\(--problem\)/, 'low bar mixes toward --problem');
+  assert.equal(usageRoles(presets.dracula.colors).full, 'olive', 'a purple accent is too near pink, so green is used');
+  assert.equal(usageRoles(presets.daylight.colors).turn, 'decreasing hue', 'blue to amber goes through green');
 });
 
 test('live browser: range sliders, usage bars, and <meter> bars update across preset and custom themes without reload + save design screenshots', { skip: process.platform !== 'win32', timeout: 60000 }, async () => {

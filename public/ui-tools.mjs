@@ -191,7 +191,7 @@ const predictionsEnabled = () => localStorage.getItem('jackalope-terminal-predic
 export const versionHistoryMessage = "Version history isn't set up for this project";
 
 export function buildDogiesRenderState({ groupId, folder, entries, showYolo, showRuntime, showAgentHours, focusedPane, visible = true, formatAge = () => '', now = Date.now() }) {
-  const display = entries.map(({ pane, account, name, agent, model, attention, working, risky, approvalMode, startedAt, activity, isConnected = true }) => {
+  const display = entries.map(({ pane, account, name, agent, model, attention, seen, working, risky, approvalMode, startedAt, activity, isConnected = true }) => {
     const effectiveStartedAt = !account && agent ? (startedAt || activity || now) : 0;
     return {
       pane,
@@ -200,6 +200,7 @@ export function buildDogiesRenderState({ groupId, folder, entries, showYolo, sho
       agent,
       model,
       needs: Boolean(attention),
+      seen: Boolean(attention && seen),
       risky: Boolean(risky && showYolo),
       autoApprove: approvalMode === 'auto',
       startedAt: showRuntime && effectiveStartedAt ? effectiveStartedAt : 0,
@@ -1204,7 +1205,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     if (zoomedPaneId) {
       zoomedPaneId = null;
     } else {
-      const target = focused ?? [...leaves.keys()].map((id) => ({ id }))[0];
+      let target = leaves.has(focused?.id) ? focused : null;
+      // After undo, redo or a loaded layout, focus can rest on a split: take the first terminal.
+      if (!target) visitPanes(layout, (pane) => {
+        if (!target && pane.kind === 'terminal' && leaves.has(pane.id)) target = groupFor(pane) ? activePane(groupFor(pane)) : pane;
+      });
       if (!target?.id) return;
       zoomedPaneId = target.id;
     }

@@ -136,7 +136,7 @@ test('attention glow CSS paints pane, grouped pane, Dogie, and hidden tab with t
     })()`);
     for (const part of [painted.pane, painted.grouped, painted.dogie, painted.tab]) {
       assert.equal(part.border, painted.attention);
-      assert.match(part.shadow, /rgb/);
+      assert.match(part.shadow, /rgb|oklab|color\(/);
       assert.equal(part.animation, 'attention-glow');
     }
     assert.equal(painted.flashBurst, 'alert-flash-burst');

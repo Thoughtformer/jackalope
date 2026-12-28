@@ -91,7 +91,7 @@ function hasEnvValue(env, name, isWindows = windows) {
   return keys.some((k) => env[k] !== undefined && env[k] !== '');
 }
 
-export function buildAgentLaunchLine(manifest, approvalMode, { conversationId = null, resumeConversation = false, env = process.env, isWindows = windows } = {}) {
+export function buildAgentLaunchLine(manifest, approvalMode, { conversationId = null, resumeConversation = false, extraArgs = [], env = process.env, isWindows = windows } = {}) {
   if (conversationId !== null && conversationId !== undefined && !isValidConversationId(conversationId)) {
     throw fault(400, 'Invalid conversation id.');
   }
@@ -105,6 +105,7 @@ export function buildAgentLaunchLine(manifest, approvalMode, { conversationId = 
       args.push(token === '{session}' ? conversationId : token);
     }
   }
+  args.push(...extraArgs);
   const envEntries = manifest.launchEnv && typeof manifest.launchEnv === 'object'
     ? Object.entries(manifest.launchEnv).filter(([k, v]) =>
       /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && typeof v === 'string' && !hasEnvValue(env, k, isWindows))
@@ -1043,7 +1044,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       if (!Object.hasOwn(actions, action)) throw fault(404, 'Unknown workbench action.');
       return actions[action](input);
     },
-    // keepTerminals: leave terminals running in the herdr daemon (used when the window is already gone).
+    // keepTerminals: leave terminals running in the herdr daemon.
     async close({ keepTerminals = false } = {}) {
       closing = true;
       await Promise.allSettled([

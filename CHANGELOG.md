@@ -4,11 +4,21 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Alt+Z now zooms a terminal pane instead of blanking the workbench, and the zoom stays when the layout redraws.
+- Changing or undoing a layout no longer leaves running terminals off screen. They move into the new layout.
+- Closing the app saves conversations and closes their terminals, including when the window disappears without a clean close. A clean close now has 30 seconds to finish instead of being cut off.
+- A terminal left over from an earlier window no longer makes new agent terminals fail to start in the limited shell; the new terminal takes the next free name.
+
+### Changed
+- Usage bars are one solid color that shifts through the selected theme's colors as the usage runs out.
+
 ### Added
 - Grok Build usage bars, read from `grok usage --json`.
 - An optional **Scout** team role for live web and X research.
 - A distinct sound for each agent and each alert (finished, needs attention, quota). Sounds are now on by default; a saved "off" stays off.
-- A theme-colored glow on the terminal and Dogie of any agent that needs you.
+- A moving frame of theme-colored light on the terminal and Dogie of any agent that needs you, until you click or type there.
+- A context window meter for Claude Code, Codex, Grok Build and Antigravity, with amber and red warning levels and **Compact** and **New session** buttons.
 - The `scout` skill with a fixed source list and score collector, a model recommendation engine (not yet connected to the app) and a quote checker.
 
 ## [0.5.1] - 2026-12-26

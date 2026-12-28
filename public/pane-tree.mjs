@@ -389,3 +389,45 @@ export function createLayoutHistory(maxSteps = 20) {
     },
   };
 }
+
+/**
+ * A layout change must never leave a running terminal off screen. Puts `kept` panes into the
+ * terminal panes of `next` in order, adds any extras as tabs in the last one, and adds a
+ * terminal pane when `next` has none. Panes already in `next` stay where they are.
+ *
+ * @param {PaneNode} next
+ * @param {PaneNode[]} kept
+ * @returns {PaneNode}
+ */
+export function keepTerminals(next, kept) {
+  /** @type {Set<string | undefined>} */
+  const present = new Set();
+  /** @type {PaneNode[]} */
+  const slots = [];
+  visitPanes(next, (pane) => {
+    present.add(pane.id);
+    if (pane.kind === 'terminal') slots.push(pane);
+  });
+  const moving = kept.filter((pane) => !present.has(pane.id));
+  if (!moving.length) return next;
+  const open = slots.filter((slot) => !kept.some((pane) => pane.id === slot.id));
+  let last = slots.at(-1);
+  for (const slot of open) {
+    const pane = moving.shift();
+    if (!pane) break;
+    const group = /** @type {PaneNode} */ (groupFor(slot, next));
+    const tabs = /** @type {PaneNode[]} */ (group.tabs);
+    if (slot.linkGroup) pane.linkGroup = slot.linkGroup; else delete pane.linkGroup;
+    tabs[tabs.indexOf(slot)] = pane;
+    if (group.active === slot.id) group.active = pane.id;
+    if (slot === last) last = pane;
+  }
+  if (!moving.length) return next;
+  for (const pane of moving) delete pane.linkGroup;
+  if (last) {
+    groupFor(last, next)?.tabs?.push(...moving);
+    return next;
+  }
+  const added = { id: crypto.randomUUID(), tabs: moving, active: moving[0].id };
+  return next.kind === 'empty' ? added : { direction: 'right', children: [next, added] };
+}

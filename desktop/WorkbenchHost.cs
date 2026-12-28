@@ -639,7 +639,7 @@ sealed class WorkbenchHost : Form
         request.Headers["Origin"] = origin.GetLeftPart(UriPartial.Authority);
         var token = Environment.GetEnvironmentVariable("JACKALOPE_API_TOKEN");
         if (!String.IsNullOrEmpty(token)) request.Headers["X-Jackalope-Token"] = token;
-        var deadline = Task.Delay(8000);
+        var deadline = Task.Delay(30000);
         var shutdown = SendShutdown(request);
         if (await Task.WhenAny(shutdown, deadline) == deadline) {
             request.Abort();

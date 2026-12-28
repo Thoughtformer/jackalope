@@ -1,5 +1,6 @@
 // @ts-check
 // @ts-ignore vendored xterm bundle
+import { contextLabel, contextLevel, readThresholds } from './context-meter.mjs';
 import { Terminal } from './vendor/xterm.mjs';
 import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
@@ -204,6 +205,17 @@ export function mountTerminalPane({
     terminal.focus();
     terminal.paste(quoted);
   });
+  // Clicking or typing here says "seen it": the moving light stops.
+  leaf.acknowledge = () => {
+    const state = terminalAgents.get(pane.session);
+    if (!state || state.seen || !(state.attention || state.contextAlert)) return;
+    state.seen = true;
+    state.contextAlert = false;
+    renderAgent(leaf);
+    renderDogies();
+  };
+  section.addEventListener('pointerdown', () => leaf.acknowledge(), true);
+  section.addEventListener('keydown', () => leaf.acknowledge(), true);
   let starting = false;
   leaf.adopting = false;
   function canResumePane() {
@@ -215,6 +227,9 @@ export function mountTerminalPane({
     feed.unregister(feedToken);
     pane.session = null;
     firstOutput = false;
+    delete leaf.context;
+    delete leaf.contextKey;
+    delete leaf.contextLevel;
     leaf.updateRole();
     terminal?.dispose();
     terminal = undefined;
@@ -458,6 +473,25 @@ export function mountTerminalPane({
       });
     }
     staleBadge.hidden = !result.settingsStale;
+    const meterKey = result.context ? `${contextLabel(result.context.value)}|${result.context.grok ?? ''}` : '';
+    if (meterKey !== (leaf.contextKey ?? '')) {
+      const level = contextLevel(result.context?.value, readThresholds());
+      const turnedRed = level === 'red' && leaf.contextLevel !== 'red';
+      leaf.contextKey = meterKey;
+      leaf.contextLevel = level;
+      leaf.context = result.context;
+      const measured = terminalAgents.get(pane.session);
+      if (measured) {
+        if (turnedRed) { measured.contextAlert = true; measured.seen = false; }
+        else if (level !== 'red') measured.contextAlert = false;
+      }
+      renderAgent(leaf);
+      renderDogies();
+      if (turnedRed) {
+        notifyDesktop('Context window nearly full', `${contextLabel(result.context.value)}. Compact or start a new session.`, 'warning');
+        onTerminalAlert?.('attention', pane.session, pane.id);
+      }
+    }
     if (result.conversation?.id && (pane.conversation?.id !== result.conversation.id || pane.conversation?.agentId !== result.conversation.agentId)) {
       pane.conversation = result.conversation;
       if (result.conversation.agentId && !pane.startedAgent) {
@@ -773,6 +807,7 @@ export function mountTerminalPane({
         if (fullScreenTail !== clearedPrompt) {
           const wasAttention = state.attention;
           state.attention = true;
+          if (!wasAttention) state.seen = false;
           if (!wasAttention && shouldAlertNeedsYou({ now: Date.now(), alertedAt: state.alertedAt ?? 0, lastInputAt: state.lastInputAt ?? 0 })) {
             state.alertedAt = Date.now();
             notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');

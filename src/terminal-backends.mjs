@@ -133,9 +133,20 @@ export async function findAdoptableTerminal(ref, root, { call = callHerdr, alive
   return record;
 }
 
+// Names are unique among live terminals, and one left by an earlier window still holds its name.
+export async function freeTerminalName(wanted, { call = callHerdr } = {}) {
+  let name = wanted;
+  for (let i = 2; i <= 99; i += 1) {
+    const taken = await call(['get', '--json', name]).then((record) => record.state === 'live', () => false);
+    if (!taken) break;
+    name = `${wanted.slice(0, 32 - `-${i}`.length)}-${i}`;
+  }
+  return name;
+}
+
 export async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminalName, agentId, approvalMode } = {}) {
   const name = typeof terminalName === 'string' && TERMINAL_NAME.test(terminalName)
-    ? terminalName
+    ? await freeTerminalName(terminalName)
     : `jk-${randomUUID().slice(0, 12)}`;
   const labels = ['--label', `jk_owner=${process.pid}`, ...(agentId ? ['--label', `jk_agent=${agentId}`, '--label', `jk_mode=${approvalMode === 'auto' ? 'auto' : 'ask'}`] : [])];
   const target = await callHerdr(['run', '--bg', '--json', '--no-parent', '--no-notify', '--name', name, ...labels, '--cwd', root, '--', shell, ...args]);

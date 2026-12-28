@@ -60,6 +60,16 @@ export function setupLaunchSplash({
   return { playing: true, skippable: seenBefore, skip: finish };
 }
 
+// Remaining percent to colour, using the selected theme's own colours (see usageRoles in theme-editor.mjs):
+// full above 70, turning to mid at 40, then to low at 10 and below.
+export function usageColor(percent) {
+  const [from, to, share] = percent >= 40
+    ? ['full', 'mid', (percent - 40) / 30]
+    : ['mid', 'low', (percent - 10) / 30];
+  const turn = from === 'full' ? ' var(--usage-turn)' : '';
+  return `color-mix(in oklch${turn}, var(--usage-${from}) ${Math.round(Math.max(0, Math.min(1, share)) * 100)}%, var(--usage-${to}))`;
+}
+
 export function createUsageHelpers({ list, item, state, usageSettings, when, $ }) {
 function measurable(entry) { return Number.isFinite(entry?.remaining) || entry?.limited || list(entry?.windows).some((window) => Number.isFinite(window.remainingPercent)); }
 function usageNotReported(entry) {
@@ -108,19 +118,7 @@ function usageBar(percent, { resetAt = null, showPercent = false } = {}) {
   const resetText = resetAt ? when(resetAt) : '';
   const tip = resetText ? `${n.toFixed(1)}% remaining · Resets ${resetText}` : `${n.toFixed(1)}% remaining`;
   const bar = item('span', null, 'usage-bar');
-  let startColor;
-  let endColor;
-  if (n >= 40) {
-    const w = Math.round(((n - 40) / 60) * 100);
-    startColor = `color-mix(in oklch, color-mix(in oklch, var(--phosphor) 65%, var(--olive)) ${w}%, color-mix(in oklch, var(--attention) 72%, var(--problem)))`;
-    endColor = `color-mix(in oklch, var(--phosphor-bright) ${w}%, var(--attention))`;
-  } else {
-    const w = Math.round((n / 40) * 100);
-    startColor = `color-mix(in oklch, var(--attention) ${Math.round(w * 0.72)}%, var(--problem))`;
-    endColor = `color-mix(in oklch, var(--attention) ${Math.max(25, w)}%, var(--problem))`;
-  }
-  bar.style.setProperty('--usage-start', startColor);
-  bar.style.setProperty('--usage-end', endColor);
+  bar.style.setProperty('--usage-color', usageColor(n));
   bar.style.setProperty('--usage-width', `${n}%`);
   bar.dataset.tip = tip;
   bar.title = tip;
