@@ -15,7 +15,7 @@ export function readThresholds(storage = globalThis.localStorage) {
 
 /** '' , 'amber' or 'red'; whichever of percent and tokens is reached first. */
 export function contextLevel(value, thresholds = DEFAULT_THRESHOLDS) {
-  if (!value) return '';
+  if (!value || value.reset) return '';
   if (value.percent >= thresholds.redPercent || value.tokens >= thresholds.redTokens) return 'red';
   if (value.percent >= thresholds.amberPercent || value.tokens >= thresholds.amberTokens) return 'amber';
   return '';
@@ -23,6 +23,7 @@ export function contextLevel(value, thresholds = DEFAULT_THRESHOLDS) {
 
 export function contextLabel(value) {
   if (!value) return 'ctx not reported';
+  if (value.reset) return 'ctx reset';
   const tokens = value.tokens >= 1000 ? `${Math.round(value.tokens / 1000)}k` : value.tokens;
   return `ctx ${Math.round(value.percent)}%${value.tokens ? ` · ${tokens}` : ''}`;
 }
@@ -61,7 +62,9 @@ export function showContextDialog({ context, label, send, post, tell }) {
     return node;
   };
   const value = context.value;
-  dialog.append(make('h3', `${label} context window`), make('p', value
+  dialog.append(make('h3', `${label} context window`), make('p', value?.reset
+    ? 'Cleared or compacted. The new figure appears after the next reply.'
+    : value
     ? `${Math.round(value.percent)}% used${value.tokens ? `, ${value.tokens.toLocaleString()} tokens` : ''}${value.windowSize ? ` of a ${value.windowSize.toLocaleString()} window` : ''}.`
     : 'Not reported yet. Numbers appear after the agent replies.'));
   if (context.agent === 'grok' && context.grok !== 'ours') {

@@ -16,6 +16,9 @@ const count = (value) => (typeof value === 'number' && Number.isFinite(value) &&
 export function parseContextPayload(payload) {
   const window = payload?.context_window;
   if (!window || typeof window !== 'object') return null;
+  // Claude Code sends null or all zeros after /compact until the next reply, whatever the other fields say.
+  const usage = window.current_usage;
+  if (usage === null || (typeof usage === 'object' && Object.values(usage).every((v) => !v))) return null;
   // Grok names the live window context_tokens; its total_* fields do not exist.
   const tokens = count(window.context_tokens) ?? count(window.total_input_tokens);
   const size = count(window.context_window_size) || null;
@@ -26,10 +29,11 @@ export function parseContextPayload(payload) {
 
 export function writeContextSnapshot(file, payload) {
   const context = parseContextPayload(payload);
-  if (!context) return null;
+  // An empty report after a real one means the window was cleared or compacted: the old number must go.
+  if (!context && !(payload?.context_window && readContextSnapshot(file))) return null;
   mkdirSync(dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(context), 'utf8');
+  writeFileSync(temporary, JSON.stringify(context ?? { reset: true }), 'utf8');
   renameSync(temporary, file);
   return context;
 }
@@ -37,7 +41,7 @@ export function writeContextSnapshot(file, payload) {
 export function readContextSnapshot(file) {
   try {
     const value = JSON.parse(readFileSync(file, 'utf8'));
-    return count(value?.percent) === null ? null : value;
+    return value?.reset === true || count(value?.percent) !== null ? value : null;
   } catch { return null; }
 }
 
@@ -79,6 +83,7 @@ export function readCodexContext(conversationId, { env = process.env } = {}) {
   } catch { return null; }
   const lines = text.split('\n');
   for (let index = lines.length - 1; index >= 0; index--) {
+    if (lines[index].includes('"type":"compacted"')) return { reset: true };
     if (!lines[index].includes('"token_count"')) continue;
     try {
       const info = JSON.parse(lines[index]).payload?.info;

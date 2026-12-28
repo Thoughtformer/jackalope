@@ -96,3 +96,25 @@ test('context: a launched agent is told where to report, and its pane then reads
   assert.equal((await workbench.handle('tool.terminalRead', { id, offset: 0 })).context.value.percent, 90);
   await workbench.handle('tool.terminalStop', { id });
 });
+
+test('a cleared or compacted window drops the old figure', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { writeContextSnapshot, readContextSnapshot } = await import('../src/context-usage.mjs');
+  const { contextLabel } = await import('../public/context-meter.mjs');
+  const directory = mkdtempSync(join(tmpdir(), 'jk-ctx-reset-'));
+  const file = join(directory, 'one.json');
+  const full = { context_window: { total_input_tokens: 1000, context_window_size: 2000, used_percentage: 50, current_usage: { input_tokens: 1000 } } };
+  try {
+    writeContextSnapshot(file, { context_window: { current_usage: null } });
+    assert.equal(readContextSnapshot(file), null, 'nothing is claimed before the first reply');
+    for (const empty of [{ current_usage: null, used_percentage: 50, total_input_tokens: 1000 }, { current_usage: { input_tokens: 0 } }, { total_input_tokens: 0, used_percentage: null }]) {
+      writeContextSnapshot(file, full);
+      writeContextSnapshot(file, { context_window: empty });
+      assert.equal(contextLabel(readContextSnapshot(file)), 'ctx reset', JSON.stringify(empty));
+    }
+    writeContextSnapshot(file, full);
+    assert.equal(contextLabel(readContextSnapshot(file)), 'ctx 50% · 1k');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
