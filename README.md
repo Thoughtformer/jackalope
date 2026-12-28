@@ -22,7 +22,7 @@
 - **See what each agent has left.** Usage bars per agent, a context window meter with Compact and New session, and a distinct sound and glow when one finishes or needs you.
 - **A team, not a pile of terminals.** Give agents roles with backups. An agent under 5% quota is skipped and a plain *Why* line explains each choice. A searchable per-project record shows who did what.
 - **Check the work.** Run one task in several agents in isolated Git worktrees, verify each with your own command, and apply the winner. Guards block protected paths, out-of-scope edits, failed checks and obvious secrets.
-- **Guided setup and workflows.** An Engineering loop with a local evidence gate, and optional skill packs you tick yourself: [mattpocock/skills](https://github.com/mattpocock/skills) and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (third-party, MIT) and the fifteen-skill Jackalope suite ([Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills), [test results](https://github.com/Thoughtformer/jackalope-skills/blob/main/evals/RESULTS.md)). Nothing is installed without your approval.
+- **Guided setup and workflows.** An Engineering loop with a local evidence gate, and optional skill packs you tick yourself: [mattpocock/skills](https://github.com/mattpocock/skills) and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (third-party, MIT) and the seventeen-skill Jackalope suite ([Thoughtformer/jackalope-skills](https://github.com/Thoughtformer/jackalope-skills), [test results](https://github.com/Thoughtformer/jackalope-skills/blob/main/evals/RESULTS.md)). Nothing is installed without your approval. A [recommended workflow](kit/templates/recommended-workflow.md) combines the three.
 - **Yours and local.** Zero npm dependencies, loopback only, 15 themes, and version history that keeps common secret files out of the first commit.
 
 > **Limits:** the workflow and evidence gate are advisory and their records are self-reported. The gate does not stop an agent from running `git` itself. "Checked" for third-party skill packs means popularity, license and hooks, not a security audit.
@@ -34,7 +34,7 @@ A **Range** is a project folder with its own layout. A **Dogie** is a running ag
 1. Open the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest) and download `jackalope-v0.5.1-win-x64.zip` and `SHA256SUMS.txt`.
 2. Verify the checksum (`Get-FileHash .\jackalope-v*-win-x64.zip -Algorithm SHA256`) against `SHA256SUMS.txt`.
 3. Extract the ZIP and double-click `Jackalope.Desktop.exe` (Node.js is bundled). The build is unsigned, so SmartScreen may ask for **More info, Run anyway**.
-4. On the Welcome screen choose **I'm new - help me set up**.
+4. Answer the four first-run questions: your project, your agents, any web chats and a layout.
 5. **Updating later:** One-click in-app updates (**Update now** → Ed25519 signature + SHA-256 verification → **Restart to update**) start with updates **after v0.5.0** on Windows ZIP installs (never automatic; git clones keep `git pull`). Users on **v0.4.0** update to the latest version by hand (back up `.jackalope` and extract the new ZIP over the same folder) or reinstall.
 
 Already have Jackalope? See [Update an existing install](#update-an-existing-install).

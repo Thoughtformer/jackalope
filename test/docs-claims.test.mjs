@@ -15,7 +15,7 @@ const skillNames = readdirSync(join(root, 'kit/skill-suite/skills'), { withFileT
   .sort();
 const paneKinds = [...(/const paneKinds = new Set\(\[([^\]]+)\]\)/.exec(workbench)?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
 const themeNames = Object.values(presets).map((entry) => entry.name);
-const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen'];
+const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen'];
 
 function section(source, heading) {
   const start = source.indexOf(heading);

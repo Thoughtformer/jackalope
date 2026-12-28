@@ -17,6 +17,8 @@
 | scout | Which model or agent should do which job | `/jackalope:scout` | `$scout` | `/scout` |
 | t3l | Get every agent to carry on after a restart | `/jackalope:t3l` | `$t3l` | `/t3l` |
 | almanac | What has made orchestration better or worse | `/jackalope:almanac` | `$almanac` | `/almanac` |
+| uiux-recall | Design with what worked in earlier projects | `/jackalope:uiux-recall` | `$uiux-recall` | `/uiux-recall` |
+| uiux-improve | Catalog the design decisions that made things better | `/jackalope:uiux-improve` | `$uiux-improve` | `/uiux-improve` |
 
 In any agent you can also just ask in words ("run trailhead"). Local models run through Codex. MIT.
 
