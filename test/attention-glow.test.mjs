@@ -5,6 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
+import { spawnSync } from 'node:child_process';
+import { herdrExecutable } from '../src/terminal-backends.mjs';
+
+// The shell prompt these tests wait for comes from the hc terminal engine; CI runners do not have it.
+const needsTerminalEngine = process.platform !== 'win32' ? 'Windows only'
+  : spawnSync(herdrExecutable(), ['--version'], { windowsHide: true }).status !== 0 && 'hc is not installed';
 
 const stubNode = () => ({
   style: { setProperty() {} },
@@ -49,6 +55,8 @@ async function withApp(fn) {
   try {
     browser = await browserSession(join(dir, 'edge'));
     const { cdp, evaluate, wait, clickElement, type, key } = browser;
+    // CI runners have animations turned off, which makes Edge report reduced motion.
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await cdp('Emulation.setDeviceMetricsOverride', { width: 960, height: 720, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url: runtime.bootstrapUrl });
     await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
@@ -143,7 +151,7 @@ test('attention glow CSS paints pane, grouped pane, Dogie, and hidden tab with t
   });
 });
 
-test('ui-tools toggles data-attention on pane, Dogie row, and grouped tab and clears it', { skip: process.platform !== 'win32' }, async () => {
+test('ui-tools toggles data-attention on pane, Dogie row, and grouped tab and clears it', { skip: needsTerminalEngine }, async () => {
   await withApp(async ({ evaluate, clickElement, type, key }) => {
     await waitFor(evaluate, `Boolean(document.querySelector("${visibleTerminal} .xterm-rows")?.textContent?.match(/PS .+>/))`, 'shell prompt');
     await typeLine({ clickElement, type, key }, 'claude');

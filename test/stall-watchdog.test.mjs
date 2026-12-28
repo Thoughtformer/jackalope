@@ -1,4 +1,10 @@
 import { isAgentProcessing, nextOutputStreak, shouldAlertNeedsYou } from '../public/pane-terminal-detect.mjs';
+import { spawnSync } from 'node:child_process';
+import { herdrExecutable } from '../src/terminal-backends.mjs';
+
+// The shell prompt these tests wait for comes from the hc terminal engine; CI runners do not have it.
+const needsTerminalEngine = process.platform !== 'win32' ? 'Windows only'
+  : spawnSync(herdrExecutable(), ['--version'], { windowsHide: true }).status !== 0 && 'hc is not installed';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -112,7 +118,7 @@ test('stallDecision resets when new output arrives after a nudge', () => {
   );
 });
 
-test('the stall watchdog only alerts; it never types into a terminal', { skip: process.platform !== 'win32' }, async () => {
+test('the stall watchdog only alerts; it never types into a terminal', { skip: needsTerminalEngine }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jackalope-stall-watchdog-'));
   const workspaceRoot = join(dir, 'workspace');
   const stateDirectory = join(dir, 'state');

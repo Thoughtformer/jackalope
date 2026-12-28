@@ -265,7 +265,7 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'defau
   };
 }
 
-/** Record that the user left the Git step with Next while Git is still missing. */
+/** Record that the user left the Git step with Next while Git is still missing. @param {any} state */
 export function skipGitStep(state) {
   if (!state?.showGitStep || state.gitAvailable) return;
   state.gitSkipped = true;

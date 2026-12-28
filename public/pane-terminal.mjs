@@ -11,6 +11,7 @@ import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt
   shouldAlertNeedsYou,
 } from './pane-terminal-detect.mjs';
 
+/** @param {boolean} ok */
 function noteJackalopeContact(ok) {
   let banner = document.getElementById('lost-contact-banner');
   if (!banner) {
@@ -26,6 +27,7 @@ function noteJackalopeContact(ok) {
   banner.hidden = fails < 3;
 }
 
+/** @param {any} error */
 function isLostContactError(error) {
   const text = String(error?.message || error || '');
   return error?.name === 'TypeError' || /Failed to fetch|NetworkError|ECONNREFUSED|Missing or invalid workspace token/i.test(text);

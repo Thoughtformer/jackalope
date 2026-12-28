@@ -5,6 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
+import { spawnSync } from 'node:child_process';
+import { herdrExecutable } from '../src/terminal-backends.mjs';
+
+// The shell prompt these tests wait for comes from the hc terminal engine; CI runners do not have it.
+const needsTerminalEngine = process.platform !== 'win32' ? 'Windows only'
+  : spawnSync(herdrExecutable(), ['--version'], { windowsHide: true }).status !== 0 && 'hc is not installed';
 
 const stubNode = () => ({
   style: { setProperty() {} },
@@ -105,7 +111,7 @@ test('renderDogies signature changes whenever either toggle flips even with no e
   assert.equal(unique.size, 4);
 });
 
-test('preferences toggles show Dogie run time and agent-hours immediately on input', { skip: process.platform !== 'win32' }, async () => {
+test('preferences toggles show Dogie run time and agent-hours immediately on input', { skip: needsTerminalEngine }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jackalope-dogies-toggles-'));
   const workspaceRoot = join(dir, 'workspace');
   const stateDirectory = join(dir, 'state');

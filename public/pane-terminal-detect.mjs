@@ -222,7 +222,7 @@ export function extractModelChangePrompt(text) {
   return match ? match[0].replace(/\s+/g, ' ').trim() : '';
 }
 
-/** An answered MODEL CHANGE stays quiet until a different question appears. */
+/** An answered MODEL CHANGE stays quiet until a different question appears. @param {string} text @param {string} [answered] */
 export function modelChangeStillOpen(text, answered) {
   const current = extractModelChangePrompt(text);
   if (!current) return false;
@@ -234,6 +234,10 @@ export function stripModelChangePrompt(text) {
   return String(text ?? '').replace(MODEL_CHANGE_RE, '');
 }
 
+/**
+ * @param {string} text
+ * @param {{ agent?: string, attentionPattern?: RegExp | null, agentPatterns?: RegExp[] }} [options]
+ */
 export function matchesNeedsYouPrompt(text, { agent, attentionPattern = null, agentPatterns = [] } = {}) {
   if (typeof text !== 'string' || !text.trim()) return false;
   for (const pattern of DEFAULT_NEEDS_YOU_PATTERNS) {
