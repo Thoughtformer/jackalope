@@ -11,6 +11,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - A terminal left over from an earlier window no longer makes new agent terminals fail to start in the limited shell; the new terminal takes the next free name.
 
 ### Changed
+- The Tasks screen lists every task and result, grouped by what needs you, what is in progress and the day it finished, and updates when a result arrives. Its Skills section is gone.
 - Usage bars are one solid color that shifts through the selected theme's colors as the usage runs out.
 
 ### Added
