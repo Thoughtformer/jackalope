@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { BROWSER_LABELS as browserLabels, BROWSER_PATHS as browserPaths, findBrowserExecutable } from './browser-path.mjs';
 import { createControl } from './control.mjs';
 import { acquireInstanceLock } from './instance-lock.mjs';
 import { loadTrustedRegistry } from './agent-registry.mjs';
@@ -30,13 +31,6 @@ const chatUrls = new Map([
   ['claude', 'https://claude.ai/new'], ['grok', 'https://grok.com/'],
   ['gemini', 'https://gemini.google.com/app'], ['chatgpt', 'https://chatgpt.com/'],
 ]);
-const browserPaths = new Map([
-  ['edge', 'Microsoft/Edge/Application/msedge.exe'],
-  ['chrome', 'Google/Chrome/Application/chrome.exe'],
-  ['brave', 'BraveSoftware/Brave-Browser/Application/brave.exe'],
-  ['chromium', 'Chromium/Application/chrome.exe'],
-]);
-const browserLabels = { brave: 'Brave', chrome: 'Chrome', edge: 'Edge', chromium: 'Chromium' };
 const extensionPages = { chrome: 'chrome://extensions', edge: 'edge://extensions' };
 const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
 const providerRoles = new Map([['claude', 'reviewer'], ['grok', 'scout'], ['gemini', 'researcher'], ['chatgpt', 'reviewer']]);
@@ -143,8 +137,7 @@ async function defaultBrowser() {
 }
 
 function browserExecutable(browser) {
-  return [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA]
-    .filter(Boolean).map((directory) => join(directory, browserPaths.get(browser))).find(existsSync);
+  return findBrowserExecutable({ browser, allowMissing: true });
 }
 
 async function closeProfileProcesses(profile) {
@@ -415,7 +408,8 @@ export async function startWorkspace({
     }
     return out;
   };
-  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true });
+  const cliAppRoot = existsSync(join(appRoot, 'bin', 'jackalope.mjs')) ? appRoot : root;
+  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, appRoot: cliAppRoot, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true });
   const running = new Map();
   const openingProfiles = new Set();
   let closePromise;

@@ -9,6 +9,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { CoreStream, kind } from './core-stream.mjs';
+import { ensureCliShim, powershellTerminalBootstrap, prependPathEnv } from './cli-shim.mjs';
 import { browserSession } from './test-browser.mjs';
 import { GIT_MISSING_MESSAGE, getGitCapability, git, hasOwnRepository, initVersionHistory, isPrivateSegment, requireGitAvailable } from './git-workspace.mjs';
 import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mjs';
@@ -395,8 +396,8 @@ function sanitizedEnv(extra = {}) {
   return env;
 }
 
-async function startPipeTerminal(root, shell, args, log) {
-  const child = spawn(shell, windows ? [...args, '-Command', '-'] : args, { cwd: root, env: sanitizedEnv(), windowsHide: true });
+async function startPipeTerminal(root, shell, args, log, env = sanitizedEnv()) {
+  const child = spawn(shell, windows ? [...args, '-Command', '-'] : args, { cwd: root, env, windowsHide: true });
   const session = { transport: 'pipe', format: 'text', active: true, log };
   recordOutput(child, log);
   await once(child, 'spawn');
@@ -606,7 +607,7 @@ async function createPreview(path, directory, mode, entry) {
 
 const STAGE_SKILLS = ['grill-with-docs', 'to-spec', 'to-tickets', 'handoff', 'improve-codebase-architecture'];
 
-export function createWorkbench({ root, stateDirectory, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null }) {
+export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cliShimBaseDir, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -1815,18 +1816,31 @@ export function createWorkbench({ root, stateDirectory, getJobs = () => [], getU
         }
       }
 
+      const shim = ensureCliShim({
+        ...(appRoot ? { appRoot } : {}),
+        ...(cliNodePath ? { nodePath: cliNodePath } : {}),
+        ...(cliShimBaseDir ? { baseDir: cliShimBaseDir } : {}),
+        projectRoot: folder.path,
+      });
+      const baseEnv = sanitizedEnv();
+      const terminalEnv = prependPathEnv(baseEnv, shim.shimDir);
+      const currentPath = baseEnv[Object.keys(baseEnv).find((k) => k.toLowerCase() === 'path') ?? 'PATH'] ?? '';
       const posixShell = process.env.SHELL && isAbsolute(process.env.SHELL) && existsSync(process.env.SHELL) ? process.env.SHELL : '/bin/sh';
       const shell = windows ? 'pwsh.exe' : posixShell;
       const args = windows ? ['-NoLogo', '-NoProfile'] : [];
-      const interactiveArgs = windows && predictions === false
-        ? [...args, '-NoExit', '-Command', 'try { Set-PSReadLineOption -PredictionSource None -ErrorAction Stop } catch {}']
+      const interactiveArgs = windows
+        ? [...args, '-NoExit', '-Command', powershellTerminalBootstrap(shim.shimDir, { basePath: currentPath, disablePredictions: predictions === false })]
         : args;
+      const herdrShell = !windows && existsSync('/usr/bin/env') ? '/usr/bin/env' : shell;
+      const herdrArgs = !windows && herdrShell === '/usr/bin/env'
+        ? [`PATH=${terminalEnv.PATH ?? shim.shimDir}`, shell, ...interactiveArgs]
+        : interactiveArgs;
       const log = sessionLog(true);
       const starting = (async () => {
         const session = startTerminal
-          ? await startTerminal({ cwd: folder.path, shell, args: interactiveArgs, log, cols, rows, terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode })
-          : await startHerdrTerminal(folder.path, shell, interactiveArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode }).catch(() =>
-            startPipeTerminal(folder.path, shell, args, log));
+          ? await startTerminal({ cwd: folder.path, shell, args: interactiveArgs, env: terminalEnv, shimDir: shim.shimDir, log, cols, rows, terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode })
+          : await startHerdrTerminal(folder.path, herdrShell, herdrArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode }).catch(() =>
+            startPipeTerminal(folder.path, shell, args, log, terminalEnv));
         const id = randomUUID();
         sessions.set(id, Object.assign(session, {
           id,
