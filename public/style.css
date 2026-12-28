@@ -2559,39 +2559,47 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .team-mode-switch strong { flex: none; white-space: nowrap; }
 .team-mode-switch span { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--muted); line-height: 1.35; }
 
-.stage-dialog { max-width: 720px; width: min(720px, calc(100vw - 24px)); }
+.stage-dialog { max-width: 760px; width: min(760px, calc(100vw - 24px)); padding: 0; background: var(--background); color: var(--ink); }
 .stage-off-notice { margin: 6px 0 10px; padding: 6px 10px; border: 1px solid var(--attention); border-radius: 6px; background: var(--surface); color: var(--attention); font-size: 12px; }
-.stage-skill-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 12px; color: var(--muted); }
-.stage-skill-versions strong { color: var(--ink); }
-.stage-skills-section, .stage-tasks-section { margin-top: 10px; }
-.stage-skills-section h4, .stage-tasks-section h4 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-.stage-hint { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
-.stage-skill-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
-.tasks-pane-body { flex: 1; min-height: 0; overflow: auto; padding: 0 10px 8px; }
+.stage-tasks-section { margin: 0; }
+.stage-hint { margin: 0; padding: 12px 14px; font-size: 12px; color: var(--muted); }
+.tasks-pane-body { flex: 1; min-height: 0; overflow: auto; padding: 0; background: var(--background); }
+.stage-bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--background); }
+.stage-bar h3 { margin: 0; font-size: 14px; }
+.stage-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.stage-actions { display: flex; gap: 4px; }
+.stage-tab { border: 1px solid transparent; border-radius: 999px; padding: 3px 10px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.stage-tab:hover { color: var(--ink); border-color: var(--line); }
+.stage-tab[aria-pressed="true"] { background: var(--surface-raised); color: var(--phosphor); }
+.stage-tasks-section h4.stage-group { margin: 0; padding: 14px 14px 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .stage-list { list-style: none; margin: 0; padding: 0; }
-.stage-item { --tone: var(--muted); position: relative; padding-left: 16px; border-bottom: 1px solid var(--line); }
-.stage-item::before { content: ''; position: absolute; left: 2px; top: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
-.stage-tone-ok, .stage-tone-ready { --tone: var(--phosphor); }
+.stage-item { --tone: var(--muted); border-bottom: 1px solid var(--line); }
+.stage-tone-ok { --tone: var(--phosphor); }
+.stage-tone-ready { --tone: var(--phosphor-bright); }
 .stage-tone-need, .stage-tone-stale { --tone: var(--attention); }
 .stage-tone-fail { --tone: var(--problem); }
-.stage-task-card { border: 0; margin: 0; padding: 7px 0; }
-.stage-task-card[open] { padding-bottom: 12px; }
-.stage-task-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; cursor: pointer; list-style: none; color: var(--ink); }
+.stage-task-card { border: 0; margin: 0; padding: 0; }
+.stage-task-head { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 14px; cursor: pointer; list-style: none; color: var(--ink); }
 .stage-task-head::-webkit-details-marker { display: none; }
-.stage-task-text { display: grid; min-width: 0; font-size: 13px; }
+.stage-task-head::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
+.stage-task-head:hover { background: var(--surface); }
+.stage-task-card[open] { background: var(--surface); }
+.stage-task-card > :not(summary) { margin: 0 14px 8px 32px; }
+.stage-task-card[open] > :last-child { padding-bottom: 10px; }
+.stage-task-text { display: grid; min-width: 0; font-size: 14px; }
 .stage-task-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stage-task-facts { display: grid; justify-items: end; font-size: 11px; color: var(--muted); }
+.stage-task-facts { display: grid; justify-items: end; font-size: 12px; color: var(--muted); }
 .stage-when { font-variant-numeric: tabular-nums; }
-.stage-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
-.stage-tab { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
-.stage-tab[aria-pressed="true"] { border-color: var(--phosphor); color: var(--ink); }
-.stage-tasks-section h4.stage-group { margin: 12px 0 2px; }
 .stage-line { color: var(--muted); font-size: 12px; }
+.stage-summary { font-size: 13px; color: var(--ink); }
+.stage-full > summary { display: inline-block; list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 5px; padding: 3px 10px; font-size: 12px; color: var(--ink); }
+.stage-full > summary::-webkit-details-marker { display: none; }
+.stage-full[open] > summary { margin-bottom: 6px; }
 .stage-events { list-style: none; margin: 6px 0; padding: 0 0 0 8px; border-left: 2px solid var(--line); font-size: 11px; color: var(--muted); }
 .stage-older, .stage-extras { border: 0; margin-top: 10px; padding: 0; }
 .stage-older > summary, .stage-extras > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .stage-meta { font-size: 12px; color: var(--muted); }
-.stage-badge { margin-left: auto; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--line); }
+.stage-badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--line); }
 .stage-badge-ok { color: var(--phosphor-ink); background: var(--phosphor); border-color: var(--phosphor); }
 .stage-badge-fail { color: var(--problem); border-color: var(--problem); }
 .stage-badge-muted { color: var(--muted); }
@@ -2644,3 +2652,4 @@ dialog.first-run:focus { outline: none; }
 .first-run-picture-solo { grid-template-columns: 2fr 1fr; }
 .first-run-picture-empty i { background: none; border: 1px dashed var(--line-strong); }
 .first-run-foot { display: flex; gap: 8px; }
+.stage-task-card > .stage-badge { display: none; }
