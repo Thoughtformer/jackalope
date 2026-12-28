@@ -4,10 +4,12 @@ import { mkdirSync, mkdtempSync, openSync, closeSync, rmSync, writeFileSync } fr
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { defaultAgentRegistry, isValidConversationId, loadAgentRegistry } from '../src/agent-registry.mjs';
 import { startWorkspace } from '../src/server.mjs';
+import { herdrExecutable, sessionLog, startHerdrTerminal } from '../src/terminal-backends.mjs';
 import { browserSession } from '../src/test-browser.mjs';
 import { createWorkbench, verifyCodexLockOwner } from '../src/workbench.mjs';
 import { assignAgentTerminalsToPlaceholders } from '../public/pane-tree.mjs';
@@ -626,4 +628,17 @@ test('headless Edge UI: no agent launches on load; failed adopt keeps agent + id
       await runtime.close();
     }
   });
+});
+
+const noHc = process.platform !== 'win32' ? 'Windows only'
+  : spawnSync(herdrExecutable(), ['--version'], { windowsHide: true }).status !== 0 && 'hc is not installed';
+
+// Real hc: its `run` reply has no process id, and Codex capture needs one.
+test('a started terminal knows its shell process id', { skip: noHc, timeout: 30000 }, async () => {
+  const session = await startHerdrTerminal(tmpdir(), 'pwsh.exe', ['-NoLogo', '-NoProfile'], sessionLog(), 80, 24);
+  try {
+    assert.ok(Number.isSafeInteger(session.shellPid) && session.shellPid > 0);
+  } finally {
+    await session.stop();
+  }
 });

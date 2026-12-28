@@ -130,7 +130,9 @@ export async function startHerdrTerminal(root, shell, args, log, cols, rows, { t
   const target = await callHerdr(['run', '--bg', '--json', '--no-parent', '--no-notify', '--name', name, ...labels, '--cwd', root, '--', shell, ...args]);
   const address = target.address;
   if (typeof address !== 'string' || !/^t[a-z0-9]+$/i.test(address)) throw new Error('Herdr did not return an owned local terminal.');
-  return attachHerdrSession({ name, address, target, log, cols, rows, adopted: false });
+  // The `run` reply has no process id, and Codex conversation capture needs it.
+  const record = await callHerdr(['get', '--json', address]).catch(() => ({}));
+  return attachHerdrSession({ name, address, target: { ...target, ...record }, log, cols, rows, adopted: false });
 }
 
 // Take over an orphaned terminal. Writing our pid into the owner label is what claims it;
