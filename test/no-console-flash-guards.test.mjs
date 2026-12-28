@@ -15,6 +15,12 @@ const WINDOWS_HIDE_EXCEPTIONS = [
     match: /spawn\(executable,\s*fullArgs,/,
     reason: 'Launches the GUI chat browser (Edge/Chrome/Brave/Chromium) whose top-level window must be visible for docking.',
   },
+  {
+    file: 'src/workbench-files.mjs',
+    fn: 'spawn',
+    match: /windowsHide: !windows, windowsVerbatimArguments: windows/,
+    reason: 'Opens File Explorer, whose window is the point of the action.',
+  },
 ];
 
 async function collectMjsFiles(dir) {
