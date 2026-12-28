@@ -21,7 +21,7 @@ Nothing leaves your computer except requests to the AI tools you choose, GitHub 
 
 Pick what matches how you want to work — Jackalope never forces a workflow or a multi-agent setup:
 
-- **Start a brand-new project or open an existing folder:** Click **+** beside **Ranges** → choose **New project** or **Open existing**. After setup, read the **next-step recommendation card** (it suggests one skill and waits for you; nothing runs automatically). See [New project, next-step recommendations, and the fifteen Jackalope skills](#new-project-next-step-recommendations-and-the-fifteen-jackalope-skills).
+- **Start a brand-new project or open an existing folder:** Click **+** beside **Ranges** → choose **New project** or **Open existing**. After setup, read the **next-step recommendation card** (it suggests one skill and waits for you; nothing runs automatically). See [New project, next-step recommendations, and the seventeen Jackalope skills](#new-project-next-step-recommendations-and-the-seventeen-jackalope-skills).
 - **Just use terminals, files, and chats with no workflow at all:** Leave **Orchestration** off (in the Dogies sidebar or **Project team**), pick the `focus` or `flow-state` layout, and use any pane you like. See [Layouts](#11-layouts).
 - **Work alone with one AI agent:** Assign that agent in **Project team** (or skip team setup). If you use the Engineering loop, a one-agent team can pass review in a fresh session with `jackalope gate review <id> --by <agent> --standards pass --spec pass --self`. See [Engineering loop and evidence gate](#25-engineering-loop-and-evidence-gate).
 - **Work with several agents (with backups and side-by-side compare):** Open **Project team → Use recommended team → Save → Muster team**, or open a **Compare** pane to run 2–4 agents on the same task in isolated Git copies. See [The team template (roles and workflow)](#7-the-team-template-roles-and-workflow) and [Roles, backups and lean mode](#24-roles-backups-and-lean-mode).
@@ -384,6 +384,20 @@ A skill is a small set of instructions that teaches an AI helper how to handle a
 
 ---
 
+### Skill guides
+| Pack | Start here | Best for |
+|---|---|---|
+| **Jackalope** (ours) | `trailhead`: it names the next step | The path from idea to shipped, one skill per step, and team handoffs |
+| **[Matt Pocock's](https://github.com/mattpocock/skills)** | `ask-matt`; run `setup-matt-pocock-skills` once per project | Craft inside a step: `tdd`, `diagnosing-bugs`, `prototype`, `research`, `grilling`, `codebase-design`, `pr` |
+| **[pstack](https://github.com/cursor/plugins/tree/main/pstack)** (Lauren Tan) | `poteto-help` | Extra rigor when the risk is worth the cost: `arena`, `interrogate`, `blast-radius`, `unslop` |
+
+### Recommended workflow
+**Jackalope leads, Pocock supplies the craft, pstack is called in by you.** Ours replaces their spec, ticket, review and retro skills, so no step is done twice. pstack's `poteto-mode` and `swarm` and Pocock's `implement-spec` run their own teams; do not run them beside Jackalope orchestration.
+
+`trailhead` → `roundup` → `tracker` → `blaze` → `uiux-recall` + `antlers` (anything people see) → `tdd` → run it for real → `showdown` → `pr` → `campfire`
+
+A fill-in copy with who does what and a worked example is in [kit/templates/recommended-workflow.md](../kit/templates/recommended-workflow.md). Copy it into your project and edit it.
+
 ## 17. Controls that unlock after an agent is detected
 
 When 0 agents are detected on your computer, agent-dependent controls (**Library → Skills**, **Library → Workflows**, **Compare**, **Accounts → Routing**, and **Dogies** actions) stay disabled with a plain note: *"Install at least one agent to use this. You can do that in Settings > Agents."*
@@ -568,11 +582,11 @@ The pack's user-only skills (`grill-with-docs`, `to-spec`, `to-tickets`, `handof
 - **Gemini CLI:** pstack is left out because its `tdd` and `teach` skills would overwrite Matt Pocock's.
 - **From a terminal:** `jackalope skills install` installs all packs; add names to choose, for example `jackalope skills install jackalope pstack`.
 
-### New project, next-step recommendations, and the fifteen Jackalope skills
+### New project, next-step recommendations, and the seventeen Jackalope skills
 - **New project:** Click **+** beside **Ranges** to choose **Open existing** or **New project** (project name plus parent folder picker). Creating a new project makes the folder, registers it as a Range, starts Git version history, and runs project onboarding. Names containing path separators, `..`, reserved Windows device names, or trailing dots/spaces are rejected, and non-empty existing folders are never reused.
 - **Version history leaves secrets out:** Starting version history and committing changes exclude private/secret files (such as `.env*`, private keys, and local agent state) instead of committing them to Git.
 - **Next-step recommendation card:** Right after onboarding, Jackalope inspects the folder read-only and shows one dismissible card naming what was found, the recommended skill, why, what you approve before it acts, and how to call it (`/jackalope:<skill>` in Claude Code, `$<skill>` in Codex, `/<skill>` in others). Nothing runs automatically.
-- **The fifteen Jackalope skills (`Thoughtformer/jackalope-skills`):**
+- **The seventeen Jackalope skills (`Thoughtformer/jackalope-skills`):**
   - `blaze`: a short spec and ordered task files, with your approval at each.
   - `tracker`: how code works or why, with cited evidence.
   - `showdown`: a review that runs things and labels each finding proven or suspected.
@@ -589,6 +603,8 @@ The pack's user-only skills (`grill-with-docs`, `to-spec`, `to-tickets`, `handof
   - `scout`: compares the models and agents you have and proposes who should do which job.
   - `t3l`: gets every agent to carry on after a restart, reboot or usage reset.
   - `almanac`: the orchestrator records what made teamwork better or worse across projects, and you decide what becomes a rule.
+  - `uiux-recall`: before any design work, reads the decisions that made earlier projects better.
+  - `uiux-improve`: mines project history for those decisions and keeps them in your private almanac folder.
 
 | Agent | Skills | Team roles | Tested |
 |---|---|---|---|

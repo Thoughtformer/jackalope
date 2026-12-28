@@ -15,6 +15,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - Usage bars are one solid color that shifts through the selected theme's colors as the usage runs out.
 
 ### Added
+- Two skills, `uiux-recall` and `uiux-improve`: a private cross-project library of the design decisions that made things better, read before any new design.
 - A new first run: four full-window questions (project, agents, web chats, layout), then the workbench opens already set up. The longer setup stays in Settings.
 - Grok Build usage bars, read from `grok usage --json`.
 - An optional **Scout** team role for live web and X research.
