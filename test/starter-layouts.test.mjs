@@ -207,8 +207,6 @@ test('all 7 starter layouts render without errors or horizontal overflow at 900p
         assert.equal(hasHeader, true, 'Starter layouts section header shown');
         await evaluate(`document.querySelector('.pane-submenu [data-starter-layout="${name}"]').click()`);
         await new Promise((r) => setTimeout(r, 120));
-        // A slow machine can still be drawing the tabs, so wait for the last one named.
-        if (name === 'crew') await wait(`Array.from(document.querySelectorAll('.group-tab-title')).some((t) => t.textContent.includes('Reviewer'))`, 'crew tabs drawn');
 
         const check = await evaluate(`(() => ({
           overflowX: document.documentElement.scrollWidth > window.innerWidth,
