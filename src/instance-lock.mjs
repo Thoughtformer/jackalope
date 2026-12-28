@@ -35,10 +35,10 @@ function pidReused(owner) {
       const output = execFileSync('powershell.exe', [
         '-NoProfile', '-NonInteractive', '-Command',
         `(Get-Process -Id ${owner.pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`,
-      ], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+      ], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
       processStarted = Date.parse(output.trim());
     } else {
-      const output = execFileSync('ps', ['-o', 'etimes=', '-p', String(owner.pid)], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+      const output = execFileSync('ps', ['-o', 'etimes=', '-p', String(owner.pid)], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
       const seconds = Number(output.trim());
       if (!Number.isFinite(seconds)) return false;
       processStarted = Date.now() - seconds * 1000;

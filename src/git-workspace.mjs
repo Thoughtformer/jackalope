@@ -217,7 +217,7 @@ function withConfig(env, settings) {
 
 // The config git would read in this repository and in every checked-out submodule below it.
 function listConfig(executable, prefix, options, inSubmodule = false) {
-  const read = (args) => spawnSync(executable, [...prefix, ...args], { ...options, maxBuffer: 50 * 1024 * 1024 });
+  const read = (args) => spawnSync(executable, [...prefix, ...args], { ...options, windowsHide: true, maxBuffer: 50 * 1024 * 1024 });
   const listed = read(['config', '--list', '--show-scope', '--includes', '-z']);
   if (listed.error || listed.status !== 0) return { failed: listed };
   const fields = listed.stdout.split('\0');
@@ -267,7 +267,7 @@ export function git(cwd, args, { maxBuffer = 256000 } = {}) {
   }
   const rest = args.slice(at + 1);
   if (['diff', 'show', 'log'].includes(command)) rest.unshift('--no-ext-diff', '--no-textconv');
-  return spawnSync(executable, [...prefix, ...args.slice(at, at + 1), ...rest], { ...options, env, maxBuffer });
+  return spawnSync(executable, [...prefix, ...args.slice(at, at + 1), ...rest], { ...options, env, maxBuffer, windowsHide: true });
 }
 
 function failure(message) {

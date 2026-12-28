@@ -1156,12 +1156,18 @@ export function checkGate(root, id, { readOnly = false } = {}) {
 
   const record = readGateRecord(root, id);
   const currentDiffHash = computeDiffHash(root, task.ownedPaths);
-  const profile = loadProjectProfile(root);
-  const resolved = resolveTeam({ profile });
-  const distinct = new Set([
-    ...(profile.agents ?? []).map((a) => canonicalReviewAgent(a)),
-    ...Object.values(resolved).flatMap((r) => [r.agent, r.backup]).map((a) => (a ? canonicalReviewAgent(a) : '')),
-  ].filter(Boolean));
+  let resolved = {};
+  let distinct = new Set();
+  try {
+    const profile = loadProjectProfile(root);
+    resolved = resolveTeam({ profile });
+    distinct = new Set([
+      ...(profile.agents ?? []).map((a) => canonicalReviewAgent(a)),
+      ...Object.values(resolved).flatMap((r) => [r.agent, r.backup]).map((a) => (a ? canonicalReviewAgent(a) : '')),
+    ].filter(Boolean));
+  } catch (error) {
+    reasons.push(`Cannot read the team settings: ${error.message}`);
+  }
 
   // 2b. Unowned tracked changes are hashed and named, not refused.
   if (task.ownedPaths.length > 0 && hasOwnRepository(root)) {
