@@ -10,9 +10,15 @@ const VALID_MODES = new Set(['cli', 'manual']);
 const VALID_PROTOCOLS = new Set(['pty', 'json-stream', 'acp', 'manual']);
 const VALID_HEADLESS_PROMPTS = new Set(['stdin', 'arg']);
 const VALID_HEADLESS_OUTPUTS = new Set(['text', 'codex-jsonl', 'agy-jsonl']);
+const VALID_SESSION_STRATEGIES = new Set(['assign', 'codex-jsonl', 'agy-db']);
+const VALID_CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PLACEHOLDER_PATTERN = /\{[^}]*\}/;
 const MAX_HEADLESS_ARGS = 40;
 const MAX_ARG_LENGTH = 200;
+
+export function isValidConversationId(id) {
+  return typeof id === 'string' && VALID_CONVERSATION_ID.test(id);
+}
 
 export function quotaPathValue(value, path) {
   return path.split('.').reduce((current, key) => current != null && Object.hasOwn(Object(current), key) ? current[key] : undefined, value);
@@ -126,6 +132,28 @@ function validateAutoApprove(raw, agentId) {
   };
 }
 
+function validateSessionBlock(raw, agentId) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`Agent "${agentId}" session block must be an object.`);
+  }
+  const strategy = raw.strategy;
+  if (typeof strategy !== 'string' || !VALID_SESSION_STRATEGIES.has(strategy)) {
+    throw new Error(`Agent "${agentId}" has invalid session strategy: ${strategy}`);
+  }
+  const newArgs = raw.newArgs === undefined ? [] : validateStringArray(raw.newArgs, 'session.newArgs', '{session}');
+  const resumeArgs = validateStringArray(raw.resumeArgs, 'session.resumeArgs', '{session}');
+  if (newArgs.length > 10 || resumeArgs.length > 10) {
+    throw new Error(`Agent "${agentId}" session args exceed 10 entries.`);
+  }
+  if (strategy === 'assign' && !newArgs.includes('{session}')) {
+    throw new Error(`Agent "${agentId}" session.newArgs must include "{session}" for assign strategy.`);
+  }
+  if (!resumeArgs.includes('{session}')) {
+    throw new Error(`Agent "${agentId}" session.resumeArgs must include "{session}".`);
+  }
+  return { strategy, newArgs, resumeArgs };
+}
+
 function validateNeedsYouPatterns(raw, agentId) {
   if (!Array.isArray(raw) || raw.length > 20) {
     throw new Error(`Agent "${agentId}" needsYouPatterns must be an array of at most 20 patterns.`);
@@ -212,6 +240,7 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
   let fingerprint = null;
   let readOnlyEnforcement = null;
   let autoApprove = null;
+  let session = null;
   let needsYouPatterns = [];
   if (source !== 'project') {
     try {
@@ -219,6 +248,11 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
         autoApprove = validateAutoApprove(raw.autoApprove, id);
       }
     } catch (error) { if (strict) throw error; onInvalid?.('autoApprove', error); }
+    try {
+      if (raw.session !== undefined && raw.session !== null) {
+        session = validateSessionBlock(raw.session, id);
+      }
+    } catch (error) { if (strict) throw error; onInvalid?.('session', error); }
     try {
       if (raw.needsYouPatterns !== undefined && raw.needsYouPatterns !== null) {
         needsYouPatterns = validateNeedsYouPatterns(raw.needsYouPatterns, id);
@@ -278,6 +312,7 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
     fingerprint,
     readOnlyEnforcement,
     autoApprove,
+    session,
     needsYouPatterns,
     source,
   };
@@ -313,8 +348,8 @@ function readManifestDir(directory, target, invalid, { strict = false, allowHead
       if (source === 'project') {
         validateAgentManifest(parsed, { strict: false, allowHeadless: true, source: 'user', onInvalid });
         const existing = target.get(manifest.id);
-        const protectedAgent = existing && (existing.headless || existing.quota || ['codex', 'agy'].includes(existing.id));
-        const protectedProvider = !protectedAgent && [...target.values()].find((agent) => agent.id !== manifest.id && agent.providerId === manifest.providerId && (agent.headless || agent.quota || ['codex', 'agy'].includes(agent.id)));
+        const protectedAgent = existing && (existing.headless || existing.quota || existing.session || ['codex', 'agy'].includes(existing.id));
+        const protectedProvider = !protectedAgent && [...target.values()].find((agent) => agent.id !== manifest.id && agent.providerId === manifest.providerId && (agent.headless || agent.quota || agent.session || ['codex', 'agy'].includes(agent.id)));
         if (parsed.rulesFile != null || parsed.quota != null) console.warn(`Ignoring rulesFile and quota fields in project agent "${manifest.id}".`);
         if (protectedProvider) {
           console.warn(`Ignoring project agent "${manifest.id}": providerId belongs to trusted agent "${protectedProvider.id}".`);
@@ -325,7 +360,7 @@ function readManifestDir(directory, target, invalid, { strict = false, allowHead
           if (parsed.headless != null || (parsed.binary !== undefined && manifest.binary !== existing.binary) || (parsed.providerId !== undefined && manifest.providerId !== existing.providerId)) {
             console.warn(`Ignoring execution fields in project agent "${manifest.id}".`);
           }
-          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, autoApprove: existing.autoApprove, needsYouPatterns: existing.needsYouPatterns, rulesFile: existing.rulesFile, rulesDelivery: existing.rulesDelivery, quota: existing.quota, fingerprint: existing.fingerprint, readOnlyEnforcement: existing.readOnlyEnforcement, source: existing.source };
+          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, autoApprove: existing.autoApprove, session: existing.session, needsYouPatterns: existing.needsYouPatterns, rulesFile: existing.rulesFile, rulesDelivery: existing.rulesDelivery, quota: existing.quota, fingerprint: existing.fingerprint, readOnlyEnforcement: existing.readOnlyEnforcement, source: existing.source };
         } else if (parsed.headless != null) {
           console.warn(`Ignoring headless block in project agent "${manifest.id}".`);
         }

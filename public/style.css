@@ -527,6 +527,8 @@ body[data-native-frame="true"] .window-controls { display: none; }
 }
 .pane-empty img { width: 33cqmin; height: 33cqmin; object-fit: contain; }
 .pane-empty button { padding: 4px 8px; }
+.pane-empty .pane-resume-btn { min-width: 96px; font-weight: 700; }
+.resume-all-btn { width: 100%; margin: 2px 0 4px; border-color: var(--phosphor); }
 .pane-chat-connection { color: var(--muted); margin: 6px 12px; font-size: .8rem; }
 .native-chat-surface { height: clamp(280px, 56vh, 800px); clear: both; background: var(--well); }
 .pane-tabs { gap: 4px; padding: 4px 6px; }

@@ -15,6 +15,11 @@
     "args": [],
     "reason": "grok CLI was not installed on this machine when manifests were verified; no verified auto-approve flag."
   },
+  "session": {
+    "strategy": "assign",
+    "newArgs": ["--session-id", "{session}"],
+    "resumeArgs": ["--resume", "{session}"]
+  },
   "headless": {
     "enabled": false,
     "verified": false,

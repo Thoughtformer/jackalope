@@ -1,9 +1,10 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, watch } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, watch } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { pathToFileURL } from 'node:url';
@@ -12,7 +13,7 @@ import { CoreStream, kind } from './core-stream.mjs';
 import { ensureCliShim, powershellTerminalBootstrap, prependPathEnv } from './cli-shim.mjs';
 import { browserSession } from './test-browser.mjs';
 import { GIT_MISSING_MESSAGE, getGitCapability, git, hasOwnRepository, initVersionHistory, isPrivateSegment, requireGitAvailable } from './git-workspace.mjs';
-import { isAutoApproveAvailable, loadTrustedRegistry } from './agent-registry.mjs';
+import { isAutoApproveAvailable, isValidConversationId, loadTrustedRegistry } from './agent-registry.mjs';
 import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts } from './starter-templates.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runProjectSetup } from './project-setup.mjs';
@@ -92,6 +93,14 @@ export function validatePaneLayout(pane, { matchesResume = () => false, depth = 
     if (typeof pane.startedAgent === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(pane.startedAgent)) shape.startedAgent = pane.startedAgent;
     if (pane.autoStart === true) shape.autoStart = true;
     if (typeof pane.terminalRef === 'string' && TERMINAL_NAME.test(pane.terminalRef)) shape.terminalRef = pane.terminalRef;
+    if (pane.conversation && typeof pane.conversation === 'object' && !Array.isArray(pane.conversation)
+        && typeof pane.conversation.agentId === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(pane.conversation.agentId)
+        && isValidConversationId(pane.conversation.id)) {
+      shape.conversation = { agentId: pane.conversation.agentId, id: pane.conversation.id };
+      if (pane.conversation.approvalMode === 'auto' || pane.conversation.approvalMode === 'ask') {
+        shape.conversation.approvalMode = pane.conversation.approvalMode;
+      }
+    }
   }
   return shape;
 }
@@ -124,6 +133,87 @@ const TERMINAL_ESCAPE_SEQ = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c|
 export function stripTerminalEscapes(text) {
   if (typeof text !== 'string') return '';
   return text.replace(TERMINAL_ESCAPE_SEQ, '');
+}
+
+const RM_HOLDERS_SCRIPT = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class RmLock {
+  [StructLayout(LayoutKind.Sequential)]
+  struct RM_UNIQUE_PROCESS { public int dwProcessId; public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime; }
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+  struct RM_PROCESS_INFO {
+    public RM_UNIQUE_PROCESS Process;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=256)] public string strAppName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=64)] public string strServiceShortName;
+    public int ApplicationType; public uint AppStatus; public uint TSSessionId;
+    [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
+  }
+  [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)] static extern int RmStartSession(out uint pSessionHandle, int dwSessionFlags, string strSessionKey);
+  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint pSessionHandle);
+  [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)] static extern int RmRegisterResources(uint pSessionHandle, uint nFiles, string[] rgsFilenames, uint nApplications, RM_UNIQUE_PROCESS[] rgApplications, uint nServices, string[] rgsServiceNames);
+  [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint dwSessionHandle, out uint pnProcInfoNeeded, ref uint pnProcInfo, [In, Out] RM_PROCESS_INFO[] rgAffectedApps, ref uint lpdwRebootReasons);
+  public static string Holders(string path) {
+    uint handle; string key = Guid.NewGuid().ToString();
+    if (RmStartSession(out handle, 0, key) != 0) return "";
+    try {
+      if (RmRegisterResources(handle, 1, new string[]{ path }, 0, null, 0, null) != 0) return "";
+      uint needed = 0, count = 0, reboot = 0;
+      int res = RmGetList(handle, out needed, ref count, null, ref reboot);
+      if (needed == 0) return "";
+      count = needed; var info = new RM_PROCESS_INFO[count];
+      res = RmGetList(handle, out needed, ref count, info, ref reboot);
+      if (res != 0) return "";
+      var pids = new int[count];
+      for (int i = 0; i < count; i++) pids[i] = info[i].Process.dwProcessId;
+      return string.Join(",", pids);
+    } finally { RmEndSession(handle); }
+  }
+}
+"@
+[RmLock]::Holders($env:JACKALOPE_LOCK_PATH)
+`;
+
+function windowsPowerShell() {
+  return join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+function listRestartManagerHolders(lockPath) {
+  const out = execFileSync(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', RM_HOLDERS_SCRIPT], {
+    encoding: 'utf8', timeout: 15000, windowsHide: true, maxBuffer: 1024 * 1024,
+    env: { ...process.env, JACKALOPE_LOCK_PATH: lockPath },
+  });
+  return String(out).trim().split(',').map((part) => Number(part.trim())).filter((pid) => Number.isSafeInteger(pid) && pid > 0);
+}
+
+function listProcessParents() {
+  const table = execFileSync(windowsPowerShell(),
+    ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'],
+    { encoding: 'utf8', timeout: 15000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+  return new Map(table.split(/\r?\n/).map((line) => line.trim().split(/\s+/).map(Number)).filter((pair) => pair.length === 2));
+}
+
+function pidInTree(pid, rootPid, parents) {
+  const seen = new Set();
+  for (let current = pid; Number.isSafeInteger(current) && current > 0 && !seen.has(current) && seen.size < 64; current = parents.get(current)) {
+    if (current === rootPid) return true;
+    seen.add(current);
+  }
+  return false;
+}
+
+export function verifyCodexLockOwner({ shellPid, lockPath } = {}) {
+  if (!windows || !Number.isSafeInteger(shellPid) || shellPid <= 0) return false;
+  if (typeof lockPath !== 'string' || !lockPath || !existsSync(lockPath)) return false;
+  try {
+    const holders = listRestartManagerHolders(lockPath);
+    if (!holders.length) return false;
+    const parents = listProcessParents();
+    return holders.some((pid) => pidInTree(pid, shellPid, parents));
+  } catch {
+    return false;
+  }
 }
 
 export function redactExportedScrollback(raw) {
@@ -346,7 +436,7 @@ async function attachHerdrSession({ name, address, target, log, cols, rows, adop
   const identity = Number.isSafeInteger(shellPid) ? shellIdentity(shellPid) :
     callHerdr(['get', '--json', address]).then((record) =>
       record.name === name ? shellIdentity(record.shell_pid ?? record.pid) : null).catch(() => null);
-  const session = { transport: 'herdr', format: 'ansi', active: true, identity, log, name, adopted, labels: target.labels ?? {} };
+  const session = { transport: 'herdr', format: 'ansi', active: true, identity, log, name, adopted, labels: target.labels ?? {}, shellPid: Number.isSafeInteger(shellPid) ? shellPid : undefined };
   let channel;
   function accept(message) {
     if (channel === undefined) {
@@ -404,6 +494,7 @@ async function startPipeTerminal(root, shell, args, log, env = sanitizedEnv()) {
   recordOutput(child, log);
   await once(child, 'spawn');
   session.identity = shellIdentity(child.pid);
+  session.shellPid = child.pid;
   child.stdin.on('error', () => { session.active = false; });
   const closed = new Promise((resolveClose) => child.once('close', () => {
     session.active = false;
@@ -609,7 +700,7 @@ async function createPreview(path, directory, mode, entry) {
 
 const STAGE_SKILLS = ['grill-with-docs', 'to-spec', 'to-tickets', 'handoff', 'improve-codebase-architecture'];
 
-export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cliShimBaseDir, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null }) {
+export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cliShimBaseDir, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null, verifySessionProcess = null }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -675,15 +766,235 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     return `'${String(arg).replaceAll("'", "'\\''")}'`;
   }
 
-  function buildAgentLaunchLine(manifest, approvalMode) {
+  function buildAgentLaunchLine(manifest, approvalMode, { conversationId = null, resumeConversation = false } = {}) {
+    if (conversationId !== null && conversationId !== undefined && !isValidConversationId(conversationId)) {
+      throw fault(400, 'Invalid conversation id.');
+    }
     const args = [...(manifest.launchArgs ?? [])];
     if (approvalMode === 'auto' && isAutoApproveAvailable(manifest)) {
       args.push(...manifest.autoApprove.args);
+    }
+    if (conversationId && manifest.session) {
+      const template = resumeConversation ? manifest.session.resumeArgs : manifest.session.newArgs;
+      for (const token of template ?? []) {
+        args.push(token === '{session}' ? conversationId : token);
+      }
     }
     if (windows) {
       return [manifest.binary, ...args.map(quotePowerShellArg)].join(' ');
     }
     return [manifest.binary, ...args.map(quotePosixArg)].join(' ');
+  }
+
+  const effectiveHome = homeDir ? resolve(homeDir) : homedir();
+
+  function sameWorkspaceFolder(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+    if (sameFolder(a, b)) return true;
+    try { return sameFolder(realpathSync(a), realpathSync(b)); } catch { return false; }
+  }
+
+  function visitLayoutPanes(node, fn) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node.children)) node.children.forEach((child) => visitLayoutPanes(child, fn));
+    else if (Array.isArray(node.tabs)) node.tabs.forEach((tab) => visitLayoutPanes(tab, fn));
+    else fn(node);
+  }
+
+  function dedupeLayoutConversations(node, seen = new Set()) {
+    visitLayoutPanes(node, (pane) => {
+      if (pane.kind !== 'terminal' || !pane.conversation?.id) return;
+      const key = `${pane.conversation.agentId}:${pane.conversation.id}`;
+      if (seen.has(key)) delete pane.conversation;
+      else seen.add(key);
+    });
+    return node;
+  }
+
+  function readFirstJsonLine(filePath) {
+    let fd;
+    try {
+      fd = openSync(filePath, 'r');
+      const cap = 128 * 1024;
+      const chunks = [];
+      const buf = Buffer.alloc(4096);
+      let total = 0;
+      let foundNl = false;
+      while (total < cap) {
+        const bytes = readSync(fd, buf, 0, Math.min(buf.length, cap - total), total);
+        if (bytes <= 0) break;
+        const slice = buf.subarray(0, bytes);
+        const nl = slice.indexOf(0x0a);
+        if (nl !== -1) {
+          chunks.push(Buffer.from(slice.subarray(0, nl)));
+          foundNl = true;
+          break;
+        }
+        chunks.push(Buffer.from(slice));
+        total += bytes;
+      }
+      if (!chunks.length || (!foundNl && total >= cap)) return null;
+      const firstLine = Buffer.concat(chunks).toString('utf8').replace(/\r$/, '');
+      return firstLine ? JSON.parse(firstLine) : null;
+    } catch {
+      return null;
+    } finally {
+      if (fd !== undefined) { try { closeSync(fd); } catch {} }
+    }
+  }
+
+  function listCodexConversations(projectRoot, sinceMs = 0) {
+    const sessionsRoot = join(effectiveHome, '.codex', 'sessions');
+    if (!existsSync(sessionsRoot)) return [];
+    const dayDirs = [];
+    const byNumber = (a, b) => Number(a) - Number(b);
+    try {
+      const years = readdirSync(sessionsRoot, { withFileTypes: true }).filter((e) => e.isDirectory() && /^\d{4}$/.test(e.name)).map((e) => e.name).sort(byNumber);
+      for (const y of years) {
+        const yPath = join(sessionsRoot, y);
+        const months = readdirSync(yPath, { withFileTypes: true }).filter((e) => e.isDirectory() && /^\d{1,2}$/.test(e.name)).map((e) => e.name).sort(byNumber);
+        for (const m of months) {
+          const mPath = join(yPath, m);
+          const days = readdirSync(mPath, { withFileTypes: true }).filter((e) => e.isDirectory() && /^\d{1,2}$/.test(e.name)).map((e) => e.name).sort(byNumber);
+          for (const d of days) dayDirs.push(join(mPath, d));
+        }
+      }
+    } catch { return []; }
+    const records = [];
+    const seen = new Set();
+    for (const dayDir of dayDirs) {
+      let entries = [];
+      try { entries = readdirSync(dayDir, { withFileTypes: true }); } catch { continue; }
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
+        // Runs on terminal refresh: opening every old rollout would stall the server.
+        try { if (statSync(join(dayDir, entry.name)).mtimeMs < sinceMs) continue; } catch { continue; }
+        const parsed = readFirstJsonLine(join(dayDir, entry.name));
+        const id = parsed?.payload?.id;
+        if (parsed?.type !== 'session_meta' || !isValidConversationId(id) || seen.has(id)) continue;
+        if (!sameWorkspaceFolder(parsed?.payload?.cwd, projectRoot)) continue;
+        seen.add(id);
+        records.push({ id, timestamp: parsed?.payload?.timestamp ?? parsed?.timestamp ?? null, cwd: parsed?.payload?.cwd });
+      }
+    }
+    return records;
+  }
+
+  function listCapturedConversationIds(strategy, projectRoot, sinceMs) {
+    if (strategy === 'codex-jsonl') return listCodexConversations(projectRoot, sinceMs).map((record) => record.id);
+    return [];
+  }
+
+  const checkSessionProcess = typeof verifySessionProcess === 'function'
+    ? verifySessionProcess
+    : ({ shellPid, conversationId }) => {
+      if (!isValidConversationId(conversationId)) return false;
+      return verifyCodexLockOwner({
+        shellPid,
+        lockPath: join(effectiveHome, '.codex', 'thread-writer-locks', `${conversationId}.lock`),
+      });
+    };
+
+  function conversationFitsLaunchWindow(session, timestamp) {
+    const startedAt = Number(session?.startedAt);
+    const at = Date.parse(timestamp);
+    if (!Number.isFinite(startedAt) || !Number.isFinite(at)) return false;
+    return at >= startedAt - 15000;
+  }
+
+  function tryClaimConversation(id) {
+    if (!isValidConversationId(id)) return false;
+    const dir = join(effectiveHome, '.jackalope', 'conversation-claims');
+    try { mkdirSync(dir, { recursive: true }); } catch { return false; }
+    const path = join(dir, id);
+    try {
+      const fd = openSync(path, 'wx');
+      closeSync(fd);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function claimedConversationIds({ excludeSessionId = null, excludePaneId = null, savedState = null } = {}) {
+    const claimed = new Set();
+    for (const s of sessions.values()) {
+      if (s.id === excludeSessionId) continue;
+      if (s.conversation?.id) claimed.add(s.conversation.id);
+    }
+    const state = savedState ?? (() => { try { return readSaved(layoutFile, null); } catch { return null; } })();
+    for (const range of state?.ranges ?? []) {
+      visitLayoutPanes(range?.layout, (pane) => {
+        if (pane.id === excludePaneId) return;
+        if (pane.conversation?.id) claimed.add(pane.conversation.id);
+      });
+    }
+    return claimed;
+  }
+
+  function persistConversationsToSavedLayout(sessionsToPersist) {
+    const list = sessionsToPersist.filter((s) => s?.paneId && s?.conversation?.id);
+    if (!list.length || !existsSync(layoutFile)) return;
+    let state;
+    try { state = readSaved(layoutFile, null); } catch { return; }
+    if (!state || !Array.isArray(state.ranges)) return;
+    const byPane = new Map(list.map((s) => [s.paneId, s]));
+    let changed = false;
+    for (const range of state.ranges) {
+      visitLayoutPanes(range.layout, (pane) => {
+        if (pane.kind !== 'terminal' || !byPane.has(pane.id)) return;
+        const s = byPane.get(pane.id);
+        if (pane.conversation?.id !== s.conversation.id || pane.conversation?.agentId !== s.conversation.agentId) {
+          pane.conversation = { ...s.conversation };
+          if (s.agent) pane.startedAgent = s.agent;
+          changed = true;
+        }
+      });
+      dedupeLayoutConversations(range.layout);
+    }
+    if (changed) {
+      try { save(layoutFile, state); } catch {}
+    }
+  }
+
+  function resolveSessionConversation(session) {
+    if (!session) return null;
+    if (session.conversation) return session.conversation;
+    if (!session.captureTracker || !session.agent || !session.projectRoot) return null;
+    const unresolvedPeers = [...sessions.values()].filter((other) =>
+      other.active && !other.conversation && other.captureTracker
+      && other.agent === session.agent && sameWorkspaceFolder(other.projectRoot, session.projectRoot),
+    );
+    if (unresolvedPeers.length !== 1 || unresolvedPeers[0].id !== session.id) return null;
+    if (session.captureTracker.strategy !== 'codex-jsonl') return null;
+    const shellPid = session.shellPid;
+    if (!Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
+    const current = listCodexConversations(session.projectRoot, session.startedAt - 15000);
+    const claimed = claimedConversationIds({ excludeSessionId: session.id, excludePaneId: session.paneId });
+    const candidates = current.filter((record) =>
+      !session.captureTracker.preExisting.has(record.id)
+      && !claimed.has(record.id)
+      && conversationFitsLaunchWindow(session, record.timestamp),
+    );
+    // The owner check starts PowerShell, so a failed one is not retried on every refresh.
+    const key = candidates.map((record) => record.id).join();
+    if (!key || (session.ownerMiss?.key === key && Date.now() - session.ownerMiss.at < 5000)) return null;
+    const fresh = candidates.filter((record) => checkSessionProcess({ shellPid, conversationId: record.id }) === true);
+    if (!fresh.length) session.ownerMiss = { key, at: Date.now() };
+    if (fresh.length !== 1) return null;
+    if (!tryClaimConversation(fresh[0].id)) return null;
+    session.conversation = { agentId: session.agent, id: fresh[0].id, approvalMode: session.approvalMode ?? 'ask' };
+    session.captureTracker = null;
+    persistConversationsToSavedLayout([session]);
+    return session.conversation;
+  }
+
+  function flushCapturedConversations() {
+    const resolved = [];
+    for (const session of sessions.values()) {
+      if (resolveSessionConversation(session)) resolved.push(session);
+    }
+    if (resolved.length) persistConversationsToSavedLayout(resolved);
   }
   const alertSoundStore = createAlertSoundStore(stateDirectory);
   const registeredRanges = new Map();
@@ -739,7 +1050,13 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     if (!state) return null;
     if (!Array.isArray(state.ranges)) return undefined;
     try {
-      return { ...state, ranges: state.ranges.map((range) => ({ ...range, layout: paneShape(range.layout) })) };
+      return {
+        ...state,
+        ranges: state.ranges.map((range) => ({
+          ...range,
+          layout: dedupeLayoutConversations(paneShape(range.layout)),
+        })),
+      };
     } catch {
       return undefined;
     }
@@ -871,6 +1188,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
 
   async function stopTerminals() {
     await Promise.allSettled(pendingTerminals);
+    flushCapturedConversations();
     const terminals = [...sessions.values()];
     const agents = terminals.filter((session) => session.active && session.agent);
     if (agents.length) {
@@ -886,6 +1204,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       }
       await wait(2000);
     }
+    flushCapturedConversations();
     await Promise.allSettled(terminals.map(({ id }) => actions['tool.terminalStop']({ id })));
     await Promise.allSettled(terminals.map(async ({ identity }) => killOwnedPid(await identity)));
   }
@@ -1035,10 +1354,23 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       if (!Array.isArray(state?.ranges) || !state.ranges.some((range) => range?.id === state.activeRange)) {
         throw fault(400, 'Layout needs an active Range.');
       }
+      const activeByPane = new Map(
+        [...sessions.values()]
+          .filter((s) => s.active && s.paneId && s.conversation?.id)
+          .map((s) => [s.paneId, s]),
+      );
       const ranges = state.ranges.map(({ id, layout }) => {
         const range = registeredRanges.get(id);
         if (!range) throw fault(404, 'Unknown Range.');
-        return { ...range, layout: paneShape(layout) };
+        const shaped = paneShape(layout);
+        visitLayoutPanes(shaped, (pane) => {
+          if (pane.kind === 'terminal' && !pane.conversation && activeByPane.has(pane.id)) {
+            const live = activeByPane.get(pane.id);
+            pane.conversation = { ...live.conversation };
+            if (live.agent && !pane.startedAgent) pane.startedAgent = live.agent;
+          }
+        });
+        return { ...range, layout: dedupeLayoutConversations(shaped) };
       });
       save(layoutFile, { activeRange: state.activeRange, ranges });
       if (validId(writer) && Number.isSafeInteger(revision)) layoutRevisions.set(writer, revision);
@@ -1838,9 +2170,15 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
         throw fault(400, error.message);
       }
     },
-    'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28, agent, terminalName, approvalMode }) => {
+    'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28, agent, terminalName, approvalMode, paneId, conversationId, resumeConversation = false }) => {
       validateTerminalSize(cols, rows);
       if (resume !== undefined && (typeof resume !== 'string' || resume.length > 4096 || !agentRegistry.matchesResume(resume))) throw fault(400, 'Invalid resume command.');
+      if (conversationId !== undefined && conversationId !== null && resumeConversation !== true) {
+        throw fault(400, 'Resume requires resumeConversation.');
+      }
+      const isResuming = resumeConversation === true;
+      if (isResuming && !isValidConversationId(conversationId)) throw fault(400, 'Invalid conversation id.');
+      const safePaneId = validId(paneId) ? paneId : null;
 
       const folder = scoped(rangeRoot(rangeId), path);
       if (!folder.stat.isDirectory()) throw fault(400, 'Choose a terminal folder.');
@@ -1861,6 +2199,33 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
           resolvedName = predictableTerminalName(folder.path, normalizedId, activeNames);
         }
       }
+      if (isResuming) {
+        if (!manifest?.session) throw fault(400, 'This agent does not support conversation resume.');
+        if ([...sessions.values()].some((s) => s.active && s.conversation?.id === conversationId)) {
+          throw fault(409, 'This conversation is already open in another terminal.');
+        }
+      }
+
+      let initialConversation = null;
+      let captureTracker = null;
+      if (manifest?.session) {
+        if (isResuming) {
+          initialConversation = { agentId: manifest.id, id: conversationId, approvalMode: effectiveMode };
+        } else if (manifest.session.strategy === 'assign') {
+          initialConversation = { agentId: manifest.id, id: randomUUID(), approvalMode: effectiveMode };
+        } else if (manifest.session.strategy === 'codex-jsonl') {
+          captureTracker = {
+            strategy: manifest.session.strategy,
+            preExisting: new Set(listCapturedConversationIds(manifest.session.strategy, folder.path, Date.now() - 15000)),
+          };
+        }
+      }
+      const launchLine = manifest
+        ? buildAgentLaunchLine(manifest, effectiveMode, {
+          conversationId: initialConversation?.id ?? null,
+          resumeConversation: isResuming,
+        })
+        : null;
 
       const shim = ensureCliShim({
         ...(appRoot ? { appRoot } : {}),
@@ -1892,20 +2257,30 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
         sessions.set(id, Object.assign(session, {
           id,
           rangeId,
+          paneId: safePaneId,
           projectRoot: folder.path,
           path: folder.display,
           shell,
           agent: manifest?.id,
           terminalName: resolvedName,
           approvalMode: effectiveMode,
+          conversation: initialConversation,
+          captureTracker,
+          startedAt: Date.now(),
           lastInputAt: 0,
           profileVersion: profileVersion(folder.path),
         }));
+        if (initialConversation && safePaneId) {
+          persistConversationsToSavedLayout([session]);
+        }
         if (manifest && !closing && session.active) {
           prepareTeamFiles(folder.path);
-          const launchLine = buildAgentLaunchLine(manifest, effectiveMode);
           session.input(`${launchLine}\r`);
-          try { sendRoleToSession(session); } catch {}
+          if (!isResuming) {
+            try { sendRoleToSession(session); } catch {}
+          } else {
+            session.profileVersion = profileVersion(folder.path);
+          }
         } else if (resume && !closing && session.active) {
           session.input(resume);
         }
@@ -1915,7 +2290,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
             paneName: resolvedName ?? '',
             eventType: 'terminal.opened',
             detail: manifest
-              ? `Opened ${manifest.label} terminal (${effectiveMode === 'auto' ? 'Auto-approve' : 'Ask me'})`
+              ? `${isResuming ? 'Resumed' : 'Opened'} ${manifest.label} terminal (${effectiveMode === 'auto' ? 'Auto-approve' : 'Ask me'})`
               : 'Opened shell terminal',
           });
         } catch {}
@@ -1930,6 +2305,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
           format: session.format,
           state: 'idle',
           terminalRef: session.name ?? null,
+          conversation: session.conversation ?? null,
         };
       })();
       pendingTerminals.add(starting);
@@ -1975,7 +2351,8 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
         settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) })),
     'tool.terminalRead': ({ id, offset, tail }) => {
       const session = item(sessions, id, 'Terminal');
-      return { ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)), active: session.active, format: session.format, state: terminalState(session), lastOutputAt: session.log.lastOutputAt, resume: session.log.resume, settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) };
+      const conversation = resolveSessionConversation(session);
+      return { ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)), active: session.active, format: session.format, state: terminalState(session), lastOutputAt: session.log.lastOutputAt, resume: session.log.resume, conversation, settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) };
     },
     'tool.terminalExport': ({ id, rangeId }) => {
       rangeRoot(rangeId);
@@ -2013,6 +2390,8 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       const session = sessions.get(id);
       if (session && rangeId !== undefined && session.rangeId !== undefined && rangeId !== session.rangeId) throw fault(404, 'Terminal is not in this Range.');
       if (session) {
+        resolveSessionConversation(session);
+        if (session.conversation) persistConversationsToSavedLayout([session]);
         await session.stop();
         sessions.delete(id);
         try {

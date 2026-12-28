@@ -5,7 +5,7 @@
   "mode": "cli",
   "protocol": "json-stream",
   "binary": "codex",
-  "launchArgs": [],
+  "launchArgs": ["--no-daemon"],
   "exitCommand": "/exit",
   "resumePattern": "^codex resume [A-Za-z0-9._:-]+$",
   "bannerPattern": "OpenAI Codex",
@@ -14,6 +14,11 @@
     "enabled": true,
     "verified": true,
     "args": ["-a", "never", "-s", "workspace-write"]
+  },
+  "session": {
+    "strategy": "codex-jsonl",
+    "newArgs": [],
+    "resumeArgs": ["resume", "{session}"]
   },
   "needsYouPatterns": [
     "Do you trust the contents of this directory\\?",

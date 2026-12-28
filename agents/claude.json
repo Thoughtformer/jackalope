@@ -16,6 +16,11 @@
     "verified": true,
     "args": ["--dangerously-skip-permissions"]
   },
+  "session": {
+    "strategy": "assign",
+    "newArgs": ["--session-id", "{session}"],
+    "resumeArgs": ["--resume", "{session}"]
+  },
   "needsYouPatterns": [
     "Do you trust the files in this folder\\?",
     "Quick safety check: Is this a project you created or one you trust\\?",

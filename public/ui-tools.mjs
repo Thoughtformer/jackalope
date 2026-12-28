@@ -852,6 +852,38 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   orchestrationBar.hidden = true;
   orchestrationRow.hidden = true;
   dogies.before?.(orchestrationBar);
+
+  function resumableLeaves() {
+    const found = [];
+    if (!ready) return found;
+    visitPanes(layout, (pane) => {
+      if (pane.kind !== 'terminal') return;
+      const leaf = leaves.get(pane.id);
+      if (leaf?.canResume?.()) found.push(leaf);
+    });
+    return found;
+  }
+  const resumeAllBtn = button('Resume all', async () => {
+    const targets = resumableLeaves();
+    if (!targets.length) return;
+    resumeAllBtn.disabled = true;
+    try {
+      for (const leaf of targets) {
+        if (leaf.canResume?.()) await leaf.resume();
+      }
+    } finally {
+      resumeAllBtn.disabled = false;
+      syncResumeAllButton();
+      renderDogies();
+    }
+  });
+  resumeAllBtn.id = 'resume-all-agents';
+  resumeAllBtn.className = 'btn btn-compact resume-all-btn';
+  resumeAllBtn.hidden = true;
+  dogies.before?.(resumeAllBtn);
+  function syncResumeAllButton() {
+    resumeAllBtn.hidden = resumableLeaves().length === 0;
+  }
   const upgradeBanner = element('div', '', 'workflow-upgrade-banner');
   upgradeBanner.hidden = true;
   upgradeBanner.setAttribute('role', 'region');
@@ -1060,6 +1092,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
 
   function renderDogies() {
     if (ready && orchestrationRange !== data.activeRange) void syncOrchestration();
+    syncResumeAllButton();
     const entries = dogieEntries().map((entry) => ({
       ...entry,
       isConnected: Boolean(leaves.get(entry.pane.id)?.section.isConnected),
@@ -2267,6 +2300,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         post('tool.activityRecord', { rangeId, agentId: agentId ?? '', paneName, eventType }).catch(() => {});
       },
       availableTargets,
+      canAgentResume: (agentId) => Boolean(agentManifestMap.get(agentId)?.session?.resumeArgs?.length),
       store,
     });
   }
@@ -3268,7 +3302,6 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       }
       for (const range of data.ranges) {
         range.layout = migrateLayout(range.layout);
-        visitPanes(range.layout, (pane) => { if (pane.kind === 'terminal') delete pane.resume; });
       }
       layout = activeRange().layout ?? newPane('empty');
       if (firstLaunchLayout) store();
@@ -3278,6 +3311,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         if (!valid.includes(range)) continue;
         visitPanes(range.layout, (pane) => { if (pane.kind === 'terminal') renderPane(pane, range); });
       }
+      for (const leaf of leaves.values()) leaf.syncResume?.();
+      syncResumeAllButton();
       const url = new URL(location.href);
       const kind = url.searchParams.get('pane');
       if (kind === 'chat' || kind === 'terminal') {

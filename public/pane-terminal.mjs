@@ -45,6 +45,7 @@ import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt
  *   onNeedsPane?: (agentId: string, pane: any) => void,
  *   onNeedsYouEvent?: (kind: 'shown' | 'answered', agentId: string | undefined, paneName: string) => void,
  *   availableTargets?: (opts?: any) => any[],
+ *   canAgentResume?: (agentId: string) => boolean,
  *   store: () => void,
  * }} deps
  */
@@ -81,6 +82,7 @@ export function mountTerminalPane({
   onNeedsPane,
   onNeedsYouEvent,
   availableTargets,
+  canAgentResume = () => true,
   store,
 }) {
   /** @type {any} */
@@ -181,31 +183,77 @@ export function mountTerminalPane({
     terminal.paste(quoted);
   });
   let starting = false;
+  leaf.adopting = false;
+  function canResumePane() {
+    const conv = pane.conversation;
+    const agentId = conv?.agentId || pane.startedAgent;
+    return Boolean(conv?.id && agentId && canAgentResume(agentId));
+  }
+  function resetStoppedUi() {
+    clearTimeout(timer);
+    pane.session = null;
+    firstOutput = false;
+    leaf.updateRole();
+    terminal?.dispose();
+    terminal = undefined;
+    empty.hidden = false;
+    output.hidden = true;
+    limited.hidden = true;
+    agentHint = undefined;
+    if (pane.conversation?.agentId && !pane.startedAgent) {
+      pane.startedAgent = pane.conversation.agentId;
+    }
+    startedAgent = pane.startedAgent || undefined;
+    lastNeedsPaneMarker = null;
+    consecutiveShellPrompts = 0;
+    taskOpen = false;
+    nudgedAt = 0;
+    stalledAlerted = false;
+    lastSeenOutputAt = 0;
+    delete section.dataset.stalled;
+    syncPlaceholder();
+    renderAgent(leaf);
+    renderDogies();
+  }
   /** @param {any} [resume] @param {any} [options] */
   async function start(resume, options) {
     if (starting || pane.session) return;
+    const isAdopt = Boolean(options?.adoptRef);
     starting = true;
+    if (isAdopt) leaf.adopting = true;
     let session;
     empty.hidden = true;
+    resumeBtn.hidden = true;
     output.hidden = false;
     attach();
     try {
       const size = fit() ?? {};
       if (disposed) return;
-      session = await startShell(rangeId, resume, size, options);
+      session = await startShell(rangeId, resume, size, { ...options, paneId: pane.id });
     } catch (error) {
-      // Nothing to reattach (terminal ended, or another window owns it): fall back to the empty pane.
-      if (options?.adoptRef) { delete pane.terminalRef; end(); return; }
-      end();
+      starting = false;
+      leaf.adopting = false;
+      // Nothing to reattach (terminal ended, or another window owns it): keep agent + conversation and show Resume.
+      if (isAdopt) {
+        const status = /** @type {any} */ (error)?.status ?? /** @type {any} */ (error)?.statusCode;
+        if (!status || status === 404) delete pane.terminalRef;
+        resetStoppedUi();
+        store();
+        return;
+      }
+      resetStoppedUi();
       throw error;
     }
-    finally { starting = false; }
+    finally {
+      starting = false;
+      if (isAdopt) leaf.adopting = false;
+    }
     if (leaves.get(pane.id) !== leaf) {
       await post('tool.terminalStop', { id: session.id, rangeId });
       return;
     }
     pane.session = session.id;
-    const initialAgent = options?.agent || session.agent || undefined;
+    const initialAgent = options?.agent || session.agent || pane.startedAgent || undefined;
     const approvalMode = options?.approvalMode || session.approvalMode || 'ask';
     if (initialAgent) {
       startedAgent = initialAgent;
@@ -213,6 +261,11 @@ export function mountTerminalPane({
     }
     if (session.terminalName) pane.terminalName = session.terminalName;
     if (session.terminalRef) pane.terminalRef = session.terminalRef;
+    if (session.conversation?.id) {
+      pane.conversation = session.conversation;
+    } else if (initialAgent && !options?.resumeConversation && !isAdopt) {
+      delete pane.conversation;
+    }
     terminalAgents.set(session.id, {
       agent: initialAgent,
       startedAgent: initialAgent,
@@ -231,19 +284,75 @@ export function mountTerminalPane({
     limited.hidden = pane.transport !== 'pipe';
     renderAgent(leaf);
     renderDogies();
+    store();
     queueResize();
     scheduleRead(0);
     if (resume && pane.transport === 'pipe') terminal.write(resume);
     return session;
   }
+  async function startFreshShell() {
+    delete pane.startedAgent;
+    delete pane.conversation;
+    delete pane.terminalRef;
+    startedAgent = undefined;
+    syncPlaceholder();
+    return start();
+  }
+  async function resumePane() {
+    if (starting || pane.session || !canResumePane()) return null;
+    if (pane.terminalRef) {
+      const adopted = await start(undefined, { adoptRef: pane.terminalRef });
+      if (adopted?.id || pane.session) return adopted;
+    }
+    const conv = pane.conversation;
+    const agentId = conv?.agentId || pane.startedAgent;
+    if (!conv?.id || !agentId) return null;
+    return start(undefined, {
+      agent: agentId,
+      conversationId: conv.id,
+      approvalMode: conv.approvalMode ?? 'ask',
+      resumeConversation: true,
+    });
+  }
   leaf.start = start;
-  const empty = shellPlaceholder(() => start());
-  if (pane.terminalRef && pane.autoStart !== true && !pane.session) {
+  leaf.canResume = () => !disposed && !pane.session && !starting && !leaf.adopting && canResumePane();
+  leaf.resume = resumePane;
+  const empty = shellPlaceholder(() => startFreshShell());
+  const startShellBtn = empty.querySelector('button');
+  const resumeBtn = button('Resume', async () => {
+    resumeBtn.disabled = true;
+    try { await resumePane(); } finally { resumeBtn.disabled = false; }
+  });
+  resumeBtn.className = 'btn primary pane-resume-btn';
+  resumeBtn.hidden = true;
+  const noCaptureNote = element('p', '', 'pane-chat-connection pane-no-resume-note');
+  noCaptureNote.hidden = true;
+  if (startShellBtn) {
+    empty.insertBefore(resumeBtn, startShellBtn);
+    empty.insertBefore(noCaptureNote, startShellBtn);
+  } else {
+    empty.append(resumeBtn, noCaptureNote);
+  }
+  function syncPlaceholder() {
+    const resumable = !pane.session && !starting && canResumePane();
+    resumeBtn.hidden = !resumable;
+    if (resumable) {
+      const agentId = pane.conversation?.agentId || pane.startedAgent;
+      const label = agentLabels[agentId] ?? agentId;
+      resumeBtn.title = `Resume ${label} (${pane.conversation.id})`;
+    }
+    const uncapturedAgent = !pane.session && !starting && !resumable && pane.startedAgent ? (agentLabels[pane.startedAgent] ?? pane.startedAgent) : '';
+    noCaptureNote.hidden = !uncapturedAgent;
+    noCaptureNote.textContent = uncapturedAgent ? `No saved conversation ID to resume for ${uncapturedAgent}.` : '';
+  }
+  leaf.syncResume = syncPlaceholder;
+  syncPlaceholder();
+  if (pane.terminalRef && !pane.session) {
+    leaf.adopting = true;
     queueMicrotask(() => {
       if (!disposed && !pane.session) void safe(start)(undefined, { adoptRef: pane.terminalRef });
     });
-  }
-  if (pane.autoStart === true && !pane.session) {
+  } else if (pane.autoStart === true && !pane.startedAgent && !pane.conversation && !pane.session) {
     queueMicrotask(() => {
       if (!disposed && !pane.session) void safe(start)();
     });
@@ -332,6 +441,14 @@ export function mountTerminalPane({
         });
       }
       staleBadge.hidden = !result.settingsStale;
+      if (result.conversation?.id && (pane.conversation?.id !== result.conversation.id || pane.conversation?.agentId !== result.conversation.agentId)) {
+        pane.conversation = result.conversation;
+        if (result.conversation.agentId && !pane.startedAgent) {
+          startedAgent = result.conversation.agentId;
+          pane.startedAgent = result.conversation.agentId;
+        }
+        store();
+      }
       if (result.resume && pane.resume !== result.resume) {
         pane.resume = result.resume;
         store();
@@ -406,27 +523,8 @@ export function mountTerminalPane({
       onTerminalAlert?.('finished', pane.session, pane.id);
     }
     terminalAgents.delete(pane.session);
-    pane.session = null;
     delete pane.terminalRef;
-    firstOutput = false;
-    leaf.updateRole();
-    terminal?.dispose();
-    terminal = undefined;
-    empty.hidden = false;
-    output.hidden = true;
-    limited.hidden = true;
-    agentHint = undefined;
-    startedAgent = undefined;
-    lastNeedsPaneMarker = null;
-    consecutiveShellPrompts = 0;
-    taskOpen = false;
-    nudgedAt = 0;
-    stalledAlerted = false;
-    lastSeenOutputAt = 0;
-    delete section.dataset.stalled;
-    delete pane.startedAgent;
-    renderAgent(leaf);
-    renderDogies();
+    resetStoppedUi();
     store();
   }
   function fit() {
@@ -486,6 +584,7 @@ export function mountTerminalPane({
     firstOutput = false;
     shellSize = undefined;
     empty.hidden = true;
+    resumeBtn.hidden = true;
     output.hidden = false;
     const piped = pane.transport === 'pipe';
     limited.hidden = !piped;
