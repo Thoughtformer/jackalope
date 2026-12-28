@@ -28,11 +28,44 @@ export function generateTaskId(slug, now = new Date()) {
   return `${stamp}-${slugify(slug)}`;
 }
 
+function isValidMuxId(id) {
+  return typeof id === 'string' && /^[\w-]+$/.test(id);
+}
+
+export function assertValidMuxId(id, label = 'task') {
+  if (!isValidMuxId(id)) throw new Error(`Invalid ${label} id`);
+  return id;
+}
+
+export async function assertInsideProject(projectDir, targetPath) {
+  const projectReal = await fs.realpath(path.resolve(projectDir));
+  let current = path.resolve(targetPath);
+  const missing = [];
+  while (true) {
+    try {
+      const real = await fs.realpath(current);
+      const resolved = missing.length ? path.resolve(real, ...missing) : real;
+      const rel = path.relative(projectReal, resolved);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('Refusing path outside the project');
+      return resolved;
+    } catch (error) {
+      if (error?.message === 'Refusing path outside the project') throw error;
+      if (error?.code !== 'ENOENT') throw error;
+      const parent = path.dirname(current);
+      if (parent === current) throw new Error('Refusing path outside the project');
+      missing.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
 export function envelopePath(projectDir, taskId) {
+  assertValidMuxId(taskId);
   return path.join(projectDir, '.agent', 'tasks', taskId, 'envelope.md');
 }
 
 export function failureReportPath(projectDir, taskId) {
+  assertValidMuxId(taskId);
   return path.join(projectDir, '.agent', 'tasks', taskId, 'failure.md');
 }
 
@@ -269,6 +302,13 @@ export function validateEnvelope(envelope) {
     return { valid: false, errors: ['Envelope must be an object'] };
   }
 
+  if (envelope.id !== null && envelope.id !== undefined && !isValidMuxId(envelope.id)) {
+    errors.push('Invalid task id');
+  }
+  if (envelope.parent !== null && envelope.parent !== undefined && !isValidMuxId(envelope.parent)) {
+    errors.push('Invalid parent id');
+  }
+
   if (typeof envelope.type !== 'string' || !VALID_TYPE_SET.has(envelope.type)) {
     errors.push(`type must be one of: ${TASK_TYPES.join(', ')}`);
   }
@@ -375,10 +415,14 @@ export async function readEnvelope(filePath) {
 }
 
 export async function writeEnvelope(projectDir, envelope, body = envelope.body || '') {
-  const id = envelope.id || generateTaskId(envelope.goal || envelope.type || 'task');
+  const id = envelope.id ?? generateTaskId(envelope.goal || envelope.type || 'task');
+  assertValidMuxId(id);
+  if (envelope.parent !== null && envelope.parent !== undefined) assertValidMuxId(envelope.parent, 'parent');
   const full = { ...envelope, id };
   const target = envelopePath(projectDir, id);
+  await assertInsideProject(projectDir, target);
   await fs.mkdir(path.dirname(target), { recursive: true });
+  await assertInsideProject(projectDir, target);
   await fs.writeFile(target, serializeEnvelope(full, body), 'utf8');
   return { id, path: target, envelope: full };
 }

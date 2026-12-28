@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { AGENT_SOUNDS, ALERT_TYPES, agentSound, alertAgentId, createAlertController } from '../public/alerts.mjs';
+import { AGENT_ALERT_SOUNDS, AGENT_SOUNDS, ALERT_TYPES, agentSound, alertAgentId, createAlertController, readAlertSettings } from '../public/alerts.mjs';
 
 test('each registered agent has a distinct, short, safe sound', () => {
   const files = readdirSync(new URL('../agents/', import.meta.url)).filter((name) => name.endsWith('.json'));
@@ -110,5 +110,122 @@ test('unknown agents play the existing attention sound', () => {
   } finally {
     globalThis.window = previousWindow;
     globalThis.localStorage = previousStorage;
+  }
+});
+
+test('all 8 agents have 3 distinct sounds each (24 total) sharing agent timbre', () => {
+  const agents = Object.keys(AGENT_SOUNDS);
+  const types = Object.keys(ALERT_TYPES);
+  assert.equal(agents.length, 8);
+  assert.deepEqual(types.sort(), ['attention', 'finished', 'quota']);
+  const signatures = new Set();
+  for (const id of agents) {
+    assert.equal(agentSound(id), AGENT_SOUNDS[id]);
+    assert.equal(agentSound(id, 'attention'), AGENT_SOUNDS[id]);
+    const agentWave = AGENT_SOUNDS[id][0].wave;
+    const finished = agentSound(id, 'finished');
+    const quota = agentSound(id, 'quota');
+    assert.ok(finished?.length > 0 && quota?.length > 0);
+    assert.equal(finished[0].wave, agentWave);
+    assert.equal(quota[0].wave, agentWave);
+    const finishedAvgFreq = finished.reduce((sum, n) => sum + n.frequency, 0) / finished.length;
+    const quotaAvgFreq = quota.reduce((sum, n) => sum + n.frequency, 0) / quota.length;
+    const finishedEnd = Math.max(...finished.map((n) => n.start + n.length));
+    const quotaEnd = Math.max(...quota.map((n) => n.start + n.length));
+    assert.ok(quotaAvgFreq < finishedAvgFreq, `${id} quota should be lower than finished`);
+    assert.ok(quotaEnd > finishedEnd, `${id} quota should be slower than finished`);
+    for (const type of types) {
+      const notes = AGENT_ALERT_SOUNDS[id][type];
+      assert.equal(agentSound(id, type), notes);
+      signatures.add(JSON.stringify(notes));
+      for (const note of notes) {
+        assert.ok(note.gain > 0 && note.gain <= 0.15);
+        assert.ok(note.frequency > 0 && note.length > 0);
+      }
+    }
+  }
+  assert.equal(signatures.size, 24);
+  assert.equal(agentSound('unknown', 'finished'), null);
+  assert.equal(agentSound('claude', 'unknown'), null);
+});
+
+test('sounds default to on, and a saved off setting stays off', () => {
+  const oldStorage = globalThis.localStorage;
+  try {
+    globalThis.localStorage = { getItem() { return null; } };
+    assert.equal(readAlertSettings().soundsEnabled, true);
+    globalThis.localStorage = { getItem() { return '{"soundsEnabled":false}'; } };
+    assert.equal(readAlertSettings().soundsEnabled, false);
+  } finally {
+    globalThis.localStorage = oldStorage;
+  }
+});
+
+test('finished and quota play agent sounds, unknown falls back to generic, custom sound wins', async () => {
+  const startedOscs = [];
+  const startedBuffers = [];
+  class AudioContext {
+    currentTime = 0;
+    state = 'running';
+    destination = {};
+    createOscillator() {
+      const osc = {
+        type: '',
+        freqs: [],
+        frequency: {
+          setValueAtTime(v) { osc.freqs.push(v); },
+          exponentialRampToValueAtTime() {},
+          set value(v) { osc.freqs.push(v); },
+        },
+        detune: {},
+        connect(node) { return node; },
+        start() { startedOscs.push(osc); },
+        stop() {},
+      };
+      return osc;
+    }
+    createGain() {
+      return { gain: { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect(node) { return node; } };
+    }
+    createBiquadFilter() { return { frequency: {}, connect(node) { return node; } }; }
+    createBufferSource() {
+      const src = { buffer: null, connect(node) { return node; }, start() { startedBuffers.push(src); } };
+      return src;
+    }
+    async decodeAudioData() { return { decoded: true }; }
+  }
+  const oldWindow = globalThis.window;
+  const oldStorage = globalThis.localStorage;
+  let stored = '{}';
+  globalThis.window = { AudioContext, addEventListener() {} };
+  globalThis.localStorage = { getItem() { return stored; } };
+  try {
+    const controller = createAlertController({
+      post: async (action) => (action === 'tool.alertSoundGet' ? { data: btoa('fake-audio') } : {}),
+      tell() {},
+    });
+    controller.fireAlert('finished', null, 'claude');
+    assert.deepEqual(startedOscs.map((o) => o.freqs[0]), agentSound('claude', 'finished').map((n) => n.frequency));
+    startedOscs.at(-1).onended();
+    startedOscs.length = 0;
+
+    controller.fireAlert('quota', null, 'codex');
+    assert.deepEqual(startedOscs.map((o) => o.freqs[0]), agentSound('codex', 'quota').map((n) => n.frequency));
+    startedOscs.at(-1).onended();
+    startedOscs.length = 0;
+
+    controller.fireAlert('quota', null, 'unknown');
+    assert.deepEqual(startedOscs.map((o) => o.freqs[0]), ALERT_TYPES.quota.tones);
+    startedOscs.at(-1).onended();
+    startedOscs.length = 0;
+
+    stored = JSON.stringify({ soundsEnabled: true, types: { finished: { custom: true, soundEnabled: true, volume: 0.7 } } });
+    controller.fireAlert('finished', null, 'gemini');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(startedBuffers.length, 1);
+    assert.equal(startedOscs.length, 0);
+  } finally {
+    globalThis.window = oldWindow;
+    globalThis.localStorage = oldStorage;
   }
 });

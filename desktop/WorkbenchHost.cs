@@ -37,6 +37,15 @@ sealed class WorkbenchHost : Form
     bool maxButtonHovered;
     bool closingForm;
     bool shutdownFinished;
+    bool restartPromptOpen;
+    Process ownedServer;
+    string sessionBootstrapUrl;
+    string serverProjectRoot;
+    NodeResolution serverNode;
+    string serverToolsDir;
+    string serverStartupLogPath;
+    Queue<string> ownedServerLogs;
+    object ownedServerLogLock;
     Rectangle updatePill;
     readonly string userDataDir = ThemedIcon.GetUserDataDir(Environment.GetEnvironmentVariable("JACKALOPE_USER_DATA_DIR"), null);
     string currentIconPath;
@@ -122,7 +131,9 @@ sealed class WorkbenchHost : Form
             if (!Uri.TryCreate(args[0], UriKind.Absolute, out directOrigin) ||
                 directOrigin.Scheme != "http" || directOrigin.Host != "127.0.0.1" || directOrigin.AbsolutePath != "/") return;
             if (!viewer && !ClaimInstance()) return;
-            Application.Run(new WorkbenchHost(directOrigin, Path.GetFullPath(args[1]), viewer));
+            var directHost = new WorkbenchHost(directOrigin, Path.GetFullPath(args[1]), viewer);
+            directHost.sessionBootstrapUrl = ReadBootstrapUrlOnce(directOrigin);
+            Application.Run(directHost);
             return;
         }
 
@@ -224,10 +235,12 @@ sealed class WorkbenchHost : Form
         var toolsDir = NodeRuntime.GetToolsDir(startupUserDataDir);
         var serverLogs = new Queue<string>();
         var serverLogLock = new object();
+        var bootstrapHolder = new string[1];
         Process server = null;
+        WorkbenchHost host = null;
         try {
-            server = StartHiddenNodeServer(projectRoot, port, nodeResolution, toolsDir, startupLogPath, serverLogs, serverLogLock);
-            if (!WaitForServerReady(origin, server, 20000)) {
+            server = StartHiddenNodeServer(projectRoot, port, nodeResolution, toolsDir, startupLogPath, serverLogs, serverLogLock, bootstrapHolder);
+            if (!WaitForServerReady(origin, server, 20000) || !WaitForBootstrapUrl(server, bootstrapHolder, 5000)) {
                 var exitedEarly = server == null || server.HasExited;
                 int? exitCode = null;
                 if (server != null && server.HasExited) {
@@ -253,7 +266,9 @@ sealed class WorkbenchHost : Form
                 return;
             }
             if (updateMarker != null) File.WriteAllText(updateMarker, "ready");
-            Application.Run(new WorkbenchHost(origin, workspaceRoot));
+            host = new WorkbenchHost(origin, workspaceRoot);
+            host.OwnServer(server, bootstrapHolder[0], projectRoot, nodeResolution, toolsDir, startupLogPath, serverLogs, serverLogLock);
+            Application.Run(host);
         } catch (Exception error) {
             NodeRuntime.AppendStartupLog(startupLogPath, "Startup exception (" + error.GetType().Name + "): " + error.Message);
             NodeRuntime.ShowStartupErrorDialog(
@@ -263,6 +278,7 @@ sealed class WorkbenchHost : Form
                 null,
                 startupLogPath);
         } finally {
+            if (host != null && host.ownedServer != null) server = host.ownedServer;
             if (server != null) {
                 try {
                     if (!server.HasExited && !server.WaitForExit(1500)) { server.Kill(); server.WaitForExit(); }
@@ -300,9 +316,10 @@ sealed class WorkbenchHost : Form
         string toolsDir,
         string startupLogPath,
         Queue<string> serverLogs,
-        object serverLogLock)
+        object serverLogLock,
+        string[] bootstrapHolder)
     {
-        var script = "import { startWorkspace } from './src/server.mjs'; await startWorkspace({ port: " + port + " });";
+        var script = "import { writeSync } from 'node:fs'; import { startWorkspace } from './src/server.mjs'; const workspace = await startWorkspace({ port: " + port + " }); writeSync(1, workspace.bootstrapUrl + '\\n');";
         var info = new ProcessStartInfo {
             FileName = nodeResolution.NodePath,
             Arguments = "--input-type=module -e " + Quote(script),
@@ -326,8 +343,14 @@ sealed class WorkbenchHost : Form
             try { proc.StandardInput.Close(); } catch {}
             Action<string> capture = (line) => {
                 if (String.IsNullOrWhiteSpace(line)) return;
+                if (line.IndexOf("/auth?n=", StringComparison.OrdinalIgnoreCase) >= 0) {
+                    var trimmed = line.Trim();
+                    if (trimmed.StartsWith("http://127.0.0.1:", StringComparison.OrdinalIgnoreCase)) {
+                        lock (bootstrapHolder) { bootstrapHolder[0] = trimmed; }
+                    }
+                    return;
+                }
                 if (line.IndexOf("JACKALOPE_API_TOKEN", StringComparison.OrdinalIgnoreCase) >= 0) return;
-                if (line.IndexOf("/auth?n=", StringComparison.OrdinalIgnoreCase) >= 0) return;
                 var redacted = NodeRuntime.RedactUserProfile(line, null);
                 NodeRuntime.AppendStartupLog(startupLogPath, "[server] " + redacted);
                 lock (serverLogLock) {
@@ -357,6 +380,129 @@ sealed class WorkbenchHost : Form
             Thread.Sleep(150);
         }
         return false;
+    }
+
+    static bool WaitForBootstrapUrl(Process server, string[] bootstrapHolder, int timeoutMs)
+    {
+        var deadline = Environment.TickCount + timeoutMs;
+        while (Environment.TickCount < deadline) {
+            if (server == null || server.HasExited) return false;
+            lock (bootstrapHolder) {
+                if (!String.IsNullOrEmpty(bootstrapHolder[0])) return true;
+            }
+            Thread.Sleep(50);
+        }
+        return false;
+    }
+
+    static string ReadBootstrapUrlOnce(Uri origin)
+    {
+        var raw = Environment.GetEnvironmentVariable("JACKALOPE_BOOTSTRAP_URL");
+        Environment.SetEnvironmentVariable("JACKALOPE_BOOTSTRAP_URL", null);
+        Uri bootstrap;
+        if (String.IsNullOrEmpty(raw) || origin == null) return null;
+        if (!Uri.TryCreate(raw.Trim(), UriKind.Absolute, out bootstrap)) return null;
+        if (bootstrap.Scheme != "http" || bootstrap.Host != "127.0.0.1") return null;
+        if (bootstrap.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority)) return null;
+        if (!String.Equals(bootstrap.AbsolutePath, "/auth", StringComparison.OrdinalIgnoreCase)) return null;
+        return bootstrap.AbsoluteUri;
+    }
+
+    void OwnServer(
+        Process server,
+        string bootstrapUrl,
+        string projectRoot,
+        NodeResolution nodeResolution,
+        string toolsDir,
+        string startupLogPath,
+        Queue<string> serverLogs,
+        object serverLogLock)
+    {
+        ownedServer = server;
+        sessionBootstrapUrl = bootstrapUrl;
+        serverProjectRoot = projectRoot;
+        serverNode = nodeResolution;
+        serverToolsDir = toolsDir;
+        serverStartupLogPath = startupLogPath;
+        ownedServerLogs = serverLogs;
+        ownedServerLogLock = serverLogLock;
+        WatchOwnedServer();
+    }
+
+    void WatchOwnedServer()
+    {
+        if (ownedServer == null) return;
+        ownedServer.EnableRaisingEvents = true;
+        ownedServer.Exited += OnOwnedServerExited;
+        if (ownedServer.HasExited) OnOwnedServerExited(ownedServer, EventArgs.Empty);
+    }
+
+    void OnOwnedServerExited(object sender, EventArgs args)
+    {
+        if (closingForm || viewerOnly || restartPromptOpen) return;
+        try {
+            if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(OfferServerRestart));
+        } catch (InvalidOperationException) {}
+    }
+
+    void OfferServerRestart()
+    {
+        if (closingForm || viewerOnly || restartPromptOpen || IsDisposed) return;
+        restartPromptOpen = true;
+        string tail = "";
+        try {
+            if (ownedServerLogs != null && ownedServerLogLock != null) {
+                lock (ownedServerLogLock) {
+                    if (ownedServerLogs.Count > 0) tail = String.Join(Environment.NewLine, ownedServerLogs.ToArray());
+                }
+            }
+            if (String.IsNullOrEmpty(tail) && !String.IsNullOrEmpty(serverStartupLogPath))
+                tail = NodeRuntime.ReadStartupLogTail(serverStartupLogPath, 15);
+            if (!String.IsNullOrEmpty(serverStartupLogPath))
+                NodeRuntime.AppendStartupLog(serverStartupLogPath, "Local server exited while the desktop window was open.");
+            var answer = MessageBox.Show(this,
+                "The Jackalope server stopped. Restart it?",
+                "J.A.C.K.A.L.O.P.E.",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (answer != DialogResult.Yes) {
+                Close();
+                return;
+            }
+            if (!RestartOwnedServer()) {
+                NodeRuntime.ShowStartupErrorDialog(
+                    "J.A.C.K.A.L.O.P.E. could not restart",
+                    "The local server stopped and could not be started again. Close this window and open Jackalope again.",
+                    tail,
+                    null,
+                    serverStartupLogPath);
+                Close();
+            }
+        } finally {
+            restartPromptOpen = false;
+        }
+    }
+
+    bool RestartOwnedServer()
+    {
+        try {
+            if (ownedServer != null) {
+                try { ownedServer.Exited -= OnOwnedServerExited; } catch {}
+                try { ownedServer.Dispose(); } catch {}
+                ownedServer = null;
+            }
+            var bootstrapHolder = new string[1];
+            var port = origin.Port;
+            ownedServer = StartHiddenNodeServer(serverProjectRoot, port, serverNode, serverToolsDir, serverStartupLogPath, ownedServerLogs, ownedServerLogLock, bootstrapHolder);
+            if (!WaitForServerReady(origin, ownedServer, 20000) || !WaitForBootstrapUrl(ownedServer, bootstrapHolder, 5000)) return false;
+            sessionBootstrapUrl = bootstrapHolder[0];
+            WatchOwnedServer();
+            if (workbench.CoreWebView2 != null && !String.IsNullOrEmpty(sessionBootstrapUrl))
+                workbench.CoreWebView2.Navigate(sessionBootstrapUrl);
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     WorkbenchHost(Uri origin, string workspace, bool viewerOnly = false)
@@ -451,13 +597,9 @@ sealed class WorkbenchHost : Form
                     try { await HandleWorkbenchMessage(json.DeserializeObject(message.WebMessageAsJson) as Dictionary<string, object>); }
                     catch (Exception error) { Report(false, error.Message); }
                 };
-                var sessionToken = Environment.GetEnvironmentVariable("JACKALOPE_API_TOKEN");
-                if (!String.IsNullOrEmpty(sessionToken)) {
-                    var cookie = workbench.CoreWebView2.CookieManager.CreateCookie("jackalope_session_" + origin.Port, sessionToken, origin.Host, "/");
-                    cookie.IsHttpOnly = true;
-                    workbench.CoreWebView2.CookieManager.AddOrUpdateCookie(cookie);
-                }
-                workbench.CoreWebView2.Navigate(origin.AbsoluteUri);
+                // Bootstrap sets jackalope_session_<port> to the per-run session id, not the API token.
+                var startUrl = !String.IsNullOrEmpty(sessionBootstrapUrl) ? sessionBootstrapUrl : origin.AbsoluteUri;
+                workbench.CoreWebView2.Navigate(startUrl);
             } catch (Exception error) {
                 var startupLogPath = NodeRuntime.GetStartupLogPath(userDataDir);
                 NodeRuntime.AppendStartupLog(startupLogPath, "WebView2 startup failed (" + error.GetType().Name + "): " + error.Message);

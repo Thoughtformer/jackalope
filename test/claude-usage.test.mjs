@@ -4,7 +4,34 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runInNewContext } from 'node:vm';
+import { createUsageHelpers, createUsageUi } from '../public/app-helpers.mjs';
+
+function mountUsage(ctx) {
+  const item = (tag, value, className) => {
+    const result = ctx.document.createElement(tag);
+    if (value !== undefined && value !== null) result.textContent = value;
+    if (className) result.className = className;
+    return result;
+  };
+  const button = (label, handle, { variant, key, disabled = false } = {}) => {
+    const result = item('button', label, variant);
+    result.type = 'button';
+    result.disabled = disabled;
+    if (key) result.dataset.focusKey = key;
+    result.addEventListener('click', handle);
+    return result;
+  };
+  const setContent = (element, nodes, emptyMessage) => {
+    const fallback = emptyMessage instanceof ctx.Node ? emptyMessage : item('p', emptyMessage, 'empty');
+    element.replaceChildren(...(nodes.length ? nodes : [fallback]));
+  };
+  const usageSettings = (id) => ctx.state.preferences.usageSettings?.[id] ?? {};
+  const saveUsageSettings = (id, settings) => ctx.perform('preference.save', { preferences: { usageSettings: { [id]: settings } } });
+  const helpers = createUsageHelpers({ ...ctx, item, usageSettings });
+  const ui = createUsageUi({ ...ctx, ...helpers, item, button, setContent, usageSettings, saveUsageSettings,
+    getWorkbenchPanes: () => ctx.workbenchPanes, updateDogieUsage: ctx.updateDogieUsage ?? helpers.updateDogieUsage });
+  return { ...helpers, ...ui };
+}
 import { spawnSync } from 'node:child_process';
 import {
   CLAUDE_FOREIGN_STATUSLINE_MSG,
@@ -259,13 +286,6 @@ test('Claude Code local usage is opt-in (off by default) via showUnderAgent and 
 });
 
 test('UI renders Claude Code checkbox and usage rows for opted-out, opted-in with tokens, and opted-in without files without percentage bars or innerHTML', async () => {
-  const appSource = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
-  const extract = (startMarker, endMarker) => {
-    const start = appSource.indexOf(startMarker);
-    const end = appSource.indexOf(endMarker, start);
-    assert.ok(start >= 0 && end > start, `Could not extract ${startMarker}..${endMarker}`);
-    return appSource.slice(start, end);
-  };
 
   class StubTextNode {
     constructor(text) { this.textContent = String(text); }
@@ -323,12 +343,7 @@ test('UI renders Claude Code checkbox and usage rows for opted-out, opted-in wit
     noticeLifetime: () => ({}),
     state,
   };
-  const fns = runInNewContext([
-    extract('function item(', 'function setContent('),
-    extract('function setContent(', 'const feedbackLifetime ='),
-    extract('let currentAlert = null', 'let checkingUsageAlerts = false;'),
-    '({ renderProviders, renderUsage })',
-  ].join('\n'), ctx);
+  const fns = mountUsage(ctx);
 
   // 1. Opted out (default)
   state.usage = [{
@@ -663,13 +678,6 @@ test('claude.statusline control actions enforce consent:true, reconcile duplicat
   }
 
   // 5. UI consent dialog + all 5 row states (Off, Waiting, Live, Stale + Repair, Blocked)
-  const appSource = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
-  const extract = (startMarker, endMarker) => {
-    const start = appSource.indexOf(startMarker);
-    const end = appSource.indexOf(endMarker, start);
-    assert.ok(start >= 0 && end > start, `Could not extract ${startMarker}..${endMarker}`);
-    return appSource.slice(start, end);
-  };
   class StubTextNode { constructor(t) { this.textContent = String(t); } }
   class StubElement {
     children = []; dataset = {}; attributes = new Map(); listeners = new Map();
@@ -713,12 +721,7 @@ test('claude.statusline control actions enforce consent:true, reconcile duplicat
     noticeLifetime: () => ({}),
     state,
   };
-  const fns = runInNewContext([
-    extract('function item(', 'function setContent('),
-    extract('function setContent(', 'const feedbackLifetime ='),
-    extract('let currentAlert = null', 'let checkingUsageAlerts = false;'),
-    '({ renderProviders, renderUsage, claudeUsageConsentDialog })',
-  ].join('\n'), ctx);
+  const fns = mountUsage(ctx);
 
   // Off + consent gate: ticking checkbox opens dialog, reverts checkbox, sends ZERO requests until Allow
   state.usage = [{
@@ -879,13 +882,6 @@ test('used_percentage 43 (5h) and 7 (7d) display explicit "used" in footer and "
     assert.equal(parsed.windows[0].remainingPercent, 57);
     assert.equal(parsed.windows[1].remainingPercent, 93);
 
-    const appSource = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
-    const extract = (startMarker, endMarker) => {
-      const start = appSource.indexOf(startMarker);
-      const end = appSource.indexOf(endMarker, start);
-      assert.ok(start >= 0 && end > start, `Could not extract ${startMarker}..${endMarker}`);
-      return appSource.slice(start, end);
-    };
     class StubTextNode { constructor(t) { this.textContent = String(t); } }
     class StubElement {
       children = []; dataset = {}; attributes = new Map(); props = new Map();
@@ -953,13 +949,7 @@ test('used_percentage 43 (5h) and 7 (7d) display explicit "used" in footer and "
       noticeLifetime: () => ({}),
       state,
     };
-    const fns = runInNewContext([
-      extract('function item(', 'function setContent('),
-      extract('function setContent(', 'const feedbackLifetime ='),
-      extract('let currentAlert = null', 'let checkingUsageAlerts = false;'),
-      extract('function updateDogieUsage(', 'function renderWorkflows('),
-      '({ renderUsage, updateDogieUsage })',
-    ].join('\n'), ctx);
+    const fns = mountUsage(ctx);
 
     fns.renderUsage();
 
@@ -978,7 +968,7 @@ test('used_percentage 43 (5h) and 7 (7d) display explicit "used" in footer and "
     assert.equal(dogieBars[0].props.get('--usage-width'), '57%');
     assert.equal(dogieBars[1].props.get('--usage-width'), '93%');
     const dogieUsageWrap = walk(dogieRow, (n) => n.className === 'dogie-usage')[0];
-    assert.equal(dogieUsageWrap.dataset.tip, 'Daily: 57% left · Weekly: 93% left');
+    assert.match(dogieUsageWrap.dataset.tip, /^Daily: 57\.0% remaining · Resets .+ · Weekly: 93\.0% remaining · Resets .+$/);
     assert.equal(allText(dogieRow).includes('287.8k'), false);
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 });

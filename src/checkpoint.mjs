@@ -1,11 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { appendFile, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { git } from './git-workspace.mjs';
 
-const execute = promisify(execFile);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function readOptional(file) {
@@ -59,10 +57,9 @@ export async function createCheckpoint({ root, snapshot, subject, redact, now = 
   const carried = previousTodo.split(/\r?\n/).filter((line) => /^\s*[-*] \[ \]/.test(line));
   let gitInfo = '';
   try {
-    const [commits, diff] = await Promise.all([
-      execute('git', ['log', '-5', '--format=%h %s'], { cwd: project, timeout: 10000, maxBuffer: 100000, windowsHide: true }),
-      execute('git', ['diff', '--stat'], { cwd: project, timeout: 10000, maxBuffer: 100000, windowsHide: true }),
-    ]);
+    const commits = git(project, ['log', '-5', '--format=%h %s'], { maxBuffer: 100000 });
+    const diff = git(project, ['diff', '--stat'], { maxBuffer: 100000 });
+    if (commits.status !== 0 || diff.status !== 0) throw new Error('git summary unavailable');
     gitInfo = safe(`${commits.stdout}\n${diff.stdout}`).slice(0, 12000);
   } catch {}
   await mkdir(archive, { recursive: true });

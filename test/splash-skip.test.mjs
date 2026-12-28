@@ -1,20 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runInNewContext } from 'node:vm';
+import { setupLaunchSplash } from '../public/app-helpers.mjs';
 import { startWorkspace } from '../src/server.mjs';
 
-const appSource = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
-
-function loadSetupLaunchSplash() {
-  const start = appSource.indexOf("const SPLASH_SEEN_KEY = 'jackalope-splash-seen';");
-  const end = appSource.indexOf('function loadAppearance(', start);
-  assert.ok(start >= 0 && end > start, 'Could not extract setupLaunchSplash');
-  return runInNewContext(`${appSource.slice(start, end)}\nsetupLaunchSplash`, { document: makeFakeDoc() });
-}
+test('splash without an overlay is inactive', () => {
+  const result = setupLaunchSplash({ overlay: null, enabled: true, reducedMotion: false });
+  assert.equal(result.playing, false);
+  assert.equal(result.skippable, false);
+});
 
 function makeFakeOverlay() {
   const listeners = new Map();
@@ -69,7 +65,6 @@ function makeStorage(initial = {}) {
 }
 
 test('splash plays in full on very first launch, then becomes skippable by click or keypress on subsequent launches', () => {
-  const setupLaunchSplash = loadSetupLaunchSplash();
   const storage = makeStorage();
 
   // Launch 1: not seen yet -> click and keypress do NOT skip
@@ -110,7 +105,6 @@ test('splash plays in full on very first launch, then becomes skippable by click
 });
 
 test('splash respects prefers-reduced-motion and handles unavailable/throwing storage safely', () => {
-  const setupLaunchSplash = loadSetupLaunchSplash();
 
   // prefers-reduced-motion skips automatically
   const overlayRm = makeFakeOverlay();
@@ -135,7 +129,6 @@ test('splash respects prefers-reduced-motion and handles unavailable/throwing st
 });
 
 test('splash remains skippable across different random loopback ports via persisted server preference and honors early tap/click', () => {
-  const setupLaunchSplash = loadSetupLaunchSplash();
   const serverPrefs = { splashSeen: false };
 
   // Launch 1 on port A: empty localStorage + splashSeen=false -> plays in full, early click ignored

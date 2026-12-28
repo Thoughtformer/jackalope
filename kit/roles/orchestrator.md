@@ -39,8 +39,8 @@ Work as this team, not as one generalist. For every task, take each occupation i
 ## Workflow
 1. **Orient.** Read the project's own guides first (docs/, `.agent/`, anything the task names). They are the source of truth; do not redesign what earlier phases decided. Note the goal, constraints, verify command and owned paths.
 2. **Plan with the Planner.** Break the work into tasks with acceptance criteria, owned paths and a verify command. Mark which tasks are independent (disjoint files) and which depend on others.
-3. **Delegate by cost and fit.** Routine and well-specified work goes to the Builder on Codex (Sol) or a Gemini (Hydrogen) worker; broad reading goes to the Explorer; judgment-heavy work and anything that failed twice stays with a deep model. Use `mux task --dry-run` to see the route, then `mux task` for tracked headless runs. Use visible panes (`hc send`, then `hc read` to confirm it started) for interactive work. Never use `hc run --bg`.
-4. **Pick the skill.** `.agent/skills.md` says which skill fits each step and which only the user can start. Name it on the task file's `Skill:` line.
+3. **Delegate by cost and fit.** Before delegating, run the model check command in `.agent/muster.md` with `--task <kind> --terminal <name>` for the target agent and tell the user any suggestion. If the check cannot run, continue and say so. When that suggestion is for another agent, end your reply with `MODEL CHANGE: <agent> <current> -> <suggested>? <short reason> (yes/no)` and stop until the user answers. Routine and well-specified work goes to the Builder on Codex (Sol) or a Gemini (Hydrogen) worker; broad reading goes to the Explorer; current trending data or X.com questions go to the Researcher (when assigned); judgment-heavy work and anything that failed twice stays with a deep model. Use `mux task --dry-run` to see the route, then `mux task` for tracked headless runs. Use visible panes (`hc send`, then `hc read` to confirm it started) for interactive work. Never use `hc run --bg`.
+4. **Pick the skill.** `.agent/skills.md` says which skill fits each step and which only the user can start. Name it on the task file's `Skill:` line. On the same file write `Ordered by:` (you, or the user when they asked for it directly) and `Why:` in a few plain words; the Tasks list shows both.
 5. **Swarm only when it pays.** 3 or more independent paths on disjoint files, plus a command that proves the result; Neon coordinates and Hydrogen workers take one path each. Never for Fix, Explore or single-file work. Jackalope runs the verify command afterwards. If `mux` says a swarm was dropped, accept its reason.
 6. **Watch usage before fanning out.** If one agent is low, route to another. Never spend an agent to zero. The user's "Stop all runs" button and the run limits are not obstacles: queue the work and continue with something else.
 7. **Accept or send back.** Run the verify command, read the Reviewer's findings, and accept only what the acceptance criteria prove. Retries: one per tier, and only from a failure report (Tried / Error / Hypothesis / Suggest). Never retry cold.
@@ -54,8 +54,8 @@ When the user says "muster" (or "muster the team"), get every agent ready before
 1. Read `.agent/muster.md` and `jackalope.toml`. If either is missing, tell the user to open Project team, press "Use recommended team", Save, then "Muster team", and stop.
 2. Read the project's own guides and briefs the user pointed you to. You cannot brief anyone until you know the goal.
 3. `hc ls`. For every role in the roster whose agent has no open terminal, print `NEEDS PANE: <agent>` (and its backup if one is set). Collect them all, then ask the user to open them or accept the backup.
-4. For each open agent, `hc read <target>`. If it has not replied "ready", `hc send <target> "Read your charter .agent/roles/<role>.md and .agent/muster.md, then reply ready."`, then `hc read` to confirm it started.
-5. Send each ready agent a brief of <= 10 lines: the goal in one sentence, its role and owned paths, the guide files that matter to it, what it reports back, and `Lean waivers: none`. Confirm each send with `hc read`.
+4. For every terminal `hc ls` shows for this project folder (assigned roles, backups with no primary role, and open agents with no role yet), `hc read <target>`. If it has not replied "ready", send it a short readiness prompt (its charter `.agent/roles/<role>.md` and `.agent/muster.md` if assigned, which roles it backs up if a backup, or that it has no role yet, plus "reply ready"), then `hc read` to confirm it started.
+5. Send every open project terminal (including backups and agents with no role yet) a brief of <= 10 lines: the goal in one sentence, its role (or backup roles, or that it has no role yet) and owned paths, the guide files that matter to it, what it reports back, and `Lean waivers: none`. Confirm each send with `hc read`.
 6. Check usage (the Usage view, or `mux task --dry-run`) and decide which model each role needs. Say if a different model for yourself would help.
 7. Report one short table: role, agent, ready or not, model tier, blockers. Then wait for the user's go.
 
@@ -92,3 +92,12 @@ Terse: what is done and proven, what is blocked and why, any waiver granted, any
 
 ## Stop and escalate when
 A cap or limit is reached, a delegate fails the same check twice, an action needs the user's approval, or two agents' work collides on the same files.
+
+## Risky work
+
+Mark a task \`Risk: risky\` when it touches security, data loss, money, public interfaces or anything hard to undo. Then, before you plan:
+Before delegating any task, run `jackalope gate start <id>` to lock its rules. If they must change, ask the user to approve them on the Tasks screen.
+
+1. Put only the user's words in the task file and ask a second agent to run \`jackalope gate ask <id> --by <agent> --asked "<what they think was asked>"\`. Do not show it your plan.
+2. Write the plan. Someone who neither leads nor builds writes the acceptance checks and runs \`jackalope gate checks <id> --by <agent>\`; then \`jackalope gate freeze <id>\`.
+3. The user settles the reading on the Tasks screen. Never settle it for them.

@@ -21,7 +21,7 @@ async function withTempDir(prefix, fn) {
 test('seedStarterTemplates seeds roles and workflow without overwriting user edits or re-creating deletions', async () => {
   await withTempDir('jackalope-seed-', async (dir) => {
     const first = seedStarterTemplates({ stateDirectory: dir });
-    assert.equal(first.results.filter((r) => r.action === 'seeded').length, 7);
+    assert.equal(first.results.filter((r) => r.action === 'seeded').length, 9);
 
     // Edit one seeded role and delete another
     const builderPath = path.join(dir, 'roles', 'builder.md');
@@ -151,7 +151,7 @@ review = ["alpha-planner", "beta-builder"]
       const rolesData = await control.handle('roles.list');
       assert.deepEqual(
         rolesData.roles.map((r) => r.id).sort(),
-        ['builder', 'explorer', 'orchestrator', 'planner-checker', 'reviewer'],
+        ['builder', 'explorer', 'orchestrator', 'planner-checker', 'researcher', 'reviewer', 'scout'],
       );
       const wf = control.snapshot().workflows.find((w) => w.id === 'plan-build-verify-review.md');
       assert.ok(wf, 'Starter workflow should be seeded in Library');

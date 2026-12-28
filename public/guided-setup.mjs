@@ -25,6 +25,7 @@ import {
   normalizeHelperOption,
   partitionWizardSkills,
   pollUntilDetected,
+  skipGitStep,
   suggestRoleAssignments,
   suggestRoleLists,
 } from './guided-setup-logic.mjs';
@@ -1051,7 +1052,7 @@ export function createGuidedSetup(deps) {
 
       const useInstallOnly = typeof deps.installHelper === 'function' && typeof deps.connectHelper !== 'function';
       const useSplit = typeof deps.installHelper === 'function' && typeof deps.connectHelper === 'function';
-      const includeGitInstall = Boolean(state.showGitStep && !state.gitAvailable && typeof deps.installGitAuto === 'function');
+      const includeGitInstall = Boolean(state.showGitStep && !state.gitAvailable && !state.gitSkipped && typeof deps.installGitAuto === 'function');
       const plannedTotal = countPlannedWizardSteps(state, {
         splitAgentSteps: useSplit,
         includeGitInstall,
@@ -1822,6 +1823,7 @@ export function createGuidedSetup(deps) {
           return;
         }
         if (!isLast) {
+          if (stepDef.id === 'git' && !state.gitAvailable) skipGitStep(state);
           state.rolesSubScreen = false;
           state.step += 1;
           render();

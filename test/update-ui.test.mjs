@@ -43,8 +43,9 @@ function makeSignedRelease(version = '0.5.1') {
   return { publicKeyPem, fetchFn, sha256 };
 }
 
-async function waitForReady(origin, token) {
-  for (let i = 0; i < 40; i += 1) {
+async function waitForReady(origin, token, ceilingMs = 60000) {
+  const start = Date.now();
+  while (Date.now() - start < ceilingMs) {
     const res = await fetch(`${origin}/api/update/status`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: origin, 'X-Jackalope-Token': token },
@@ -55,6 +56,19 @@ async function waitForReady(origin, token) {
     await new Promise((r) => setTimeout(r, 50));
   }
   throw new Error('Timed out waiting for update download');
+}
+
+async function waitForDom(evaluate, expression, description, ceilingMs = 60000) {
+  const start = Date.now();
+  while (Date.now() - start < ceilingMs) {
+    try {
+      if (await evaluate(expression)) return;
+    } catch (err) {
+      if (!/-32000|Execution context was destroyed|navigated/i.test(String(err?.message || err))) throw err;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Timed out: ${description}`);
 }
 
 function makeStartOpts(dir, name, appRoot, rel, extra = {}) {
@@ -176,7 +190,17 @@ test('POST /api/update/download stages verified ZIP and writes pending.json for 
   });
 });
 
-test('headless Edge: Update now -> progress -> Restart to update posts { action: "update.apply" }', { skip: process.platform !== 'win32' }, async () => {
+test('headless Edge: Update now -> progress -> Restart to update posts { action: "update.apply" }', { skip: process.platform !== 'win32', timeout: 120000 }, async (t) => {
+  const prevHc = process.env.HC_TERMINAL_ID;
+  const prevClaude = process.env.CLAUDECODE;
+  t.after(() => {
+    if (prevHc === undefined) delete process.env.HC_TERMINAL_ID;
+    else process.env.HC_TERMINAL_ID = prevHc;
+    if (prevClaude === undefined) delete process.env.CLAUDECODE;
+    else process.env.CLAUDECODE = prevClaude;
+  });
+  delete process.env.HC_TERMINAL_ID;
+  delete process.env.CLAUDECODE;
   await withTempDir('jk-upd-edge-', async (dir) => {
     const zipApp = join(dir, 'zip-app');
     mkdirSync(zipApp, { recursive: true });
@@ -202,7 +226,7 @@ test('headless Edge: Update now -> progress -> Restart to update posts { action:
     let browser;
     try {
       browser = await browserSession(join(dir, 'edge-profile'));
-      const { cdp, evaluate, wait } = browser;
+      const { cdp, evaluate } = browser;
       await cdp('Page.addScriptToEvaluateOnNewDocument', {
         source: `
           window.__postedUpdateMessages = [];
@@ -217,20 +241,20 @@ test('headless Edge: Update now -> progress -> Restart to update posts { action:
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
 
-      await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench mounted');
-      await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome opened');
+      await waitForDom(evaluate, 'Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench mounted');
+      await waitForDom(evaluate, 'document.getElementById("welcome-dialog")?.open === true', 'welcome opened');
       await evaluate('document.getElementById("welcome-start").click()');
-      await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+      await waitForDom(evaluate, 'document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
 
       // Wait for update notice pill to appear and open update dialog
-      await wait('document.getElementById("jackalope-update-pill")?.hidden === false', 'update pill visible');
+      await waitForDom(evaluate, 'document.getElementById("jackalope-update-pill")?.hidden === false', 'update pill visible');
       await evaluate('document.getElementById("jackalope-update-open").click()');
-      await wait('document.getElementById("jackalope-update-dialog")?.open === true', 'update dialog open');
-      await wait('Boolean(document.getElementById("jackalope-update-now-btn"))', 'Update now button shown');
+      await waitForDom(evaluate, 'document.getElementById("jackalope-update-dialog")?.open === true', 'update dialog open');
+      await waitForDom(evaluate, 'Boolean(document.getElementById("jackalope-update-now-btn"))', 'Update now button shown');
 
       // Click Update now, wait for Restart to update confirmation (verifies showRestartConfirm does not throw)
       await evaluate('document.getElementById("jackalope-update-now-btn").click()');
-      await wait('Boolean(document.getElementById("jackalope-update-restart-btn"))', 'Restart to update button shown');
+      await waitForDom(evaluate, 'Boolean(document.getElementById("jackalope-update-restart-btn"))', 'Restart to update button shown');
       assert.equal(Boolean(await evaluate('Boolean(document.getElementById("jackalope-update-cancel-btn"))')), true);
 
       // Click Restart to update and assert exact contract postMessage

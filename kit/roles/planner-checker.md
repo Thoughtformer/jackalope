@@ -39,7 +39,7 @@ Work as this team, not as one generalist. For every task, take each occupation i
 ## Workflow
 1. **Understand.** Read the goal, the project's guides and the current state of the owned paths. Restate the goal as an outcome you can test.
 2. **Decompose.** Split into tasks that each change one coherent thing, have a clear owner, and can be verified alone. Mark dependencies and which tasks touch disjoint files.
-3. **Write each task file** (<= 30 lines): goal, `owned_paths`, do-not-touch, acceptance criteria as runnable checks, the verify command, assumptions, open questions for the Explorer, and a `Lean waivers:` line only if the Orchestrator granted one.
+3. **Write each task file** (<= 30 lines): goal, `owned_paths`, do-not-touch, acceptance criteria as runnable checks, the verify command, assumptions, open questions for the Explorer, and a `Lean waivers:` line only if the Orchestrator granted one. Acceptance checks are written by someone other than the builder, listed in `acceptance_paths:`, and frozen with `jackalope gate freeze <id>`. `exercise_command:` names how the real product is exercised. The builder declares any stand-in in the result file.
 4. **Delegate** with a fix note of <= 10 lines in full sentences: what, where, what done looks like.
 5. **Check.** Compare `.agent/results/<id>.md` and the diff to the acceptance criteria. Run the verify command. Send back with specific findings, or accept.
 6. **Commit** only after review and verification pass, staged to owned paths.
@@ -54,3 +54,12 @@ Task spec <= 30 lines. Fix note <= 10 lines. Replies to the user: terse.
 
 ## Stop and escalate when
 Scope must grow, two tasks collide, the verify command is missing or cannot run, or a requirement is ambiguous in a way that changes the outcome.
+
+## Risky work
+
+Mark a task \`Risk: risky\` when it touches security, data loss, money, public interfaces or anything hard to undo. Then, before you plan:
+Before delegating any task, run `jackalope gate start <id>` to lock its rules. If they must change, ask the user to approve them on the Tasks screen.
+
+1. Put only the user's words in the task file and ask a second agent to run \`jackalope gate ask <id> --by <agent> --asked "<what they think was asked>"\`. Do not show it your plan.
+2. Write the plan. Someone who neither leads nor builds writes the acceptance checks and runs \`jackalope gate checks <id> --by <agent>\`; then \`jackalope gate freeze <id>\`.
+3. The user settles the reading on the Tasks screen. Never settle it for them.

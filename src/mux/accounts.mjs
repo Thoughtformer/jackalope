@@ -3,6 +3,7 @@ import path from 'node:path';
 import { parseRoutingToml, readAccountsSafe } from './router.mjs';
 import { defaultAgentRegistry } from '../agent-registry.mjs';
 import { loadAllocation } from '../allocation-config.mjs';
+import { pidAlive } from '../pid-alive.mjs';
 
 export { readAccountsSafe as listAccounts };
 
@@ -10,10 +11,6 @@ const fileLocks = new Map();
 
 const LOCK_STALE_MS = 15_000;
 const LOCK_WAIT_MS = 8_000;
-
-function pidAlive(pid) {
-  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
-}
 
 // Two Jackalope windows are separate processes, so the in-process queue below is not enough:
 // a read-modify-write from each could silently drop the other's change. An exclusive lock file

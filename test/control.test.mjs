@@ -75,7 +75,9 @@ test('J04/J05/J06/J07/J09: router honors eligible models, urgency, pin, fresh qu
 });
 
 test('J08/J13: writes require approval while independent review proceeds, with recorded signoff', async (t) => {
-  const { control, note } = await fixture(t);
+  const root = mkdtempSync(join(tmpdir(), 'jackalope-j13-'));
+  writeFileSync(join(root, 'jackalope.toml'), `verify_command = ["node", "-e", "console.log('pass')"]\n`);
+  const { control, note } = await fixture(t, undefined, { root });
   const writer = await control.handle('job.create', { noteId: note.id, access: 'workspace' });
   await assert.rejects(control.handle('job.run', { jobId: writer.id }), { statusCode: 409 });
   const reviewer = await control.handle('job.create', { noteId: note.id, parentId: writer.id, task: 'testing', requireSignoff: true });

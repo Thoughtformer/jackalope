@@ -48,22 +48,23 @@ test('a backup covers a role only while its primary is unavailable, and never ov
   assert.equal(resolveTeam({ profile, paneAssignments: { orchestrator: 'claude' }, unavailable: { claude: 'x' } }).orchestrator.agent, 'claude');
 });
 
-test('the recommended team fills every role with a primary and a backup, and the reviewer never reviews its own build', () => {
+test('the recommended team fills the core roles with a primary and a backup, and the reviewer never reviews its own build', () => {
   const full = recommendTeam(['codex', 'claude', 'agy']);
-  assert.deepEqual(full.team, { orchestrator: 'claude', planner: 'claude', builder: 'codex', explorer: 'agy', reviewer: 'claude' });
-  assert.deepEqual(full.backup, { orchestrator: 'codex', planner: 'codex', builder: 'agy', explorer: 'codex', reviewer: 'agy' });
+  assert.deepEqual(full.team, { orchestrator: 'claude', planner: 'claude', builder: 'codex', explorer: 'agy', reviewer: 'agy', scout: null, researcher: null });
+  assert.deepEqual(full.backup, { orchestrator: 'codex', planner: 'codex', builder: 'agy', explorer: 'codex', reviewer: 'claude', scout: null, researcher: null });
   const pair = recommendTeam(['codex', 'agy']);
   assert.equal(pair.team.builder, 'codex');
   assert.notEqual(pair.team.reviewer, pair.team.builder);
   assert.deepEqual([pair.team.orchestrator, pair.team.explorer], ['codex', 'agy']);
   const solo = recommendTeam(['codex']);
-  assert.ok(Object.values(solo.team).every((id) => id === 'codex'));
+  assert.deepEqual(solo.team, { orchestrator: 'codex', planner: 'codex', builder: 'codex', explorer: 'codex', reviewer: 'codex', scout: null, researcher: null });
   assert.ok(Object.values(solo.backup).every((id) => id === null));
   assert.deepEqual(recommendTeam([]).team.builder, null);
   // A custom agent can fill a role when the usual ones are absent.
   assert.equal(recommendTeam(['mystery']).team.builder, 'mystery');
   // Every recommendation is a valid profile.
-  const toml = `[team]\n${Object.entries(full.team).map(([r, a]) => `${r} = "${a}"`).join('\n')}\n[team.backup]\n${Object.entries(full.backup).map(([r, a]) => `${r} = "${a}"`).join('\n')}\n`;
+  const assignments = (roles) => Object.entries(roles).filter(([, agent]) => agent).map(([role, agent]) => `${role} = "${agent}"`).join('\n');
+  const toml = `[team]\n${assignments(full.team)}\n[team.backup]\n${assignments(full.backup)}\n`;
   assert.doesNotThrow(() => parseProjectProfile(toml));
 });
 
@@ -178,6 +179,8 @@ test('muster writes every charter and the roster into the project, and says whic
     const roster = readFileSync(join(root, '.agent', 'muster.md'), 'utf8');
     assert.match(roster, /\| Orchestrator \| claude \| codex \|/);
     assert.match(roster, /never read or write another project/);
+    assert.match(roster, /Model check: node "/);
+    assert.match(roster, /jackalope\.mjs" model check --task <kind>/);
     const again = await workbench.handle('tool.muster', {});
     assert.equal(readFileSync(join(root, '.agent', 'muster.md'), 'utf8'), roster, 'unchanged team leaves the roster as is');
     assert.equal(again.missing.length, 5);
@@ -265,7 +268,8 @@ test('an orchestrator is briefed automatically: charters and roster are on disk 
     assert.equal(done.prepared, true);
     assert.equal(existsSync(join(root, '.agent', 'roles', 'orchestrator.md')), true);
     const roster = readFileSync(join(root, '.agent', 'muster.md'), 'utf8');
-    assert.match(roster, /## Who is who\n- claude: Orchestrator \(`\.agent\/roles\/orchestrator\.md`\), Planner[^\n]*Reviewer/);
+    assert.match(roster, /## Who is who\n- claude: Orchestrator \(`\.agent\/roles\/orchestrator\.md`\), Planner/);
+    assert.match(roster, /- agy: [^\n]*Reviewer/);
     assert.match(roster, /- codex: Builder/);
     assert.equal(prepareProjectTeam(root, { roles, profile }).files.length, 0, 'second call changes nothing');
 
@@ -303,7 +307,7 @@ test('assigning a role from the Library is saved to the project, even in a proje
 
 test('every skill the guide offers as ours ships in the Jackalope pack, and a team project gets the guide', () => {
   const guide = readFileSync(new URL('../kit/SKILLS.md', import.meta.url), 'utf8');
-  const ours = guide.split('## The path: Jackalope pack first')[1].split('\n## ')[0].match(/`([a-z-]+)`/g).map((s) => s.slice(1, -1));
+  const ours = guide.split('## The path: Jackalope pack first')[1].split('\n## ')[0].match(/`([a-z0-9-]+)`/g).map((s) => s.slice(1, -1));
   for (const name of readdirSync(new URL('../kit/skill-suite/skills', import.meta.url))) assert.ok(ours.includes(name), `guide is missing ${name}`);
   for (const name of ours) assert.equal(existsSync(new URL(`../kit/skill-suite/skills/${name}/SKILL.md`, import.meta.url)), true, name);
 

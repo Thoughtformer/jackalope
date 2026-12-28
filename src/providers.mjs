@@ -114,6 +114,13 @@ function searchDirectoriesForProvider(providerId, name, platform = process.platf
       result.push(expanded);
     }
   }
+  if (providerId === 'grok' || name === 'grok') {
+    const homeBin = expandKnownPath(platform === 'win32' ? '%USERPROFILE%/.grok/bin' : '~/.grok/bin', platform);
+    if (homeBin) {
+      const key = platform === 'win32' ? homeBin.toLowerCase() : homeBin;
+      if (!seen.has(key)) result.push(homeBin);
+    }
+  }
   return result;
 }
 
@@ -396,13 +403,19 @@ export function discoverProviders({ refresh = false, registry = null } = {}) {
     const headlessManifests = (registry?.agents ?? []).filter(
       (manifest) => isHeadlessActive(manifest) && manifest.providerId !== 'codex' && manifest.providerId !== 'gemini',
     );
+    // Discovery for usage polling is separate from the headless adapter check.
+    const grokInstalled = Boolean(findProviderBinary('grok', registry))
+      && !headlessManifests.some(({ providerId }) => providerId === 'grok');
     const result = Promise.all([
       ...cliEntries.map((entry) => discoverCli(entry, registry)),
       ...headlessManifests.map((manifest) => discoverHeadlessCli(manifest, registry)),
     ]).then((cli) => [
-      ...cli, ...manualSurfaces.map(({ id, label, url }) => ({
-        id, label, url, mode: 'manual', available: true, availability: 'handoff', version: null,
-        models: [], modelDetails: [], plan: null, supportsWorkspaceWrite: false,
+      ...cli,
+      ...manualSurfaces.map(({ id, label, url }) => ({
+        id, label, url, mode: 'manual', available: true, availability: 'handoff',
+        version: null, models: [], modelDetails: [], plan: null, supportsWorkspaceWrite: false,
+        // With the CLI installed this entry is Grok Build, not the free web chat.
+        ...(id === 'grok' && grokInstalled ? { label: 'Grok Build', installed: true, usagePoll: true } : {}),
       })),
     ]);
     if (!useCache) return result;
@@ -456,6 +469,18 @@ export function decodeGeminiQuota(providerId, payload, now = new Date(), model =
   return quotaSummary(providerId, windows, now, group);
 }
 
+export function decodeGrokQuota(providerId, payload, now = new Date()) {
+  const used = payload?.status === 'ok' ? payload.usedPercent : undefined;
+  if (!validPercentage(used)) return quotaSummary(providerId, [], now, providerId);
+  const plan = typeof payload.plan === 'string' ? payload.plan.trim() : '';
+  const resetAt = isoReset(payload.resetsAt);
+  const windows = resetAt && Date.parse(resetAt) <= +now ? [] : [{
+    id: 'plan', group: providerId, label: plan || 'Grok', durationMinutes: payload.period == null || payload.period === 'weekly' ? 10080 : null,
+    remainingPercent: 100 - used, resetAt,
+  }];
+  return quotaSummary(providerId, windows, now, providerId);
+}
+
 function quotaSummary(providerId, windows, now, selectedGroup, details = {}) {
   const relevant = windows.filter(({ group, resetAt }) => group === selectedGroup && (!resetAt || Date.parse(resetAt) > +now));
   const remainingPercent = relevant.length ? Math.min(...relevant.map((window) => window.remainingPercent)) : null;
@@ -484,6 +509,12 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
           ['account/rateLimits/read', {}], ['account/usage/read', {}],
         ]);
         return decodeCodexQuota(providerId, data['account/rateLimits/read'], data['account/usage/read'], now);
+      }
+    } else if (providerId === 'grok') {
+      const command = findProviderBinary(providerId);
+      if (command) {
+        const result = await launcher(command, ['usage', '--json'], { timeout: 15000 });
+        if (result?.code === 0) return decodeGrokQuota(providerId, parseJson(result.stdout), now);
       }
     } else {
       const registry = candidateRegistry ?? (candidate ? { binaryFor: () => candidate.binary } : loadTrustedRegistry());

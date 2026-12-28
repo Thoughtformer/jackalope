@@ -55,7 +55,7 @@ import {
   workflowRequirementsDialog,
 } from './agent-dialogs.mjs';
 import { showProjectTeamDialog } from './project-team-dialog.mjs';
-import { showStageViewDialog } from './stage-view.mjs';
+import { showStageViewDialog, mountTasksPane } from './stage-view.mjs';
 import { SKILL_PACK_OPTIONS } from './guided-setup-logic.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
@@ -65,12 +65,14 @@ import { findTextOffsets, selectTextareaMatch } from './terminal-media.mjs';
 export { syncTerminalTheme };
 import { createPaneFinder } from './pane-finder.mjs';
 import { mountChangesPane, mountLogEditorPane } from './pane-changes.mjs';
-import { commitIcon, createWorkbenchUi } from './pane-files.mjs';
+import { commitIcon } from './pane-files.mjs';
 import { mountTerminalPane } from './pane-terminal.mjs';
 import { mountChatPane } from './pane-chat.mjs';
 import { mountRacePane } from './pane-race.mjs';
 import { mountLedgerPane } from './pane-ledger.mjs';
-export { createWorkbenchUi };
+import { defineLayoutPanes } from './panes-layout.mjs';
+import { defineSessionPanes } from './panes-session.mjs';
+import { defineChatPanes } from './panes-chat.mjs';
 
 export const defaultLogoChroma = '#68b8ff';
 const logoSources = {
@@ -252,32 +254,214 @@ export function noticeLifetime(notice) {
 }
 
 export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, onFiles, openFile, onRange, showWorkbench, pickFolder, openRoleTarget, assignedRole, copyRole, onAgentChange, onAlert, getReadyAgents, onOpenAccounts }) {
+  const scope = { root, bindDrop, chatAction, post, tell, onFiles, openFile, onRange, showWorkbench, pickFolder, openRoleTarget, assignedRole, copyRole, onAgentChange, onAlert, getReadyAgents, onOpenAccounts };
+  scope.element = element;
+  scope.tooltip = tooltip;
+  scope.logoSources = logoSources;
+  scope.logoCache = logoCache;
+  Object.defineProperty(scope, 'logoChroma', { configurable: true, enumerable: true, get() { return logoChroma; } });
+  scope.predictionsEnabled = predictionsEnabled;
+  scope.buildDogiesRenderState = buildDogiesRenderState;
+  scope.buildAgentHoursDisplay = buildAgentHoursDisplay;
+  scope.noticeLifetime = noticeLifetime;
+  scope.versionHistoryMessage = versionHistoryMessage;
+  scope.startVersionHistory = startVersionHistory;
+  scope.commitIcon = commitIcon;
+  scope.alertAgentId = alertAgentId;
+  defineLayoutPanes(scope);
+  defineSessionPanes(scope);
+  defineChatPanes(scope);
+  const closeFlyouts = (...args) => scope.closeFlyouts(...args);
+  const menuGroup = (...args) => scope.menuGroup(...args);
+  const refreshSavedLayouts = (...args) => scope.refreshSavedLayouts(...args);
+  const confirmDeleteLayout = (...args) => scope.confirmDeleteLayout(...args);
+  const applyLoadedLayout = (...args) => scope.applyLoadedLayout(...args);
+  const hideLayoutTooltip = (...args) => scope.hideLayoutTooltip(...args);
+  const scheduleLayoutTooltip = (...args) => scope.scheduleLayoutTooltip(...args);
+  const openLayoutSubmenu = (...args) => scope.openLayoutSubmenu(...args);
+  const resetToFlowState = (...args) => scope.resetToFlowState(...args);
+  const safe = (...args) => scope.safe(...args);
+  const button = (...args) => scope.button(...args);
+  const recordHistory = (...args) => scope.recordHistory(...args);
+  const reconcileLivePanes = (...args) => scope.reconcileLivePanes(...args);
+  const applyHistoryStep = (...args) => scope.applyHistoryStep(...args);
+  const store = (...args) => scope.store(...args);
+  const saveLayout = (...args) => scope.saveLayout(...args);
+  const focusTab = (...args) => scope.focusTab(...args);
+  const selectRange = (...args) => scope.selectRange(...args);
+  const renderRanges = (...args) => scope.renderRanges(...args);
+  const toggleRangeForm = (...args) => scope.toggleRangeForm(...args);
+  const showNewProjectError = (...args) => scope.showNewProjectError(...args);
+  const openNewProjectDialog = (...args) => scope.openNewProjectDialog(...args);
+  const disposePane = (...args) => scope.disposePane(...args);
+  const addPane = (...args) => scope.addPane(...args);
+  const showEditor = (...args) => scope.showEditor(...args);
+  const openLogEditor = (...args) => scope.openLogEditor(...args);
+  const splitDirection = (...args) => scope.splitDirection(...args);
+  const removeTab = (...args) => scope.removeTab(...args);
+  const closePane = (...args) => scope.closePane(...args);
+  const beginMenu = (...args) => scope.beginMenu(...args);
+  const presentMenu = (...args) => scope.presentMenu(...args);
+  const setPane = (...args) => scope.setPane(...args);
+  const showMenu = (...args) => scope.showMenu(...args);
+  const appendLayoutGroup = (...args) => scope.appendLayoutGroup(...args);
+  const appendApprovalGroup = (...args) => scope.appendApprovalGroup(...args);
+  const linkButton = (...args) => scope.linkButton(...args);
+  const refreshLinkControls = (...args) => scope.refreshLinkControls(...args);
+  const clearLinkPreview = (...args) => scope.clearLinkPreview(...args);
+  const selectLinkOrigin = (...args) => scope.selectLinkOrigin(...args);
+  const dismissMenu = (...args) => scope.dismissMenu(...args);
+  const linkCandidate = (...args) => scope.linkCandidate(...args);
+  const applyPaneDrop = (...args) => scope.applyPaneDrop(...args);
+  const edgeDistances = (...args) => scope.edgeDistances(...args);
+  const nearestSide = (...args) => scope.nearestSide(...args);
+  const distanceToRect = (...args) => scope.distanceToRect(...args);
+  const horizontalSide = (...args) => scope.horizontalSide(...args);
+  const findDropTargetAt = (...args) => scope.findDropTargetAt(...args);
+  const updateDropPreview = (...args) => scope.updateDropPreview(...args);
+  const positionDropOverlay = (...args) => scope.positionDropOverlay(...args);
+  const isPaneDragHeader = (...args) => scope.isPaneDragHeader(...args);
+  const startPaneDrag = (...args) => scope.startPaneDrag(...args);
+  const endPaneDrag = (...args) => scope.endPaneDrag(...args);
+  const tabTitle = (...args) => scope.tabTitle(...args);
+  const showTabMenu = (...args) => scope.showTabMenu(...args);
+  const changesPane = (...args) => scope.changesPane(...args);
+  const logEditorPane = (...args) => scope.logEditorPane(...args);
+  const minimum = (...args) => scope.minimum(...args);
+  const resizeTerminals = (...args) => scope.resizeTerminals(...args);
+  const moveElement = (...args) => scope.moveElement(...args);
+  const updateTabLabels = (...args) => scope.updateTabLabels(...args);
+  const renderGroup = (...args) => scope.renderGroup(...args);
+  const render = (...args) => scope.render(...args);
+  const renderPane = (...args) => scope.renderPane(...args);
+  const update = (...args) => scope.update(...args);
+  const styleToggle = (...args) => scope.styleToggle(...args);
+  const togglePane = (...args) => scope.togglePane(...args);
+  const setCollapsed = (...args) => scope.setCollapsed(...args);
+  const applyZoom = (...args) => scope.applyZoom(...args);
+  const age = (...args) => scope.age(...args);
+  const terminalTarget = (...args) => scope.terminalTarget(...args);
+  const paneRoleAssignments = (...args) => scope.paneRoleAssignments(...args);
+  const roleButton = (...args) => scope.roleButton(...args);
+  const dogieEntries = (...args) => scope.dogieEntries(...args);
+  const availableTargets = (...args) => scope.availableTargets(...args);
+  const focusDogie = (...args) => scope.focusDogie(...args);
+  const resumableLeaves = (...args) => scope.resumableLeaves(...args);
+  const syncResumeAllButton = (...args) => scope.syncResumeAllButton(...args);
+  const syncWorkflowUpgrade = (...args) => scope.syncWorkflowUpgrade(...args);
+  const showNextStepRecommendation = (...args) => scope.showNextStepRecommendation(...args);
+  const syncSkillOffer = (...args) => scope.syncSkillOffer(...args);
+  const syncOrchestration = (...args) => scope.syncOrchestration(...args);
+  const recentFor = (...args) => scope.recentFor(...args);
+  const changeRecent = (...args) => scope.changeRecent(...args);
+  const renderDogies = (...args) => scope.renderDogies(...args);
+  const createRunTrack = (...args) => scope.createRunTrack(...args);
+  const renderAgent = (...args) => scope.renderAgent(...args);
+  const renderAgentActivity = (...args) => scope.renderAgentActivity(...args);
+  const detectAgents = (...args) => scope.detectAgents(...args);
+  const syncAgentHoursDisplay = (...args) => scope.syncAgentHoursDisplay(...args);
+  const loadAgentHours = (...args) => scope.loadAgentHours(...args);
+  const paneMark = (...args) => scope.paneMark(...args);
+  const startShell = (...args) => scope.startShell(...args);
+  const shellPlaceholder = (...args) => scope.shellPlaceholder(...args);
+  const notifyDesktop = (...args) => scope.notifyDesktop(...args);
+  const terminalPane = (...args) => scope.terminalPane(...args);
+  const loadAgentManifests = (...args) => scope.loadAgentManifests(...args);
+  const getOpenAgentTerminals = (...args) => scope.getOpenAgentTerminals(...args);
+  const waitForTerminalReady = (...args) => scope.waitForTerminalReady(...args);
+  const openAgentTabs = (...args) => scope.openAgentTabs(...args);
+  const promptOpenAgentTerminals = (...args) => scope.promptOpenAgentTerminals(...args);
+  const onboardRangeProject = (...args) => scope.onboardRangeProject(...args);
+  const promptMissingAgentPane = (...args) => scope.promptMissingAgentPane(...args);
+  const syncNativeLayout = (...args) => scope.syncNativeLayout(...args);
+  const scheduleNativeLayout = (...args) => scope.scheduleNativeLayout(...args);
+  const scheduleNativeLayoutAndActivate = (...args) => scope.scheduleNativeLayoutAndActivate(...args);
+  const accountTarget = (...args) => scope.accountTarget(...args);
+  const accountSelect = (...args) => scope.accountSelect(...args);
+  const accountForm = (...args) => scope.accountForm(...args);
+  const addChatAccount = (...args) => scope.addChatAccount(...args);
+  const accountMenu = (...args) => scope.accountMenu(...args);
+  const chatPane = (...args) => scope.chatPane(...args);
+  const activateChats = (...args) => scope.activateChats(...args);
+
   const firstRange = { id: crypto.randomUUID(), root: '', layout: null };
+  scope.firstRange = firstRange;
+
   let data = { activeRange: firstRange.id, ranges: [firstRange] };
+  Object.defineProperty(scope, 'data', { configurable: true, enumerable: true, get() { return data; }, set(v) { data = v; } });
+
   let savedLayout;
+  Object.defineProperty(scope, 'savedLayout', { configurable: true, enumerable: true, get() { return savedLayout; }, set(v) { savedLayout = v; } });
+
   let saveTimer;
+  Object.defineProperty(scope, 'saveTimer', { configurable: true, enumerable: true, get() { return saveTimer; }, set(v) { saveTimer = v; } });
+
   let revision = 0;
+  Object.defineProperty(scope, 'revision', { configurable: true, enumerable: true, get() { return revision; }, set(v) { revision = v; } });
+
   const writer = crypto.randomUUID();
+  scope.writer = writer;
+
   let ready = false;
+  Object.defineProperty(scope, 'ready', { configurable: true, enumerable: true, get() { return ready; }, set(v) { ready = v; } });
+
   const chatActivity = new Map();
+  scope.chatActivity = chatActivity;
+
   const terminalAgents = new Map();
+  scope.terminalAgents = terminalAgents;
+
   const externalChats = new Set();
+  scope.externalChats = externalChats;
+
   const releasingChats = new Map();
+  scope.releasingChats = releasingChats;
+
   const openingChats = new Set();
+  scope.openingChats = openingChats;
+
   let chatAccounts;
-  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
+  Object.defineProperty(scope, 'chatAccounts', { configurable: true, enumerable: true, get() { return chatAccounts; }, set(v) { chatAccounts = v; } });
+
+  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok Build', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
+  scope.agentLabels = agentLabels;
+
   const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/, ollama: /OpenAI Codex \(v\d/, lmstudio: /OpenAI Codex \(v\d/ };
+  scope.agentBanners = agentBanners;
+
   const agentNeedsYouPatterns = {};
+  scope.agentNeedsYouPatterns = agentNeedsYouPatterns;
+
   const agentManifestMap = new Map();
+  scope.agentManifestMap = agentManifestMap;
+
   const attentionPattern = /(\[y\/n\]|\(y\/n\)|press enter)/i;
+  scope.attentionPattern = attentionPattern;
+
   const processingPattern = /([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|esc to interrupt|ctrl\+c to (?:cancel|interrupt)|\b(?:thinking|working|processing|searching|running|analyzing|planning)\b(?:\.{2,3}|…))/i;
+  scope.processingPattern = processingPattern;
+
   const agentBusy = (state) => Boolean(state?.agent && !state.attention && state.working);
+  scope.agentBusy = agentBusy;
+
   const activeRange = () => data.ranges.find((range) => range.id === data.activeRange);
+  scope.activeRange = activeRange;
+
   let layout = activeRange().layout ?? newPane('empty');
+  Object.defineProperty(scope, 'layout', { configurable: true, enumerable: true, get() { return layout; }, set(v) { layout = v; } });
+
   let focused = null;
+  Object.defineProperty(scope, 'focused', { configurable: true, enumerable: true, get() { return focused; }, set(v) { focused = v; } });
+
   let zoomed = null;
+  Object.defineProperty(scope, 'zoomed', { configurable: true, enumerable: true, get() { return zoomed; }, set(v) { zoomed = v; } });
+
   const ranges = document.getElementById('range-list');
+  scope.ranges = ranges;
+
   const dogies = document.getElementById('dogie-list');
+  scope.dogies = dogies;
+
   new MutationObserver(() => {
     for (const line of dogies.querySelectorAll('.dogie-usage-line')) {
       if (line.firstChild?.nodeType !== Node.TEXT_NODE) continue;
@@ -285,231 +469,156 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       else if (line.firstChild.nodeValue === 'W') line.firstChild.nodeValue = 'Weekly';
     }
   }).observe(dogies, { childList: true, subtree: true });
+
   const addRange = document.getElementById('range-add');
+  scope.addRange = addRange;
+
   const rangeForm = document.getElementById('range-form');
+  scope.rangeForm = rangeForm;
+
   const newProjectDialog = document.getElementById('new-project-dialog');
+  scope.newProjectDialog = newProjectDialog;
+
   const newProjectForm = document.getElementById('new-project-form');
+  scope.newProjectForm = newProjectForm;
+
   const newProjectPick = document.getElementById('new-project-pick');
+  scope.newProjectPick = newProjectPick;
+
   const newProjectCancel = document.getElementById('new-project-cancel');
+  scope.newProjectCancel = newProjectCancel;
+
   const newProjectError = document.getElementById('new-project-error');
+  scope.newProjectError = newProjectError;
+
   const parking = document.createElement('div');
+  scope.parking = parking;
+
   parking.hidden = true;
+
   document.body.append(parking);
+
   const contents = {
     files: document.querySelector('.explorer'),
     editor: document.querySelector('.editor-panel'),
     preview: document.querySelector('.preview-panel'),
   };
+  scope.contents = contents;
+
   for (const content of Object.values(contents)) parking.append(content);
+
   const leaves = new Map();
+  scope.leaves = leaves;
+
   const awayDigest = createAwayDigestController({
     onFocusPane(paneId) {
       const leaf = leaves.get(paneId);
       if (leaf?.pane) focusDogie({ pane: leaf.pane });
     },
   });
+  scope.awayDigest = awayDigest;
+
   const groupViews = new WeakMap();
+  scope.groupViews = groupViews;
+
   const native = window.chrome?.webview;
+  scope.native = native;
+
   let lastNativeLayout = '';
+  Object.defineProperty(scope, 'lastNativeLayout', { configurable: true, enumerable: true, get() { return lastNativeLayout; }, set(v) { lastNativeLayout = v; } });
+
   let layoutFrame;
+  Object.defineProperty(scope, 'layoutFrame', { configurable: true, enumerable: true, get() { return layoutFrame; }, set(v) { layoutFrame = v; } });
+
   let paneDrag;
+  Object.defineProperty(scope, 'paneDrag', { configurable: true, enumerable: true, get() { return paneDrag; }, set(v) { paneDrag = v; } });
+
   let linkOrigin;
+  Object.defineProperty(scope, 'linkOrigin', { configurable: true, enumerable: true, get() { return linkOrigin; }, set(v) { linkOrigin = v; } });
+
   let linkOverlay;
+  Object.defineProperty(scope, 'linkOverlay', { configurable: true, enumerable: true, get() { return linkOverlay; }, set(v) { linkOverlay = v; } });
+
   let resizingDivider = false;
+  Object.defineProperty(scope, 'resizingDivider', { configurable: true, enumerable: true, get() { return resizingDivider; }, set(v) { resizingDivider = v; } });
+
   const linkControls = new WeakMap();
+  scope.linkControls = linkControls;
+
   let suppressDragClick = false;
+  Object.defineProperty(scope, 'suppressDragClick', { configurable: true, enumerable: true, get() { return suppressDragClick; }, set(v) { suppressDragClick = v; } });
+
   const dragGroups = new WeakMap();
+  scope.dragGroups = dragGroups;
+
   const menu = element('div', '', 'pane-menu');
+  scope.menu = menu;
+
   menu.hidden = true;
+
   const subMenu = element('div', '', 'pane-menu pane-submenu');
+  scope.subMenu = subMenu;
+
   subMenu.hidden = true;
+
   const deleteMenu = element('div', '', 'pane-menu pane-submenu');
+  scope.deleteMenu = deleteMenu;
+
   deleteMenu.hidden = true;
+
   document.body.append(menu, subMenu, deleteMenu);
+
+  const openFlyouts = new Set();
+  scope.openFlyouts = openFlyouts;
+
+  const menuDivider = () => element('div', '', 'pane-menu-divider');
+  scope.menuDivider = menuDivider;
+
+  // Pointing at an ordinary row of the menu closes whatever group was open.
+  menu.addEventListener?.('pointerover', (event) => {
+    const row = event.target.closest?.('button');
+    if (row?.parentElement === menu && row.className !== 'pane-menu-group-trigger') closeFlyouts();
+  });
+
   let savedLayoutsCache = [];
+  Object.defineProperty(scope, 'savedLayoutsCache', { configurable: true, enumerable: true, get() { return savedLayoutsCache; }, set(v) { savedLayoutsCache = v; } });
+
   let starterLayoutsCache = [];
+  Object.defineProperty(scope, 'starterLayoutsCache', { configurable: true, enumerable: true, get() { return starterLayoutsCache; }, set(v) { starterLayoutsCache = v; } });
+
   let defaultFlowStateLayout = null;
-  async function refreshSavedLayouts() {
-    try {
-      const result = await post('tool.savedLayoutsList');
-      savedLayoutsCache = Array.isArray(result?.layouts) ? result.layouts : [];
-      starterLayoutsCache = Array.isArray(result?.starters) ? result.starters : [];
-      if (result?.defaultLayout) defaultFlowStateLayout = result.defaultLayout;
-    } catch {
-      savedLayoutsCache = [];
-      starterLayoutsCache = [];
-    }
-    return savedLayoutsCache;
-  }
+  Object.defineProperty(scope, 'defaultFlowStateLayout', { configurable: true, enumerable: true, get() { return defaultFlowStateLayout; }, set(v) { defaultFlowStateLayout = v; } });
+
   let layoutConfirmDialog;
-  function confirmDeleteLayout(name) {
-    return new Promise((resolve) => {
-      if (!layoutConfirmDialog) {
-        layoutConfirmDialog = document.createElement('dialog');
-        layoutConfirmDialog.className = 'routing-prompt layout-confirm-dialog';
-        document.body.append(layoutConfirmDialog);
-      }
-      layoutConfirmDialog.replaceChildren();
-      const msg = document.createElement('p');
-      msg.textContent = 'Deleting this layout will permanently erase it, are you sure you want to continue?';
-      const actions = element('div', '', 'row');
-      const finish = (answer) => {
-        if (layoutConfirmDialog.open) layoutConfirmDialog.close();
-        resolve(answer);
-      };
-      const yesBtn = button('YES', () => finish(true));
-      yesBtn.className = 'primary';
-      const cancelBtn = button('CANCEL', () => finish(false));
-      actions.append(yesBtn, cancelBtn);
-      layoutConfirmDialog.append(msg, actions);
-      layoutConfirmDialog.oncancel = (event) => { event.preventDefault(); finish(false); };
-      layoutConfirmDialog.showModal();
-      cancelBtn.focus();
-    });
-  }
-  function applyLoadedLayout(nextLayout) {
-    zoomed = null;
-    linkOrigin = undefined;
-    clearLinkPreview();
-    layout = migrateLayout(cloneCleanLayout(nextLayout));
-    focused = activePane(layout);
-    update();
-    saveLayout();
-  }
+  Object.defineProperty(scope, 'layoutConfirmDialog', { configurable: true, enumerable: true, get() { return layoutConfirmDialog; }, set(v) { layoutConfirmDialog = v; } });
+
   let layoutTipTimer;
-  function hideLayoutTooltip() {
-    clearTimeout(layoutTipTimer);
-    layoutTipTimer = undefined;
-    if (tooltip) tooltip.hidden = true;
-  }
-  function scheduleLayoutTooltip(target, text) {
-    hideLayoutTooltip();
-    if (!text || !tooltip) return;
-    layoutTipTimer = setTimeout(() => {
-      if (subMenu.hidden || !target.isConnected) return;
-      tooltip.textContent = text;
-      tooltip.hidden = false;
-      const menuRect = subMenu.getBoundingClientRect();
-      const rowRect = target.getBoundingClientRect();
-      const box = tooltip.getBoundingClientRect();
-      const gap = 6;
-      const fitsRight = menuRect.right + gap + box.width <= innerWidth - gap;
-      const fitsLeft = menuRect.left - gap - box.width >= gap;
-      let left;
-      if (fitsRight) left = menuRect.right + gap;
-      else if (fitsLeft) left = menuRect.left - gap - box.width;
-      else left = Math.max(gap, Math.min(menuRect.right + gap, innerWidth - box.width - gap));
-      const top = Math.max(gap, Math.min(rowRect.top, innerHeight - box.height - gap));
-      tooltip.style.setProperty('left', `${Math.round(left)}px`);
-      tooltip.style.setProperty('top', `${Math.round(top)}px`);
-    }, 300);
-  }
-  function openLayoutSubmenu(anchor) {
-    subMenu.replaceChildren();
-    deleteMenu.hidden = true;
-    hideLayoutTooltip();
-    const savedNames = new Set(savedLayoutsCache.map((e) => String(e.name || '').toLowerCase()));
-    const visibleStarters = starterLayoutsCache.filter((e) => !savedNames.has(String(e.name || '').toLowerCase()));
-    if (visibleStarters.length) {
-      subMenu.append(element('div', 'Starter layouts', 'pane-menu-label'));
-      for (const entry of visibleStarters) {
-        const itemBtn = button(entry.name, () => {
-          dismissMenu();
-          applyLoadedLayout(entry.layout);
-          tell(`Loaded starter layout "${entry.name}".`);
-        });
-        itemBtn.dataset.starterLayout = entry.name;
-        if (entry.description) {
-          itemBtn.setAttribute('aria-description', entry.description);
-          itemBtn.addEventListener('pointerenter', () => scheduleLayoutTooltip(itemBtn, entry.description));
-          itemBtn.addEventListener('pointerleave', hideLayoutTooltip);
-          itemBtn.addEventListener('focus', () => scheduleLayoutTooltip(itemBtn, entry.description));
-          itemBtn.addEventListener('blur', hideLayoutTooltip);
-        }
-        subMenu.append(itemBtn);
-      }
-      subMenu.append(element('div', '', 'pane-menu-divider'));
-    }
-    subMenu.append(element('div', 'Saved layouts', 'pane-menu-label'));
-    if (!savedLayoutsCache.length) {
-      const empty = element('div', 'No saved layouts', 'pane-menu-label');
-      subMenu.append(empty);
-    } else {
-      for (const entry of savedLayoutsCache) {
-        const itemBtn = button(entry.name, () => {
-          dismissMenu();
-          applyLoadedLayout(entry.layout);
-          tell(`Loaded layout "${entry.name}".`);
-        });
-        itemBtn.dataset.savedLayout = entry.name;
-        itemBtn.addEventListener('pointerenter', hideLayoutTooltip);
-        itemBtn.addEventListener('focus', hideLayoutTooltip);
-        itemBtn.addEventListener('contextmenu', (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          hideLayoutTooltip();
-          deleteMenu.replaceChildren();
-          const del = button('Delete', async () => {
-            dismissMenu();
-            const ok = await confirmDeleteLayout(entry.name);
-            if (!ok) return;
-            const res = await post('tool.savedLayoutDelete', { name: entry.name });
-            savedLayoutsCache = Array.isArray(res?.layouts) ? res.layouts : [];
-            tell(`Deleted layout "${entry.name}".`);
-          });
-          deleteMenu.append(del);
-          deleteMenu.hidden = false;
-          deleteMenu.style.left = `${Math.max(0, Math.min(ev.clientX, innerWidth - deleteMenu.offsetWidth))}px`;
-          deleteMenu.style.top = `${Math.max(0, Math.min(ev.clientY, innerHeight - deleteMenu.offsetHeight))}px`;
-        });
-        subMenu.append(itemBtn);
-      }
-    }
-    subMenu.onkeydown = (ev) => {
-      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
-      const items = [...subMenu.querySelectorAll('button')];
-      if (!items.length) return;
-      ev.preventDefault();
-      const idx = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
-      const next = ev.key === 'ArrowDown'
-        ? items[(idx + 1 + items.length) % items.length]
-        : items[(idx - 1 + items.length) % items.length];
-      next.focus();
-    };
-    subMenu.hidden = false;
-    const rect = anchor.getBoundingClientRect();
-    const rightSpace = innerWidth - rect.right;
-    const left = rightSpace >= subMenu.offsetWidth + 4 ? rect.right + 2 : Math.max(0, rect.left - subMenu.offsetWidth - 2);
-    const top = Math.max(0, Math.min(rect.top, innerHeight - subMenu.offsetHeight));
-    subMenu.style.left = `${left}px`;
-    subMenu.style.top = `${top}px`;
-  }
-  async function resetToFlowState() {
-    if (!defaultFlowStateLayout) await refreshSavedLayouts();
-    if (defaultFlowStateLayout) {
-      applyLoadedLayout(defaultFlowStateLayout);
-      tell('Layout reset to flow-state.');
-    } else {
-      applyLoadedLayout(newPane('empty'));
-      tell('Layout reset.');
-    }
-  }
+  Object.defineProperty(scope, 'layoutTipTimer', { configurable: true, enumerable: true, get() { return layoutTipTimer; }, set(v) { layoutTipTimer = v; } });
+
   const contextMenuMargin = 56;
+  scope.contextMenuMargin = contextMenuMargin;
+
   const withinMenuBox = (el, x, y) => {
     if (el.hidden) return false;
     const r = el.getBoundingClientRect();
     return x >= r.left - contextMenuMargin && x <= r.right + contextMenuMargin &&
       y >= r.top - contextMenuMargin && y <= r.bottom + contextMenuMargin;
   };
+  scope.withinMenuBox = withinMenuBox;
+
   document.addEventListener('pointermove', (event) => {
     if (menu.hidden || menu.dataset.contextMenu !== 'true') return;
     if (!withinMenuBox(menu, event.clientX, event.clientY) &&
         !withinMenuBox(subMenu, event.clientX, event.clientY) &&
+        ![...openFlyouts].some((flyout) => withinMenuBox(flyout, event.clientX, event.clientY)) &&
         !withinMenuBox(deleteMenu, event.clientX, event.clientY)) {
       dismissMenu();
     }
   });
+
   let initialized = false;
+  Object.defineProperty(scope, 'initialized', { configurable: true, enumerable: true, get() { return initialized; }, set(v) { initialized = v; } });
+
   native?.addEventListener('message', ({ data }) => {
     if (data?.type === 'chat.released') {
       releasingChats.get(data.account)?.();
@@ -528,55 +637,6 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     }
   });
 
-  function syncNativeLayout() {
-    if (!native) return;
-    const slots = [];
-    const update = document.getElementById('core-update');
-    const overlay = update.hidden ? null : update.getBoundingClientRect();
-    if (!paneDrag?.active && !linkOrigin && !document.querySelector('dialog[open]') && root.closest('.view') && !root.closest('.view').hidden &&
-        document.getElementById('splash').hidden) {
-      const surfaces = [...root.querySelectorAll('[data-native-chat]')];
-      surfaces.sort((left, right) => Number(left.dataset.nativeChat === focused?.id) - Number(right.dataset.nativeChat === focused?.id));
-      for (const surface of surfaces) {
-        const rect = surface.getBoundingClientRect();
-        if (!surface.dataset.account || externalChats.has(surface.dataset.account) || !rect.width || !rect.height) continue;
-        if (!menu.hidden) {
-          const overlay = menu.getBoundingClientRect();
-          if (rect.left < overlay.right && rect.right > overlay.left &&
-              rect.top < overlay.bottom && rect.bottom > overlay.top) continue;
-        }
-        const scale = window.devicePixelRatio;
-        slots.push({
-          pane: surface.dataset.nativeChat, account: surface.dataset.account,
-          left: Math.round(rect.left * scale), top: Math.round(rect.top * scale),
-          right: Math.round(rect.right * scale), bottom: Math.round(rect.bottom * scale),
-        });
-      }
-    }
-    const scale = window.devicePixelRatio;
-    const updatePill = overlay && {
-      left: Math.round(overlay.left * scale), top: Math.round(overlay.top * scale),
-      right: Math.round(overlay.right * scale), bottom: Math.round(overlay.bottom * scale),
-    };
-    const message = { action: 'chat.layout', slots, updatePill };
-    const signature = JSON.stringify(message);
-    if (signature !== lastNativeLayout) {
-      lastNativeLayout = signature;
-      native.postMessage(message);
-    }
-  }
-
-  function scheduleNativeLayout() {
-    if (!native) return;
-    cancelAnimationFrame(layoutFrame);
-    layoutFrame = requestAnimationFrame(syncNativeLayout);
-  }
-  function scheduleNativeLayoutAndActivate() {
-    scheduleNativeLayout();
-    if (!document.querySelector('dialog[open]') && document.getElementById('splash')?.hidden && root.closest('.view') && !root.closest('.view').hidden) {
-      activateChats();
-    }
-  }
   if (native) {
     new ResizeObserver(scheduleNativeLayout).observe(root);
     new ResizeObserver(scheduleNativeLayout).observe(document.body);
@@ -592,385 +652,159 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     addEventListener('scroll', scheduleNativeLayout, true);
   }
 
-  function safe(action) {
-    return async (...args) => {
-      try { await action(...args); } catch (error) { tell(error.message, true); }
-    };
-  }
-  function button(label, action) {
-    const node = element('button', label);
-    node.type = 'button';
-    node.addEventListener('click', safe(action));
-    return node;
-  }
   const layoutHistory = createLayoutHistory(20);
-  let replayingHistory = false;
-  function recordHistory() {
-    if (!ready || replayingHistory) return;
-    layoutHistory.record(activeRange()?.id, layout);
-  }
-  function reconcileLivePanes(node) {
-    if (!node) return node;
-    if (node.children) {
-      node.children = node.children.map(reconcileLivePanes);
-      return node;
-    }
-    if (node.tabs) {
-      node.tabs = node.tabs.map(reconcileLivePanes);
-      return node;
-    }
-    const leaf = leaves.get(node.id);
-    if (!leaf || leaf.pane === node || leaf.pane.kind !== node.kind) return node;
-    const live = leaf.pane;
-    if (node.collapsed) live.collapsed = true; else delete live.collapsed;
-    if (node.previousRatio !== undefined) live.previousRatio = node.previousRatio; else delete live.previousRatio;
-    if (node.linkGroup) live.linkGroup = node.linkGroup; else delete live.linkGroup;
-    if (node.account !== undefined) live.account = node.account; else delete live.account;
-    if (Array.isArray(node.accounts)) live.accounts = node.accounts; else delete live.accounts;
-    return live;
-  }
-  const paneSession = (pane) => leaves.get(pane?.id)?.pane?.session ?? pane?.session;
-  function applyHistoryStep(delta) {
-    if (!ready) return false;
-    const next = layoutHistory.step(activeRange()?.id, layout, delta);
-    if (!next) return false;
-    replayingHistory = true;
-    try {
-      zoomed = null;
-      linkOrigin = undefined;
-      clearLinkPreview();
-      layout = reconcileLivePanes(next);
-      focused = activePane(layout);
-      update();
-      saveLayout();
-    } finally { replayingHistory = false; }
-    return true;
-  }
-  function store() {
-    if (!ready) return;
-    activeRange().layout = layout;
-    recordHistory();
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => saveLayout(), 500);
-  }
+  scope.layoutHistory = layoutHistory;
 
-  function saveLayout(keepalive = false) {
-    if (!ready) return;
-    clearTimeout(saveTimer);
-    const serialized = JSON.stringify(data, (key, value) =>
-      key === 'transport' || key === 'session' || key === 'agent' ? undefined : value);
-    if (serialized === savedLayout && !keepalive) return;
-    savedLayout = serialized;
-    const body = JSON.stringify({ action: 'state.save', state: JSON.parse(serialized), writer, revision: ++revision });
-    fetch('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive })
-      .then(async (response) => {
-        if (!response.ok) throw new Error((await response.json()).error);
-      }).catch((error) => {
-        if (savedLayout === serialized) savedLayout = undefined;
-        if (!keepalive) tell(error.message, true);
-      });
-  }
+  let replayingHistory = false;
+  Object.defineProperty(scope, 'replayingHistory', { configurable: true, enumerable: true, get() { return replayingHistory; }, set(v) { replayingHistory = v; } });
+
+  const paneSession = (pane) => leaves.get(pane?.id)?.pane?.session ?? pane?.session;
+  scope.paneSession = paneSession;
+
   addEventListener('pagehide', () => saveLayout(true));
 
 
+
   const groupFor = (pane, node = layout) => groupForIn(pane, node);
+  scope.groupFor = groupFor;
+
   const parentSplit = (slot, node = layout) => parentSplitIn(slot, node);
+  scope.parentSplit = parentSplit;
+
   const linkedSplit = (slot) => linkedSplitIn(slot, layout);
+  scope.linkedSplit = linkedSplit;
+
   const unlinkPane = (pane) => unlinkPaneIn(pane, layout);
+  scope.unlinkPane = unlinkPane;
 
-  function focusTab(pane, expand = false) {
-    const group = groupFor(pane);
-    focused = pane;
-    if (group) {
-      group.active = pane.id;
-      if (expand && group.collapsed) setCollapsed(group, false);
-    }
-    if (zoomed && group) zoomed = pane.id;
-    update();
-    const leaf = leaves.get(pane.id);
-    if (!leaf.section.getClientRects().length) {
-      groupViews.get(group)?.find((tab) => tab.pane === pane)?.select.focus();
-    } else if (leaf.focus) leaf.focus();
-    else leaf.section.focus();
-  }
-
-  function age(timestamp) {
-    if (!timestamp) return '';
-    const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
-    return minutes >= 1440 ? Math.floor(minutes / 1440) + 'd'
-      : minutes >= 60 ? Math.floor(minutes / 60) + 'h'
-        : minutes ? minutes + 'm' : 'now';
-  }
 
   let dogieSignature;
+  Object.defineProperty(scope, 'dogieSignature', { configurable: true, enumerable: true, get() { return dogieSignature; }, set(v) { dogieSignature = v; } });
 
-  function accountTarget(account) {
-    return { target: { kind: 'account', accountId: account.id }, name: account.label };
-  }
-
-  function terminalTarget(pane, range, name) {
-    return { target: { kind: 'terminal', paneId: pane.id }, rangeId: range.id, name, project: range.name, sessionId: paneSession(pane) };
-  }
 
   const TEAM_ROLE_BY_LIBRARY_ID = { orchestrator: 'orchestrator', planner: 'planner', 'planner-checker': 'planner', builder: 'builder', explorer: 'explorer', reviewer: 'reviewer' };
-  /** Team role -> agent id for open agent panes in this range that have a Library role assigned. */
-  function paneRoleAssignments(rangeId) {
-    const out = {};
-    if (rangeId !== data.activeRange) return out;
-    for (const { pane, agent, account } of dogieEntries()) {
-      if (account || !agent) continue;
-      const teamRole = TEAM_ROLE_BY_LIBRARY_ID[assignedRole(terminalTarget(pane, activeRange(), ''))?.id];
-      if (teamRole && !out[teamRole]) out[teamRole] = agent;
-    }
-    return out;
-  }
+  scope.TEAM_ROLE_BY_LIBRARY_ID = TEAM_ROLE_BY_LIBRARY_ID;
 
-  function roleButton(target) {
-    const control = button('R', () => openRoleTarget(target));
-    control.className = 'role-button';
-    control.title = 'Assign role';
-    control.setAttribute('aria-label', 'Assign role');
-    return control;
-  }
-
-  function dogieEntries({ includeShells = false } = {}) {
-    const entries = [];
-    visitPanes(layout, (pane) => {
-      const leaf = leaves.get(pane.id);
-      const state = terminalAgents.get(paneSession(pane));
-      const plannedAgent = !state && pane.kind === 'terminal' ? pane.startedAgent : null;
-      if (leaf && state && (state.agent || includeShells)) {
-        if (state.agent && !state.startedAt) state.startedAt = state.activity || Date.now();
-        entries.push({ pane, agent: state.agent, name: agentLabels[state.agent] ?? 'Shell',
-          model: state.model, attention: state.attention, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
-      }
-      else if (leaf && plannedAgent) entries.push({ pane, agent: plannedAgent, name: agentLabels[plannedAgent] ?? pane.label ?? plannedAgent,
-        model: '', attention: false, working: false, risky: false, approvalMode: 'ask', startedAt: 0, activity: 0 });
-      for (const account of leaf?.accounts?.() ?? []) {
-        entries.push({ pane, account: account.id, accountProvider: account.provider, agent: account.provider === 'chatgpt' ? 'codex' : account.provider, name: account.label, model: account.model, activity: chatActivity.get(account.id) });
-      }
-    });
-    return entries;
-  }
-
-  function availableTargets({ exclude = [], rangeId = data.activeRange } = {}) {
-    if (!ready || rangeId !== data.activeRange) return [];
-    const chatProviders = {
-      chatgpt: ['chatgpt-web', 'chatgpt-images'],
-      gemini: ['gemini-web', 'gemini-deep-research', 'nano-banana'],
-      claude: ['claude'],
-      grok: ['grok'],
-    };
-    return dogieEntries({ includeShells: true }).flatMap((entry) => {
-      const { pane, account, accountProvider, agent, name } = entry;
-      const id = account || paneSession(pane);
-      const kind = account ? 'account' : 'terminal';
-      const providerIds = account ? chatProviders[accountProvider] ?? [accountProvider]
-        : [agent === 'agy' ? 'gemini' : agent === 'gemini' ? 'gemini-cli' : agent].filter(Boolean);
-      if (!id || exclude.some((value) => value === id || providerIds.includes(value))) return [];
-      return [{ id, kind, label: name, providerIds, entry }];
-    });
-  }
-
-  function focusDogie({ pane, account }) {
-    showWorkbench();
-    const leaf = leaves.get(pane.id);
-    if (account) leaf.selectAccount(account);
-    if (groupFor(pane)) {
-      if (zoomed && groupFor(pane) !== groupFor(leaves.get(zoomed)?.pane)) zoomed = null;
-      focusTab(pane, true);
-      return;
-    }
-    if (zoomed && zoomed !== pane.id) { zoomed = null; update(); }
-    if (leaf.focus) leaf.focus();
-    else leaf.section.focus();
-  }
 
   const orchestrationBar = element('div', '', 'dogie-orchestration-bar');
+  scope.orchestrationBar = orchestrationBar;
+
   const orchestrationRow = element('label', '', 'dogie-orchestration');
+  scope.orchestrationRow = orchestrationRow;
+
   const orchestrationBox = element('input', '', 'toggle-switch');
+  scope.orchestrationBox = orchestrationBox;
+
   orchestrationBox.type = 'checkbox';
+
   orchestrationBox.setAttribute('role', 'switch');
+
   orchestrationBox.setAttribute('aria-label', 'Orchestration');
+
   orchestrationRow.append(orchestrationBox, element('span', 'Orchestration'));
+
   const tasksBtn = button('Tasks', () => {
     const range = activeRange();
     if (!range) return;
-    return showStageViewDialog({ folderName: range.name, rangeId: range.id, post, tell });
+    return showStageViewDialog({ folderName: range.name, rangeId: range.id, post, tell, openPane: () => addPane(newPane('tasks')) });
   });
+  scope.tasksBtn = tasksBtn;
+
   tasksBtn.className = 'btn btn-compact dogie-tasks-btn';
+
   tasksBtn.hidden = true;
+
   orchestrationBar.append(orchestrationRow, tasksBtn);
+
   orchestrationBar.hidden = true;
+
   orchestrationRow.hidden = true;
+
   dogies.before?.(orchestrationBar);
-  const upgradeBanner = element('div', '', 'workflow-upgrade-banner');
-  upgradeBanner.hidden = true;
-  upgradeBanner.setAttribute('role', 'region');
-  upgradeBanner.setAttribute('aria-label', 'Workflow upgrade offer');
-  document.getElementById('view-workbench')?.before?.(upgradeBanner);
-  const dismissedUpgradeRanges = new Set();
-  let upgradeSeq = 0;
-  async function syncWorkflowUpgrade(rangeId) {
-    const seq = ++upgradeSeq;
-    if (!ready || !rangeId || dismissedUpgradeRanges.has(rangeId)) { upgradeBanner.hidden = true; return; }
-    let status = null;
-    try { status = await post('tool.workflowUpgradeStatus', { rangeId }); } catch {}
-    if (seq !== upgradeSeq || rangeId !== data.activeRange) return;
-    if (!status?.eligible) { upgradeBanner.hidden = true; return; }
-    upgradeBanner.replaceChildren();
-    const text = element('div', '', 'workflow-upgrade-text');
-    const title = element('strong', 'Upgrade this project to the Engineering loop?');
-    const list = element('span', ` ${status.changes.join(' · ')}`, 'workflow-upgrade-changes');
-    text.append(title, list);
-    const actions = element('div', '', 'workflow-upgrade-actions');
-    const choose = async (choice) => {
-      for (const b of actions.querySelectorAll('button')) b.disabled = true;
-      try {
-        const res = await post('tool.workflowUpgradeApply', { rangeId, choice });
-        upgradeBanner.hidden = true;
-        if (choice === 'accept') {
-          const editedNote = res.editedManagedFiles?.length ? ` Kept edited: ${res.editedManagedFiles.join(', ')}.` : '';
-          tell(`Engineering loop enabled for this project.${editedNote}`);
-        } else {
-          tell('Kept lean workflow for this project.');
-        }
-        await syncOrchestration();
-      } catch (error) {
-        for (const b of actions.querySelectorAll('button')) b.disabled = false;
-        tell(error instanceof Error ? error.message : String(error), true);
+
+  const resumeAllBtn = button('Resume all', async () => {
+    const targets = resumableLeaves();
+    if (!targets.length) return;
+    resumeAllBtn.disabled = true;
+    try {
+      for (const leaf of targets) {
+        if (leaf.canResume?.()) await leaf.resume();
       }
-    };
-    const acceptBtn = button('Use engineering loop', () => choose('accept'), 'btn btn-compact primary');
-    const declineBtn = button('Keep lean workflow', () => choose('decline'), 'btn btn-compact');
-    const dismissBtn = button('Not now', () => { dismissedUpgradeRanges.add(rangeId); upgradeBanner.hidden = true; }, 'btn btn-compact quiet');
-    actions.append(acceptBtn, declineBtn, dismissBtn);
-    upgradeBanner.append(text, actions);
-    upgradeBanner.hidden = false;
-  }
+    } finally {
+      resumeAllBtn.disabled = false;
+      syncResumeAllButton();
+      renderDogies();
+    }
+  });
+  scope.resumeAllBtn = resumeAllBtn;
+
+  resumeAllBtn.id = 'resume-all-agents';
+
+  resumeAllBtn.className = 'btn btn-compact resume-all-btn';
+
+  resumeAllBtn.hidden = true;
+
+  dogies.before?.(resumeAllBtn);
+
+  const upgradeBanner = element('div', '', 'workflow-upgrade-banner');
+  scope.upgradeBanner = upgradeBanner;
+
+  upgradeBanner.hidden = true;
+
+  upgradeBanner.setAttribute('role', 'region');
+
+  upgradeBanner.setAttribute('aria-label', 'Workflow upgrade offer');
+
+  document.getElementById('view-workbench')?.before?.(upgradeBanner);
+
+  const dismissedUpgradeRanges = new Set();
+  scope.dismissedUpgradeRanges = dismissedUpgradeRanges;
+
+  let upgradeSeq = 0;
+  Object.defineProperty(scope, 'upgradeSeq', { configurable: true, enumerable: true, get() { return upgradeSeq; }, set(v) { upgradeSeq = v; } });
+
 
   const skillBanner = element('div', '', 'workflow-upgrade-banner');
+  scope.skillBanner = skillBanner;
+
   skillBanner.hidden = true;
+
   skillBanner.setAttribute('role', 'region');
+
   skillBanner.setAttribute('aria-label', 'Skill install offer');
+
   document.getElementById('view-workbench')?.before?.(skillBanner);
 
-  const recommendBanner = element('div', '', 'workflow-upgrade-banner next-step-banner');
-  recommendBanner.id = 'next-step-banner';
-  recommendBanner.hidden = true;
-  recommendBanner.setAttribute('role', 'region');
-  recommendBanner.setAttribute('aria-label', 'Recommended next step');
-  document.getElementById('view-workbench')?.before?.(recommendBanner);
-  let recommendRangeId = null;
 
-  async function showNextStepRecommendation(range) {
-    if (!range) return;
-    let rec;
-    try {
-      rec = await post('tool.projectRecommend', { rangeId: range.id });
-    } catch {
-      return;
-    }
-    if (!rec?.skill || range.id !== data.activeRange) return;
-    recommendRangeId = range.id;
-    recommendBanner.replaceChildren();
-    const text = element('div', '', 'workflow-upgrade-text next-step-body');
-    const head = element('div', '', 'next-step-head');
-    head.append(
-      element('strong', rec.title),
-      element('span', ` · Recommended: ${rec.skill}`, 'next-step-skill'),
-    );
-    const why = element('div', rec.why, 'workflow-upgrade-changes');
-    const invoke = element('div', '', 'next-step-invoke');
-    invoke.append(
-      document.createTextNode('Run in your agent: '),
-      element('code', `/jackalope:${rec.skill}`),
-      document.createTextNode(' (Claude), '),
-      element('code', `$${rec.skill}`),
-      document.createTextNode(' (Codex), '),
-      element('code', `/${rec.skill}`),
-      document.createTextNode(' (others)'),
-    );
-    text.append(head, why, invoke);
-    const actions = element('div', '', 'workflow-upgrade-actions');
-    const dismissBtn = button('Dismiss', () => {
-      recommendBanner.hidden = true;
-      recommendRangeId = null;
-    });
-    dismissBtn.className = 'btn btn-compact quiet';
-    actions.append(dismissBtn);
-    recommendBanner.append(text, actions);
-    recommendBanner.hidden = false;
-  }
+  const recommendBanner = element('div', '', 'workflow-upgrade-banner next-step-banner');
+  scope.recommendBanner = recommendBanner;
+
+  recommendBanner.id = 'next-step-banner';
+
+  recommendBanner.hidden = true;
+
+  recommendBanner.setAttribute('role', 'region');
+
+  recommendBanner.setAttribute('aria-label', 'Recommended next step');
+
+  document.getElementById('view-workbench')?.before?.(recommendBanner);
+
+  let recommendRangeId = null;
+  Object.defineProperty(scope, 'recommendRangeId', { configurable: true, enumerable: true, get() { return recommendRangeId; }, set(v) { recommendRangeId = v; } });
+
   let skillsChecked = false;
-  async function syncSkillOffer() {
-    if (!ready || skillsChecked) return;
-    skillsChecked = true;
-    let status = null;
-    try { status = await post('tool.skillsStatus', {}); } catch {}
-    if (!status?.offer) return;
-    const missing = status.agents.filter((a) => a.installed && (a.missing?.length || !a.version)).map((a) => a.agent);
-    if (!missing.length) return;
-    const heading = status.whatsNew ? "What's new: optional workflow skill packs" : 'Add the recommended workflow skill packs?';
-    const text = element('div', '', 'workflow-upgrade-text');
-    text.append(element('strong', heading),
-      element('span', ` Optional and highly recommended. Adds the packs you tick to ${missing.join(', ')} with each agent's own plugin installer, only where missing.${missing.includes('grok') ? ' Grok installs plugins as trusted.' : ''}`, 'workflow-upgrade-changes'));
-    const lacked = SKILL_PACK_OPTIONS.filter((pack) => status.agents.some((a) => a.installed && a.missing?.includes(pack.id)));
-    const boxes = lacked.map((pack) => {
-      const label = element('label', '', 'check');
-      const box = /** @type {HTMLInputElement} */ (document.createElement('input'));
-      box.type = 'checkbox';
-      box.checked = true;
-      box.value = pack.id;
-      label.append(box, element('span', `${pack.label}: ${pack.summary} (${pack.source})`));
-      text.append(label);
-      return box;
-    });
-    const actions = element('div', '', 'workflow-upgrade-actions');
-    const installBtn = button('Install skills', async () => {
-      const packs = boxes.filter((b) => b.checked).map((b) => b.value);
-      if (!packs.length) { tell('Tick at least one pack, or choose No thanks.'); return; }
-      for (const b of actions.querySelectorAll('button')) b.disabled = true;
-      tell('Installing skills. This can take a few minutes.');
-      try {
-        const { results } = await post('tool.skillsInstall', { confirmed: true, packs });
-        await post('tool.skillsDismiss', {}).catch(() => {});
-        const failed = results.filter((r) => r.status === 'failed');
-        if (failed.length) tell(`Skill install failed for ${failed.map((r) => `${r.agent}: ${r.detail}`).join('; ')}`, true);
-        else tell('Skills installed. Restart open agents to load them.');
-        skillBanner.hidden = true;
-      } catch (error) {
-        for (const b of actions.querySelectorAll('button')) b.disabled = false;
-        tell(error instanceof Error ? error.message : String(error), true);
-      }
-    }, 'btn btn-compact primary');
-    const skipBtn = button('No thanks', async () => {
-      skillBanner.hidden = true;
-      try { await post('tool.skillsDismiss', {}); } catch {}
-    }, 'btn btn-compact quiet');
-    actions.append(installBtn, skipBtn);
-    skillBanner.append(text, actions);
-    skillBanner.hidden = false;
-  }
+  Object.defineProperty(scope, 'skillsChecked', { configurable: true, enumerable: true, get() { return skillsChecked; }, set(v) { skillsChecked = v; } });
+
 
   let orchestrationRange;
+  Object.defineProperty(scope, 'orchestrationRange', { configurable: true, enumerable: true, get() { return orchestrationRange; }, set(v) { orchestrationRange = v; } });
+
   let orchestrationPending = false;
+  Object.defineProperty(scope, 'orchestrationPending', { configurable: true, enumerable: true, get() { return orchestrationPending; }, set(v) { orchestrationPending = v; } });
+
   let orchestrationSyncSeq = 0;
-  async function syncOrchestration() {
-    const rangeId = data.activeRange;
-    const seq = ++orchestrationSyncSeq;
-    orchestrationRange = rangeId;
-    let team = null;
-    try { team = await post('tool.teamGet', { rangeId }); } catch {}
-    if (seq !== orchestrationSyncSeq || rangeId !== data.activeRange || orchestrationPending) return;
-    const showRow = Boolean(team?.found && Object.values(team.roles ?? {}).some((role) => role.teamValue));
-    orchestrationBar.hidden = !showRow;
-    orchestrationRow.hidden = !showRow;
-    tasksBtn.hidden = !(showRow && team?.workflow === 'engineering-loop');
-    orchestrationBox.checked = team?.enabled !== false;
-    void syncWorkflowUpgrade(rangeId);
-    void syncSkillOffer();
-  }
+  Object.defineProperty(scope, 'orchestrationSyncSeq', { configurable: true, enumerable: true, get() { return orchestrationSyncSeq; }, set(v) { orchestrationSyncSeq = v; } });
+
   orchestrationBox.addEventListener('change', async () => {
     if (orchestrationPending) return;
     const targetRange = data.activeRange;
@@ -990,78 +824,12 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       await syncOrchestration();
     }
   });
+
   window.addEventListener?.('focus', () => { if (ready) void syncOrchestration(); });
 
-  function renderDogies() {
-    if (ready && orchestrationRange !== data.activeRange) void syncOrchestration();
-    const entries = dogieEntries().map((entry) => ({
-      ...entry,
-      isConnected: Boolean(leaves.get(entry.pane.id)?.section.isConnected),
-    }));
-    const group = activeRange();
-    const visible = workbenchVisible();
-    const folder = group.root.split(/[\\/]/).filter(Boolean).at(-1) ?? group.name;
-    const { display, signature } = buildDogiesRenderState({
-      groupId: group.id,
-      folder,
-      entries,
-      showYolo: showPermissionBypassBadge(),
-      showRuntime: showDogieRunTime(),
-      showAgentHours: showAgentHoursCounter(),
-      focusedPane: focused,
-      visible,
-      formatAge: age,
-    });
-    if (signature === dogieSignature) return;
-    dogieSignature = signature;
-    dogies.replaceChildren();
-    for (const [needs, title] of [[true, 'Needs you'], [false, 'Idle']]) {
-      const matching = display.filter((entry) => entry.needs === needs);
-      if (!matching.length) continue;
-      const heading = element('h3', '', 'dogie-group');
-      if (needs) heading.dataset.attention = '';
-      heading.append(title, element('span', String(matching.length)));
-      dogies.append(heading);
-      for (const entry of matching) {
-        const { pane, account } = entry;
-        const row = button('', () => focusDogie(entry));
-        row.className = 'sidebar-row dogie-row';
-        if (account) row.dataset.accountId = account;
-        else row.dataset.agentId = entry.agent;
-        if (entry.current) row.setAttribute('aria-current', 'true');
-        const label = element('span', '', 'dogie-label');
-        label.append(element('span', entry.name, 'dogie-name'));
-        if (entry.risky) {
-          const badge = element('span', 'YOLO', 'yolo-badge');
-          badge.dataset.tip = 'Launched with permission checks disabled';
-          badge.title = 'Launched with permission checks disabled';
-          label.append(badge);
-        }
-        if (entry.autoApprove) {
-          const autoBadge = element('span', 'AUTO', 'yolo-badge auto-approve-badge');
-          autoBadge.dataset.tip = 'Auto-approve enabled in this project';
-          autoBadge.title = 'Auto-approve enabled in this project';
-          label.append(autoBadge);
-        }
-        if (entry.model) label.append(element('span', entry.model, 'dogie-folder'));
-        if (entry.startedAt) {
-          const rt = element('span', entry.runtimeLabel, 'dogie-runtime');
-          rt.dataset.startedAt = String(entry.startedAt);
-          label.append(rt);
-        }
-        const state = element('span', '', 'dogie-state');
-        if (entry.needs) state.dataset.attention = '';
-        row.dataset.tip = entry.name + ' · ' + group.root;
-        row.append(paneMark(entry.agent, entry.running), label, element('span', entry.age, 'dogie-age'), state);
-        if (account) dogies.append(row);
-        else {
-          const actions = element('div', '', 'dogie-actions');
-          actions.append(row, roleButton(terminalTarget(pane, group, entry.name)));
-          dogies.append(actions);
-        }
-      }
-    }
-  }
+
+  // Which agents each Range had open. Closing the app keeps the list; closing a pane removes its agent.
+
 
   const runTrackObserver = new ResizeObserver((entries) => {
     for (const { target, contentRect } of entries) {
@@ -1069,78 +837,36 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       target.style.setProperty('--run-duration', `${Math.max(0.6, distance / 70).toFixed(2)}s`);
     }
   });
-  function createRunTrack(running = false) {
-    const track = element('span', '', 'terminal-run-track');
-    track.setAttribute('aria-hidden', 'true');
-    const jackalope = element('span', '', 'terminal-jackalope');
-    jackalope.dataset.running = String(running);
-    track.append(jackalope);
-    runTrackObserver.observe(track);
-    return track;
-  }
+  scope.runTrackObserver = runTrackObserver;
+
   const workbenchVisible = () => !document.hidden && !root.closest('.view').hidden;
-  function renderAgent(leaf) {
-    const icon = leaf.section.querySelector('.pane-mark, .agent-mark');
-    const state = terminalAgents.get(leaf.pane.session);
-    const agent = state?.agent ?? leaf.pane.startedAgent;
-    const running = Boolean(agentBusy(state) && workbenchVisible() && leaf.section.isConnected);
-    if (icon.dataset.agent !== (agent ?? '')) {
-      icon.replaceWith(paneMark(agent, running));
-    }
-    leaf.section.querySelector('.pane-name').textContent = agentLabels[agent] ?? (leaf.pane.label || 'Terminal');
-    leaf.section.querySelector('.pane-attention').hidden = !state?.agent || !state.attention;
-    leaf.section.querySelector('.terminal-jackalope')?.setAttribute('data-running', String(running));
-    const group = groupFor(leaf.pane);
-    const groupHeader = leaf.section.closest('.pane-group')?.querySelector(':scope > .pane-header');
-    if (groupHeader && group && activePane(group) === leaf.pane) {
-      groupHeader.querySelector('.terminal-jackalope')?.setAttribute('data-running', String(running));
-    }
-    if (group) updateTabLabels(group);
-  }
+  scope.workbenchVisible = workbenchVisible;
 
-  function renderAgentActivity() {
-    for (const leaf of leaves.values()) if (leaf.kind === 'terminal') renderAgent(leaf);
-    renderDogies();
-    syncAgentHoursDisplay();
-  }
-
-  function detectAgents() {
-    if (!ready) return;
-    visitPanes(layout, (pane) => leaves.get(pane.id)?.detectAgent?.());
-    renderAgentActivity();
-  }
 
   setInterval(detectAgents, 2000);
+
   document.addEventListener('visibilitychange', renderAgentActivity);
+
   new MutationObserver(renderAgentActivity).observe(root.closest('.view'), { attributes: true, attributeFilter: ['hidden'] });
 
+
   let agentHoursDays = readAgentHours();
+  Object.defineProperty(scope, 'agentHoursDays', { configurable: true, enumerable: true, get() { return agentHoursDays; }, set(v) { agentHoursDays = v; } });
+
   let lastRuntimeTick = Date.now();
+  Object.defineProperty(scope, 'lastRuntimeTick', { configurable: true, enumerable: true, get() { return lastRuntimeTick; }, set(v) { lastRuntimeTick = v; } });
+
   let agentHoursEl = null;
-  function syncAgentHoursDisplay(now = Date.now()) {
-    const display = buildAgentHoursDisplay({ enabled: showAgentHoursCounter(), daysMap: agentHoursDays, now });
-    if (!display) {
-      agentHoursEl?.remove();
-      agentHoursEl = null;
-      return;
-    }
-    if (!agentHoursEl) {
-      agentHoursEl = element('span', '', 'agent-hours-counter');
-      agentHoursEl.id = 'agent-hours-counter';
-      document.querySelector('.dogies .sidebar-heading')?.append(agentHoursEl);
-    }
-    if (agentHoursEl.textContent !== display.text) agentHoursEl.textContent = display.text;
-    agentHoursEl.dataset.tip = display.tooltip;
-    agentHoursEl.title = display.tooltip;
-  }
+  Object.defineProperty(scope, 'agentHoursEl', { configurable: true, enumerable: true, get() { return agentHoursEl; }, set(v) { agentHoursEl = v; } });
+
   syncAgentHoursDisplay();
+
   let hoursSavedAt = 0;
+  Object.defineProperty(scope, 'hoursSavedAt', { configurable: true, enumerable: true, get() { return hoursSavedAt; }, set(v) { hoursSavedAt = v; } });
+
   let hoursUnsaved = false;
-  function loadAgentHours(saved) {
-    for (const [day, ms] of Object.entries(saved ?? {})) agentHoursDays[day] = Math.max(agentHoursDays[day] ?? 0, Number(ms) || 0);
-    writeAgentHours(agentHoursDays);
-    syncAgentHoursDisplay();
-  }
+  Object.defineProperty(scope, 'hoursUnsaved', { configurable: true, enumerable: true, get() { return hoursUnsaved; }, set(v) { hoursUnsaved = v; } });
+
   setInterval(() => {
     const now = Date.now();
     if (document.hidden) { lastRuntimeTick = now; return; }
@@ -1167,104 +893,6 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   }, 1000);
 
 
-  function selectRange(range) {
-    showWorkbench();
-    if (range.id === data.activeRange) return;
-    if (recommendRangeId && recommendRangeId !== range.id) {
-      recommendBanner.hidden = true;
-      recommendRangeId = null;
-    }
-    if (linkOrigin) selectLinkOrigin();
-    data.activeRange = range.id;
-    layout = range.layout ?? newPane('empty');
-    focused = null;
-    zoomed = null;
-    update();
-    detectAgents();
-  }
-
-  function renderRanges() {
-    ranges.replaceChildren(...data.ranges.map((range) => {
-      const control = button('', () => selectRange(range));
-      control.className = 'sidebar-row';
-      if (range.id === data.activeRange) control.setAttribute('aria-current', 'true');
-      control.dataset.tip = range.root;
-      control.append(element('span', '', 'state-mark'), element('span', range.name));
-      control.addEventListener('contextmenu', (event) => {
-        beginMenu(event);
-        const setupStatusRow = element('div', 'Team rules: checking…', 'pane-menu-label');
-        menu.append(setupStatusRow);
-        const setupBtn = button('Set up team rules', async () => {
-          const res = await post('tool.projectSetupRun', { rangeId: range.id, consent: true });
-          if (res?.setUp) tell(`Team rules set up for ${range.name}.`);
-        });
-        setupBtn.hidden = true;
-        menu.append(setupBtn);
-        safe(async () => {
-          const status = await post('tool.projectSetupStatus', { rangeId: range.id });
-          setupStatusRow.textContent = status?.setUp ? 'Team rules: set up' : 'Team rules: not set up';
-          setupBtn.hidden = Boolean(status?.setUp);
-        })();
-        menu.append(button('Open agent terminals', () => {
-          selectRange(range);
-          return promptOpenAgentTerminals(range, { ignoreDontAsk: true });
-        }));
-        menu.append(button('Activity', () => showActivityDialog({
-          folderName: range.name,
-          rangeId: range.id,
-          post,
-          tell,
-          agentLabels,
-        })));
-        menu.append(button('Project team', () => {
-          if (data.activeRange !== range.id) selectRange(range);
-          return showProjectTeamDialog({ folderName: range.name, rangeId: range.id, post, tell, paneAssignments: () => paneRoleAssignments(range.id) })
-            .then(() => document.getElementById('jackalope-team-dialog')?.addEventListener('close', () => void syncOrchestration(), { once: true }));
-        }));
-        menu.append(button('Rename', async () => {
-          const name = window.prompt('Range name', range.name)?.trim();
-          if (!name) return;
-          await post('tool.rangeSave', { id: range.id, name });
-          range.name = name;
-          store();
-          renderRanges();
-        }));
-        if (data.ranges.length > 1) menu.append(button('Remove', async () => {
-          const requests = [];
-          visitPanes(range.layout, (pane) => requests.push(disposePane(pane, range.id)));
-          await Promise.all(requests);
-          await post('tool.rangeRemove', { id: range.id });
-          data.ranges = data.ranges.filter((entry) => entry !== range);
-          if (data.activeRange === range.id) selectRange(data.ranges[0]);
-          else { store(); renderRanges(); }
-        }));
-        presentMenu(event);
-      });
-      return control;
-    }));
-  }
-
-  function toggleRangeForm(open) {
-    rangeForm.hidden = !open;
-    addRange.setAttribute('aria-expanded', String(open));
-    if (open) rangeForm.elements.root.focus();
-  }
-
-  function showNewProjectError(message) {
-    if (!newProjectError) return;
-    newProjectError.textContent = message || '';
-    newProjectError.hidden = !message;
-  }
-
-  function openNewProjectDialog() {
-    if (!newProjectDialog || !newProjectForm) return;
-    toggleRangeForm(false);
-    newProjectForm.reset();
-    showNewProjectError('');
-    newProjectDialog.showModal();
-    newProjectForm.elements.name?.focus();
-  }
-
   addRange.addEventListener('click', (event) => {
     if (!rangeForm.hidden) {
       toggleRangeForm(false);
@@ -1282,6 +910,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     menu.append(openBtn, createBtn);
     presentMenu(event);
   });
+
   rangeForm.addEventListener('submit', safe(async (event) => {
     event.preventDefault();
     if (!ready) return;
@@ -1295,6 +924,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     selectRange(range);
     await onboardRangeProject(range);
   }));
+
   newProjectPick?.addEventListener('click', safe(async () => {
     const chosen = (await pickFolder())?.[0];
     if (chosen && newProjectForm?.elements.parent) {
@@ -1302,9 +932,11 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       showNewProjectError('');
     }
   }));
+
   newProjectCancel?.addEventListener('click', () => {
     if (newProjectDialog?.open) newProjectDialog.close();
   });
+
   newProjectForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!ready) return;
@@ -1329,425 +961,23 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     }
   });
 
-  async function disposePane(pane, rangeId = data.activeRange) {
-    const session = paneSession(pane);
-    if (pane.kind === 'terminal' && session) {
-      terminalAgents.delete(session);
-      await post('tool.terminalStop', { id: session, rangeId });
-      pane.session = null;
-      const livePane = leaves.get(pane.id)?.pane;
-      if (livePane) livePane.session = null;
-    }
-    const leaf = leaves.get(pane.id);
-    leaf?.dispose?.();
-    if (leaf && parking.contains(leaf.section)) {
-      const content = contents[pane.kind];
-      if (content?.parentNode === leaf.section) moveElement(parking, content);
-      leaf.section.remove();
-    }
-    leaves.delete(pane.id);
-  }
-
-  function addPane(next, beside = focused ?? layout) {
-    if (!ready) return;
-    if (contents[next.kind] && hasPane(layout, next.kind)) return;
-    if (beside?.children) {
-      let leaf = beside;
-      while (leaf.children) leaf = leaf.children[leaf.children.length - 1];
-      beside = leaf;
-    }
-    beside = groupFor(beside) ?? beside;
-    const direction = splitDirection(beside);
-    beside = linkedSplit(beside) ?? beside;
-    const node = paneGroup(next);
-    layout = beside ? replace(layout, beside, { direction, children: [beside, node] }) : node;
-    update();
-  }
-  function showEditor() {
-    let pane;
-    visitPanes(layout, (entry) => {
-      if (entry.kind === 'editor') pane = entry;
-    });
-    if (!pane) {
-      pane = newPane('editor');
-      addPane(pane);
-    }
-    focusTab(pane, true);
-  }
-  async function openLogEditor(change) {
-    let pane = focused?.kind === 'log-editor' ? focused : null;
-    if (!pane) visitPanes(layout, (entry) => {
-      if (!pane && entry.kind === 'log-editor') pane = entry;
-    });
-    if (!pane) {
-      pane = newPane('log-editor');
-      addPane(pane);
-    }
-    focusTab(pane, true);
-    await leaves.get(pane.id).openChange(change);
-  }
-  function splitDirection(node) {
-    const panel = node && leaves.get(activePane(node).id)?.section;
-    return (panel ?? root).getBoundingClientRect().width >= 740 ? 'right' : 'below';
-  }
-
-  function removeTab(group, pane) {
-    const index = group.tabs.indexOf(pane);
-    group.tabs.splice(index, 1);
-    if (!group.tabs.length) layout = collapse(layout, group) ?? newPane('empty');
-    else if (group.active === pane.id) group.active = group.tabs[Math.min(index, group.tabs.length - 1)].id;
-  }
-
-  function closePane(pane) {
-    unlinkPane(pane);
-    const group = groupFor(pane);
-    if (group) removeTab(group, pane);
-    else layout = collapse(layout, pane) ?? newPane('empty');
-    if (zoomed === pane.id) zoomed = null;
-    if (focused === pane) focused = group?.tabs.length ? activePane(group) : null;
-    void safe(disposePane)(pane);
-    update();
-  }
-  function beginMenu(event) {
-    event.preventDefault();
-    event.stopPropagation();
-    menu.replaceChildren();
-  }
-  function presentMenu(event) {
-    const bounds = event.target.getBoundingClientRect();
-    menu.dataset.contextMenu = String(event.type === 'contextmenu' && event.button === 2);
-    menu.hidden = false;
-    menu.style.left = `${Math.max(0, Math.min(event.clientX || bounds?.left || 0, innerWidth - menu.offsetWidth))}px`;
-    menu.style.top = `${Math.max(0, Math.min(event.clientY || bounds?.bottom || 0, innerHeight - menu.offsetHeight))}px`;
-    menu.querySelector('select, input, button:enabled')?.focus();
-    syncNativeLayout();
-  }
-  function accountSelect(label, options, value) {
-    const select = element('select');
-    select.setAttribute('aria-label', label);
-    for (const [id, name] of options) select.add(new Option(name, id));
-    if (value !== undefined) select.value = value;
-    return select;
-  }
-
-  function accountForm(position, controls, label, submit) {
-    menu.replaceChildren();
-    const form = element('form', '', 'tool-form account-popover');
-    const save = element('button', label);
-    save.type = 'submit';
-    form.append(...controls, save);
-    form.addEventListener('submit', safe(async (event) => {
-      event.preventDefault();
-      save.disabled = true;
-      try {
-        await submit();
-        if (menu.contains(form)) {
-          menu.hidden = true;
-          scheduleNativeLayout();
-        }
-      } finally { save.disabled = false; }
-    }));
-    menu.append(form);
-    presentMenu(position);
-  }
-
-  function addChatAccount(event, onSelect, existingAccounts = []) {
-    beginMenu(event);
-    const provider = accountSelect('Provider', [
-      ['claude', 'Claude'], ['chatgpt', 'ChatGPT'], ['gemini', 'Gemini'], ['grok', 'Grok'],
-    ]);
-    const plan = accountSelect('Plan', [['free', 'Free'], ['paid', 'Paid']]);
-    const controls = [provider, plan];
-    if (existingAccounts.length) {
-      const existing = accountSelect('Existing account', [
-        ['', 'Open existing account'], ...existingAccounts.map(({ id, label }) => [id, label]),
-      ]);
-      existing.addEventListener('change', () => {
-        if (!existing.value) return;
-        menu.hidden = true;
-        onSelect(existing.value);
-      });
-      controls.unshift(existing);
-    }
-    accountForm(event, controls, 'Add', async () => {
-      const { id } = await chatAction('add', { provider: provider.value, tier: plan.value });
-      onSelect?.(id);
-    });
-  }
-
-  function accountMenu(event, account, open) {
-    beginMenu(event);
-    const anchor = event.target.getBoundingClientRect();
-    const position = { target: { getBoundingClientRect: () => anchor }, clientX: event.clientX, clientY: event.clientY };
-    const edit = (label, field, action, fields) => accountForm(position, [field], label, () =>
-      chatAction(action, { account: account.id, ...fields(field.value) }));
-    const target = accountTarget(account);
-    const role = assignedRole(target);
-    const options = [
-      ['Open', open],
-      ...(role ? [['Copy role', () => copyRole(role.instructions)]] : []),
-      ['Rename', () => {
-        const field = element('input');
-        field.setAttribute('aria-label', 'Account name');
-        field.value = account.label;
-        field.maxLength = 80;
-        field.required = true;
-        edit('Rename', field, 'rename', (label) => ({ label }));
-      }],
-      ['Color', () => edit('Save color', accountSelect('Color', [
-        ['', 'No color'], ...['amber', 'blue', 'green', 'pink', 'violet'].map((color) => [color, color]),
-      ], account.color || ''), 'set', (color) => ({ color }))],
-      ['Plan', () => edit('Save plan', accountSelect('Plan', [['free', 'Free'], ['paid', 'Paid']], account.tier || 'free'),
-        'set', (tier) => ({ tier }))],
-      ['Set cap', () => edit('Set cap', accountSelect('Cap duration', [['1h', '1 hour'], ['5h', '5 hours'], ['tomorrow', 'Tomorrow']]),
-        'cap', (duration) => ({ duration }))],
-      ['Remove account', () => chatAction('remove', { account: account.id })],
-    ];
-    for (const [label, action] of options) {
-      const control = button(label, (click) => {
-        menu.hidden = true;
-        click.stopPropagation();
-        scheduleNativeLayout();
-        return action();
-      });
-      if (label === 'Open') control.disabled = !account.browser_profile;
-      menu.append(control);
-    }
-    presentMenu(event);
-  }
-
-  function setPane(pane, kind) {
-    if (pane.kind === kind) return;
-    if (contents[kind]) {
-      let existing;
-      visitPanes(layout, (entry) => { if (entry.kind === kind) existing = entry; });
-      if (existing) { focusTab(existing, true); return; }
-    }
-    const next = newPane(kind);
-    const group = groupFor(pane);
-    unlinkPane(pane);
-    if (group && tabKinds.has(kind)) {
-      group.tabs[group.tabs.indexOf(pane)] = next;
-      group.active = next.id;
-    } else if (group && group.tabs.length > 1) {
-      group.tabs.splice(group.tabs.indexOf(pane), 1);
-      group.active = group.tabs[0].id;
-      const beside = linkedSplit(group) ?? group;
-      layout = replace(layout, beside, { direction: splitDirection(group), children: [beside, next] });
-    } else {
-      layout = replace(layout, group ?? pane, paneGroup(next));
-    }
-    if (zoomed === pane.id) zoomed = null;
-    if (focused === pane) focused = next;
-    void safe(disposePane)(pane);
-    update();
-    leaves.get(next.id)?.section.focus();
-  }
-
-  function showMenu(event, pane) {
-    beginMenu(event);
-    const contextActions = leaves.get(pane.id)?.contextActions?.(event) ?? [];
-    for (const [label, action] of contextActions) menu.append(button(label, action));
-    const group = groupFor(pane);
-    const target = group ?? pane;
-    const types = element('div', 'Set pane to', 'pane-menu-label');
-    menu.append(types);
-    for (const kind of ['Terminal', 'Chat', 'Files', 'Editor', 'Preview', 'Changes', 'Log Editor', 'Compare', 'Ledger']) {
-      const type = kind === 'Log Editor' ? 'log-editor' : kind.toLowerCase();
-      menu.append(button(kind, () => setPane(pane, type)));
-    }
-    for (const [direction, label, before] of [
-      ['right', 'Split right', false], ['right', 'Split left', true],
-      ['below', 'Split below', false], ['below', 'Split above', true],
-    ]) {
-      menu.append(button(label, () => {
-        const next = newPane('empty');
-        const beside = linkedSplit(target) ?? target;
-        layout = replace(layout, beside, { direction, children: before ? [next, beside] : [beside, next] });
-        zoomed = null;
-        update();
-      }));
-    }
-    if (pane.kind !== 'empty') {
-      menu.append(button('New terminal pane', () => addPane(newPane('terminal'), pane)),
-        button('New chat pane', () => addPane(newPane('chat'), pane)));
-      if (pane.kind === 'files') menu.append(button('Open editor', () => addPane(newPane('editor'), pane)),
-        button('Open preview', () => addPane(newPane('preview'), pane)));
-      menu.append(button(zoomed === pane.id ? 'Restore' : 'Zoom', () => {
-        zoomed = zoomed === pane.id ? null : pane.id;
-        update();
-      }));
-      for (const [label, action] of leaves.get(pane.id)?.actions ?? []) menu.append(button(label, action));
-    }
-    if (group && !linkedSplit(group)) {
-      const groups = [];
-      function collect(node) {
-        if (node.children) node.children.forEach(collect);
-        else if (node.tabs && node !== group && !linkedSplit(node)) groups.push(node);
-      }
-      collect(layout);
-      const move = button('Move into tab group of...', (click) => {
-        beginMenu(click);
-        for (const destination of groups) {
-          menu.append(button(tabTitle(activePane(destination)), () => {
-            applyPaneDrop({ group, pane: activePane(group) }, { targetId: destination.id, index: destination.tabs.length }, true);
-          }));
-        }
-        presentMenu(event);
-        click.stopPropagation();
-      });
-      move.disabled = groups.length === 0;
-      menu.append(move);
-    }
-    const paneAgent = terminalAgents.get(paneSession(pane))?.agent;
-    if (pane.kind === 'terminal' && paneAgent) {
-      const range = activeRange();
-      const manifest = agentManifestMap.get(paneAgent);
-      const currentMode = terminalAgents.get(paneSession(pane))?.approvalMode ?? 'ask';
-      menu.append(element('div', 'Approval mode', 'pane-menu-label'));
-      menu.append(button(currentMode === 'ask' ? '✓ Ask me' : 'Ask me', async () => {
-        await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'ask', confirmed: true });
-        tell(`${agentLabels[paneAgent] ?? paneAgent}: Ask me (applies on next terminal start).`);
-      }));
-      if (manifest?.autoApproveAvailable) {
-        menu.append(button(currentMode === 'auto' ? '✓ Auto-approve in this project' : 'Auto-approve in this project', async () => {
-          const ok = await confirmAutoApproveDialog(agentLabels[paneAgent] ?? paneAgent, range.name);
-          if (!ok) return;
-          await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'auto', confirmed: true });
-          tell(`${agentLabels[paneAgent] ?? paneAgent}: Auto-approve enabled (applies on next terminal start).`);
-        }));
-      } else {
-        const unavailable = element('div', `Auto-approve unavailable (${manifest?.autoApprove?.reason || 'unverified CLI'})`, 'pane-menu-label');
-        menu.append(unavailable);
-      }
-    }
-    menu.append(button('Close pane', () => closePane(pane)));
-    const layoutLabel = element('div', 'Layouts', 'pane-menu-label');
-    menu.append(layoutLabel);
-    menu.append(button('Save Layout', async () => {
-      dismissMenu();
-      const name = prompt('Name this layout:', '');
-      if (!name || !name.trim()) return;
-      const snapshot = cloneCleanLayout(layout);
-      const res = await post('tool.savedLayoutSave', { name: name.trim(), layout: snapshot });
-      savedLayoutsCache = Array.isArray(res?.layouts) ? res.layouts : [];
-      tell(`Saved layout "${name.trim()}".`);
-    }));
-    const loadBtn = element('button', '', 'pane-menu-submenu-trigger');
-    loadBtn.type = 'button';
-    loadBtn.append(element('span', 'Load Layout'), element('span', '›', 'pane-menu-arrow'));
-    loadBtn.addEventListener('pointerenter', () => {
-      safe(async () => {
-        await refreshSavedLayouts();
-        if (!menu.hidden) openLayoutSubmenu(loadBtn);
-      })();
-    });
-    loadBtn.addEventListener('click', (click) => {
-      click.stopPropagation();
-      safe(async () => {
-        await refreshSavedLayouts();
-        if (!menu.hidden) openLayoutSubmenu(loadBtn);
-      })();
-    });
-    menu.append(loadBtn);
-    if (defaultFlowStateLayout) {
-      menu.append(button('Reset to flow-state', () => {
-        dismissMenu();
-        void resetToFlowState();
-      }));
-    }
-    menu.append(button('Clear all panes', () => {
-      dismissMenu();
-      applyLoadedLayout(newPane('empty'));
-      tell('Cleared all panes.');
-    }));
-    presentMenu(event);
-  }
 
   const PANE_SPLIT_RATIO = 50;
+  scope.PANE_SPLIT_RATIO = PANE_SPLIT_RATIO;
+
   const WORKSPACE_SPLIT_RATIO = 25;
+  scope.WORKSPACE_SPLIT_RATIO = WORKSPACE_SPLIT_RATIO;
+
   const WORKSPACE_EDGE = 14;
+  scope.WORKSPACE_EDGE = WORKSPACE_EDGE;
+
   const PANE_SNAP = 12;
+  scope.PANE_SNAP = PANE_SNAP;
+
 
   const findNode = (id, node = layout) => findNodeIn(id, node);
+  scope.findNode = findNode;
 
-  function linkButton(paneAtHeader) {
-    const control = button('', (event) => {
-      event.stopPropagation();
-      const pane = linkControls.get(control)?.() ?? paneAtHeader();
-      if (!pane) return;
-      const members = linkedMembers(linkedSplit(groupFor(pane) ?? pane));
-      if (members) {
-        unlinkPane(members[0]);
-        update();
-      } else {
-        selectLinkOrigin(linkOrigin === pane ? undefined : pane);
-      }
-    });
-    control.className = 'icon-button pane-link';
-    control.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a4 4 0 0 0 6 .5l4-4a4 4 0 0 0-5.7-5.7L12 6m2 5a4 4 0 0 0-6-.5l-4 4a4 4 0 0 0 5.7 5.7L12 18"/></svg>';
-    linkControls.set(control, paneAtHeader);
-    return control;
-  }
-
-  function refreshLinkControls() {
-    for (const control of root.querySelectorAll('.pane-link')) {
-      const pane = linkControls.get(control)();
-      const state = pane === linkOrigin ? 'selecting' : linkedSplit(groupFor(pane) ?? pane) ? 'linked' : '';
-      control.dataset.linkState = state;
-      control.dataset.tip = state === 'selecting' ? 'Cancel link selection' : state === 'linked' ? 'Unlink panes' : 'Link to adjacent pane';
-      control.setAttribute('aria-label', control.dataset.tip);
-      control.setAttribute('aria-pressed', String(Boolean(state)));
-    }
-  }
-
-  function clearLinkPreview() {
-    linkOverlay?.remove();
-    linkOverlay = undefined;
-  }
-
-  function selectLinkOrigin(pane) {
-    linkOrigin = pane;
-    clearLinkPreview();
-    refreshLinkControls();
-    syncNativeLayout();
-  }
-
-  function dismissMenu() {
-    menu.hidden = true;
-    subMenu.hidden = true;
-    deleteMenu.hidden = true;
-    hideLayoutTooltip();
-    scheduleNativeLayout();
-  }
-
-  function linkCandidate(target) {
-    if (!linkOrigin) return;
-    const box = target.closest('.pane-group, .workbench-pane[data-pane]');
-    const groupBox = box?.closest('.pane-group');
-    const candidate = dragGroups.get(groupBox) ?? leaves.get(box?.dataset.pane)?.pane;
-    const source = groupFor(linkOrigin) ?? linkOrigin;
-    const split = parentSplit(source);
-    if (!candidate || candidate === source || !split?.children.includes(candidate) ||
-        source.collapsed || candidate.collapsed || linkedMembers(split)) return;
-    const targetSlot = groupBox ?? box;
-    const grid = targetSlot.parentElement;
-    const [firstSlot, divider, secondSlot] = grid.children;
-    const sourceSlot = split.children[0] === source ? firstSlot : secondSlot;
-    if (!divider?.classList.contains('pane-divider') || divider.hidden ||
-        targetSlot !== (sourceSlot === firstSlot ? secondSlot : firstSlot)) return;
-    const from = sourceSlot.getBoundingClientRect();
-    const rect = targetSlot.getBoundingClientRect();
-    const side = divider.getAttribute('aria-orientation') === 'vertical';
-    const across = side ? 'width' : 'height';
-    const shared = side ? 'height' : 'width';
-    const size = Math.min(from[shared], rect[shared]);
-    if (!from[across] || !rect[across] || !size ||
-        Math.abs(from[shared] - rect[shared]) > Math.min(10, size * 0.02)) return;
-    const pane = activePane(candidate);
-    const firstSize = split.children[0] === source ? from[across] : rect[across];
-    if (!pane.linkGroup) return { pane, split, rect, ratio: 100 * firstSize / (from[across] + rect[across]) };
-  }
 
   root.addEventListener('pointermove', (event) => {
     if (!linkOrigin) return;
@@ -1759,15 +989,20 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     }
     positionDropOverlay(linkOverlay, match.rect);
   });
+
   root.addEventListener('pointerleave', clearLinkPreview);
+
   window.addEventListener('scroll', clearLinkPreview, true);
+
   window.addEventListener('resize', clearLinkPreview);
+
   root.addEventListener('pointerdown', (event) => {
     if (event.button === 0 && linkCandidate(event.target)) {
       event.preventDefault();
       event.stopPropagation();
     }
   }, true);
+
   root.addEventListener('click', (event) => {
     const match = linkCandidate(event.target);
     if (!match) return;
@@ -1782,219 +1017,6 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     saveLayout();
   }, true);
 
-  function applyPaneDrop(drag, { targetId, side, index, rect }, commit = false) {
-    const { group, pane } = drag;
-    const slot = findNode(group?.id ?? pane.id);
-    const hit = targetId === null ? layout : findNode(targetId);
-    if (!hit || (group ? !slot?.tabs?.includes(pane) : slot !== pane)) return null;
-    const source = linkedSplit(slot) ?? slot;
-    const target = targetId === null ? hit : linkedSplit(hit) ?? hit;
-    if (index !== undefined && (source.children || target.children)) return null;
-    if (targetId !== null && source === target && (source.children || (index === undefined && !(side && source.tabs?.length > 1)))) return null;
-    const merge = !side && !source.children && !target.children && tabKinds.has(pane.kind) && tabKinds.has(activePane(target).kind);
-    const insertTab = !side && (merge || index !== undefined);
-    if (merge && index === undefined && target.tabs?.length >= 101) return null;
-
-    const changedLeaves = new Map();
-    function withSlot(node, { collapsed, previousRatio }) {
-      if (node.children || (node.collapsed === collapsed && node.previousRatio === previousRatio)) return node;
-      const next = { ...node, collapsed, previousRatio };
-      if (!node.tabs) changedLeaves.set(next, node);
-      return next;
-    }
-    function remove(node) {
-      if (node === source && (source.children || !source.tabs)) return null;
-      if (node.children) {
-        const children = node.children.map(remove).filter(Boolean);
-        if (children.length === 1) return children[0];
-        return children.every((child, index) => child === node.children[index]) ? node : { ...node, children };
-      }
-      if (node !== source) return node;
-      const oldIndex = node.tabs.indexOf(pane);
-      const tabs = node.tabs.filter((tab) => tab !== pane);
-      if (!tabs.length) return null;
-      const active = node.active === pane.id ? tabs[Math.min(oldIndex, tabs.length - 1)].id : node.active;
-      return { ...node, tabs, active };
-    }
-    function replaceSlots(node, replacement, swapped, ratio) {
-      if (node === target || (!target.children && node.id === targetId)) return replacement;
-      if (swapped && node === source) return swapped;
-      if (!node.children) return node;
-      return { ...node, ratio: ratio !== undefined && node.children.includes(target) ? ratio : node.ratio,
-        children: node.children.map((child) => replaceSlots(child, replacement, swapped, ratio)) };
-    }
-
-    let next;
-    if (side) {
-      const rest = remove(layout);
-      if (!rest) return null;
-      const destination = targetId === null ? rest : target.children ? target : findNode(targetId, rest);
-      const beside = withSlot(destination, {});
-      const fresh = source.children ? source : tabKinds.has(pane.kind)
-        ? { id: drag.newGroupId ??= crypto.randomUUID(), tabs: [pane], active: pane.id }
-        : withSlot(pane, {});
-      const before = side === 'left' || side === 'top';
-      const amount = targetId === null ? WORKSPACE_SPLIT_RATIO : PANE_SPLIT_RATIO;
-      const split = { direction: horizontalSide(side) ? 'right' : 'below', ratio: before ? amount : 100 - amount,
-        children: before ? [fresh, beside] : [beside, fresh] };
-      next = targetId === null ? split : replaceSlots(rest, split);
-      if (!commit) {
-        const workspace = root.getBoundingClientRect();
-        const grid = getComputedStyle(root.parentElement);
-        const required = minimum(next);
-        const probe = element('div', '', 'pane-drop-measure');
-        Object.assign(probe.style, { left: `${workspace.left}px`, top: `${workspace.top}px`,
-          width: `${Math.max(parseFloat(grid.gridTemplateColumns), required.width)}px`,
-          height: `${Math.max(parseFloat(grid.gridTemplateRows), required.height)}px` });
-        const measure = { node: fresh };
-        probe.append(render(next, null, measure));
-        root.append(probe);
-        rect = measure.element.getBoundingClientRect();
-        probe.remove();
-      }
-    } else if (source.children || target.children) {
-      next = replaceSlots(layout, withSlot(source, target), withSlot(target, source));
-    } else if (insertTab) {
-      const tabs = target.tabs ? target.tabs.filter((tab) => tab !== pane) : [target];
-      tabs.splice(index ?? tabs.length, 0, pane);
-      const destination = { id: target.tabs ? target.id : (drag.newGroupId ??= crypto.randomUUID()), tabs, active: pane.id };
-      next = replaceSlots(source === target ? layout : remove(layout), destination,
-        undefined, target.collapsed ? target.previousRatio : undefined);
-    } else {
-      const targetPane = activePane(target);
-      function fillSlot(slot, outgoing, incoming) {
-        if (!slot.tabs) return withSlot(incoming, slot);
-        const tabs = slot.tabs.map((tab) => tab === outgoing ? incoming : tab);
-        return { ...slot, tabs, active: incoming.id };
-      }
-      if (source.tabs?.length > 1 || target.tabs?.length > 1) {
-        next = replaceSlots(layout, fillSlot(target, targetPane, pane), fillSlot(source, pane, targetPane));
-      } else {
-        next = replaceSlots(layout, withSlot(source, target), withSlot(target, source));
-      }
-    }
-
-    if (commit) {
-      for (const [copy, original] of changedLeaves) {
-        original.collapsed = copy.collapsed;
-        original.previousRatio = copy.previousRatio;
-        next = replace(next, copy, original);
-      }
-      layout = next;
-      zoomed = null;
-      focusTab(pane);
-    }
-    return { layout: next, rect };
-  }
-
-  function edgeDistances(rect, x, y) {
-    return { left: x - rect.left, right: rect.right - x, top: y - rect.top, bottom: rect.bottom - y };
-  }
-
-  function nearestSide(edges) {
-    return Object.keys(edges).reduce((best, side) => edges[side] < edges[best] ? side : best);
-  }
-
-  function distanceToRect(rect, x, y) {
-    return Math.hypot(Math.max(rect.left - x, 0, x - rect.right), Math.max(rect.top - y, 0, y - rect.bottom));
-  }
-
-  function horizontalSide(side) {
-    return side === 'left' || side === 'right';
-  }
-
-  function findDropTargetAt(drag, workspace, x, y) {
-    const targets = [];
-    const pairs = new Set();
-    for (const box of root.querySelectorAll('.pane-group, .workbench-pane[data-pane]')) {
-      const target = dragGroups.get(box) ?? (!box.closest('.pane-group') && leaves.get(box.dataset.pane)?.pane);
-      if (!target) continue;
-      const pair = linkedSplit(target);
-      const pairBox = pair && box.parentElement.matches('.pane-split') && box.parentElement;
-      if (pairBox && pairs.has(pair)) continue;
-      if (pairBox) pairs.add(pair);
-      const rect = (pairBox || box).getBoundingClientRect();
-      if (!rect.width || !rect.height) continue;
-      targets.push({ target, rect });
-      if (target.id !== drag.group?.id || pair) continue;
-      const strip = box.querySelector(':scope > .pane-header > .group-tabs');
-      const bar = strip?.getBoundingClientRect();
-      if (!bar?.width || !bar.height || distanceToRect(bar, x, y)) continue;
-      const tabs = [...strip.children]
-        .filter((_, index) => target.tabs[index] !== drag.pane)
-        .map((tab) => tab.getBoundingClientRect());
-      const index = tabs.filter((tab) => x >= tab.left + tab.width / 2).length;
-      const slot = tabs[index]?.left ?? tabs.at(-1)?.right ?? bar.left;
-      return { targetId: target.id, index, rect: { left: Math.max(bar.left, Math.min(bar.right - 2, slot)),
-        top: bar.top, width: 2, height: bar.height } };
-    }
-
-    const outer = edgeDistances(workspace, x, y);
-    const outerSide = nearestSide(outer);
-    if (outer[outerSide] <= WORKSPACE_EDGE) return { targetId: null, side: outerSide };
-
-    let hit, nearest = PANE_SNAP;
-    for (const entry of targets) {
-      const distance = distanceToRect(entry.rect, x, y);
-      if (distance <= nearest) {
-        hit = entry;
-        nearest = distance;
-        if (!distance) break;
-      }
-    }
-    if (!hit) return null;
-    const { target, rect } = hit;
-    const nx = Math.max(0, Math.min(1, (x - rect.left) / rect.width));
-    const ny = Math.max(0, Math.min(1, (y - rect.top) / rect.height));
-    const center = nx >= 0.25 && nx <= 0.75 && ny >= 0.25 && ny <= 0.75;
-    const side = center ? undefined : nearestSide({ left: nx, right: 1 - nx, top: ny, bottom: 1 - ny });
-    return { targetId: target.id, side, rect };
-  }
-
-  function updateDropPreview(drag, x, y) {
-    const workspace = root.getBoundingClientRect();
-    const inside = !distanceToRect(workspace, x, y) && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
-    const destination = inside ? findDropTargetAt(drag, workspace, x, y) : null;
-    const result = destination && applyPaneDrop(drag, destination);
-    const rect = result?.rect;
-    drag.destination = rect ? destination : null;
-    drag.overlay.hidden = !rect;
-    if (!rect) return;
-    positionDropOverlay(drag.overlay, rect);
-  }
-
-  function positionDropOverlay(overlay, rect) {
-    Object.assign(overlay.style, { left: rect.left + 'px', top: rect.top + 'px',
-      width: rect.width + 'px', height: rect.height + 'px' });
-  }
-
-  function isPaneDragHeader(target) {
-    return target.closest('.pane-header, .panel-head') &&
-      !target.closest('button:not(#files-heading), input, label, select, a');
-  }
-
-  function startPaneDrag(event, group, pane) {
-    if (event.button !== 0 || paneDrag || linkOrigin) return;
-    paneDrag = { group, pane, pointerId: event.pointerId, x: event.clientX, y: event.clientY, source: event.currentTarget };
-  }
-
-  function endPaneDrag(drop = false) {
-    const drag = paneDrag;
-    if (!drag) return;
-    paneDrag = null;
-    if (drag.active) {
-      document.body.classList.remove('is-pane-dragging');
-      suppressDragClick = true;
-      setTimeout(() => { suppressDragClick = false; }, 0);
-    }
-    drag.ghost?.remove();
-    drag.overlay?.remove();
-    if (drag.source.hasPointerCapture(drag.pointerId)) drag.source.releasePointerCapture(drag.pointerId);
-    if (drop && drag.active && drag.destination && applyPaneDrop(drag, drag.destination, true)) {
-      saveLayout();
-    }
-    scheduleNativeLayout();
-  }
 
   document.addEventListener('pointermove', (event) => {
     const drag = paneDrag;
@@ -2014,1009 +1036,51 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     drag.ghost.style.top = `${event.clientY + 12}px`;
     updateDropPreview(drag, event.clientX, event.clientY);
   });
+
   document.addEventListener('pointerup', (event) => {
     if (paneDrag?.pointerId !== event.pointerId) return;
     if (paneDrag.active) updateDropPreview(paneDrag, event.clientX, event.clientY);
     endPaneDrag(true);
   });
+
   document.addEventListener('pointercancel', (event) => { if (paneDrag?.pointerId === event.pointerId) endPaneDrag(); });
+
   document.addEventListener('lostpointercapture', (event) => { if (paneDrag?.pointerId === event.pointerId) endPaneDrag(); });
+
   document.addEventListener('click', (event) => {
     if (suppressDragClick) { event.preventDefault(); event.stopImmediatePropagation(); }
   }, true);
+
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     endPaneDrag();
     if (linkOrigin) selectLinkOrigin();
   });
+
   window.addEventListener('blur', () => {
     endPaneDrag();
     clearLinkPreview();
   });
 
-  function tabTitle(pane) {
-    const agent = terminalAgents.get(paneSession(pane))?.agent ?? pane.startedAgent;
-    return agentLabels[agent]
-      ?? (typeof pane.label === 'string' && pane.label.trim() ? pane.label.trim() : (pane.kind[0].toUpperCase() + pane.kind.slice(1)));
-  }
-
-  function showTabMenu(event, group, pane) {
-    beginMenu(event);
-    if (pane.kind === 'terminal') {
-      menu.append(button('Rename tab', () => {
-        dismissMenu();
-        const next = prompt('Tab label:', pane.label || '');
-        if (next === null) return;
-        const trimmed = next.trim().slice(0, 64);
-        if (trimmed) pane.label = trimmed;
-        else delete pane.label;
-        updateTabLabels(group);
-        store();
-      }));
-    }
-    if (!pane.linkGroup) menu.append(button('Move out to new pane', () => {
-      const direction = splitDirection(group);
-      removeTab(group, pane);
-      if (group.collapsed) setCollapsed(group, false);
-      const beside = linkedSplit(group) ?? group;
-      layout = replace(layout, beside, { direction, ratio: 50, children: [beside, paneGroup(pane)] });
-      zoomed = null;
-      focusTab(pane);
-    }));
-    const paneAgent = terminalAgents.get(paneSession(pane))?.agent;
-    if (pane.kind === 'terminal' && paneAgent) {
-      const range = activeRange();
-      const manifest = agentManifestMap.get(paneAgent);
-      const currentMode = terminalAgents.get(paneSession(pane))?.approvalMode ?? 'ask';
-      menu.append(element('div', 'Approval mode', 'pane-menu-label'));
-      menu.append(button(currentMode === 'ask' ? '✓ Ask me' : 'Ask me', async () => {
-        await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'ask', confirmed: true });
-        tell(`${agentLabels[paneAgent] ?? paneAgent}: Ask me (applies on next terminal start).`);
-      }));
-      if (manifest?.autoApproveAvailable) {
-        menu.append(button(currentMode === 'auto' ? '✓ Auto-approve in this project' : 'Auto-approve in this project', async () => {
-          const ok = await confirmAutoApproveDialog(agentLabels[paneAgent] ?? paneAgent, range.name);
-          if (!ok) return;
-          await post('tool.projectApprovalSet', { rangeId: range.id, agentId: paneAgent, mode: 'auto', confirmed: true });
-          tell(`${agentLabels[paneAgent] ?? paneAgent}: Auto-approve enabled (applies on next terminal start).`);
-        }));
-      } else {
-        const unavailable = element('div', `Auto-approve unavailable (${manifest?.autoApprove?.reason || 'unverified CLI'})`, 'pane-menu-label');
-        menu.append(unavailable);
-      }
-    }
-    menu.append(button('Close pane', () => closePane(pane)));
-    const layoutLabel = element('div', 'Layouts', 'pane-menu-label');
-    menu.append(layoutLabel);
-    menu.append(button('Save Layout', async () => {
-      dismissMenu();
-      const name = prompt('Name this layout:', '');
-      if (!name || !name.trim()) return;
-      const snapshot = cloneCleanLayout(layout);
-      const res = await post('tool.savedLayoutSave', { name: name.trim(), layout: snapshot });
-      savedLayoutsCache = Array.isArray(res?.layouts) ? res.layouts : [];
-      tell(`Saved layout "${name.trim()}".`);
-    }));
-    const loadBtn = element('button', '', 'pane-menu-submenu-trigger');
-    loadBtn.type = 'button';
-    loadBtn.append(element('span', 'Load Layout'), element('span', '›', 'pane-menu-arrow'));
-    loadBtn.addEventListener('pointerenter', () => {
-      safe(async () => {
-        await refreshSavedLayouts();
-        if (!menu.hidden) openLayoutSubmenu(loadBtn);
-      })();
-    });
-    loadBtn.addEventListener('click', (click) => {
-      click.stopPropagation();
-      safe(async () => {
-        await refreshSavedLayouts();
-        if (!menu.hidden) openLayoutSubmenu(loadBtn);
-      })();
-    });
-    menu.append(loadBtn);
-    if (defaultFlowStateLayout) {
-      menu.append(button('Reset to flow-state', () => {
-        dismissMenu();
-        void resetToFlowState();
-      }));
-    }
-    menu.append(button('Clear all panes', () => {
-      dismissMenu();
-      applyLoadedLayout(newPane('empty'));
-      tell('Cleared all panes.');
-    }));
-    presentMenu(event);
-  }
   document.addEventListener('click', (event) => {
     if ((!menu.contains(event.target) && !event.defaultPrevented) ||
         event.target.closest('button:not([type=submit])')) dismissMenu();
   });
+
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') dismissMenu();
   });
 
-  function paneMark(agent) {
-    const hasLogo = ['codex', 'claude', 'gemini', 'agy', 'grok'].includes(agent);
-    const mark = element(hasLogo ? 'img' : 'span', hasLogo ? '' : (agent ? agent[0].toUpperCase() : ''), 'agent-mark');
-    if (hasLogo) {
-      mark.src = '/assets/agents/' + agent + '.svg';
-      mark.alt = '';
-      mark.addEventListener('error', () => {
-        const badge = element('span', agent[0].toUpperCase(), 'agent-mark');
-        badge.dataset.agent = agent;
-        badge.setAttribute('aria-hidden', 'true');
-        mark.replaceWith(badge);
-      }, { once: true });
-    }
-    mark.dataset.agent = agent ?? '';
-    mark.hidden = !agent;
-    mark.setAttribute('aria-hidden', 'true');
-    return mark;
-  }
-
-  function startShell(rangeId, resume, size, options = {}) {
-    if (options.adoptRef) return post('tool.terminalAdopt', { rangeId, terminalRef: options.adoptRef, ...size });
-    return post('tool.terminalStart', { path: '', rangeId, predictions: predictionsEnabled(), resume, ...size, ...options });
-  }
-
-  function shellPlaceholder(start) {
-    const placeholder = element('div', '', 'pane-empty');
-    const art = element('img');
-    art.dataset.logoPose = 'leap';
-    art.src = logoSources.leap;
-    const color = logoChroma;
-    logoCache.get(color)?.then((tinted) => { if (color === logoChroma) art.src = tinted.leap; });
-    art.alt = '';
-    const control = button('Start shell', async () => {
-      control.disabled = true;
-      try { await start(); } finally { control.disabled = false; }
-    });
-    placeholder.append(art, control);
-    return placeholder;
-  }
-
-  function notifyDesktop(title, body, level = 'info') {
-    if (localStorage.getItem('jackalope-desktop-notifications') === 'false') return;
-    if (document.hasFocus()) return;
-    if (native) {
-      native.postMessage({ action: 'notify.toast', title, body, level });
-    } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      try { new Notification(title, { body }); } catch {}
-    }
-  }
-
-  function terminalPane(section, pane, leaf, rangeId) {
-    return mountTerminalPane({
-      section,
-      pane,
-      leaf,
-      rangeId,
-      element,
-      button,
-      safe,
-      post,
-      tell,
-      bindDrop,
-      assignedRole,
-      copyRole,
-      onAgentChange,
-      getLayout: () => layout,
-      isResizingDivider: () => resizingDivider,
-      leaves,
-      terminalAgents,
-      agentLabels,
-      agentBanners,
-      agentNeedsYouPatterns,
-      attentionPattern,
-      processingPattern,
-      focusTab,
-      startShell,
-      shellPlaceholder,
-      renderAgent,
-      renderDogies,
-      notifyDesktop,
-      onTerminalAlert: (type, sessionId, paneId) => {
-        if (type === 'finished' || type === 'attention') awayDigest.record(type, sessionId, paneId);
-        const leaf = leaves.get(paneId);
-        const agent = terminalAgents.get(sessionId)?.agent ?? leaf?.pane?.startedAgent;
-        onAlert?.(type, leaf?.section ?? null, alertAgentId(agent));
-      },
-      onNeedsPane: (agentId) => {
-        void promptMissingAgentPane(agentId);
-      },
-      onNeedsYouEvent: (kind, agentId, paneName) => {
-        const eventType = kind === 'answered' ? 'needs_you.answered' : 'needs_you.shown';
-        post('tool.activityRecord', { rangeId, agentId: agentId ?? '', paneName, eventType }).catch(() => {});
-      },
-      availableTargets,
-      store,
-    });
-  }
-
-  function chatPane(section, pane) {
-    return mountChatPane({
-      section,
-      pane,
-      element,
-      button,
-      safe,
-      native,
-      menu,
-      leaves,
-      chatAction,
-      noticeLifetime,
-      getChatAccounts: () => chatAccounts,
-      chatActivity,
-      externalChats,
-      openingChats,
-      releasingChats,
-      accountMenu,
-      addChatAccount,
-      scheduleNativeLayout,
-      syncNativeLayout,
-      store,
-      renderDogies,
-    });
-  }
-  function changesPane(section, rangeId) {
-    return mountChangesPane({
-      section,
-      rangeId,
-      element,
-      button,
-      safe,
-      post,
-      tell,
-      openLogEditor,
-      startVersionHistory,
-      versionHistoryMessage,
-    });
-  }
-  function logEditorPane(section, rangeId) {
-    return mountLogEditorPane({
-      section,
-      rangeId,
-      element,
-      button,
-      safe,
-      post,
-      commitIcon,
-      startVersionHistory,
-      versionHistoryMessage,
-    });
-  }
-  function minimum(node) {
-    if (!node.children) {
-      // Keep one tab icon and both header controls visible at the narrowest width.
-      const width = node.tabs?.length > 1 && node.tabs.some((pane) => pane.kind === 'terminal') ? 86 + node.tabs.length * 26 : 0;
-      if (node.collapsed) return { width, height: 28 };
-      const { kind } = activePane(node);
-      if (kind === 'chat') return { width: 420, height: 340 };
-      return { width, height: 0 };
-    }
-    const [a, b] = node.children.map(minimum);
-    if (node.children.some((child) => !child.children && child.collapsed)) return { width: Math.max(a.width, b.width), height: a.height + b.height };
-    const dimension = node.direction === 'right' ? 'width' : 'height';
-    const cross = dimension === 'width' ? 'height' : 'width';
-    const size = a[dimension] + b[dimension];
-    return { [dimension]: Math.ceil(size) + 8, [cross]: Math.max(a[cross], b[cross]) };
-  }
-  function resizeTerminals() { for (const leaf of leaves.values()) if (leaf.section.isConnected) leaf.resize?.(); }
   addEventListener('resize', resizeTerminals);
-  function moveElement(parent, child, before = null) {
-    if (parent.moveBefore && child.isConnected) parent.moveBefore(child, before);
-    else parent.insertBefore(child, before);
-  }
 
-  function updateTabLabels(group) {
-    const showYolo = showPermissionBypassBadge();
-    for (const { pane, select, title, attention, close } of groupViews.get(group) ?? []) {
-      const session = paneSession(pane);
-      const state = terminalAgents.get(session);
-      const agent = state?.agent ?? pane.startedAgent;
-      const name = tabTitle(pane);
-      if (title.textContent !== name) {
-        title.textContent = name;
-        select.setAttribute('aria-label', name);
-        close.setAttribute('aria-label', `Close ${name}`);
-      }
-      const mark = select.firstElementChild;
-      if (mark.dataset.agent !== (agent ?? '')) {
-        const next = agent ? paneMark(agent) : element('span', name[0], 'agent-mark');
-        next.dataset.agent = agent ?? '';
-        next.setAttribute('aria-hidden', 'true');
-        mark.replaceWith(next);
-      }
-      const existingAuto = select.querySelector('.auto-approve-badge');
-      if (state?.approvalMode === 'auto') {
-        if (!existingAuto) {
-          const badge = element('span', 'AUTO', 'yolo-badge auto-approve-badge');
-          badge.dataset.tip = 'Auto-approve enabled in this project';
-          badge.title = 'Auto-approve enabled in this project';
-          title.after(badge);
-        }
-      } else {
-        existingAuto?.remove();
-      }
-      const existingYolo = select.querySelector('.yolo-badge:not(.auto-approve-badge)');
-      if (state?.risky && showYolo) {
-        if (!existingYolo) {
-          const badge = element('span', 'YOLO', 'yolo-badge');
-          badge.dataset.tip = 'Launched with permission checks disabled';
-          badge.title = 'Launched with permission checks disabled';
-          title.after(badge);
-        }
-      } else {
-        existingYolo?.remove();
-      }
-      attention.hidden = !state?.attention;
-    }
-    const firstSelect = groupViews.get(group)?.[0]?.select;
-    const strip = firstSelect?.closest('.terminal-group-tabs');
-    if (strip) {
-      requestAnimationFrame(() => {
-        if (!strip.isConnected) return;
-        const tabs = [...strip.querySelectorAll('.group-tab')];
-        if (!tabs.length) return;
-        strip.style.removeProperty('--terminal-tab-width');
-        let maxW = 0;
-        for (const tab of tabs) {
-          const prevW = tab.style.width;
-          const prevFlex = tab.style.flex;
-          tab.style.flex = '0 0 auto';
-          tab.style.width = 'max-content';
-          maxW = Math.max(maxW, Math.ceil(tab.getBoundingClientRect().width));
-          tab.style.flex = prevFlex;
-          tab.style.width = prevW;
-        }
-        if (maxW > 0) strip.style.setProperty('--terminal-tab-width', `${maxW}px`);
-      });
-    }
-  }
-
-  function renderGroup(group, mounts) {
-    const box = element('div', '', 'pane-group');
-    dragGroups.set(box, group);
-    box.addEventListener('pointerdown', (event) => {
-      const tab = event.target.closest('.group-tab');
-      if (tab) {
-        if (event.target.closest('.group-tab-close')) return;
-        const index = [...tab.parentElement.children].indexOf(tab);
-        startPaneDrag(event, group, group.tabs[index]);
-      } else if ((group.tabs.length === 1 || linkedSplit(group)) && isPaneDragHeader(event.target)) {
-        startPaneDrag(event, group, activePane(group));
-      }
-    });
-    const multi = group.tabs.length > 1;
-    if (multi) {
-      box.classList.add('panel');
-      box.dataset.multiple = '';
-      const header = element('header', '', 'pane-header');
-      const strip = element('div', '', 'group-tabs');
-      strip.classList.toggle('terminal-group-tabs', group.tabs.some((pane) => pane.kind === 'terminal'));
-      const entries = group.tabs.map((pane) => {
-        const tab = element('div', '', 'group-tab');
-        const select = button('', () => focusTab(pane));
-        const title = element('span', '', 'group-tab-title');
-        const attention = element('span', '•', 'group-tab-attention');
-        const close = button('×', () => closePane(pane));
-        close.className = 'group-tab-close';
-        select.setAttribute('aria-pressed', String(group.active === pane.id));
-        const badge = element('span', tabTitle(pane)[0], 'agent-mark');
-        badge.dataset.agent = '';
-        badge.setAttribute('aria-hidden', 'true');
-        select.append(badge, title, attention);
-        tab.append(select, close);
-        tab.addEventListener('contextmenu', (event) => showTabMenu(event, group, pane));
-        tab.addEventListener('keydown', (event) => {
-          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) showTabMenu(event, group, pane);
-        });
-        strip.append(tab);
-        return { pane, select, title, attention, close };
-      });
-      groupViews.set(group, entries);
-      updateTabLabels(group);
-      const eye = button('', () => togglePane(group));
-      eye.className = 'icon-button pane-toggle';
-      styleToggle(eye, Boolean(group.collapsed));
-      const active = activePane(group);
-      if (active?.kind === 'terminal') {
-        const st = terminalAgents.get(paneSession(active));
-        const track = createRunTrack(Boolean(agentBusy(st) && workbenchVisible()));
-        header.append(strip, track, eye, linkButton(() => activePane(group)));
-      } else {
-        header.append(strip, eye, linkButton(() => activePane(group)));
-      }
-      header.addEventListener('contextmenu', (event) => showMenu(event, activePane(group)));
-      box.append(header);
-    } else {
-      groupViews.delete(group);
-    }
-    box.toggleAttribute('data-collapsed', Boolean(group.collapsed));
-    const selected = activePane(group);
-    for (const pane of group.tabs) {
-      const section = renderPane(pane);
-      mounts.push(() => {
-        const content = contents[pane.kind];
-        moveElement(box, section);
-        if (content && content.parentNode !== section) moveElement(section, content);
-        if (pane.kind === 'editor') {
-          const save = document.getElementById('save-file');
-          const commit = document.getElementById('commit-file');
-          const groupHeader = box.querySelector(':scope > .pane-header');
-          if (group.tabs.length > 1 && pane === selected) {
-            groupHeader.insertBefore(save, groupHeader.querySelector('.pane-toggle'));
-            groupHeader.insertBefore(commit, groupHeader.querySelector('.pane-toggle'));
-          } else content.querySelector('.header-actions').append(save, commit);
-        }
-        const toggle = section.querySelector('.pane-toggle, #toggle-files');
-        if (toggle) toggle.onclick = (event) => { event.stopPropagation(); togglePane(group); };
-        section.hidden = pane !== selected;
-      });
-    }
-    return box;
-  }
-
-  function render(node, mounts, measure) {
-    if (measure && !node.children) {
-      const pane = activePane(node);
-      const multi = node.tabs?.length > 1;
-      const leaf = element('section', '', 'panel workbench-pane');
-      leaf.dataset.kind = pane.kind;
-      leaf.toggleAttribute('data-collapsed', Boolean(node.collapsed) && !multi);
-      const box = node.tabs ? element('div', '', 'pane-group') : leaf;
-      if (node.tabs) {
-        box.toggleAttribute('data-collapsed', Boolean(node.collapsed));
-        if (multi) {
-          box.classList.add('panel');
-          box.dataset.multiple = '';
-          box.append(element('header', '', 'pane-header'));
-        }
-        box.append(leaf);
-      }
-      if (node === measure.node) measure.element = box;
-      return box;
-    }
-    if (node.tabs) return renderGroup(node, mounts);
-    if (node.children) {
-      const split = element('div', '', 'pane-split');
-      split.dataset.direction = node.direction;
-      const divider = element('div', '', 'pane-divider');
-      const locked = Boolean(linkedMembers(node));
-      split.toggleAttribute('data-linked', locked);
-      divider.tabIndex = locked ? -1 : 0;
-      divider.setAttribute('role', 'separator');
-      if (locked) divider.setAttribute('aria-disabled', 'true');
-      const side = node.direction === 'right';
-      const axis = side ? 'clientX' : 'clientY';
-      const edge = side ? 'left' : 'top';
-      const span = side ? 'width' : 'height';
-      const minima = node.children.map(minimum);
-      const required = minimum(node);
-      split.style.minWidth = required.width + 'px';
-      split.style.minHeight = required.height + 'px';
-      const firstMin = side ? minima[0].width : minima[0].height;
-      const secondMin = side ? minima[1].width : minima[1].height;
-      const tracks = `minmax(${firstMin}px, var(--pane-ratio, 1fr)) 8px minmax(${secondMin}px, var(--pane-rest, 1fr))`;
-      if (side) split.style.gridTemplateColumns = tracks;
-      else split.style.gridTemplateRows = tracks;
-      divider.setAttribute('aria-orientation', side ? 'vertical' : 'horizontal');
-      divider.addEventListener('contextmenu', (event) => {
-        let pane = node.children[0];
-        while (pane.children) pane = pane.children[0];
-        showMenu(event, activePane(pane));
-      });
-      function resize(amount) {
-        const available = (side ? split.clientWidth : split.clientHeight) - 8;
-        const low = available > 0 ? 100 * firstMin / available : 0;
-        const high = available > 0 ? 100 * (available - secondMin) / available : 100;
-        node.ratio = Math.max(low, Math.min(high, amount));
-        split.style.setProperty('--pane-ratio', `${node.ratio}fr`);
-        split.style.setProperty('--pane-rest', `${100 - node.ratio}fr`);
-      }
-      divider.addEventListener('lostpointercapture', () => { resizingDivider = false; store(); resizeTerminals(); });
-      let grabOffset;
-      divider.addEventListener('pointerdown', (event) => {
-        if (locked || event.button !== 0) return;
-        resizingDivider = true;
-        grabOffset = event[axis] - divider.getBoundingClientRect()[edge];
-        divider.setPointerCapture(event.pointerId);
-      });
-      divider.addEventListener('pointermove', (event) => {
-        if (!divider.hasPointerCapture(event.pointerId)) return;
-        const rect = split.getBoundingClientRect();
-        const available = rect[span] - divider.getBoundingClientRect()[span];
-        if (available > 0) resize(100 * (event[axis] - rect[edge] - grabOffset) / available);
-      });
-      divider.addEventListener('keydown', (event) => {
-        if (locked) return;
-        const step = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -5 : ['ArrowRight', 'ArrowDown'].includes(event.key) ? 5 : 0;
-        if (step) { event.preventDefault(); resize((node.ratio ?? 50) + step); store(); }
-      });
-      split.append(render(node.children[0], mounts, measure), divider, render(node.children[1], mounts, measure));
-      const collapsedIndex = node.children.findIndex((child) => !child.children && child.collapsed);
-      if (collapsedIndex !== -1) {
-        split.style.display = 'flex';
-        split.style.flexDirection = 'column';
-        split.children[collapsedIndex === 0 ? 0 : 2].style.flex = '0 0 28px';
-        const sibling = split.children[collapsedIndex === 0 ? 2 : 0];
-        sibling.style.flex = node.children[collapsedIndex === 0 ? 1 : 0].collapsed ? '0 0 28px' : '1 1 0';
-        sibling.style.minWidth = '0';
-        sibling.style.minHeight = sibling.dataset.kind === 'chat' && !node.children[collapsedIndex === 0 ? 1 : 0].collapsed ? '340px' : '0';
-        if (sibling.dataset.kind === 'chat' && !node.children[collapsedIndex === 0 ? 1 : 0].collapsed) sibling.style.minWidth = '420px';
-        divider.hidden = true;
-      }
-      if (node.ratio !== undefined) {
-        split.style.setProperty('--pane-ratio', `${node.ratio}fr`);
-        split.style.setProperty('--pane-rest', `${100 - node.ratio}fr`);
-      }
-      if (measure?.node === node) measure.element = split;
-      return split;
-    }
-    const section = renderPane(node);
-    const anchor = element('div');
-    anchor.dataset.kind = node.kind;
-    mounts.push(() => {
-      const content = contents[node.kind];
-      section.style.flex = anchor.style.flex;
-      section.style.minWidth = anchor.style.minWidth;
-      section.style.minHeight = anchor.style.minHeight;
-      moveElement(anchor.parentNode, section, anchor);
-      if (content && content.parentNode !== section) moveElement(section, content);
-      const header = section.querySelector('.pane-header, .panel-head');
-      const toggle = header?.querySelector('.pane-toggle, #toggle-files');
-      if (toggle) toggle.onclick = (event) => { event.stopPropagation(); togglePane(groupFor(node) ?? node); };
-      const link = header?.querySelector('.pane-link');
-      if (link) linkControls.set(link, () => node);
-      anchor.remove();
-    });
-    return anchor;
-  }
-
-  function renderPane(node, range = activeRange()) {
-    const cached = leaves.get(node.id);
-    if (cached) return cached.section;
-    const section = element('section', '', 'panel workbench-pane');
-    section.dataset.pane = node.id;
-    section.dataset.kind = node.kind === 'log-editor' ? 'changes' : node.kind;
-    const leaf = { section, kind: node.kind, pane: node };
-    const rangeId = range.id;
-    leaves.set(node.id, leaf);
-    if (node.kind === 'empty') {
-      const header = element('header', '', 'pane-header');
-      header.append(element('span', 'Pane', 'pane-name'));
-      section.append(header);
-    } else if (node.kind === 'terminal') {
-      const header = element('header', '', 'pane-header');
-      const path = range.root;
-      const location = element('span', path, 'pane-path');
-      header.append(paneMark(), element('span', 'Terminal', 'pane-name'), location);
-      if (node.kind === 'terminal') {
-        const attention = element('span', 'Action needed', 'pane-attention');
-        attention.hidden = true;
-        header.append(attention);
-      }
-      section.append(header);
-    } else if (!['chat', 'empty', 'files', 'editor', 'preview'].includes(node.kind)) {
-      const header = element('header', '', 'pane-header');
-      header.append(element('span', node.kind === 'log-editor' ? 'Log Editor' : node.kind[0].toUpperCase() + node.kind.slice(1)));
-      section.append(header);
-    }
-    section.addEventListener('contextmenu', (event) => showMenu(event, node));
-    const focusPane = () => {
-      if (focused === node) return;
-      leaves.get(focused?.id)?.section.removeAttribute('data-focused');
-      focused = node;
-      section.dataset.focused = '';
-      renderDogies();
-      scheduleNativeLayout();
-    };
-    section.addEventListener('focusin', focusPane);
-    section.addEventListener('pointerdown', focusPane);
-    section.addEventListener('pointerdown', (event) => {
-      if (!section.closest('.pane-group') && isPaneDragHeader(event.target)) startPaneDrag(event, null, node);
-    });
-    section.tabIndex = 0;
-    section.addEventListener('keydown', (event) => {
-      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) showMenu(event, node);
-    });
-    if (node.kind === 'empty') {
-      section.append(shellPlaceholder(() => {
-        setPane(node, 'terminal');
-      }));
-    } else if (node.kind === 'terminal') {
-      leaf.dispose = terminalPane(section, node, leaf, rangeId);
-    } else if (node.kind === 'chat') {
-      Object.assign(leaf, chatPane(section, node));
-      const header = element('header', '', 'pane-header chat-header');
-      header.append(section.querySelector('.pane-tabs'), section.querySelector('.chat-skin-notice'));
-      section.prepend(header);
-    } else if (node.kind === 'changes') {
-      Object.assign(leaf, changesPane(section, rangeId));
-    } else if (node.kind === 'log-editor') {
-      Object.assign(leaf, logEditorPane(section, rangeId));
-    } else if (node.kind === 'compare') {
-      Object.assign(leaf, mountRacePane({ section, element, button, safe, post, tell }));
-    } else if (node.kind === 'ledger') {
-      Object.assign(leaf, mountLedgerPane({ section, element, button, safe, post }));
-    } else if (contents[node.kind]) {
-      section.append(contents[node.kind]);
-      if (node.kind === 'editor') {
-        const ed = document.getElementById('editor');
-        leaf.find = {
-          search(query) { return ed?.value ? findTextOffsets(ed.value, query) : []; },
-          go(match) { if (ed && match) selectTextareaMatch(ed, match.start, match.end); },
-          clear() {},
-        };
-      } else if (node.kind === 'files') {
-        leaf.find = {
-          async search(query) {
-            const res = await post('tool.findFiles', { query, rangeId });
-            return Array.isArray(res?.matches) ? res.matches : [];
-          },
-          async go(match, all) {
-            const explorer = contents.files;
-            const listEl = document.getElementById('file-list');
-            const targetRow = match && explorer?._revealFilePath ? await explorer._revealFilePath(match.path) : null;
-            const hitPaths = new Set(all.map((m) => m.path));
-            for (const row of listEl?.querySelectorAll('.file-tree-row') ?? []) {
-              row.classList.toggle('pane-find-hit', hitPaths.has(row.dataset.filePath));
-              row.classList.toggle('pane-find-current', row === targetRow);
-            }
-            targetRow?.scrollIntoView({ block: 'nearest' });
-          },
-          clear() {
-            for (const row of document.getElementById('file-list')?.querySelectorAll('.file-tree-row') ?? []) {
-              row.classList.remove('pane-find-hit', 'pane-find-current');
-            }
-          },
-        };
-      }
-      leaf.dispose = () => {
-        if (section.contains(contents[node.kind])) parking.append(contents[node.kind]);
-      };
-    }
-    const header = section.querySelector('.pane-header, .panel-head');
-    let toggle = header?.querySelector('.pane-toggle, #toggle-files');
-    if (header) {
-      if (!toggle) { toggle = element('button', '', 'icon-button pane-toggle'); toggle.type = 'button'; header.append(toggle); }
-      if (node.kind === 'terminal' && !header.querySelector('.terminal-run-track')) {
-        const track = createRunTrack(false);
-        const anchor = header.querySelector('.pane-path');
-        if (anchor) anchor.after(track);
-        else toggle.before(track);
-      }
-      toggle.onclick = (event) => { event.stopPropagation(); togglePane(groupFor(node) ?? node); };
-      const link = header.querySelector('.pane-link') ?? linkButton(() => node);
-      linkControls.set(link, () => node);
-      toggle.after(link);
-    }
-    return section;
-  }
-  function activateChats() {
-    visitPanes(layout, (pane) => leaves.get(pane.id)?.activate?.());
-    scheduleNativeLayout();
-  }
   const paneFinder = createPaneFinder({ element, button, safe, tabTitle, leaves, root, getFocused: () => focused });
+  scope.paneFinder = paneFinder;
+
   const openFinderFor = (targetEl) => paneFinder.openFor(targetEl);
+  scope.openFinderFor = openFinderFor;
 
-  function update() {
-    if (!ready) return;
-    clearLinkPreview();
-    onRange(data.activeRange);
-    const previous = root.firstElementChild;
-    const zoomPane = leaves.get(zoomed)?.pane;
-    const mounts = [];
-    const tree = render(zoomPane ? groupFor(zoomPane) ?? zoomPane : layout, mounts);
-    root.append(tree);
-    for (const mount of mounts) mount();
-    if (previous && !tree.contains(previous)) {
-      const save = document.getElementById('save-file');
-      const commit = document.getElementById('commit-file');
-      if (previous.contains(save)) contents.editor.querySelector('.header-actions').append(save, commit);
-      for (const section of previous.querySelectorAll('.pane-group > .workbench-pane')) {
-        const leaf = leaves.get(section.dataset.pane);
-        if (leaf) {
-          moveElement(parking, section);
-        }
-      }
-      for (const content of Object.values(contents)) {
-        if (previous.contains(content)) moveElement(parking, content);
-      }
-      if (previous !== tree) previous.remove();
-    }
-    const required = minimum(layout);
-    root.style.minWidth = required.width + 'px';
-    root.style.minHeight = required.height + 'px';
-    let filesPane;
-    visitPanes(layout, (pane) => {
-      if (pane.kind === 'files') filesPane = pane;
-      const section = leaves.get(pane.id)?.section;
-      if (!section) return;
-      const group = groupFor(pane);
-      const collapsed = Boolean(group?.collapsed ?? pane.collapsed);
-      section.toggleAttribute('data-collapsed', collapsed && !(group?.tabs.length > 1));
-      const toggle = section.querySelector('.pane-toggle, #toggle-files');
-      if (toggle) styleToggle(toggle, collapsed);
-    });
-    for (const leaf of leaves.values()) leaf.section.toggleAttribute('data-focused', leaves.get(focused?.id) === leaf);
-    if (linkOrigin && !root.contains(leaves.get(linkOrigin.id)?.section)) selectLinkOrigin();
-    else refreshLinkControls();
-    store();
-    renderRanges();
-    renderAgentActivity();
-    if (filesPane && root.contains(leaves.get(filesPane.id)?.section)) onFiles(filesPane, store);
-    activateChats();
-    resizeTerminals();
-  }
-  function styleToggle(toggle, collapsed) {
-    toggle.setAttribute('aria-expanded', String(!collapsed));
-    toggle.dataset.tip = collapsed ? 'Show pane' : 'Hide pane';
-    toggle.setAttribute('aria-label', toggle.dataset.tip);
-    if (!toggle.querySelector('use')) toggle.innerHTML = '<svg class="icon" aria-hidden="true"><use></use></svg>';
-    toggle.querySelector('use').setAttribute('href', collapsed ? '#icon-eye-off' : '#icon-eye');
-  }
-
-  function togglePane(target) {
-    setCollapsed(target, !target.collapsed);
-    update();
-  }
-
-  function setCollapsed(target, collapsed) {
-    let parent;
-    function find(node, owner) {
-      if (node === target) parent = owner;
-      else node.children?.forEach((child) => find(child, node));
-    }
-    find(layout);
-    target.collapsed = collapsed;
-    if (parent) {
-      if (target.collapsed) target.previousRatio = parent.ratio ?? 50;
-      else if (target.previousRatio !== undefined) { parent.ratio = target.previousRatio; delete target.previousRatio; }
-    }
-  }
   let zoomedPaneId = null;
-
-  function applyZoom() {
-    for (const el of root.querySelectorAll('.pane-zoomed-target')) el.classList.remove('pane-zoomed-target');
-    if (zoomedPaneId && leaves.has(zoomedPaneId)) {
-      const leaf = leaves.get(zoomedPaneId);
-      const target = leaf?.section?.closest('.pane-group') ?? leaf?.section;
-      if (target) {
-        root.classList.add('pane-zoomed-active');
-        target.classList.add('pane-zoomed-target');
-        scheduleNativeLayout();
-        requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
-        return;
-      }
-    }
-    zoomedPaneId = null;
-    root.classList.remove('pane-zoomed-active');
-    scheduleNativeLayout();
-    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
-  }
-
-  async function loadAgentManifests() {
-    try {
-      const res = await post('tool.agentManifests');
-      for (const manifest of res?.agents ?? []) {
-        agentManifestMap.set(manifest.id, manifest);
-        if (manifest.label) agentLabels[manifest.id] = manifest.label;
-        if (Array.isArray(manifest.needsYouPatterns) && manifest.needsYouPatterns.length) {
-          agentNeedsYouPatterns[manifest.id] = manifest.needsYouPatterns.flatMap((pat) => {
-            try { return [new RegExp(pat, 'i')]; } catch { return []; }
-          });
-        }
-      }
-    } catch {}
-  }
-
-  function getOpenAgentTerminals() {
-    const open = [];
-    visitPanes(layout, (pane) => {
-      if (pane.kind !== 'terminal') return;
-      const session = paneSession(pane);
-      const state = session ? terminalAgents.get(session) : null;
-      if (state?.agent) {
-        open.push({ id: session, agent: state.agent, paneId: pane.id, approvalMode: state.approvalMode ?? 'ask' });
-      }
-    });
-    return open;
-  }
-
-  async function waitForTerminalReady(sessionId, timeoutMs = 15000) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const res = await post('tool.terminalRead', { id: sessionId, tail: true }).catch(() => null);
-      if (!res) break;
-      if (!res.active) return { ok: false, reason: 'Terminal exited before becoming ready.' };
-      if (res.output && res.output.trim().length > 0 && res.lastOutputAt) {
-        return { ok: true };
-      }
-      await new Promise((r) => setTimeout(r, 250));
-    }
-    return { ok: false, reason: 'Timed out waiting for agent terminal prompt.' };
-  }
-
-  async function openAgentTabs(agentsToOpen, { preferredAgentId = null, waitReady = true } = {}) {
-    if (!ready || !Array.isArray(agentsToOpen) || !agentsToOpen.length) return { ok: true, opened: [] };
-    const range = activeRange();
-    showWorkbench();
-    const open = getOpenAgentTerminals();
-    const preferredPaneId = preferredAgentId
-      ? (open.find((t) => t.agent === preferredAgentId)?.paneId ?? null)
-      : null;
-    const existingAgentPaneIds = open.map((t) => t.paneId);
-    const activePaneIds = [];
-    visitPanes(layout, (pane) => {
-      if (pane.kind === 'terminal' && paneSession(pane)) activePaneIds.push(pane.id);
-    });
-
-    const roleByAgent = {};
-    try {
-      const snap = await post('preference.get').catch(() => null);
-      const routes = snap?.preferences?.routes;
-      if (routes && typeof routes === 'object') {
-        const addRole = (agentId, roleName) => {
-          if (!agentId) return;
-          const norm = agentId === 'gemini' ? 'agy' : agentId;
-          roleByAgent[norm] ??= [];
-          if (!roleByAgent[norm].includes(roleName)) roleByAgent[norm].push(roleName);
-        };
-        addRole(routes.architecture?.[0], 'Planner');
-        addRole(routes.implementation?.[0], 'Builder');
-        addRole(routes.review?.[0], 'Reviewer');
-        addRole(routes.analysis?.[0] ?? routes.research?.[0], 'Explorer');
-      }
-    } catch {}
-
-    const plan = assignAgentTerminalsToPlaceholders(
-      layout,
-      agentsToOpen.map((item) => ({ ...item, label: agentLabels[item.id] ?? item.id })),
-      { activePaneIds, roleByAgent },
-    );
-
-    if (plan.created.length) {
-      const placed = addAgentTabsToLayout(layout, plan.created, { preferredPaneId, existingAgentPaneIds });
-      layout = placed.layout;
-      range.layout = layout;
-    }
-    if (plan.assignments.length) {
-      const firstPane = plan.assignments[0].pane;
-      const grp = groupForIn(firstPane, layout);
-      if (grp && Array.isArray(grp.tabs)) grp.active = firstPane.id;
-    }
-    update();
-
-    const opened = [];
-    for (let i = 0; i < plan.assignments.length; i += 1) {
-      const { agent: item, pane } = plan.assignments[i];
-      const leaf = leaves.get(pane.id);
-      if (!leaf?.start) continue;
-      if (item.approvalMode === 'auto') {
-        await post('tool.projectApprovalSet', { rangeId: range.id, agentId: item.id, mode: 'auto', confirmed: true }).catch(() => {});
-      }
-      const session = await leaf.start(undefined, { agent: item.id, approvalMode: item.approvalMode ?? 'ask' });
-      if (session?.id && waitReady) {
-        const readyCheck = await waitForTerminalReady(session.id);
-        if (!readyCheck.ok) {
-          tell(`${agentLabels[item.id] ?? item.id}: ${readyCheck.reason}`, true);
-          return { ok: false, failedAgent: item.id, reason: readyCheck.reason, opened };
-        }
-      }
-      if (session?.id) opened.push({ id: session.id, agent: item.id, paneId: pane.id });
-    }
-    renderDogies();
-    return { ok: true, opened };
-  }
-
-  async function promptOpenAgentTerminals(range = activeRange(), { ignoreDontAsk = false } = {}) {
-    if (!range) return;
-    const settings = await post('tool.projectSettingsGet', { rangeId: range.id }).catch(() => ({ approvalModes: {}, dontAskOpenTerminals: false }));
-    if (!ignoreDontAsk && settings.dontAskOpenTerminals) return;
-    const readyList = (typeof getReadyAgents === 'function' ? getReadyAgents() : [])
-      .map((a) => {
-        const m = agentManifestMap.get(a.id);
-        return {
-          id: a.id,
-          label: m?.label || a.label || agentLabels[a.id] || a.id,
-          autoApproveAvailable: Boolean(m?.autoApproveAvailable),
-          autoApproveReason: m?.autoApprove?.reason ?? null,
-        };
-      });
-    const openSet = new Set(getOpenAgentTerminals().map((t) => t.agent));
-    const missingReady = readyList.filter((a) => !openSet.has(a.id));
-    if (!missingReady.length) {
-      if (ignoreDontAsk) tell('All ready agents already have terminals open in this folder.');
-      return;
-    }
-    const result = await openAgentTerminalsDialog({
-      folderName: range.name,
-      agents: missingReady,
-      approvalModes: settings.approvalModes ?? {},
-    });
-    if (result.dontAskAgain) {
-      await post('tool.projectSettingsSave', { rangeId: range.id, dontAskOpenTerminals: true }).catch(() => {});
-    }
-    if (!result.confirmed || !result.selected.length) return;
-    await openAgentTabs(result.selected, { waitReady: false });
-  }
-
-  async function onboardRangeProject(range) {
-    if (!range) return;
-    try {
-      const status = await post('tool.projectSetupStatus', { rangeId: range.id });
-      if (!status?.setUp || status?.needsInitialCommit || status?.needsStarterProfile) {
-        const choice = await confirmProjectSetupDialog(range.name, {
-          needsInitialCommit: Boolean(status?.needsInitialCommit),
-          gitIdentityConfigured: status?.gitIdentityConfigured,
-          needsStarterProfile: Boolean(status?.needsStarterProfile),
-          detectedVerifyCommand: status?.detectedVerifyCommand ?? null,
-        });
-        if (choice.confirmed) {
-          const readyAgents = (typeof getReadyAgents === 'function' ? getReadyAgents() : []).map((a) => a.id);
-          const res = await post('tool.projectSetupRun', {
-            rangeId: range.id,
-            consent: true,
-            createInitialCommit: choice.createInitialCommit,
-            createStarterProfile: choice.createStarterProfile,
-            readyAgents,
-          });
-          if (res?.initialCommit?.action === 'skipped-no-git-identity') {
-            tell(res.initialCommit.reason);
-          } else {
-            tell(`Team rules set up for ${range.name}.`);
-          }
-        }
-      }
-    } catch (error) {
-      tell(error instanceof Error ? error.message : String(error), true);
-    }
-    await promptOpenAgentTerminals(range, { ignoreDontAsk: false });
-    await showNextStepRecommendation(range);
-  }
-
-  async function promptMissingAgentPane(agentId) {
-    const range = activeRange();
-    if (!range || !agentId) return;
-    const open = getOpenAgentTerminals();
-    if (open.some((t) => t.agent === agentId)) return;
-    const settings = await post('tool.projectSettingsGet', { rangeId: range.id }).catch(() => ({ approvalModes: {} }));
-    const manifest = agentManifestMap.get(agentId);
-    const readyIds = new Set((typeof getReadyAgents === 'function' ? getReadyAgents() : []).map((a) => a.id));
-    const isReady = Boolean(manifest && readyIds.has(agentId));
-    const requirements = {
-      folderName: range.name,
-      canStart: isReady,
-      agents: [{
-        id: agentId,
-        label: manifest?.label || agentLabels[agentId] || agentId,
-        status: /** @type {'not-open' | 'unready'} */ (isReady ? 'not-open' : 'unready'),
-        message: isReady ? undefined : `needs an agent you haven't set up: ${manifest?.label || agentId}`,
-        autoApproveAvailable: Boolean(manifest?.autoApproveAvailable),
-        autoApproveReason: manifest?.autoApprove?.reason ?? null,
-      }],
-      missing: isReady ? [{ id: agentId, label: manifest?.label || agentId }] : [],
-      unready: isReady ? [] : [{ id: agentId, label: manifest?.label || agentId, message: `needs an agent you haven't set up: ${manifest?.label || agentId}` }],
-    };
-    const prompt = {
-      title: 'Before this workflow can run',
-      summary: `This workflow needs ${manifest?.label || agentId} in ${range.name}.`,
-      question: isReady
-        ? `Open the 1 missing terminal as a tab in ${open.length ? 'your existing agent terminal' : 'a new terminal pane'}?`
-        : '',
-      primaryLabel: isReady ? 'Open 1 tab and start' : '',
-      cancelLabel: 'Cancel',
-    };
-    const choice = await workflowRequirementsDialog({
-      requirements,
-      prompt,
-      approvalModes: settings.approvalModes ?? {},
-      onOpenAccounts,
-    });
-    if (!choice.confirmed || !isReady) return;
-    await openAgentTabs([{ id: agentId, approvalMode: choice.approvalModes[agentId] ?? 'ask' }], { waitReady: true });
-  }
+  Object.defineProperty(scope, 'zoomedPaneId', { configurable: true, enumerable: true, get() { return zoomedPaneId; }, set(v) { zoomedPaneId = v; } });
 
   return { addChatAccount, accountMenu, accountTarget, roleButton, paneMark, showEditor,
   syncNativeLayout,
@@ -3202,6 +1266,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     initialized = true;
     safe(async () => {
       const savedState = await post('state.load');
+      if (savedState?.notice) tell(savedState.notice, true);
       let firstLaunchLayout = null;
       if (savedState?.ranges) data = savedState;
       else if (savedState?.firstLaunchLayout) firstLaunchLayout = savedState.firstLaunchLayout;
@@ -3224,7 +1289,6 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
       }
       for (const range of data.ranges) {
         range.layout = migrateLayout(range.layout);
-        visitPanes(range.layout, (pane) => { if (pane.kind === 'terminal') delete pane.resume; });
       }
       layout = activeRange().layout ?? newPane('empty');
       if (firstLaunchLayout) store();
@@ -3234,6 +1298,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         if (!valid.includes(range)) continue;
         visitPanes(range.layout, (pane) => { if (pane.kind === 'terminal') renderPane(pane, range); });
       }
+      for (const leaf of leaves.values()) leaf.syncResume?.();
+      syncResumeAllButton();
       const url = new URL(location.href);
       const kind = url.searchParams.get('pane');
       if (kind === 'chat' || kind === 'terminal') {

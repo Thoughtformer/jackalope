@@ -6,9 +6,9 @@ import { appendActivity } from './activity-record.mjs';
 import { backupConfigFile } from './allocation-config.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { inspectManagedFile, readLock } from './mux/kit.mjs';
-import { DEFAULT_PROTECTED_PATHS, TEAM_ROLES, loadProjectProfile, normalizeAgentId, parseProjectProfile } from './project-profile.mjs';
+import { DEFAULT_PROTECTED_PATHS, OPTIONAL_ROLES, TEAM_ROLES, loadProjectProfile, normalizeAgentId, parseProjectProfile } from './project-profile.mjs';
 
-export const ROLE_LABELS = { orchestrator: 'Orchestrator', planner: 'Planner', builder: 'Builder', explorer: 'Explorer', reviewer: 'Reviewer' };
+export const ROLE_LABELS = { orchestrator: 'Orchestrator', planner: 'Planner', builder: 'Builder', explorer: 'Explorer', reviewer: 'Reviewer', scout: 'Scout', researcher: 'Researcher' };
 // Charters live inside the project (.agent/roles) so the agent can actually read them, and so one
 // project's copy can never leak into, or be changed by, another project.
 export const ROLE_FILES = {
@@ -17,6 +17,8 @@ export const ROLE_FILES = {
   builder: '.agent/roles/builder.md',
   explorer: '.agent/roles/explorer.md',
   reviewer: '.agent/roles/reviewer.md',
+  scout: '.agent/roles/scout.md',
+  researcher: '.agent/roles/researcher.md',
 };
 const KIT_ROLES = fileURLToPath(new URL('../kit/roles', import.meta.url));
 const KIT_WORKFLOWS = fileURLToPath(new URL('../kit/workflows', import.meta.url));
@@ -169,13 +171,15 @@ export function resolveTeam({ profile, allocation = null, registry = null, paneA
   const profileAgents = (profile?.agents ?? []).map((a) => normalizeAgentId(a, registry));
   const roles = {};
   const defaults = { orchestrator: profileAgents[0], planner: profileAgents[0], builder: profileAgents[1] ?? profileAgents[0], explorer: profileAgents[2] ?? profileAgents[0] };
-  defaults.reviewer = profileAgents.find((a) => a !== defaults.builder) ?? profileAgents[0];
+  defaults.reviewer = profileAgents.find((a) => a !== defaults.builder && (profileAgents.length < 3 || (a !== defaults.orchestrator && a !== defaults.planner)))
+    ?? profileAgents.find((a) => a !== defaults.builder)
+    ?? profileAgents[0];
   for (const role of TEAM_ROLES) {
     const pane = paneAssignments?.[role] ? normalizeAgentId(paneAssignments[role], registry) : null;
     let agent = null; let rule = 'unassigned'; let why = `No agent is assigned to ${ROLE_LABELS[role]}.`;
     if (pane) { agent = pane; rule = 'pane'; why = 'Chosen by a pane assignment in the app (highest priority).'; }
     else if (team?.[role]) { agent = team[role]; rule = 'team'; why = '[team] in jackalope.toml.'; }
-    else {
+    else if (!OPTIONAL_ROLES.includes(role)) {
       const routed = allocationRouteFor(role, allocation, registry);
       if (routed) { agent = routed; rule = 'allocation'; why = `[routes] ${ROLE_TASKS[role]} in allocation.toml.`; }
       else if (defaults[role]) { agent = defaults[role]; rule = 'default'; why = 'Default from the project agents list.'; }
@@ -189,6 +193,17 @@ export function resolveTeam({ profile, allocation = null, registry = null, paneA
       agent = backup; rule = 'backup'; usedBackup = true;
     }
     roles[role] = { role, label: ROLE_LABELS[role], agent, rule, why, charter: ROLE_FILES[role], teamValue: team?.[role] ?? null, backup, usedBackup };
+  }
+  const reviewer = roles.reviewer;
+  const builder = roles.builder?.agent;
+  if (reviewer?.agent && builder && reviewer.agent === builder) {
+    const pool = [...new Set([reviewer.backup, ...profileAgents].filter((id) => id && id !== builder && !unavailable[id]))];
+    const pick = pool.find((id) => id !== roles.orchestrator?.agent && id !== roles.planner?.agent) ?? pool[0] ?? null;
+    if (pick) {
+      reviewer.why = `Reviewer cannot be the builder (${builder}). ${pick} is reviewing instead.`;
+      reviewer.agent = pick;
+      reviewer.rule = 'backup';
+    }
   }
   return roles;
 }
@@ -208,7 +223,9 @@ const ROLE_PREFERENCE = {
 
 /**
  * One-click team for whichever agents are ready: a primary and a backup per role. The reviewer
- * differs from the builder whenever two agents exist, and a backup is never the primary itself.
+ * differs from the builder whenever two agents exist, and from the orchestrator and planner when
+ * three or more agents exist. A backup is never the primary itself. Saved [team] settings are not
+ * rewritten here.
  * @param {string[]} available agent ids that are installed, signed in and not out of usage
  */
 export function recommendTeam(available) {
@@ -216,12 +233,42 @@ export function recommendTeam(available) {
   const order = (role) => [...new Set([...ROLE_PREFERENCE[role].filter((id) => ids.includes(id)), ...ids])];
   const team = {};
   const backup = {};
+  const reviewerBlocked = () => {
+    const blocked = new Set();
+    if (ids.length >= 2 && team.builder) blocked.add(team.builder);
+    if (ids.length >= 3) {
+      if (team.orchestrator) blocked.add(team.orchestrator);
+      if (team.planner) blocked.add(team.planner);
+    }
+    return blocked;
+  };
   for (const role of TEAM_ROLES) {
+    if (OPTIONAL_ROLES.includes(role)) continue;
     let candidates = order(role);
-    if (role === 'reviewer' && team.builder && ids.length >= 2) candidates = candidates.filter((id) => id !== team.builder);
+    if (role === 'reviewer') {
+      const blocked = reviewerBlocked();
+      const independent = candidates.filter((id) => !blocked.has(id));
+      if (independent.length) candidates = independent;
+      else if (team.builder && ids.length >= 2) candidates = candidates.filter((id) => id !== team.builder);
+    }
     team[role] = role === 'planner' && team.orchestrator ? team.orchestrator : (candidates[0] ?? null);
-    backup[role] = order(role).filter((id) => id !== team[role] && !(role === 'reviewer' && id === team.builder && ids.length >= 2))[0] ?? null;
+    let backups = order(role).filter((id) => id !== team[role]);
+    if (role === 'reviewer' && ids.length >= 2) {
+      const blocked = reviewerBlocked();
+      const independent = backups.filter((id) => !blocked.has(id));
+      backups = independent.length ? independent : backups.filter((id) => id !== team.builder);
+    }
+    backup[role] = backups[0] ?? null;
   }
+  const assigned = new Set(Object.values(team));
+  team.scout = ids.includes('grok') ? 'grok' : (ids.slice(3).find((id) => !assigned.has(id)) ?? null);
+  backup.scout = team.scout
+    ? (ids.find((id) => id !== team.scout && ['claude', 'codex', 'agy', 'gemini', 'grok'].includes(id)) ?? null)
+    : null;
+  team.researcher = ids.includes('grok') ? 'grok' : null;
+  backup.researcher = team.researcher
+    ? (ids.find((id) => id !== team.researcher && ['claude', 'codex', 'agy', 'gemini', 'grok'].includes(id)) ?? null)
+    : null;
   return { team, backup };
 }
 
@@ -404,11 +451,12 @@ export function buildMusterRoster({ roles, project, profile }) {
     '',
     '| Role | Agent | Backup | Charter |',
     '|---|---|---|---|',
-    ...TEAM_ROLES.map(row),
+    ...TEAM_ROLES.filter((role) => !OPTIONAL_ROLES.includes(role) || roles[role]?.agent).map(row),
     '',
     '## Who is who',
     ...whoIsWho(roles),
     '',
+    `- Model check: node "${fileURLToPath(new URL('../bin/jackalope.mjs', import.meta.url))}" model check --task <kind>`,
     `- Verify: ${profile?.verifyCommand?.length ? profile.verifyCommand.join(' ') : '(none set)'}`,
     `- Owned paths: ${list(profile?.ownedPaths)}`,
     `- Protected paths: ${list(profile?.protectedPaths)}`,
@@ -435,6 +483,22 @@ export function buildRolePreamble({ role, roles, project, profile, update = fals
 /** Roles an agent plays in this project (an agent can hold several). */
 export function rolesForAgent(roles, agentId) {
   return TEAM_ROLES.filter((r) => roles[r]?.agent && roles[r].agent === agentId);
+}
+
+/** Roles an agent backs up in this project. */
+export function backupRolesForAgent(roles, agentId) {
+  return TEAM_ROLES.filter((r) => roles[r]?.backup && roles[r].backup === agentId && roles[r]?.agent !== agentId);
+}
+
+export function buildStandbyPreamble({ backupRoles = [], project, profile }) {
+  const wfNote = profile?.team?.workflow === ENGINEERING_LOOP_ID
+    ? ` Workflow: ${WORKFLOW_FILE}.`
+    : '';
+  const roleNote = backupRoles.length
+    ? `You have no primary role yet in ${project}; you are the backup for ${backupRoles.map((r) => ROLE_LABELS[r]).join(' and ')}.`
+    : `You have no role yet in ${project}.`;
+  return `${roleNote} Read the team roster now: ${ROSTER_FILE}. Which skill when: ${SKILL_GUIDE_FILE}.${wfNote} Work lean and change nothing until a task is assigned. Reply "ready" and wait for a task.`
+    .replace(/[\r\n]+/g, ' ');
 }
 
 // ---- doctor -----------------------------------------------------------------------------
@@ -469,7 +533,7 @@ export async function doctorProfile(root, { registry = null, openAgents = null, 
     if (!profile.verifyCommand) add('warn', 'no-verify', 'verify_command is not set: needs a verify command.');
     else if (runVerify) {
       try {
-        const res = await runVerifyCommand(root, profile.verifyCommand, { timeoutMs: 60_000 });
+        const res = await runVerifyCommand(root, profile.verifyCommand, { timeoutMs: (profile.verifyTimeoutSeconds ?? 600) * 1000 });
         if (res.exitCode !== 0) add('warn', 'verify-failed', `verify_command exited ${res.exitCode} on the current tree.`);
       } catch (error) { add('error', 'verify-start', `verify_command could not start: ${error.message}`); }
     }

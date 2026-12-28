@@ -1,19 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { createWorkflowUi } from '../public/app-helpers.mjs';
 import { runCli } from '../src/mux/cli.mjs';
 import { defaultRepoKitDir } from '../src/mux/kit.mjs';
-
-const app = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
-function block(start, end) {
-  const first = app.indexOf(start);
-  const last = app.indexOf(end, first);
-  assert.ok(first >= 0 && last > first);
-  return app.slice(first, last);
-}
 
 class Element {
   children = [];
@@ -53,12 +45,21 @@ function mount({ jobs = [], approve = true } = {}) {
       return action !== 'job.approve' || approve;
     },
   };
-  const result = runInNewContext([
-    block('function item(', 'function setContent('),
-    block('function syncWorkflowStart(', 'function libraryRow('),
-    block('const workflowSelect =', "$('workflow-folder-choose').addEventListener"),
-    '({ workflowStart, syncWorkflowStart, renderJobs, jobList })',
-  ].join('\n'), context);
+  const item = (tag, value, className) => {
+    const result = context.document.createElement(tag);
+    if (value !== undefined && value !== null) result.textContent = value;
+    if (className) result.className = className;
+    return result;
+  };
+  const button = (label, handle, { variant, key, disabled = false } = {}) => {
+    const result = item('button', label, variant);
+    result.type = 'button';
+    result.disabled = disabled;
+    if (key) result.dataset.focusKey = key;
+    result.addEventListener('click', handle);
+    return result;
+  };
+  const result = createWorkflowUi({ ...context, item, button });
   return { ...result, select, controls, calls };
 }
 
@@ -72,6 +73,13 @@ test('the selected workflow Start button stays in the selector row and submits t
   assert.equal(workflowStart.disabled, false);
   await workflowStart.click();
   assert.deepEqual(calls, [['workflow.start', { workflowId: 'my-workflow.md' }]]);
+  select.value = '';
+  syncWorkflowStart();
+  assert.equal(workflowStart.disabled, true);
+});
+
+test('workflow start stays disabled with no selected workflow', () => {
+  const { workflowStart, syncWorkflowStart, select } = mount();
   select.value = '';
   syncWorkflowStart();
   assert.equal(workflowStart.disabled, true);

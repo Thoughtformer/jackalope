@@ -4,6 +4,13 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Grok Build usage bars, read from `grok usage --json`.
+- An optional **Scout** team role for live web and X research.
+- A distinct sound for each agent and each alert (finished, needs attention, quota). Sounds are now on by default; a saved "off" stays off.
+- A theme-colored glow on the terminal and Dogie of any agent that needs you.
+- The `scout` skill with a fixed source list and score collector, a model recommendation engine (not yet connected to the app) and a quote checker.
+
 ## [0.5.1] - 2026-12-26
 
 ### Added

@@ -30,10 +30,11 @@ function cleanStringArray(value, fieldName, { max = 20, maxLen = 200 } = {}) {
 }
 
 export const KNOWN_PROFILE_KEYS = [
-  'verify_command', 'agents', 'owned_paths', 'protected_paths',
+  'verify_command', 'verify_timeout_seconds', 'model_suggestions', 'agents', 'owned_paths', 'protected_paths',
   'require_verify_before_merge', 'layout', 'team', 'project',
 ];
-export const TEAM_ROLES = ['orchestrator', 'planner', 'builder', 'explorer', 'reviewer'];
+export const TEAM_ROLES = ['orchestrator', 'planner', 'builder', 'explorer', 'reviewer', 'scout', 'researcher'];
+export const OPTIONAL_ROLES = ['scout', 'researcher'];
 const KNOWN_TEAM_KEYS = [...TEAM_ROLES, 'workflow', 'routes', 'backup', 'enabled'];
 // Built-in spellings that name the same agent (profile says `agy`, routes say `gemini`).
 const AGENT_ALIASES = { gemini: 'agy' };
@@ -63,7 +64,10 @@ function parseTeam(rawTeam, agents, registry) {
   }
   for (const role of TEAM_ROLES) {
     const v = rawTeam[role];
-    if (v === undefined) { team[role] = null; continue; }
+    if (v === undefined) {
+      if (!OPTIONAL_ROLES.includes(role)) team[role] = null;
+      continue;
+    }
     if (typeof v !== 'string' || !v.trim() || v.length > 64) {
       throw new Error(`Invalid team.${role} in jackalope.toml: expected an agent id string.`);
     }
@@ -119,6 +123,22 @@ export function parseProjectProfile(tomlText, { registry = null } = {}) {
     throw new Error('Invalid control characters in verify_command.');
   }
 
+  let verifyTimeoutSeconds = 600;
+  if (raw.verify_timeout_seconds !== undefined) {
+    if (typeof raw.verify_timeout_seconds !== 'number' || !Number.isFinite(raw.verify_timeout_seconds) || raw.verify_timeout_seconds <= 0 || raw.verify_timeout_seconds > 86400) {
+      throw new Error('Invalid verify_timeout_seconds in jackalope.toml: expected a positive number of seconds.');
+    }
+    verifyTimeoutSeconds = raw.verify_timeout_seconds;
+  }
+
+  let modelSuggestions = true;
+  if (raw.model_suggestions !== undefined) {
+    if (typeof raw.model_suggestions !== 'boolean') {
+      throw new Error('Invalid model_suggestions in jackalope.toml: expected true or false.');
+    }
+    modelSuggestions = raw.model_suggestions;
+  }
+
   const agents = cleanStringArray(raw.agents, 'agents', { max: 12, maxLen: 64 });
   const customProtected = raw.protected_paths !== undefined
     ? cleanPathList(raw.protected_paths, 'protected_paths')
@@ -140,6 +160,8 @@ export function parseProjectProfile(tomlText, { registry = null } = {}) {
 
   return {
     verifyCommand: verifyCommand.length ? verifyCommand : null,
+    verifyTimeoutSeconds,
+    modelSuggestions,
     agents,
     protectedPaths,
     ownedPaths,
@@ -157,6 +179,8 @@ export function loadProjectProfile(root, options = {}) {
       found: false,
       path: file,
       verifyCommand: null,
+      verifyTimeoutSeconds: 600,
+      modelSuggestions: true,
       agents: [],
       protectedPaths: [...DEFAULT_PROTECTED_PATHS],
       ownedPaths: [],
@@ -172,4 +196,10 @@ export function loadProjectProfile(root, options = {}) {
     path: file,
     ...parseProjectProfile(content, options),
   };
+}
+
+/** Team features are on unless jackalope.toml says `enabled = false`; an unreadable file counts as on. */
+export function isOrchestrationEnabled(root) {
+  try { return loadProjectProfile(root).team?.enabled !== false; }
+  catch { return true; }
 }

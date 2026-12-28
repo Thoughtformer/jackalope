@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { generateTaskId, validateEnvelope } from './envelope.mjs';
+import { assertInsideProject, assertValidMuxId, generateTaskId, validateEnvelope } from './envelope.mjs';
 
 export const packetRoles = {
   review: { template: 'claude-review', account_role: 'reviewer' },
@@ -56,11 +56,16 @@ export function composePacket(role, task, inputs, account, templates, maxChars, 
 }
 
 export async function storePacket(project, taskId, accountId, text) {
+  assertValidMuxId(taskId);
+  assertValidMuxId(accountId, 'account');
   const dir = path.join(project, '.agent', 'handoffs', taskId);
+  await assertInsideProject(project, dir);
   await fs.mkdir(dir, { recursive: true });
+  await assertInsideProject(project, dir);
   const entries = await fs.readdir(dir);
   const seq = Math.max(0, ...entries.map((name) => Number(name.match(/^(\d+)-/)?.[1] ?? 0))) + 1;
   const stem = path.join(dir, `${seq}-${accountId}`);
+  await assertInsideProject(project, `${stem}.packet.md`);
   await fs.writeFile(`${stem}.packet.md`, text, { flag: 'wx' });
   await fs.writeFile(`${stem}.status`, 'composed');
   return `${stem}.packet.md`;

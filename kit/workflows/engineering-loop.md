@@ -23,19 +23,19 @@ step = { id = "spec", name = "Spec", description = "Capture product shape (small
 ```
 
 ```toml
-step = { id = "tickets", name = "Tickets", description = "Slice the spec into .agent/tasks/<id>.md with Path, Builder, Blocked by, Owned paths, Stage lines; user approves. Skill: blaze (user-only to-tickets if the user prefers, never claimed by agent).", task = "architecture", access = "read-only", requires = ["spec"] }
+step = { id = "tickets", name = "Tickets", description = "Slice spec into task files. Non-builder checks: acceptance_paths, jackalope gate freeze. exercise_command names the real product check. User approves. Skill: blaze; user-only to-tickets, never claimed by agent.", task = "architecture", access = "read-only", requires = ["spec"] }
 ```
 
 ```toml
-step = { id = "build", name = "Build", description = "Implement one unblocked ticket inside owned_paths. Entry: approved .agent/tasks/<id>.md with clear blockers. Exit: minimal diff + .agent/results/<id>.md (<=15 lines). Skill: tdd for behavior changes; no git writes.", task = "implementation", access = "workspace", requires = ["tickets"] }
+step = { id = "build", name = "Build", description = "Implement one unblocked ticket inside owned_paths. Exit: minimal diff + .agent/results/<id>.md (<=15 lines). Declare any stand-in in the result file. Skill: tdd for behavior changes; no git writes.", task = "implementation", access = "workspace", requires = ["tickets"] }
 ```
 
 ```toml
-step = { id = "verify", name = "Verify", description = "Run configured project verify command in Jackalope; never accept an unsupported claim. Entry: Builder result. Exit: recorded pass/fail counts for current diff.", task = "testing", access = "read-only", requires = ["build"] }
+step = { id = "verify", name = "Verify", description = "Run frozen acceptance_paths and exercise_command on the real product. Never accept an undeclared stand-in. Exit: pass/fail counts for the current diff.", task = "testing", access = "read-only", requires = ["build"] }
 ```
 
 ```toml
-step = { id = "review", name = "Review", description = "Independent Reviewer runs the checks and proves findings against task and standards. Exit: <=8 or accept. Skill: showdown (or code-review). Solo: fresh session, --self. Risky (auth, money, data loss): ask before a second reviewer.", task = "review", access = "read-only", requires = ["verify"] }
+step = { id = "review", name = "Review", description = "Reviewer uses the user's words, the diff and the repo; result file only after findings. Exit: <=8 or accept. Skill: showdown (or code-review). Solo: --self. Risky: second reviewer of another maker; combine findings, do not vote.", task = "review", access = "read-only", requires = ["verify"] }
 ```
 
 ```toml

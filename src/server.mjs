@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { BROWSER_LABELS as browserLabels, BROWSER_PATHS as browserPaths, findBrowserExecutable } from './browser-path.mjs';
 import { createControl } from './control.mjs';
 import { acquireInstanceLock } from './instance-lock.mjs';
 import { loadTrustedRegistry } from './agent-registry.mjs';
@@ -23,6 +24,8 @@ import { getGitCapability } from './git-workspace.mjs';
 import { createWorkbench } from './workbench.mjs';
 import { prepareShowcaseEnvironment } from './showcase.mjs';
 
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 const root = fileURLToPath(new URL('../', import.meta.url));
 const chatSkin = fileURLToPath(new URL('../browser-skin/', import.meta.url));
 const checkFile = fileURLToPath(new URL('./check-baseline.mjs', import.meta.url));
@@ -30,13 +33,6 @@ const chatUrls = new Map([
   ['claude', 'https://claude.ai/new'], ['grok', 'https://grok.com/'],
   ['gemini', 'https://gemini.google.com/app'], ['chatgpt', 'https://chatgpt.com/'],
 ]);
-const browserPaths = new Map([
-  ['edge', 'Microsoft/Edge/Application/msedge.exe'],
-  ['chrome', 'Google/Chrome/Application/chrome.exe'],
-  ['brave', 'BraveSoftware/Brave-Browser/Application/brave.exe'],
-  ['chromium', 'Chromium/Application/chrome.exe'],
-]);
-const browserLabels = { brave: 'Brave', chrome: 'Chrome', edge: 'Edge', chromium: 'Chromium' };
 const extensionPages = { chrome: 'chrome://extensions', edge: 'edge://extensions' };
 const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
 const providerRoles = new Map([['claude', 'reviewer'], ['grok', 'scout'], ['gemini', 'researcher'], ['chatgpt', 'reviewer']]);
@@ -47,8 +43,12 @@ const assets = new Map([
   ['/status', ['status.html', 'text/html; charset=utf-8']],
   ['/status.mjs', ['status.mjs', 'text/javascript; charset=utf-8']],
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
+  ['/app-helpers.mjs', ['app-helpers.mjs', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/ui-tools.mjs', ['ui-tools.mjs', 'text/javascript; charset=utf-8']],
+  ['/panes-layout.mjs', ['panes-layout.mjs', 'text/javascript; charset=utf-8']],
+  ['/panes-session.mjs', ['panes-session.mjs', 'text/javascript; charset=utf-8']],
+  ['/panes-chat.mjs', ['panes-chat.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-tree.mjs', ['pane-tree.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-theme.mjs', ['terminal-theme.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-media.mjs', ['terminal-media.mjs', 'text/javascript; charset=utf-8']],
@@ -101,6 +101,7 @@ function resolveTerminalImage(rawPath, rangeRoot, allowedRoots) {
   const ext = extname(candidate).toLowerCase();
   const contentType = terminalImageTypes.get(ext);
   if (!contentType) return null;
+  if (/^[\\/]{2}/.test(candidate)) return null;
   const target = isAbsolute(candidate) ? resolve(candidate) : resolve(rangeRoot, candidate);
   if (!existsSync(target)) return null;
   let real;
@@ -143,8 +144,7 @@ async function defaultBrowser() {
 }
 
 function browserExecutable(browser) {
-  return [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA]
-    .filter(Boolean).map((directory) => join(directory, browserPaths.get(browser))).find(existsSync);
+  return findBrowserExecutable({ browser, allowMissing: true });
 }
 
 async function closeProfileProcesses(profile) {
@@ -343,6 +343,19 @@ function runBaselineCheck() {
   return { child, result };
 }
 
+let serverFaultHandlersInstalled = false;
+function installServerFaultHandlers() {
+  if (serverFaultHandlersInstalled || process.env.NODE_TEST_CONTEXT) return;
+  serverFaultHandlersInstalled = true;
+  process.on('unhandledRejection', (reason) => {
+    console.error('Workspace server unhandled rejection:', reason);
+  });
+  process.on('uncaughtException', (error) => {
+    console.error('Workspace server uncaught exception:', error);
+    process.exit(1);
+  });
+}
+
 export async function startWorkspace({
   port = 4177, stateDirectory = join(root, '.jackalope'), workspaceRoot = root, adapters = providerAdapters,
   muxAccountsFile = defaultAccountsFile(), openChatProfile = openBrowserProfile,
@@ -359,6 +372,8 @@ export async function startWorkspace({
   hostDrainMaxMs = 2 * 60 * 60 * 1000,
   onHostGone,
 } = {}) {
+  installServerFaultHandlers();
+  process.env.NoDefaultCurrentDirectoryInExePath = '1';
   const showcaseMode = Boolean(showcase);
   if (showcaseMode) {
     const isolated = prepareShowcaseEnvironment({ dataDir, showcaseProject, reset: resetShowcase });
@@ -415,7 +430,8 @@ export async function startWorkspace({
     }
     return out;
   };
-  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true });
+  const cliAppRoot = existsSync(join(appRoot, 'bin', 'jackalope.mjs')) ? appRoot : root;
+  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, appRoot: cliAppRoot, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true });
   const running = new Map();
   const openingProfiles = new Set();
   let closePromise;
@@ -425,6 +441,7 @@ export async function startWorkspace({
   // fixed name lets a second instance overwrite the first one's session token.
   let cookieName = 'jackalope_session';
   const apiToken = process.env.JACKALOPE_API_TOKEN || randomUUID();
+  const sessionId = randomUUID();
   let bootstrapNonce = randomUUID();
   const readCookie = (request, name) => {
     const raw = request.headers.cookie;
@@ -453,7 +470,7 @@ export async function startWorkspace({
         bootstrapNonce = null;
         response.writeHead(302, {
           location: '/',
-          'set-cookie': `${cookieName}=${apiToken}; HttpOnly; SameSite=Strict; Path=/`,
+          'set-cookie': `${cookieName}=${sessionId}; HttpOnly; SameSite=Strict; Path=/`,
           'cache-control': 'no-store',
         });
         response.end();
@@ -468,7 +485,11 @@ export async function startWorkspace({
         const headerToken = request.headers['x-jackalope-token'];
         const cookieToken = readCookie(request, cookieName);
         const legacyCookieToken = readCookie(request, 'jackalope_session');
-        if (!tokenMatches(headerToken, apiToken) && !tokenMatches(cookieToken, apiToken) && !tokenMatches(legacyCookieToken, apiToken)) {
+        const cookieOk = tokenMatches(cookieToken, sessionId) || tokenMatches(legacyCookieToken, sessionId) || tokenMatches(legacyCookieToken, apiToken);
+        const fetchSite = request.headers['sec-fetch-site'];
+        const cookieOriginOk = (fetchSite === undefined || fetchSite === 'same-origin' || fetchSite === 'none')
+          && (request.headers.origin === undefined || request.headers.origin === origin);
+        if (!tokenMatches(headerToken, apiToken) && !(cookieOk && cookieOriginOk)) {
           return send(response, 403, { error: 'Missing or invalid workspace token' });
         }
       }
@@ -867,7 +888,7 @@ export async function startWorkspace({
       }
       return send(response, 404, { error: 'Route not found' });
     } catch (error) {
-      if (!error.statusCode) console.error(error);
+      if (!error.statusCode) console.error('Workspace request failed:', error);
       if (!response.headersSent) {
         const body = { error: error.statusCode ? error.message : 'Workspace request failed' };
         if (error.statusCode && typeof error.code === 'string') body.code = error.code;

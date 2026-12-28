@@ -13,6 +13,9 @@
  * @property {string[]} [accounts]
  * @property {number} [slotCount]
  * @property {string} [label]
+ * @property {string} [startedAgent]
+ * @property {string} [terminalRef]
+ * @property {{ agentId: string, id: string, approvalMode?: string }} [conversation]
  * @property {string} [active]
  * @property {PaneNode[]} [tabs]
  * @property {PaneNode[]} [children]
@@ -294,7 +297,7 @@ export function assignAgentTerminalsToPlaceholders(root, agentsToOpen, { activeP
   /** @type {PaneNode[]} */
   const freePlaceholders = [];
   visitPanes(root, (pane) => {
-    if (pane.kind === 'terminal' && pane.id && !busy.has(pane.id)) {
+    if (pane.kind === 'terminal' && pane.id && !busy.has(pane.id) && !pane.conversation?.id) {
       freePlaceholders.push(pane);
     }
   });
@@ -320,11 +323,11 @@ export function assignAgentTerminalsToPlaceholders(root, agentsToOpen, { activeP
 
     let match = freePlaceholders.find((pane) =>
       pane.id && !claimed.has(pane.id)
-      && typeof pane.label === 'string'
-      && wantedNames.has(pane.label.trim().toLowerCase()),
+      && (!pane.startedAgent || pane.startedAgent === agent.id)
+      && (pane.startedAgent === agent.id || (typeof pane.label === 'string' && wantedNames.has(pane.label.trim().toLowerCase()))),
     );
     if (!match) {
-      match = freePlaceholders.find((pane) => pane.id && !claimed.has(pane.id));
+      match = freePlaceholders.find((pane) => pane.id && !claimed.has(pane.id) && !pane.startedAgent);
     }
 
     if (match && match.id) {

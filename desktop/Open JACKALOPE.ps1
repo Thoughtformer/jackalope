@@ -37,7 +37,8 @@ if (-not $env:JACKALOPE_API_TOKEN) { $env:JACKALOPE_API_TOKEN = [guid]::NewGuid(
 $node = (Get-Command node.exe).Source
 $psi = [System.Diagnostics.ProcessStartInfo]::new()
 $psi.FileName = $node
-$psi.Arguments = '--input-type=module -e "import { startWorkspace } from ''./src/server.mjs''; await startWorkspace({ port: ' + $Port + ' });"'
+$bootFile = Join-Path ([System.IO.Path]::GetTempPath()) ('jackalope-bootstrap-' + $Port + '-' + [guid]::NewGuid().ToString('N') + '.txt')
+$psi.Arguments = '--input-type=module -e "import { writeFileSync } from ''node:fs''; import { startWorkspace } from ''./src/server.mjs''; const workspace = await startWorkspace({ port: ' + $Port + ' }); writeFileSync(process.env.JACKALOPE_BOOTSTRAP_FILE, workspace.bootstrapUrl);"'
 $psi.WorkingDirectory = $project
 $psi.UseShellExecute = $false
 $psi.CreateNoWindow = $true
@@ -45,11 +46,12 @@ $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
 $psi.RedirectStandardInput = $true
 $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
+$psi.Environment['JACKALOPE_BOOTSTRAP_FILE'] = $bootFile
 $server = [System.Diagnostics.Process]::Start($psi)
 try {
     try { $server.StandardInput.Close() } catch {}
-    $server.BeginOutputReadLine()
-    $server.BeginErrorReadLine()
+    $stdoutDrain = $server.StandardOutput.ReadToEndAsync()
+    $stderrDrain = $server.StandardError.ReadToEndAsync()
     $status = $null
     for ($attempt = 0; $attempt -lt 80 -and -not $status; $attempt++) {
         if ($server.HasExited) { throw 'JACKALOPE server could not start.' }
@@ -57,8 +59,19 @@ try {
         try { $status = Invoke-WebRequest -Uri $origin -TimeoutSec 2 } catch {}
     }
     if (-not $status -or $status.Content -notmatch 'workbench-panes') { throw "JACKALOPE is unavailable at $origin" }
+    $bootstrapUrl = $null
+    for ($attempt = 0; $attempt -lt 40 -and -not $bootstrapUrl; $attempt++) {
+        if ($server.HasExited) { throw 'JACKALOPE server could not start.' }
+        if (Test-Path -LiteralPath $bootFile) {
+            $bootstrapUrl = (Get-Content -LiteralPath $bootFile -Raw).Trim()
+        }
+        if (-not $bootstrapUrl) { Start-Sleep -Milliseconds 50 }
+    }
+    if (-not $bootstrapUrl) { throw 'JACKALOPE bootstrap URL was not written.' }
+    $env:JACKALOPE_BOOTSTRAP_URL = $bootstrapUrl
     $window = Start-Process -FilePath $app -ArgumentList $origin, ('"' + $project + '"') -WorkingDirectory $project -PassThru
     $window.WaitForExit()
 } finally {
     if (-not $server.HasExited) { Stop-Process -Id $server.Id }
+    Remove-Item -LiteralPath $bootFile -Force -ErrorAction SilentlyContinue
 }

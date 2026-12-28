@@ -4,7 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { approveGate, checkGate, gateRecordPath, readGateRecord, reviewGate, verifyGate } from '../src/gate.mjs';
+import { appSigner } from '../src/app-seal.mjs';
+import { approveGateConfirmed, approveRules, checkGate, gateRecordPath, readGateRecord, reviewGate, verifyGate } from '../src/gate.mjs';
+
+// Reviews signed as another agent must not depend on which terminal runs the tests.
+const OUTSIDE = { ancestors: [], runHc: () => '{"terminals":[]}' };
 
 function makeRepo(t, { enabled = true, verifyOk = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'jk-gate-'));
@@ -46,6 +50,7 @@ function fullTaskLines(overrides = {}) {
     `Builder: ${overrides.builder ?? 'codex'}`,
     `Blocked by: ${overrides.blockedBy ?? 'none'}`,
     `Owned paths: ${overrides.ownedPaths ?? 'src/**'}`,
+    'Gate waiver: existing fixture has no frozen checks',
     ...(overrides.stages ?? [
       'Stage: align | done | .agent/align.md',
       'Stage: explore | skipped | small known seam',
@@ -65,12 +70,12 @@ async function preparePassingTask(root, id = 't1', overrides = {}) {
   writeLearnings(root, existing ? [existing, `- ${id}: none`] : [`- ${id}: none`]);
   writeFileSync(join(root, 'src', 'app.mjs'), 'export const x = 2;\n', 'utf8');
   if ((overrides.path ?? 'full') === 'full') {
-    await approveGate(root, id, 'spec', { isTTY: true, prompt: async () => 'approve' });
-    await approveGate(root, id, 'tickets', { isTTY: true, prompt: async () => 'approve' });
+    approveGateConfirmed(root, id, 'spec', { confirmed: true, signer: appSigner(root) });
+    approveGateConfirmed(root, id, 'tickets', { confirmed: true, signer: appSigner(root) });
   }
   const v = await verifyGate(root, id);
   assert.equal(v.ok, true);
-  reviewGate(root, id, { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(root, id, { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
 }
 
 test('bad task id is rejected (no path traversal)', async (t) => {
@@ -78,8 +83,8 @@ test('bad task id is rejected (no path traversal)', async (t) => {
   for (const bad of ['', '../escape', 'a/b', 'a\\b', '.hidden', 'a..b']) {
     assert.throws(() => checkGate(root, bad), /Invalid task id/);
     await assert.rejects(() => verifyGate(root, bad), /Invalid task id/);
-    await assert.rejects(() => approveGate(root, bad, 'spec', { isTTY: true, prompt: async () => 'approve' }), /Invalid task id/);
-    assert.throws(() => reviewGate(root, bad, { by: 'agy', standards: 'pass', spec: 'pass' }), /Invalid task id/);
+    assert.throws(() => approveGateConfirmed(root, bad, 'spec', { confirmed: true }), /Invalid task id/);
+    assert.throws(() => reviewGate(root, bad, { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE }), /Invalid task id/);
   }
 });
 
@@ -96,11 +101,11 @@ test('orchestration Off reports "not checked", exits 2, and records nothing', as
   assert.equal(v.status, 'not checked');
   assert.equal(existsSync(gateRecordPath(root, 't1')), false);
 
-  const a = await approveGate(root, 't1', 'spec', { isTTY: true, prompt: async () => 'approve' });
+  const a = approveGateConfirmed(root, 't1', 'spec', { confirmed: true, signer: appSigner(root) });
   assert.equal(a.exitCode, 2);
   assert.equal(existsSync(gateRecordPath(root, 't1')), false);
 
-  const r = reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass' });
+  const r = reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   assert.equal(r.exitCode, 2);
   assert.equal(existsSync(gateRecordPath(root, 't1')), false);
 });
@@ -158,14 +163,11 @@ test('missing approval for spec/tickets on full path fails; approve refuses non-
   writeTask(root, 't1', fullTaskLines());
   writeLearnings(root, ['- t1: none']);
   await verifyGate(root, 't1');
-  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
 
-  const nonTty = await approveGate(root, 't1', 'spec', { isTTY: false });
-  assert.equal(nonTty.ok, false);
-  assert.match(nonTty.reasons[0], /interactive terminal/i);
-
-  const wrong = await approveGate(root, 't1', 'spec', { isTTY: true, prompt: async () => 'nope' });
-  assert.equal(wrong.ok, false);
+  // Without the app's signer, "confirmed" alone approves nothing.
+  assert.equal(approveGateConfirmed(root, 't1', 'spec', { confirmed: true }).ok, false);
+  assert.equal(approveGateConfirmed(root, 't1', 'spec', { confirmed: false, signer: appSigner(root) }).ok, false);
 
   const fail = checkGate(root, 't1');
   assert.equal(fail.ok, false);
@@ -177,7 +179,7 @@ test('verify failures: missing verify, failed verify, and stale verify (tracked 
   const root = makeRepo(t);
   writeTask(root, 't1', fullTaskLines({ path: 'small', stages: ['Stage: scope | done | ok', 'Stage: build | done | ok', 'Stage: verify | done | ok', 'Stage: review | done | ok'] }));
   writeLearnings(root, ['- t1: none']);
-  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
 
   // Missing verify
   let res = checkGate(root, 't1');
@@ -190,14 +192,14 @@ test('verify failures: missing verify, failed verify, and stale verify (tracked 
   writeLearnings(failRoot, ['- t1: none']);
   const vf = await verifyGate(failRoot, 't1');
   assert.equal(vf.ok, false);
-  reviewGate(failRoot, 't1', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(failRoot, 't1', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   res = checkGate(failRoot, 't1');
   assert.equal(res.ok, false);
   assert.ok(res.reasons.some((r) => /Verify failed/.test(r)));
 
   // Stale verify after tracked edit
   await verifyGate(root, 't1');
-  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   writeFileSync(join(root, 'src', 'app.mjs'), 'export const x = 99;\n', 'utf8');
   res = checkGate(root, 't1');
   assert.equal(res.ok, false);
@@ -205,7 +207,7 @@ test('verify failures: missing verify, failed verify, and stale verify (tracked 
 
   // Stale verify after untracked file added under ownedPaths
   await verifyGate(root, 't1');
-  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   writeFileSync(join(root, 'src', 'new-file.mjs'), 'export const y = 1;\n', 'utf8');
   res = checkGate(root, 't1');
   assert.equal(res.ok, false);
@@ -223,13 +225,13 @@ test('review failures: missing, failed standards/spec, stale, and self-review by
   assert.ok(checkGate(root, 't1').reasons.some((r) => /Missing review record/.test(r)));
 
   // Failed standards & spec
-  reviewGate(root, 't1', { by: 'agy', standards: 'fail', spec: 'fail' });
+  reviewGate(root, 't1', { by: 'agy', standards: 'fail', spec: 'fail', ...OUTSIDE });
   let res = checkGate(root, 't1');
   assert.ok(res.reasons.some((r) => /standards check did not pass/.test(r)));
   assert.ok(res.reasons.some((r) => /spec check did not pass/.test(r)));
 
   // Self-review by Builder
-  reviewGate(root, 't1', { by: 'codex', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't1', { by: 'codex', standards: 'pass', spec: 'pass', ...OUTSIDE });
   res = checkGate(root, 't1');
   assert.equal(res.ok, false);
   assert.ok(res.reasons.some((r) => /Review cannot be performed by the Builder/.test(r)));
@@ -239,7 +241,7 @@ test('missing learning line fails gate; "none" is allowed', async (t) => {
   const root = makeRepo(t);
   writeTask(root, 't1', fullTaskLines({ path: 'small', stages: ['Stage: scope | done | ok', 'Stage: build | done | ok', 'Stage: verify | done | ok', 'Stage: review | done | ok'] }));
   await verifyGate(root, 't1');
-  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
 
   const fail = checkGate(root, 't1');
   assert.equal(fail.ok, false);
@@ -273,7 +275,7 @@ test('CLI jackalope gate subcommands work end-to-end', async (t) => {
   writeLearnings(root, ['- t1: learned something']);
 
   execFileSync('node', [bin, 'gate', 'verify', 't1', '--cwd', root], { encoding: 'utf8' });
-  execFileSync('node', [bin, 'gate', 'review', 't1', '--by', 'agy', '--standards', 'pass', '--spec', 'pass', '--cwd', root], { encoding: 'utf8' });
+  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const out = execFileSync('node', [bin, 'gate', 't1', '--cwd', root], { encoding: 'utf8' });
   assert.match(out, /ACCEPTED: t1/);
 
@@ -298,7 +300,7 @@ test('review fixes: HEAD commit invalidates clean-tree verify; missing Builder f
   writeTask(root, 't1', fullTaskLines({ path: 'small', stages: ['Stage: scope | done | ok', 'Stage: build | done | ok', 'Stage: verify | done | ok', 'Stage: review | done | ok'] }));
   writeLearnings(root, ['- t1: none']);
   await verifyGate(root, 't1');
-  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't1', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   assert.equal(checkGate(root, 't1').ok, true);
   writeFileSync(join(root, 'src', 'app.mjs'), 'export const x = 42;\n', 'utf8');
   execFileSync('git', ['add', 'src/app.mjs'], { cwd: root });
@@ -313,7 +315,7 @@ test('review fixes: HEAD commit invalidates clean-tree verify; missing Builder f
   writeTask(root, 't2', noBuilderLines);
   writeLearnings(root, ['- t1: none', '- t2: none']);
   await verifyGate(root, 't2');
-  reviewGate(root, 't2', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't2', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const missingBuilder = checkGate(root, 't2');
   assert.equal(missingBuilder.ok, false);
   assert.ok(missingBuilder.reasons.some((r) => /Missing Builder line/.test(r)));
@@ -322,7 +324,7 @@ test('review fixes: HEAD commit invalidates clean-tree verify; missing Builder f
   writeTask(root, 't3', fullTaskLines({ path: 'small', stages: ['Stage: scope | done | ok', 'Stage: build | done |', 'Stage: verify | done | ok', 'Stage: review | done | ok'] }));
   writeLearnings(root, ['- t1: none', '- t2: none', '- t3: none']);
   await verifyGate(root, 't3');
-  reviewGate(root, 't3', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't3', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   const emptyDone = checkGate(root, 't3');
   assert.equal(emptyDone.ok, false);
   assert.ok(emptyDone.reasons.some((r) => /Stage "build" marked done without evidence detail/.test(r)));
@@ -335,7 +337,7 @@ test('review fixes: HEAD commit invalidates clean-tree verify; missing Builder f
   writeFileSync(join(nonGit, 'jackalope.toml'), 'verify_command = ["node", "-e", "process.exit(0)"]\n[team]\nenabled = true\n', 'utf8');
   writeTask(nonGit, 't4', fullTaskLines({ id: 't4', path: 'small', ownedPaths: '**', stages: ['Stage: scope | done | ok', 'Stage: build | done | ok', 'Stage: verify | done | ok', 'Stage: review | done | ok'] }));
   await verifyGate(nonGit, 't4');
-  reviewGate(nonGit, 't4', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(nonGit, 't4', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
   // Now write .agent/learnings.md AFTER verify + review
   writeLearnings(nonGit, ['- t4: none']);
   const nonGitRes = checkGate(nonGit, 't4');
@@ -347,7 +349,7 @@ test('one-agent team passes with --self review; teams with two agents cannot use
   writeTask(root, 't1', fullTaskLines({ path: 'small', builder: 'claude', stages: ['scope', 'build', 'verify', 'review'].map((s) => `Stage: ${s} | done | ok`) }));
   writeLearnings(root, ['- t1: none']);
   await verifyGate(root, 't1');
-  assert.throws(() => reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass', selfReview: true }), /one agent holds every role/);
+  assert.throws(() => reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass', selfReview: true, ...OUTSIDE }), /one agent holds every role/);
 
   writeFileSync(join(root, 'jackalope.toml'), [
     'verify_command = ["node", "-e", "process.exit(0)"]',
@@ -356,10 +358,15 @@ test('one-agent team passes with --self review; teams with two agents cannot use
     ...['orchestrator', 'planner', 'builder', 'explorer', 'reviewer'].map((r) => `${r} = "claude"`),
     '',
   ].join('\n'), 'utf8');
+  execFileSync('git', ['add', 'jackalope.toml'], { cwd: root });
+  execFileSync('git', ['commit', '-q', '-m', 'solo team'], { cwd: root });
+  // The team is a locked rule: changing it needs the user's approval.
+  assert.ok(checkGate(root, 't1', { readOnly: true }).reasons.some((r) => /Locked rule changed: team/.test(r)));
+  assert.equal(approveRules(root, 't1', { confirmed: true, signer: appSigner(root) }).ok, true);
   await verifyGate(root, 't1');
-  reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass', ...OUTSIDE });
   assert.ok(checkGate(root, 't1').reasons.some((r) => /add --self/.test(r)));
-  reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass', selfReview: true });
+  reviewGate(root, 't1', { by: 'claude', standards: 'pass', spec: 'pass', selfReview: true, ...OUTSIDE });
   const res = checkGate(root, 't1');
   assert.equal(res.status, 'accepted', res.reasons.join(' '));
   assert.equal(res.selfReview, true);

@@ -9,6 +9,12 @@ import { compareSemver, detectJackalopeSkillVersions, detectMattPocockSkillVersi
 export const SKILL_SOURCE = 'mattpocock/skills';
 export const JACKALOPE_SKILL_SOURCE = 'Thoughtformer/jackalope-skills';
 export const PSTACK_SKILL_SOURCE = 'cursor/plugins';
+// Full commit ids from `git ls-remote <repo> HEAD` on 2026-12-27 (public read only).
+export const SKILL_PACK_COMMITS = {
+  mattpocock: 'a4351dd7ce7ab86cc94a183efb05abaccbae2470',
+  jackalope: '51c36d2f6d61f4fd6db19611f6828b79ddbc1f07',
+  pstack: '3f7f415a493a0d5d42c8a178469f0146e8e7f6a1',
+};
 export const SKILL_PACKS = ['mattpocock', 'jackalope', 'pstack'];
 export const SKILL_OFFER_VERSION = 3;
 // Older installs of our own pack lack blaze, tracker, showdown and campfire.
@@ -22,30 +28,33 @@ const MATTPOCOCK_GIT_URL = `https://github.com/${SKILL_SOURCE}.git`;
 const JACKALOPE_GIT_URL = `https://github.com/${JACKALOPE_SKILL_SOURCE}.git`;
 const PSTACK_URL = `https://github.com/${PSTACK_SKILL_SOURCE}`;
 const step = (args, optional = false) => ({ args, optional });
+// Gemini skills install clones default HEAD. Agy clones a branch and rejects commit zips
+// (checked 2026-12-27), so no Agy step can take a commit.
+const unpinned = (args, optional = false) => ({ args, optional, unpinned: true });
 
 // Each agent's own commands, so Jackalope never writes into an agent's folders itself.
 // Optional steps may fail: adding a marketplace that is already there reports an error.
 export const SKILL_PACK_STEPS = {
   mattpocock: {
-    claude: [step(['plugin', 'marketplace', 'add', SKILL_SOURCE], true), step(['plugin', 'install', 'mattpocock-skills@mattpocock'])],
-    codex: [step(['plugin', 'marketplace', 'add', SKILL_SOURCE], true), step(['plugin', 'add', 'mattpocock-skills@mattpocock'])],
-    agy: [step(['plugin', 'install', `https://github.com/${SKILL_SOURCE}`])],
+    claude: [step(['plugin', 'marketplace', 'add', `${SKILL_SOURCE}@${SKILL_PACK_COMMITS.mattpocock}`], true), step(['plugin', 'install', 'mattpocock-skills@mattpocock'])],
+    codex: [step(['plugin', 'marketplace', 'add', SKILL_SOURCE, '--ref', SKILL_PACK_COMMITS.mattpocock], true), step(['plugin', 'add', 'mattpocock-skills@mattpocock'])],
+    agy: [unpinned(['plugin', 'install', `https://github.com/${SKILL_SOURCE}`])],
     // --trust is Grok's required confirmation for installing a plugin.
-    grok: [step(['plugin', 'install', SKILL_SOURCE, '--trust'])],
-    gemini: ['skills/engineering', 'skills/productivity'].map((path) => step(['skills', 'install', MATTPOCOCK_GIT_URL, '--path', path, '--consent'])),
+    grok: [step(['plugin', 'install', `${SKILL_SOURCE}@${SKILL_PACK_COMMITS.mattpocock}`, '--trust'])],
+    gemini: ['skills/engineering', 'skills/productivity'].map((path) => unpinned(['skills', 'install', MATTPOCOCK_GIT_URL, '--path', path, '--consent'])),
   },
   jackalope: {
-    claude: [step(['plugin', 'marketplace', 'add', JACKALOPE_SKILL_SOURCE], true), step(['plugin', 'install', 'jackalope@jackalope'])],
-    codex: [step(['plugin', 'marketplace', 'add', JACKALOPE_SKILL_SOURCE], true), step(['plugin', 'add', 'jackalope@jackalope'])],
-    agy: [step(['plugin', 'install', `https://github.com/${JACKALOPE_SKILL_SOURCE}`])],
-    grok: [step(['plugin', 'install', JACKALOPE_SKILL_SOURCE, '--trust'])],
-    gemini: [step(['skills', 'install', JACKALOPE_GIT_URL, '--path', 'skills', '--consent'])],
+    claude: [step(['plugin', 'marketplace', 'add', `${JACKALOPE_SKILL_SOURCE}@${SKILL_PACK_COMMITS.jackalope}`], true), step(['plugin', 'install', 'jackalope@jackalope'])],
+    codex: [step(['plugin', 'marketplace', 'add', JACKALOPE_SKILL_SOURCE, '--ref', SKILL_PACK_COMMITS.jackalope], true), step(['plugin', 'add', 'jackalope@jackalope'])],
+    agy: [unpinned(['plugin', 'install', `https://github.com/${JACKALOPE_SKILL_SOURCE}`])],
+    grok: [step(['plugin', 'install', `${JACKALOPE_SKILL_SOURCE}@${SKILL_PACK_COMMITS.jackalope}`, '--trust'])],
+    gemini: [unpinned(['skills', 'install', JACKALOPE_GIT_URL, '--path', 'skills', '--consent'])],
   },
   // pstack lives in a subfolder of Cursor's official plugin repository.
   pstack: {
-    claude: [step(['plugin', 'marketplace', 'add', PSTACK_SKILL_SOURCE], true), step(['plugin', 'install', 'pstack@cursor-plugins'])],
-    codex: [step(['plugin', 'marketplace', 'add', PSTACK_SKILL_SOURCE], true), step(['plugin', 'add', 'pstack@cursor-plugins'])],
-    agy: [step(['plugin', 'install', `${PSTACK_URL}/tree/main/pstack`])],
+    claude: [step(['plugin', 'marketplace', 'add', `${PSTACK_SKILL_SOURCE}@${SKILL_PACK_COMMITS.pstack}`], true), step(['plugin', 'install', 'pstack@cursor-plugins'])],
+    codex: [step(['plugin', 'marketplace', 'add', PSTACK_SKILL_SOURCE, '--ref', SKILL_PACK_COMMITS.pstack], true), step(['plugin', 'add', 'pstack@cursor-plugins'])],
+    agy: [unpinned(['plugin', 'install', `${PSTACK_URL}/tree/main/pstack`])],
     // Grok Build gets pstack through Claude Code's copy.
     grok: [],
     // Not automatic: Gemini keeps skills in one flat folder, so pstack would overwrite Matt Pocock's tdd and teach.

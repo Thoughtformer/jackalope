@@ -42,9 +42,15 @@ test('two instances keep independent session cookies in a shared browser profile
   const a = await startWorkspace({ port: 0, stateDirectory: dir, workspaceRoot: dir, quotaPollMs: 3_600_000, token: 'token-a' });
   const b = await startWorkspace({ port: 0, stateDirectory: dir, workspaceRoot: dir, quotaPollMs: 3_600_000, token: 'token-b' });
   try {
-    const portOf = (runtime) => new URL(runtime.origin).port;
+    const sessionCookie = async (runtime) => {
+      const boot = await fetch(runtime.bootstrapUrl, { redirect: 'manual' });
+      const match = String(boot.headers.get('set-cookie') || '').match(/^(jackalope_session_\d+)=([^;]+)/i);
+      assert.ok(match, `missing session cookie for ${runtime.origin}`);
+      assert.notEqual(match[2], runtime.token, 'session cookie must not be the API token');
+      return `${match[1]}=${match[2]}`;
+    };
     // One cookie jar holding both instances' cookies, as a shared WebView2 profile would.
-    const jar = `jackalope_session_${portOf(a)}=${a.token}; jackalope_session_${portOf(b)}=${b.token}`;
+    const jar = `${await sessionCookie(a)}; ${await sessionCookie(b)}`;
     for (const runtime of [a, b]) {
       const response = await fetch(`${runtime.origin}/api/status`, { headers: { cookie: jar } });
       assert.equal(response.status, 200, `${runtime.origin} accepts its own cookie despite the other's`);

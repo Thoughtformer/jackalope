@@ -91,7 +91,8 @@ test('Load Layout submenu shows names only, dark tooltip on hover & focus (not c
           pane.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 200 }));
         })()`);
         await wait('!document.querySelector(".pane-menu")?.hidden', 'pane menu');
-        await evaluate(`Array.from(document.querySelectorAll('.pane-menu button')).find((b) => b.textContent.includes('Load Layout')).click()`);
+        await evaluate(`Array.from(document.querySelectorAll('.pane-menu-group-trigger')).find((b) => b.textContent.startsWith('Layouts')).click()`);
+      await evaluate(`Array.from(document.querySelectorAll('.pane-menu button')).find((b) => b.textContent.includes('Load Layout')).click()`);
         await wait('!document.querySelector(".pane-submenu")?.hidden', 'submenu');
       };
 

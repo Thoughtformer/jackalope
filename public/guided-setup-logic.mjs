@@ -239,6 +239,7 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'defau
     step: 0,
     gitAvailable: Boolean(gitAvailable),
     showGitStep: gitAvailable === false,
+    gitSkipped: false,
     helpers: normalizedHelpers,
     selectedHelpers: preTicked,
     customHelperEnabled: false,
@@ -262,6 +263,12 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'defau
     initialThemeId: currentThemeId,
     selectedThemeId: currentThemeId,
   };
+}
+
+/** Record that the user left the Git step with Next while Git is still missing. @param {any} state */
+export function skipGitStep(state) {
+  if (!state?.showGitStep || state.gitAvailable) return;
+  state.gitSkipped = true;
 }
 
 /**
@@ -521,6 +528,10 @@ export function buildReviewChecklist(state, { themeNames = {} } = {}) {
   const items = [];
   /** @param {string} id */
   const labelFor = (id) => state.helpers.find((h) => h.id === id)?.label || id;
+
+  if (state.showGitStep && !state.gitAvailable && !state.gitSkipped) {
+    items.push('Install Git.');
+  }
 
   const helpers = state.selectedHelpers.map(labelFor);
   if (state.customHelperEnabled && state.customHelperCommand.trim()) {
@@ -835,7 +846,7 @@ export function formatFinishTitle(attentionCount) {
  */
 export function countPlannedWizardSteps(state, { splitAgentSteps = false, includeGitInstall = false } = {}) {
   let count = 0;
-  if (includeGitInstall && state.showGitStep && !state.gitAvailable) count += 1;
+  if (includeGitInstall && state.showGitStep && !state.gitAvailable && !state.gitSkipped) count += 1;
   for (const id of state.selectedHelpers) {
     const helper = state.helpers.find((h) => h.id === id);
     if (!helper || helper.unsupported || helper.ready) continue;
@@ -1068,7 +1079,7 @@ export async function applyWizardPlan(state, handlers) {
   const useInstallOnlyAgentSteps = typeof installFn === 'function' && !useSplitAgentSteps;
 
   // 0. Git install (automatic row when Git is missing and installGit handler is supplied)
-  if (!signal?.aborted && state.showGitStep && !state.gitAvailable && typeof handlers.installGit === 'function') {
+  if (!signal?.aborted && state.showGitStep && !state.gitAvailable && !state.gitSkipped && typeof handlers.installGit === 'function') {
     await runTask(
       'git',
       'Git',
