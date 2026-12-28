@@ -482,7 +482,7 @@ export async function startWorkspace({
         const headerToken = request.headers['x-jackalope-token'];
         const cookieToken = readCookie(request, cookieName);
         const legacyCookieToken = readCookie(request, 'jackalope_session');
-        const cookieOk = tokenMatches(cookieToken, sessionId) || tokenMatches(cookieToken, apiToken) || tokenMatches(legacyCookieToken, apiToken);
+        const cookieOk = tokenMatches(cookieToken, sessionId) || tokenMatches(legacyCookieToken, sessionId) || tokenMatches(legacyCookieToken, apiToken);
         const fetchSite = request.headers['sec-fetch-site'];
         const cookieOriginOk = (fetchSite === undefined || fetchSite === 'same-origin' || fetchSite === 'none')
           && (request.headers.origin === undefined || request.headers.origin === origin);
