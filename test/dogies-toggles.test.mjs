@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startWorkspace } from '../src/server.mjs';
+import { browserSession } from '../src/test-browser.mjs';
 
-// Minimal browser globals so public/ui-tools.mjs can be imported directly in Node.
 const stubNode = () => ({
   style: { setProperty() {} },
   dataset: {},
@@ -39,7 +42,6 @@ test('showDogieRunTime toggle shows run time for every running agent regardless 
   const paneB = { id: 'pane-b' };
   const entries = [
     { pane: paneA, agent: 'claude', name: 'Claude Code', startedAt: now - 45_000, activity: now - 1000, working: true },
-    // Missing/reset startedAt (e.g. after prior identity reset) must still render run time when toggled on.
     { pane: paneB, agent: 'codex', name: 'Codex', startedAt: 0, activity: 0, working: false },
   ];
 
@@ -103,8 +105,74 @@ test('renderDogies signature changes whenever either toggle flips even with no e
   assert.equal(unique.size, 4);
 });
 
-test('app.mjs activates both toggles immediately on input without waiting for form submit', () => {
-  const appSource = fs.readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
-  assert.match(appSource, /event\.target\.name === 'showDogieRunTime'[\s\S]*?jackalope-show-dogie-runtime[\s\S]*?workbenchPanes\.refreshTimers\(\)/);
-  assert.match(appSource, /event\.target\.name === 'showAgentHoursCounter'[\s\S]*?jackalope-show-agent-hours[\s\S]*?workbenchPanes\.refreshTimers\(\)/);
+test('preferences toggles show Dogie run time and agent-hours immediately on input', { skip: process.platform !== 'win32' }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'jackalope-dogies-toggles-'));
+  const workspaceRoot = join(dir, 'workspace');
+  const stateDirectory = join(dir, 'state');
+  await mkdir(workspaceRoot, { recursive: true });
+  await mkdir(stateDirectory, { recursive: true });
+  const runtime = await startWorkspace({
+    port: 0,
+    workspaceRoot,
+    stateDirectory,
+    adapters: { discoverProviders: async () => [] },
+  });
+  let browser;
+  try {
+    browser = await browserSession(join(dir, 'edge'));
+    const { cdp, evaluate, wait } = browser;
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 960, height: 720, deviceScaleFactor: 1, mobile: false });
+    await cdp('Page.navigate', { url: runtime.bootstrapUrl });
+    await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
+    await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome');
+    await evaluate('document.getElementById("welcome-start").click()');
+    await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+
+    const visibleTerminal = '#workbench-panes .workbench-pane[data-kind=terminal]:not([hidden])';
+    const waitFor = async (expression, description, timeoutMs = 30_000) => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        try { if (await evaluate(expression)) return; } catch {}
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error(`Timed out: ${description}`);
+    };
+    await waitFor(`Boolean(document.querySelector("${visibleTerminal} .xterm-rows")?.textContent?.match(/PS .+>/))`, 'shell prompt');
+    await browser.clickElement(`${visibleTerminal} .xterm`);
+    await browser.type('claude');
+    await browser.key('Enter', 'Enter', 13);
+    await waitFor('Boolean(document.querySelector("#dogie-list .dogie-row[data-agent-id=claude]"))', 'claude dogie row');
+
+    await evaluate('document.querySelector(\'[data-view="activity"]\').click()');
+    await wait('document.getElementById("view-activity")?.hidden === false', 'settings view');
+
+    await evaluate(`(() => {
+      const box = document.querySelector('#preferences-form [name="showAgentHoursCounter"]');
+      box.checked = true;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await wait('document.getElementById("agent-hours-counter")?.textContent?.startsWith("Agent time today")', 'agent hours shown');
+
+    await evaluate(`(() => {
+      const box = document.querySelector('#preferences-form [name="showDogieRunTime"]');
+      box.checked = true;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await wait('Boolean(document.querySelector("#dogie-list .dogie-runtime"))', 'dogie runtime shown');
+
+    await evaluate(`(() => {
+      const hours = document.querySelector('#preferences-form [name="showAgentHoursCounter"]');
+      hours.checked = false;
+      hours.dispatchEvent(new Event('input', { bubbles: true }));
+      const runtime = document.querySelector('#preferences-form [name="showDogieRunTime"]');
+      runtime.checked = false;
+      runtime.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await wait('!document.getElementById("agent-hours-counter")', 'agent hours hidden');
+    await wait('!document.querySelector("#dogie-list .dogie-runtime")', 'dogie runtime hidden');
+  } finally {
+    if (browser) await browser.close();
+    await runtime.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
 });

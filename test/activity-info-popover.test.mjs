@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,11 +11,69 @@ const EXPECTED_PARAGRAPHS = [
   'Not recorded: prompts, replies, secrets, file contents, or individual tool calls inside an agent unless that agent provides hooks. Watch live output in each agent\'s terminal tab.',
 ];
 
-test('agent-dialogs exports reusable createInfoPopover using pure DOM nodes only', () => {
-  const src = readFileSync(new URL('../public/agent-dialogs.mjs', import.meta.url), 'utf8');
-  assert.match(src, /export function createInfoPopover\b/);
-  assert.equal(/\binnerHTML\b/.test(src), false, 'agent-dialogs.mjs must never use innerHTML');
-  assert.equal(/\bactivity-note\b/.test(src), false, 'old activity-note body block must be removed');
+async function withApp(fn) {
+  const dir = await mkdtemp(join(tmpdir(), 'jackalope-activity-info-'));
+  const workspaceRoot = join(dir, 'workspace');
+  const stateDirectory = join(dir, 'state');
+  await mkdir(workspaceRoot, { recursive: true });
+  await mkdir(stateDirectory, { recursive: true });
+  const runtime = await startWorkspace({
+    port: 0,
+    workspaceRoot,
+    stateDirectory,
+    adapters: { discoverProviders: async () => [] },
+  });
+  let browser;
+  try {
+    browser = await browserSession(join(dir, 'edge'));
+    const { cdp, evaluate, wait } = browser;
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
+    await cdp('Page.navigate', { url: runtime.bootstrapUrl });
+    await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
+    await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome');
+    await evaluate('document.getElementById("welcome-start").click()');
+    await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+    return await fn({ browser, cdp, evaluate, wait });
+  } finally {
+    if (browser) await browser.close();
+    await runtime.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+}
+
+test('createInfoPopover opens with paragraph text, treats markup as text, and closes on a second click', { skip: process.platform !== 'win32' }, async () => {
+  await withApp(async ({ evaluate }) => {
+    const result = await evaluate(`(async () => {
+      const { createInfoPopover } = await import('/agent-dialogs.mjs');
+      const host = document.createElement('dialog');
+      host.open = true;
+      document.body.append(host);
+      const info = createInfoPopover({
+        label: 'What is recorded?',
+        paragraphs: ['Recorded: demo <b>x</b>', 'Not recorded: secrets'],
+        container: host,
+        id: 'test-info-popover',
+      });
+      host.append(info.button);
+      info.button.click();
+      const opened = {
+        hidden: info.popover.hidden,
+        expanded: info.button.getAttribute('aria-expanded'),
+        paragraphs: Array.from(info.popover.querySelectorAll('p')).map((p) => p.textContent),
+        boldNodes: info.popover.querySelectorAll('b').length,
+        note: Boolean(document.querySelector('.activity-note')),
+      };
+      info.button.click();
+      return { opened, closed: info.popover.hidden, expandedAfter: info.button.getAttribute('aria-expanded') };
+    })()`);
+    assert.equal(result.opened.hidden, false);
+    assert.equal(result.opened.expanded, 'true');
+    assert.deepEqual(result.opened.paragraphs, ['Recorded: demo <b>x</b>', 'Not recorded: secrets']);
+    assert.equal(result.opened.boldNodes, 0);
+    assert.equal(result.opened.note, false);
+    assert.equal(result.closed, true);
+    assert.equal(result.expandedAfter, 'false');
+  });
 });
 
 test('Activity dialog info button toggles popover, shows exact text, closes on Escape and outside click, and removes body explanation', { skip: process.platform !== 'win32' }, async () => {
@@ -44,7 +101,6 @@ test('Activity dialog info button toggles popover, shows exact text, closes on E
     await evaluate('document.getElementById("welcome-start").click()');
     await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
 
-    // Open Range context menu and click Activity
     await wait('Boolean(document.querySelector("#range-list .sidebar-row"))', 'range row');
     await evaluate(`(() => {
       const row = document.querySelector('#range-list .sidebar-row');
@@ -55,7 +111,6 @@ test('Activity dialog info button toggles popover, shows exact text, closes on E
     await evaluate(`Array.from(document.querySelectorAll('.pane-menu button')).find((b) => b.textContent === 'Activity').click()`);
     await wait('document.getElementById("jackalope-activity-dialog")?.open === true', 'activity dialog open');
 
-    // Verify header "i" button and that the dialog body no longer contains the old explanation
     const initial = await evaluate(`(() => {
       const dialog = document.getElementById('jackalope-activity-dialog');
       const btn = dialog.querySelector('.activity-dialog-header .info-popover-trigger');
@@ -92,7 +147,6 @@ test('Activity dialog info button toggles popover, shows exact text, closes on E
     assert.equal(initial.bodyText.includes('Watch live output'), false, 'Dialog body must not contain explanation');
     assert.equal(initial.popHidden, true, 'Popover starts closed');
 
-    // Click "i" button to open popover
     await evaluate(`document.querySelector('#jackalope-activity-dialog .info-popover-trigger').click()`);
     const opened = await evaluate(`(() => {
       const dialog = document.getElementById('jackalope-activity-dialog');
@@ -123,7 +177,6 @@ test('Activity dialog info button toggles popover, shows exact text, closes on E
     assert.equal(opened.withinDialogX, true, 'Popover must not overflow the dialog horizontally at 900px');
     assert.equal(opened.withinWindow, true, 'Popover must not overflow the 900px window');
 
-    // Clicking the icon again closes it and keeps focus on the icon
     await evaluate(`document.querySelector('#jackalope-activity-dialog .info-popover-trigger').click()`);
     const afterSecondClick = await evaluate(`(() => {
       const btn = document.querySelector('#jackalope-activity-dialog .info-popover-trigger');
@@ -134,7 +187,6 @@ test('Activity dialog info button toggles popover, shows exact text, closes on E
     assert.equal(afterSecondClick.ariaExpanded, 'false');
     assert.equal(afterSecondClick.focused, true);
 
-    // Toggle open with Space key, then close with Escape (dialog must stay open, focus returns to icon)
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
     await wait('document.getElementById("jackalope-activity-info-popover")?.hidden === false', 'popover opened via Space');
@@ -157,7 +209,6 @@ test('Activity dialog info button toggles popover, shows exact text, closes on E
     assert.equal(afterEscape.ariaExpanded, 'false');
     assert.equal(afterEscape.focused, true, 'Focus returns to icon on Escape');
 
-    // Open via Enter key, then close on outside click (focus returns to icon)
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13 });
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await wait('document.getElementById("jackalope-activity-info-popover")?.hidden === false', 'popover opened via Enter');

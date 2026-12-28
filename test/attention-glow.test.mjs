@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startWorkspace } from '../src/server.mjs';
+import { browserSession } from '../src/test-browser.mjs';
 
-// Minimal browser globals so public/ui-tools.mjs can be imported directly in Node.
 const stubNode = () => ({
   style: { setProperty() {} },
   dataset: {},
@@ -30,36 +33,130 @@ globalThis.window ??= {};
 
 const { buildDogiesRenderState } = await import('../public/ui-tools.mjs');
 
-const styleCss = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
-const uiToolsSrc = readFileSync(new URL('../public/ui-tools.mjs', import.meta.url), 'utf8');
+async function withApp(fn) {
+  const dir = await mkdtemp(join(tmpdir(), 'jackalope-attention-glow-'));
+  const workspaceRoot = join(dir, 'workspace');
+  const stateDirectory = join(dir, 'state');
+  await mkdir(workspaceRoot, { recursive: true });
+  await mkdir(stateDirectory, { recursive: true });
+  const runtime = await startWorkspace({
+    port: 0,
+    workspaceRoot,
+    stateDirectory,
+    adapters: { discoverProviders: async () => [] },
+  });
+  let browser;
+  try {
+    browser = await browserSession(join(dir, 'edge'));
+    const { cdp, evaluate, wait, clickElement, type, key } = browser;
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 960, height: 720, deviceScaleFactor: 1, mobile: false });
+    await cdp('Page.navigate', { url: runtime.bootstrapUrl });
+    await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
+    await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome');
+    await evaluate('document.getElementById("welcome-start").click()');
+    await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+    return await fn({ evaluate, wait, cdp, clickElement, type, key });
+  } finally {
+    if (browser) await browser.close();
+    await runtime.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+}
 
-test('attention glow CSS uses var(--attention) on pane, grouped pane, Dogie, and hidden tab', () => {
-  assert.match(styleCss, /@keyframes attention-glow\s*\{[\s\S]*?var\(--attention\)/);
-  assert.match(
-    styleCss,
-    /\.workbench-pane\[data-attention\],[\s\S]*?\.pane-group\[data-multiple\]:has\(>\s*\.workbench-pane\[data-attention\]:not\(\[hidden\]\)\),[\s\S]*?\.dogie-row\[data-attention\],[\s\S]*?\.group-tab\[data-attention\]\s*>\s*button:first-child\s*\{[\s\S]*?border-color:\s*var\(--attention\);[\s\S]*?box-shadow:[\s\S]*?var\(--attention\)/,
-  );
-  // Steady glow must not hardcode hex/rgb/hsl colors.
-  const glowBlock = styleCss.match(/@keyframes attention-glow[\s\S]*?@keyframes alert-flash-burst/)?.[0] ?? '';
-  assert.ok(glowBlock.length > 0);
-  assert.doesNotMatch(glowBlock, /#[0-9a-f]{3,8}\b|rgb\(|rgba\(|hsl\(/i);
-  // Reduced motion disables the pulse animation while preserving the static glow.
-  assert.match(
-    styleCss,
-    /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.workbench-pane\[data-attention\][\s\S]*?\.dogie-row\[data-attention\][\s\S]*?\.group-tab\[data-attention\]\s*>\s*button:first-child[\s\S]*?animation:\s*none;/,
-  );
-  // Existing flash classes remain intact alongside the steady glow.
-  assert.match(styleCss, /\.alert-flash-burst\s*\{/);
-  assert.match(styleCss, /\.alert-flash-static\s*\{/);
+const visibleTerminal = '#workbench-panes .workbench-pane[data-kind=terminal]:not([hidden])';
+
+async function waitFor(evaluate, expression, description, timeoutMs = 30_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try { if (await evaluate(expression)) return; } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Timed out: ${description}`);
+}
+
+async function typeLine({ clickElement, type, key }, text) {
+  await clickElement(`${visibleTerminal} .xterm`);
+  await type(text);
+  await key('Enter', 'Enter', 13);
+}
+
+test('attention glow CSS paints pane, grouped pane, Dogie, and hidden tab with the attention color', { skip: process.platform !== 'win32' }, async () => {
+  await withApp(async ({ evaluate, cdp }) => {
+    const painted = await evaluate(`(() => {
+      const host = document.createElement('div');
+      host.innerHTML = '';
+      const pane = document.createElement('div');
+      pane.className = 'workbench-pane';
+      pane.setAttribute('data-attention', '');
+      const group = document.createElement('div');
+      group.className = 'pane-group';
+      group.dataset.multiple = '';
+      const grouped = document.createElement('div');
+      grouped.className = 'workbench-pane';
+      grouped.setAttribute('data-attention', '');
+      group.append(grouped);
+      const dogie = document.createElement('div');
+      dogie.className = 'dogie-row';
+      dogie.setAttribute('data-attention', '');
+      const tab = document.createElement('div');
+      tab.className = 'group-tab';
+      tab.setAttribute('data-attention', '');
+      const tabButton = document.createElement('button');
+      tab.append(tabButton);
+      const probe = document.createElement('div');
+      probe.style.color = 'var(--attention)';
+      document.body.append(host, pane, group, dogie, tab, probe);
+      const attention = getComputedStyle(probe).color;
+      const read = (el) => {
+        const cs = getComputedStyle(el);
+        return { border: cs.borderTopColor, shadow: cs.boxShadow, animation: cs.animationName };
+      };
+      const flashBurst = document.createElement('div');
+      flashBurst.className = 'alert-flash-burst';
+      const flashStatic = document.createElement('div');
+      flashStatic.className = 'alert-flash-static';
+      document.body.append(flashBurst, flashStatic);
+      return {
+        attention,
+        pane: read(pane),
+        grouped: read(group),
+        dogie: read(dogie),
+        tab: read(tabButton),
+        flashBurst: getComputedStyle(flashBurst).animationName,
+        flashStatic: getComputedStyle(flashStatic).boxShadow,
+      };
+    })()`);
+    for (const part of [painted.pane, painted.grouped, painted.dogie, painted.tab]) {
+      assert.equal(part.border, painted.attention);
+      assert.match(part.shadow, /rgb/);
+      assert.equal(part.animation, 'attention-glow');
+    }
+    assert.equal(painted.flashBurst, 'alert-flash-burst');
+    assert.notEqual(painted.flashStatic, 'none');
+
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    const reduced = await evaluate(`(() => {
+      const pane = document.querySelector('body > .workbench-pane[data-attention]');
+      return getComputedStyle(pane).animationName;
+    })()`);
+    assert.equal(reduced, 'none');
+  });
 });
 
-test('ui-tools toggles data-attention on pane, Dogie row, and grouped tab and clears it', () => {
-  // Terminal pane toggles data-attention from agent attention state.
-  assert.match(uiToolsSrc, /const needsAttention = Boolean\(state\?\.agent && state\.attention\);[\s\S]*?leaf\.section\.toggleAttribute\('data-attention', needsAttention\);/);
-  // Dogie row sets data-attention only when entry.needs is true.
-  assert.match(uiToolsSrc, /row\.className = 'sidebar-row dogie-row';\s*if \(entry\.needs\) row\.dataset\.attention = '';/);
-  // Grouped/tabbed terminal tab toggles data-attention when hidden or visible.
-  assert.match(uiToolsSrc, /const needsAttention = Boolean\(state\?\.attention\);[\s\S]*?tab\.toggleAttribute\('data-attention', needsAttention\);/);
+test('ui-tools toggles data-attention on pane, Dogie row, and grouped tab and clears it', { skip: process.platform !== 'win32' }, async () => {
+  await withApp(async ({ evaluate, clickElement, type, key }) => {
+    await waitFor(evaluate, `Boolean(document.querySelector("${visibleTerminal} .xterm-rows")?.textContent?.match(/PS .+>/))`, 'shell prompt');
+    await typeLine({ clickElement, type, key }, 'claude');
+    await waitFor(evaluate, 'Boolean(document.querySelector("#dogie-list .dogie-row[data-agent-id=claude]"))', 'claude detected');
+    await waitFor(evaluate, 'Boolean(document.querySelector("#workbench-panes .workbench-pane[data-kind=terminal][data-attention]"))', 'pane attention');
+    await waitFor(evaluate, 'Boolean(document.querySelector("#dogie-list .dogie-row[data-attention]"))', 'dogie attention');
+    await waitFor(evaluate, 'Boolean(document.querySelector(".group-tab[data-attention]"))', 'tab attention');
+
+    await typeLine({ clickElement, type, key }, 'n');
+    await waitFor(evaluate, '!document.querySelector("#workbench-panes .workbench-pane[data-kind=terminal][data-attention]")', 'pane attention cleared');
+    await waitFor(evaluate, '!document.querySelector("#dogie-list .dogie-row[data-attention]")', 'dogie attention cleared');
+    await waitFor(evaluate, '!document.querySelector(".group-tab[data-attention]")', 'tab attention cleared');
+  });
 });
 
 test('Dogie state marks needs=true when attention is set and clears it when attention clears', () => {
