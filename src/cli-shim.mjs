@@ -67,7 +67,7 @@ function writeIfChanged(targetPath, content, { executable = false, platform = pr
     } catch {}
   }
   const tmpPath = `${targetPath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-  writeFileSync(tmpPath, content, 'utf8');
+  writeFileSync(tmpPath, content, { encoding: 'utf8', flag: 'wx' });
   if (executable && platform !== 'win32') {
     try { chmodSync(tmpPath, 0o755); } catch {}
   }
