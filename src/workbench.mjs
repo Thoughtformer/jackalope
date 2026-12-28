@@ -78,6 +78,45 @@ export function validateExternalUrl(url) {
   return parsed.href;
 }
 
+function quotePowerShellArg(arg) {
+  return `'${String(arg).replaceAll("'", "''")}'`;
+}
+
+function quotePosixArg(arg) {
+  return `'${String(arg).replaceAll("'", "'\\''")}'`;
+}
+
+function hasEnvValue(env, name, isWindows = windows) {
+  const keys = isWindows ? Object.keys(env).filter((k) => k.toLowerCase() === name.toLowerCase()) : [name];
+  return keys.some((k) => env[k] !== undefined && env[k] !== '');
+}
+
+export function buildAgentLaunchLine(manifest, approvalMode, { conversationId = null, resumeConversation = false, env = process.env, isWindows = windows } = {}) {
+  if (conversationId !== null && conversationId !== undefined && !isValidConversationId(conversationId)) {
+    throw fault(400, 'Invalid conversation id.');
+  }
+  const args = [...(manifest.launchArgs ?? [])];
+  if (approvalMode === 'auto' && isAutoApproveAvailable(manifest)) {
+    args.push(...manifest.autoApprove.args);
+  }
+  if (conversationId && manifest.session) {
+    const template = resumeConversation ? manifest.session.resumeArgs : manifest.session.newArgs;
+    for (const token of template ?? []) {
+      args.push(token === '{session}' ? conversationId : token);
+    }
+  }
+  const envEntries = manifest.launchEnv && typeof manifest.launchEnv === 'object'
+    ? Object.entries(manifest.launchEnv).filter(([k, v]) =>
+      /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && typeof v === 'string' && !hasEnvValue(env, k, isWindows))
+    : [];
+  if (isWindows) {
+    const envPrefix = envEntries.map(([k, v]) => `$env:${k}=${quotePowerShellArg(v)}; `).join('');
+    return envPrefix + [manifest.binary, ...args.map(quotePowerShellArg)].join(' ');
+  }
+  const envPrefix = envEntries.map(([k, v]) => `${k}=${quotePosixArg(v)} `).join('');
+  return envPrefix + [manifest.binary, ...args.map(quotePosixArg)].join(' ');
+}
+
 function validateTerminalSize(cols, rows) {
   if (![cols, rows].every((value) => Number.isInteger(value) && value >= 2 && value <= 300)) {
     throw fault(400, 'Invalid terminal size.');
@@ -142,34 +181,6 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     all[key] = next;
     save(projectSettingsFile, { projects: all });
     return next;
-  }
-
-  function quotePowerShellArg(arg) {
-    return `'${String(arg).replaceAll("'", "''")}'`;
-  }
-
-  function quotePosixArg(arg) {
-    return `'${String(arg).replaceAll("'", "'\\''")}'`;
-  }
-
-  function buildAgentLaunchLine(manifest, approvalMode, { conversationId = null, resumeConversation = false } = {}) {
-    if (conversationId !== null && conversationId !== undefined && !isValidConversationId(conversationId)) {
-      throw fault(400, 'Invalid conversation id.');
-    }
-    const args = [...(manifest.launchArgs ?? [])];
-    if (approvalMode === 'auto' && isAutoApproveAvailable(manifest)) {
-      args.push(...manifest.autoApprove.args);
-    }
-    if (conversationId && manifest.session) {
-      const template = resumeConversation ? manifest.session.resumeArgs : manifest.session.newArgs;
-      for (const token of template ?? []) {
-        args.push(token === '{session}' ? conversationId : token);
-      }
-    }
-    if (windows) {
-      return [manifest.binary, ...args.map(quotePowerShellArg)].join(' ');
-    }
-    return [manifest.binary, ...args.map(quotePosixArg)].join(' ');
   }
 
   const effectiveHome = homeDir ? resolve(homeDir) : homedir();

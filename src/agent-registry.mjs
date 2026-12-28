@@ -169,6 +169,25 @@ function validateNeedsYouPatterns(raw, agentId) {
   return patterns;
 }
 
+function validateLaunchEnv(raw, agentId) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`Agent "${agentId}" launchEnv must be an object.`);
+  }
+  const entries = Object.entries(raw);
+  if (entries.length > 20) throw new Error(`Agent "${agentId}" launchEnv exceeds 20 entries.`);
+  const out = {};
+  for (const [key, value] of entries) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key)) {
+      throw new Error(`Agent "${agentId}" has invalid launchEnv variable name: ${key}`);
+    }
+    if (typeof value !== 'string' || value.length > MAX_ARG_LENGTH || /[\x00-\x1f\x7f]/.test(value)) {
+      throw new Error(`Agent "${agentId}" launchEnv "${key}" must be a printable string up to ${MAX_ARG_LENGTH} chars.`);
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
 export function isAutoApproveAvailable(manifest) {
   return Boolean(
     manifest?.autoApprove
@@ -241,8 +260,14 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
   let readOnlyEnforcement = null;
   let autoApprove = null;
   let session = null;
+  let launchEnv = null;
   let needsYouPatterns = [];
   if (source !== 'project') {
+    try {
+      if (raw.launchEnv !== undefined && raw.launchEnv !== null) {
+        launchEnv = validateLaunchEnv(raw.launchEnv, id);
+      }
+    } catch (error) { if (strict) throw error; onInvalid?.('launchEnv', error); }
     try {
       if (raw.autoApprove !== undefined && raw.autoApprove !== null) {
         autoApprove = validateAutoApprove(raw.autoApprove, id);
@@ -289,6 +314,10 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
     catch (error) { if (strict) throw error; onInvalid?.('quota', error); }
   }
 
+  if (source !== 'project' && id === 'grok') {
+    launchEnv = { GROK_TERMINAL_THEME: '1', GROK_THEME: 'terminal', ...launchEnv };
+  }
+
   return {
     id,
     label,
@@ -298,6 +327,7 @@ export function validateAgentManifest(raw, { strict = true, allowHeadless = true
     binary,
     requires,
     launchArgs,
+    launchEnv,
     exitCommand,
     resumePattern: raw.resumePattern ?? null,
     resumeRegex,
@@ -360,7 +390,7 @@ function readManifestDir(directory, target, invalid, { strict = false, allowHead
           if (parsed.headless != null || (parsed.binary !== undefined && manifest.binary !== existing.binary) || (parsed.providerId !== undefined && manifest.providerId !== existing.providerId)) {
             console.warn(`Ignoring execution fields in project agent "${manifest.id}".`);
           }
-          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, headless: existing.headless, autoApprove: existing.autoApprove, session: existing.session, needsYouPatterns: existing.needsYouPatterns, rulesFile: existing.rulesFile, rulesDelivery: existing.rulesDelivery, quota: existing.quota, fingerprint: existing.fingerprint, readOnlyEnforcement: existing.readOnlyEnforcement, source: existing.source };
+          manifest = { ...manifest, binary: existing.binary, providerId: existing.providerId, launchEnv: existing.launchEnv, headless: existing.headless, autoApprove: existing.autoApprove, session: existing.session, needsYouPatterns: existing.needsYouPatterns, rulesFile: existing.rulesFile, rulesDelivery: existing.rulesDelivery, quota: existing.quota, fingerprint: existing.fingerprint, readOnlyEnforcement: existing.readOnlyEnforcement, source: existing.source };
         } else if (parsed.headless != null) {
           console.warn(`Ignoring headless block in project agent "${manifest.id}".`);
         }
