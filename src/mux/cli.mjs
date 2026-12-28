@@ -342,7 +342,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       if (maxMinutes !== undefined) caps.max_minutes = maxMinutes;
 
       envelope = {
-        id: flags.id || generateTaskId(flags.slug || flags.goal || flags.type || 'task'),
+        id: flags.id ?? generateTaskId(flags.slug || flags.goal || flags.type || 'task'),
         type: flags.type || null,
         goal: typeof flags.goal === 'string' ? flags.goal : null,
         own_only: splitListFlag(flags['own-only']),

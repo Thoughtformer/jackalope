@@ -28,11 +28,22 @@ export function generateTaskId(slug, now = new Date()) {
   return `${stamp}-${slugify(slug)}`;
 }
 
+function isValidMuxId(id) {
+  return typeof id === 'string' && /^[\w-]+$/.test(id);
+}
+
+export function assertValidMuxId(id, label = 'task') {
+  if (!isValidMuxId(id)) throw new Error(`Invalid ${label} id`);
+  return id;
+}
+
 export function envelopePath(projectDir, taskId) {
+  assertValidMuxId(taskId);
   return path.join(projectDir, '.agent', 'tasks', taskId, 'envelope.md');
 }
 
 export function failureReportPath(projectDir, taskId) {
+  assertValidMuxId(taskId);
   return path.join(projectDir, '.agent', 'tasks', taskId, 'failure.md');
 }
 
@@ -269,6 +280,13 @@ export function validateEnvelope(envelope) {
     return { valid: false, errors: ['Envelope must be an object'] };
   }
 
+  if (envelope.id !== null && envelope.id !== undefined && !isValidMuxId(envelope.id)) {
+    errors.push('Invalid task id');
+  }
+  if (envelope.parent !== null && envelope.parent !== undefined && !isValidMuxId(envelope.parent)) {
+    errors.push('Invalid parent id');
+  }
+
   if (typeof envelope.type !== 'string' || !VALID_TYPE_SET.has(envelope.type)) {
     errors.push(`type must be one of: ${TASK_TYPES.join(', ')}`);
   }
@@ -375,7 +393,9 @@ export async function readEnvelope(filePath) {
 }
 
 export async function writeEnvelope(projectDir, envelope, body = envelope.body || '') {
-  const id = envelope.id || generateTaskId(envelope.goal || envelope.type || 'task');
+  const id = envelope.id ?? generateTaskId(envelope.goal || envelope.type || 'task');
+  assertValidMuxId(id);
+  if (envelope.parent !== null && envelope.parent !== undefined) assertValidMuxId(envelope.parent, 'parent');
   const full = { ...envelope, id };
   const target = envelopePath(projectDir, id);
   await fs.mkdir(path.dirname(target), { recursive: true });

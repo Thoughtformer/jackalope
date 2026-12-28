@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { generateTaskId, validateEnvelope } from './envelope.mjs';
+import { assertValidMuxId, generateTaskId, validateEnvelope } from './envelope.mjs';
 
 export const packetRoles = {
   review: { template: 'claude-review', account_role: 'reviewer' },
@@ -56,6 +56,8 @@ export function composePacket(role, task, inputs, account, templates, maxChars, 
 }
 
 export async function storePacket(project, taskId, accountId, text) {
+  assertValidMuxId(taskId);
+  assertValidMuxId(accountId, 'account');
   const dir = path.join(project, '.agent', 'handoffs', taskId);
   await fs.mkdir(dir, { recursive: true });
   const entries = await fs.readdir(dir);
