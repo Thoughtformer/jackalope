@@ -1181,7 +1181,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
     reasons.push(`acceptance_paths were dropped after freeze in .agent/tasks/${id}.md.`);
   }
   if (!task.hasAcceptanceField || !record.frozenAcceptance?.files) {
-    (distinct.size >= 3 && !task.gateWaiver ? reasons : warnings).push('No frozen checks are recorded for this task.');
+    (distinct.size >= 3 && task.risky && !task.gateWaiver ? reasons : warnings).push('No frozen checks are recorded for this task.');
   }
   if (task.hasAcceptanceField) {
     const frozenFiles = record.frozenAcceptance?.files;
@@ -1272,7 +1272,7 @@ export function checkGate(root, id, { readOnly = false } = {}) {
       if (distinct.size >= 3) {
         const shared = ['planner'].filter((role) => canonicalReviewAgent(resolved[role]?.agent) === record.review.by);
         if (shared.length) {
-          (task.gateWaiver ? warnings : reasons).push(`Reviewer "${record.review.by}" is also the planner on a ${distinct.size}-agent team; an independent reviewer or a Gate waiver is required.`);
+          (task.risky && !task.gateWaiver ? reasons : warnings).push(`Reviewer "${record.review.by}" is also the planner on a ${distinct.size}-agent team; a high-risk task needs an independent reviewer or a Gate waiver.`);
         } else if (canonicalReviewAgent(resolved.orchestrator?.agent) === record.review.by) {
           warnings.push(`Reviewer "${record.review.by}" is also the orchestrator on a ${distinct.size}-agent team; prefer an independent reviewer.`);
         }
