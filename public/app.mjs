@@ -5,6 +5,7 @@ import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController, providerAlertAgentId } from './alerts.mjs';
 import { createInfoPopover, showInstallGitDialog, workflowRequirementsDialog } from './agent-dialogs.mjs';
+import { createFirstRun } from './first-run.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
 import { NO_AGENT_DETECTED_NOTE, hasDetectedAgent } from './guided-setup-logic.mjs';
 import { measureChromeRects } from './window-chrome.mjs';
@@ -2384,7 +2385,7 @@ function dismissWelcome(choice = 'skipped') {
   rememberWelcomeChoice(choice);
 }
 
-const guidedSetup = createGuidedSetup({
+const setupActions = {
   async loadHelpers() {
     const [catalogRes, listRes] = await Promise.all([
       post('agents.catalog').catch(() => ({ entries: [] })),
@@ -2604,6 +2605,26 @@ const guidedSetup = createGuidedSetup({
   onComplete(status) {
     rememberWelcomeChoice(status);
   },
+};
+const guidedSetup = createGuidedSetup(setupActions);
+const firstRun = createFirstRun({
+  ...setupActions,
+  async loadHelpers() {
+    const [listRes, catalogRes] = await Promise.all([
+      post('agents.list').catch(() => ({ agents: [] })),
+      post('agents.catalog').catch(() => ({ entries: [] })),
+    ]);
+    return [...(listRes?.agents ?? []), ...(catalogRes?.entries ?? [])];
+  },
+  canPickFolder: Boolean(native),
+  openFolder: () => workbenchPanes.openFolder(),
+  newProject: () => workbenchPanes.newProject(),
+  startHistory: () => post('tool.initVersionHistory', { rangeId: workbenchPanes.activeRangeId() }),
+  useLayout: (name) => { showView('workbench'); return workbenchPanes.useStarterLayout(name); },
+  addWorkflow: (readyAgents) => post('tool.projectSetupRun', {
+    rangeId: workbenchPanes.activeRangeId(), consent: true, createStarterProfile: true, readyAgents,
+  }),
+  openAgents: (agents) => workbenchPanes.openAgentTabs(agents, { waitReady: false }),
 });
 
 $('welcome-start')?.addEventListener('click', () => dismissWelcome('skipped'));
@@ -3824,14 +3845,7 @@ async function checkFirstRunWelcome(prefs) {
     } catch {}
     const seen = prefs?.welcomeSeenVersion || storedSeen;
     if (seen === docVersion || storedChoice === 'skipped' || storedChoice === 'completed') return;
-    const show = () => {
-      renderMarkdown($('welcome-dialog-body'), data.markdown || '');
-      const dialog = $('welcome-dialog');
-      if (dialog && !dialog.open) {
-        dialog.showModal();
-        dialog.focus();
-      }
-    };
+    const show = () => firstRun.open();
     const splash = $('splash');
     if (splash && !splash.hidden) {
       const obs = new MutationObserver(() => {

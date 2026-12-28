@@ -66,6 +66,7 @@ const assets = new Map([
   ['/pane-terminal-detect.mjs', ['pane-terminal-detect.mjs', 'text/javascript; charset=utf-8']],
   ['/agent-dialogs.mjs', ['agent-dialogs.mjs', 'text/javascript; charset=utf-8']],
   ['/guided-setup-logic.mjs', ['guided-setup-logic.mjs', 'text/javascript; charset=utf-8']],
+  ['/first-run.mjs', ['first-run.mjs', 'text/javascript; charset=utf-8']],
   ['/guided-setup.mjs', ['guided-setup.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-chat.mjs', ['pane-chat.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-race.mjs', ['pane-race.mjs', 'text/javascript; charset=utf-8']],

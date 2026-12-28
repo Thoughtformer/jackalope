@@ -14,6 +14,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - Usage bars are one solid color that shifts through the selected theme's colors as the usage runs out.
 
 ### Added
+- A new first run: four full-window questions (project, agents, web chats, layout), then the workbench opens already set up. The longer setup stays in Settings.
 - Grok Build usage bars, read from `grok usage --json`.
 - An optional **Scout** team role for live web and X research.
 - A distinct sound for each agent and each alert (finished, needs attention, quota). Sounds are now on by default; a saved "off" stays off.

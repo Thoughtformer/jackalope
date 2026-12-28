@@ -276,9 +276,9 @@ test('Wizard consent shows exact commands, nothing runs before confirm, and non-
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1024, height: 760, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome opened');
-      await evaluate('document.getElementById("welcome-start").click()');
-      await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
+      await evaluate('document.getElementById("first-run-skip").click()');
+      await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
 
       const result = await evaluate(`(async () => {
         const { createGuidedSetup } = await import('/guided-setup.mjs');

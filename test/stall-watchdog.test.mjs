@@ -151,9 +151,9 @@ test('the stall watchdog only alerts; it never types into a terminal', { skip: n
     await cdp('Emulation.setDeviceMetricsOverride', { width: 960, height: 720, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url: runtime.bootstrapUrl });
     await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
-    await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome');
-    await evaluate('document.getElementById("welcome-start").click()');
-    await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+    await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome');
+    await evaluate('document.getElementById("first-run-skip").click()');
+    await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
     await waitFor(`Boolean(document.querySelector("${visibleTerminal} .xterm-rows")?.textContent?.match(/PS .+>/))`, 'shell prompt');
     await typeLine('claude');
     await waitFor('Boolean(document.querySelector("#dogie-list .dogie-row[data-agent-id=claude]"))', 'claude detected');

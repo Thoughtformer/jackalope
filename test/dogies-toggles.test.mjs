@@ -130,9 +130,9 @@ test('preferences toggles show Dogie run time and agent-hours immediately on inp
     await cdp('Emulation.setDeviceMetricsOverride', { width: 960, height: 720, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url: runtime.bootstrapUrl });
     await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
-    await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome');
-    await evaluate('document.getElementById("welcome-start").click()');
-    await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome closed');
+    await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome');
+    await evaluate('document.getElementById("first-run-skip").click()');
+    await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
 
     const visibleTerminal = '#workbench-panes .workbench-pane[data-kind=terminal]:not([hidden])';
     const waitFor = async (expression, description, timeoutMs = 30_000) => {

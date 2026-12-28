@@ -68,10 +68,11 @@ test('startup with installed agents has no uncaught errors, registers Alt+Space 
       });
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1200, height: 820, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.origin });
-      await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome opened');
+      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
       await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'chat pane rendered');
 
       // 1. Add chat accounts via guided setup while modal is open (welcome -> guided setup)
+      await evaluate('document.getElementById("first-run-skip")?.click()');
       await evaluate('document.getElementById("welcome-guided-setup").click()');
       await wait('document.getElementById("guided-setup-dialog")?.open === true', 'wizard opened');
       await evaluate(`(() => {

@@ -11,8 +11,9 @@ export async function handleAgents(action, input, context) {
           const caps = agentCapabilities(agent);
           const isBuiltIn = agent.source === 'builtin';
           const discovered = context.discoveredProviders.find((provider) => provider.id === agent.providerId);
-          const live = isBuiltIn
-            ? { installed: Boolean(discovered?.installed), version: discovered?.version ?? null }
+          // Provider discovery does not cover every built-in agent (Grok), so those are looked up directly.
+          const live = isBuiltIn && discovered
+            ? { installed: Boolean(discovered.installed), version: discovered.version ?? null }
             : await detectBinaryVersion(agent.binary, agent.providerId);
           const version = live.version ?? agent.fingerprint?.version ?? null;
           const verified = isBuiltIn ? true : Boolean(agent.headless?.verified !== false);
