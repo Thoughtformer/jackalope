@@ -59,7 +59,7 @@ test('readProviderQuota runs grok usage --json and does not treat a failed exit 
   const bin = join(home, '.grok', 'bin');
   await mkdir(bin, { recursive: true });
   const binaryName = process.platform === 'win32' ? 'grok.exe' : 'grok';
-  await writeFile(join(bin, binaryName), '');
+  await writeFile(join(bin, binaryName), '', { mode: 0o755 });
   const saved = { PATH: process.env.PATH, USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
   process.env.PATH = join(root, 'missing-path');
   process.env.USERPROFILE = home;

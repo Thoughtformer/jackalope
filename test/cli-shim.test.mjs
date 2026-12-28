@@ -157,7 +157,7 @@ test('a terminal started by createWorkbench has jackalope.cmd on PATH, keeps exi
       const term = await workbench.handle('tool.terminalStart', {});
       const cmd = process.platform === 'win32'
         ? "$ver = (jackalope --version); $src = (Get-Command jackalope).Source; $probe = (custom-path-probe); Write-Output ('VER=' + $ver + '|CMD=' + ($src -like '*jackalope.cmd') + '|KEEP=' + $probe)"
-        : "printf 'VER=%s|CMD=%s|KEEP=%s\\n' \"$(jackalope --version)\" true \"$(custom-path-probe)\"";
+        : "printf 'VER=%s|CMD=%s|KEEP=%s\\n' \"$(jackalope --version)\" True \"$(custom-path-probe)\"";
       await workbench.handle('tool.terminalInput', { id: term.id, text: cmd, submit: true });
       const out = await waitForOutput(workbench, term.id, (s) => s.includes('VER=9.4.2|CMD=True|KEEP=PATH-PROBE-OK'), 'jackalope --version in workbench terminal');
       assert.ok(out.includes('VER=9.4.2|CMD=True|KEEP=PATH-PROBE-OK'));
