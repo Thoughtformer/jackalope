@@ -12,6 +12,19 @@ import { sessionLog, terminalState, findAdoptableTerminal, startHerdrTerminal, a
 
 export function createTerminalActions(context) {
   const { validateTerminalSize, agentRegistry, rangeRoot, stateDirectory, getProjectSettings, sessions, listCapturedConversationIds, buildAgentLaunchLine, appRoot, cliNodePath, cliShimBaseDir, startTerminal, persistConversationsToSavedLayout, isClosing, prepareTeamFiles, sendRoleToSession, pendingTerminals, item, resolveSessionConversation, redactExportedScrollback, keyBytes } = context;
+  function readSession(session, { offset, tail }) {
+    const conversation = resolveSessionConversation(session, { throttled: true });
+    return {
+      ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)),
+      active: session.active,
+      format: session.format,
+      state: terminalState(session),
+      lastOutputAt: session.log.lastOutputAt,
+      resume: session.log.resume,
+      conversation,
+      settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)),
+    };
+  }
   return {
     'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28, agent, terminalName, approvalMode, paneId, conversationId, resumeConversation = false }) => {
       validateTerminalSize(cols, rows);
@@ -194,8 +207,63 @@ export function createTerminalActions(context) {
         settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) })),
     'tool.terminalRead': ({ id, offset, tail }) => {
       const session = item(sessions, id, 'Terminal');
-      const conversation = resolveSessionConversation(session);
-      return { ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)), active: session.active, format: session.format, state: terminalState(session), lastOutputAt: session.log.lastOutputAt, resume: session.log.resume, conversation, settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) };
+      return readSession(session, { offset, tail });
+    },
+    'tool.terminalWait': ({ reads, waitMs = 500 }) => {
+      if (!Array.isArray(reads) || reads.length > 256) throw fault(400, 'Invalid terminal wait list.');
+      if (waitMs !== undefined && (!Number.isFinite(waitMs) || waitMs < 0)) throw fault(400, 'Invalid wait duration.');
+      const cappedWait = Math.min(500, Math.max(0, Math.floor(waitMs)));
+      const normalized = reads.map((entry) => {
+        const id = entry && typeof entry === 'object' ? entry.id : undefined;
+        const offset = entry && typeof entry === 'object' && entry.offset !== undefined ? entry.offset : 0;
+        return { id, offset };
+      });
+      const snapshot = () => normalized.map(({ id, offset }) => {
+        if (typeof id !== 'string' || !sessions.has(id)) {
+          return { id, error: 'Terminal is not open in this workspace.' };
+        }
+        try {
+          return { id, ...readSession(sessions.get(id), { offset }) };
+        } catch (err) {
+          return { id, error: err instanceof Error ? err.message : String(err) };
+        }
+      });
+      const hasImmediate = normalized.some(({ id, offset }) => {
+        if (typeof id !== 'string' || !sessions.has(id)) return false;
+        if (!Number.isSafeInteger(offset) || offset < 0) return true;
+        const s = sessions.get(id);
+        if (!s.active) return true;
+        const r = s.log.read(offset);
+        return r.output.length > 0 || r.truncated || r.nextOffset !== offset;
+      });
+      if (cappedWait === 0 || isClosing()) return { results: snapshot() };
+      return new Promise((resolveWait, rejectWait) => {
+        let settled = false;
+        let coalesceTimer;
+        const unsubs = [];
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutTimer);
+          clearTimeout(coalesceTimer);
+          while (unsubs.length) unsubs.pop()();
+          // Shutdown stops every terminal: reporting that would make panes forget what to reconnect to.
+          if (isClosing()) rejectWait(fault(503, 'Workspace is closing.'));
+          else resolveWait({ results: snapshot() });
+        };
+        const wake = () => {
+          if (settled || coalesceTimer !== undefined) return;
+          coalesceTimer = setTimeout(finish, 8);
+        };
+        for (const { id } of normalized) {
+          if (typeof id === 'string' && sessions.has(id)) {
+            const sub = sessions.get(id).log.subscribe;
+            if (typeof sub === 'function') unsubs.push(sub(wake));
+          }
+        }
+        const timeoutTimer = setTimeout(finish, cappedWait);
+        if (hasImmediate) wake();
+      });
     },
     'tool.terminalExport': ({ id, rangeId }) => {
       rangeRoot(rangeId);
@@ -236,7 +304,9 @@ export function createTerminalActions(context) {
         resolveSessionConversation(session);
         if (session.conversation) persistConversationsToSavedLayout([session]);
         await session.stop();
+        session.active = false;
         sessions.delete(id);
+        session.log.notify?.();
         try {
           appendActivity(session.projectRoot || rangeRoot(rangeId), {
             agentId: session.agent ?? '',

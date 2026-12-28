@@ -52,6 +52,7 @@ const assets = new Map([
   ['/pane-tree.mjs', ['pane-tree.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-theme.mjs', ['terminal-theme.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-media.mjs', ['terminal-media.mjs', 'text/javascript; charset=utf-8']],
+  ['/terminal-feed.mjs', ['terminal-feed.mjs', 'text/javascript; charset=utf-8']],
   ['/paste-guard.mjs', ['paste-guard.mjs', 'text/javascript; charset=utf-8']],
   ['/away-digest.mjs', ['away-digest.mjs', 'text/javascript; charset=utf-8']],
   ['/alerts.mjs', ['alerts.mjs', 'text/javascript; charset=utf-8']],
@@ -563,7 +564,7 @@ export async function startWorkspace({
         return send(response, 200, store.snapshot());
       }
       if (request.method === 'GET' && pathname === '/api/status') {
-        const changesRes = workbench.handle('tool.changes', {});
+        const changesRes = await workbench.handle('tool.changes', {});
         const ledger = await control.handle('ledger.timeline', { days: 7 });
         const { agents } = await control.handle('agents.list', {});
         return send(response, 200, {
@@ -932,7 +933,10 @@ export async function startWorkspace({
         for (const { child } of checks) child.kill();
         await Promise.all(checks.map(({ finished }) => finished));
         await Promise.allSettled([control.close(), workbench.close({ keepTerminals })]);
+        // A window long-polling for output never leaves its connection idle for long.
+        const reap = setInterval(() => server.closeIdleConnections(), 50);
         await closed;
+        clearInterval(reap);
         store.close();
         instanceLock.release();
       })();

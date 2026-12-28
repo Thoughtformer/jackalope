@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, closeSync, fstatSync, openSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -242,36 +242,142 @@ function listConfig(executable, prefix, options, inSubmodule = false) {
   return { entries };
 }
 
-export function git(cwd, args, { maxBuffer = 256000 } = {}) {
+function spawnAsync(executable, args, options) {
+  return new Promise((resolveResult) => {
+    let timedOut = false;
+    const { timeout, maxBuffer = 256000, ...restOptions } = options;
+    const child = execFile(
+      executable,
+      args,
+      { ...restOptions, maxBuffer, windowsHide: true, encoding: 'utf8' },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolveResult({ pid: child.pid ?? 0, status: 0, signal: null, stdout, stderr, error: undefined });
+          return;
+        }
+        if (timedOut) {
+          const timeoutErr = Object.assign(new Error('spawnAsync git ETIMEDOUT'), { code: 'ETIMEDOUT' });
+          resolveResult({ pid: child.pid ?? 0, status: null, signal: err.signal ?? 'SIGTERM', stdout, stderr, error: timeoutErr });
+          return;
+        }
+        if (typeof err.code === 'number') {
+          resolveResult({ pid: child.pid ?? 0, status: err.code, signal: null, stdout, stderr, error: undefined });
+          return;
+        }
+        if (err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          const bufErr = Object.assign(err, { code: 'ENOBUFS' });
+          resolveResult({ pid: child.pid ?? 0, status: child.exitCode, signal: child.signalCode, stdout, stderr, error: bufErr });
+          return;
+        }
+        if (err.signal && !err.code) {
+          resolveResult({ pid: child.pid ?? 0, status: null, signal: err.signal, stdout, stderr, error: undefined });
+          return;
+        }
+        resolveResult({ pid: child.pid ?? 0, status: null, signal: err.signal ?? null, stdout, stderr, error: err });
+      },
+    );
+    if (timeout > 0) {
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill();
+      }, timeout);
+      timer.unref?.();
+      child.once('close', () => clearTimeout(timer));
+    }
+  });
+}
+
+async function listConfigAsync(executable, prefix, options) {
+  const read = (args) => spawnAsync(executable, [...prefix, ...args], { ...options, windowsHide: true, maxBuffer: 50 * 1024 * 1024 });
+  const listed = await read(['config', '--list', '--show-scope', '--includes', '-z']);
+  if (listed.error || listed.status !== 0) return { failed: listed };
+  const fields = listed.stdout.split('\0');
+  const entries = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const [key, ...value] = fields[index + 1].split('\n');
+    entries.push([fields[index], key, value.join('\n')]);
+  }
+  const top = await read(['rev-parse', '--show-toplevel']);
+  if (top.status !== 0) return { entries };
+  const root = top.stdout.trim();
+  const index = await read(['-C', root, 'ls-files', '--stage', '-z']);
+  if (index.error) return { failed: index };
+  const links = new Set(String(index.stdout).split('\0').filter((row) => row.startsWith('160000 ')).map((row) => row.slice(row.indexOf('\t') + 1)));
+  for (const link of links) {
+    const folder = join(root, link);
+    if (!existsSync(join(folder, '.git'))) continue;
+    const nested = await listConfigAsync(executable, prefix, { ...options, cwd: folder });
+    if (nested.failed) return nested;
+    entries.push(...nested.entries);
+  }
+  return { entries };
+}
+
+function prepareGitInvocation(cwd, args) {
   const executable = resolveGit(process.env, cwd);
   if (!executable) {
     const error = Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' });
-    return { pid: 0, status: null, signal: null, output: null, stdout: null, stderr: null, error };
+    return { missing: { pid: 0, status: null, signal: null, output: null, stdout: null, stderr: null, error } };
   }
   let at = 0;
   while (args[at]?.startsWith('-')) at += args[at] === '-c' || args[at] === '-C' ? 2 : 1;
   const command = args[at];
   const prefix = ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${nullHooks}`, ...args.slice(0, at)];
   const options = { cwd, encoding: 'utf8', timeout: 10000, windowsHide: true };
-  let env = { ...gitEnv(), GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' };
+  const env = { ...gitEnv(), GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' };
+  const rest = args.slice(at + 1);
+  if (['diff', 'show', 'log'].includes(command)) rest.unshift('--no-ext-diff', '--no-textconv');
+  return { executable, at, command, prefix, options, env, rest };
+}
+
+function hardenGitEnv(env, entries, command) {
+  return withConfig(env, [
+    ...repositoryOverrides(entries, command),
+    ['submodule.recurse', 'false'],
+    // A full submodule diff runs git inside it without the --no-ext-diff given here.
+    ['diff.submodule', 'short'],
+  ]);
+}
+
+export function git(cwd, args, { maxBuffer = 256000 } = {}) {
+  const prepared = prepareGitInvocation(cwd, args);
+  if (prepared.missing) return prepared.missing;
+  const { executable, at, command, prefix, options, rest } = prepared;
+  let { env } = prepared;
   if (command && !inertCommands.has(command)) {
     // Without the list there is no way to tell what the command would run, so do not run it.
     const { entries, failed } = listConfig(executable, prefix, { ...options, env });
     if (failed) return failed;
-    env = withConfig(env, [
-      ...repositoryOverrides(entries, command),
-      ['submodule.recurse', 'false'],
-      // A full submodule diff runs git inside it without the --no-ext-diff given here.
-      ['diff.submodule', 'short'],
-    ]);
+    env = hardenGitEnv(env, entries, command);
   }
-  const rest = args.slice(at + 1);
-  if (['diff', 'show', 'log'].includes(command)) rest.unshift('--no-ext-diff', '--no-textconv');
   return spawnSync(executable, [...prefix, ...args.slice(at, at + 1), ...rest], { ...options, env, maxBuffer, windowsHide: true });
+}
+
+export async function gitAsync(cwd, args, { maxBuffer = 256000 } = {}) {
+  const prepared = prepareGitInvocation(cwd, args);
+  if (prepared.missing) return prepared.missing;
+  const { executable, at, command, prefix, options, rest } = prepared;
+  let { env } = prepared;
+  if (command && !inertCommands.has(command)) {
+    // Without the list there is no way to tell what the command would run, so do not run it.
+    const { entries, failed } = await listConfigAsync(executable, prefix, { ...options, env });
+    if (failed) return failed;
+    env = hardenGitEnv(env, entries, command);
+  }
+  return spawnAsync(executable, [...prefix, ...args.slice(at, at + 1), ...rest], { ...options, env, maxBuffer, windowsHide: true });
 }
 
 function failure(message) {
   return Object.assign(new Error(message), { statusCode: 409 });
+}
+
+function sameRepoRoot(root, topLevelStdout) {
+  const real = realpathSync.native ?? realpathSync;
+  const a = real(root);
+  const b = real(topLevelStdout.trim());
+  return process.platform === 'win32'
+    ? relative(a.toLowerCase(), b.toLowerCase()) === ''
+    : relative(a, b) === '';
 }
 
 export function hasOwnRepository(root, { requireGit = false } = {}) {
@@ -284,12 +390,20 @@ export function hasOwnRepository(root, { requireGit = false } = {}) {
     throw gitFailure('Could not check version history', found);
   }
   if (found.status !== 0) return false;
-  const real = realpathSync.native ?? realpathSync;
-  const a = real(root);
-  const b = real(found.stdout.trim());
-  return process.platform === 'win32'
-    ? relative(a.toLowerCase(), b.toLowerCase()) === ''
-    : relative(a, b) === '';
+  return sameRepoRoot(root, found.stdout);
+}
+
+export async function hasOwnRepositoryAsync(root, { requireGit = false } = {}) {
+  if (!getGitCapability().available) {
+    if (requireGit) throw gitMissingError();
+    return false;
+  }
+  const found = await gitAsync(root, ['rev-parse', '--show-toplevel']);
+  if (requireGit && (found.error || (found.status !== 0 && existsSync(join(root, '.git'))))) {
+    throw gitFailure('Could not check version history', found);
+  }
+  if (found.status !== 0) return false;
+  return sameRepoRoot(root, found.stdout);
 }
 
 function gitFailure(message, result) {

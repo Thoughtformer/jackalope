@@ -39,6 +39,10 @@ export function sessionLog(trackResume = false) {
   let lastOutputAt = 0;
   let resume;
   let pendingLine = '';
+  const listeners = new Set();
+  const notify = () => {
+    for (const fn of [...listeners]) fn();
+  };
   return {
     append(value) {
       if (!value) return;
@@ -56,7 +60,14 @@ export function sessionLog(trackResume = false) {
       const trim = Math.max(0, output.length - outputLimit);
       output = output.slice(trim);
       firstOffset += trim;
+      notify();
     },
+    notify,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    get listenerCount() { return listeners.size; },
     get resume() { return resume; },
     tail(limit = 512) {
       return output.slice(-limit);
@@ -177,10 +188,11 @@ export async function attachHerdrSession({ name, address, target, log, cols, row
     if (message.type === kind.CLOSE) {
       session.active = false;
       log.append(decoder.end());
+      log.notify();
     }
   }
   connection.on('frame', accept);
-  connection.on('disconnect', () => { session.active = false; });
+  connection.on('disconnect', () => { session.active = false; log.notify(); });
   try {
     ({ channel } = await connection.call('terminal.attach', { terminal: address, cols, rows, history: 300 }));
     for (const message of early) accept(message);
@@ -219,9 +231,10 @@ export async function startPipeTerminal(root, shell, args, log, env = sanitizedE
   await once(child, 'spawn');
   session.identity = shellIdentity(child.pid);
   session.shellPid = child.pid;
-  child.stdin.on('error', () => { session.active = false; });
+  child.stdin.on('error', () => { session.active = false; log.notify(); });
   const closed = new Promise((resolveClose) => child.once('close', () => {
     session.active = false;
+    log.notify();
     resolveClose();
   }));
   session.input = (bytes) => child.stdin.write(bytes.replace(/\r/g, '\n'));

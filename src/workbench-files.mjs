@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { GIT_MISSING_MESSAGE, getGitCapability, git, hasOwnRepository, initVersionHistory, isPrivateSegment, requireGitAvailable } from './git-workspace.mjs';
+import { GIT_MISSING_MESSAGE, getGitCapability, git, gitAsync, hasOwnRepositoryAsync, initVersionHistory, isPrivateSegment, requireGitAvailable } from './git-workspace.mjs';
 import { scanSecrets } from './guards.mjs';
 import { resolveAgentHandbookPath, userDataDir } from './version.mjs';
 import { windows, fileLimit, fault } from './workbench-common.mjs';
@@ -13,13 +13,13 @@ import { sanitizedEnv } from './terminal-backends.mjs';
 export function createFileActions(context) {
   const { rangeRoot, workspace, getJobs, stateDirectory, firstSeen, changeRoot, writeWorkspaceFile, resolveTerminalFilePath, validateExternalUrl } = context;
   return {
-    'tool.changes': ({ rangeId }) => {
+    'tool.changes': async ({ rangeId } = {}) => {
       const projectRoot = rangeRoot(rangeId);
       if (!getGitCapability().available) {
         return { repository: false, changes: [], gitAvailable: false, gitError: GIT_MISSING_MESSAGE };
       }
       try {
-        if (!hasOwnRepository(projectRoot, { requireGit: true })) return { repository: false, changes: [], gitAvailable: true };
+        if (!await hasOwnRepositoryAsync(projectRoot, { requireGit: true })) return { repository: false, changes: [], gitAvailable: true };
       } catch (error) {
         return { repository: false, changes: [], gitAvailable: error.code !== 'git-missing', gitError: error.message };
       }
@@ -33,7 +33,7 @@ export function createFileActions(context) {
         if (within(join(stateDirectory, 'worktrees'), absolute) && existsSync(absolute)) roots.push({ root: absolute, job });
       }
       for (const source of roots) {
-        const result = git(source.root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+        const result = await gitAsync(source.root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
         if (result.status !== 0) throw fault(409, 'Could not read version history changes.');
         const rows = result.stdout.split('\0').filter(Boolean);
         for (let index = 0; index < rows.length; index += 1) {

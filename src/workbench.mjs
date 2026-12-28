@@ -85,8 +85,9 @@ function validateTerminalSize(cols, rows) {
 }
 
 const STAGE_SKILLS = ['grill-with-docs', 'to-spec', 'to-tickets', 'handoff', 'improve-codebase-architecture'];
+const CODEX_SEARCH_INTERVAL_MS = 2000;
 
-export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cliShimBaseDir, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null, verifySessionProcess = null }) {
+export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cliShimBaseDir, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null, verifySessionProcess = null, codexSearchIntervalMs = CODEX_SEARCH_INTERVAL_MS }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -342,7 +343,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     }
   }
 
-  function resolveSessionConversation(session) {
+  function resolveSessionConversation(session, { throttled = false } = {}) {
     if (!session) return null;
     if (session.conversation) return session.conversation;
     if (!session.captureTracker || !session.agent || !session.projectRoot) return null;
@@ -354,6 +355,12 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     if (session.captureTracker.strategy !== 'codex-jsonl') return null;
     const shellPid = session.shellPid;
     if (!Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
+    const now = Date.now();
+    if (throttled && session.captureTracker.lastSearchAt !== undefined) {
+      const elapsed = now - session.captureTracker.lastSearchAt;
+      if (elapsed >= 0 && elapsed < codexSearchIntervalMs) return null;
+    }
+    session.captureTracker.lastSearchAt = now;
     const current = listCodexConversations(session.projectRoot, session.startedAt - 15000);
     const claimed = claimedConversationIds({ excludeSessionId: session.id, excludePaneId: session.paneId });
     const candidates = current.filter((record) =>

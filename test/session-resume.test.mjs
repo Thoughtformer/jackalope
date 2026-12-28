@@ -260,6 +260,7 @@ test('Finding 3: never attaches a conversation from another program — requires
       stateDirectory,
       homeDir,
       startTerminal,
+      codexSearchIntervalMs: 0,
       verifySessionProcess: ({ shellPid, conversationId }) => lockOwners.get(conversationId) === shellPid,
     });
     try {
@@ -344,6 +345,7 @@ test('Finding 4: two workbenches on the same folder with different state directo
       stateDirectory: stateDir1,
       homeDir,
       startTerminal: f1.startTerminal,
+      codexSearchIntervalMs: 0,
       verifySessionProcess: ({ shellPid, conversationId }) => lockOwners.get(conversationId) === shellPid,
     });
     const wb2 = createWorkbench({
@@ -351,6 +353,7 @@ test('Finding 4: two workbenches on the same folder with different state directo
       stateDirectory: stateDir2,
       homeDir,
       startTerminal: f2.startTerminal,
+      codexSearchIntervalMs: 0,
       // Even if a faulty/racy check returned true in wb2 too, atomic cross-window claim file in homeDir must block wb2!
       verifySessionProcess: ({ shellPid, conversationId }) => {
         const owner = lockOwners.get(conversationId);
