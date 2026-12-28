@@ -43,6 +43,7 @@ const assets = new Map([
   ['/status', ['status.html', 'text/html; charset=utf-8']],
   ['/status.mjs', ['status.mjs', 'text/javascript; charset=utf-8']],
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
+  ['/app-helpers.mjs', ['app-helpers.mjs', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/ui-tools.mjs', ['ui-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-tree.mjs', ['pane-tree.mjs', 'text/javascript; charset=utf-8']],
@@ -339,6 +340,19 @@ function runBaselineCheck() {
   return { child, result };
 }
 
+let serverFaultHandlersInstalled = false;
+function installServerFaultHandlers() {
+  if (serverFaultHandlersInstalled || process.env.NODE_TEST_CONTEXT) return;
+  serverFaultHandlersInstalled = true;
+  process.on('unhandledRejection', (reason) => {
+    console.error('Workspace server unhandled rejection:', reason);
+  });
+  process.on('uncaughtException', (error) => {
+    console.error('Workspace server uncaught exception:', error);
+    process.exit(1);
+  });
+}
+
 export async function startWorkspace({
   port = 4177, stateDirectory = join(root, '.jackalope'), workspaceRoot = root, adapters = providerAdapters,
   muxAccountsFile = defaultAccountsFile(), openChatProfile = openBrowserProfile,
@@ -355,6 +369,7 @@ export async function startWorkspace({
   hostDrainMaxMs = 2 * 60 * 60 * 1000,
   onHostGone,
 } = {}) {
+  installServerFaultHandlers();
   process.env.NoDefaultCurrentDirectoryInExePath = '1';
   const showcaseMode = Boolean(showcase);
   if (showcaseMode) {
@@ -870,7 +885,7 @@ export async function startWorkspace({
       }
       return send(response, 404, { error: 'Route not found' });
     } catch (error) {
-      if (!error.statusCode) console.error(error);
+      if (!error.statusCode) console.error('Workspace request failed:', error);
       if (!response.headersSent) {
         const body = { error: error.statusCode ? error.message : 'Workspace request failed' };
         if (error.statusCode && typeof error.code === 'string') body.code = error.code;

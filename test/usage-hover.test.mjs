@@ -1,34 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
+import { createUsageHelpers, createUsageAlertQueue } from '../public/app-helpers.mjs';
 import * as alerts from '../public/alerts.mjs';
-
-const appSource = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
-
-function extractFunction(source, name) {
-  const start = source.indexOf(`function ${name}(`);
-  assert.notEqual(start, -1, `missing function ${name}`);
-  let parenDepth = 0;
-  let bodyStart = -1;
-  for (let i = source.indexOf('(', start); i < source.length; i += 1) {
-    if (source[i] === '(') parenDepth += 1;
-    else if (source[i] === ')') {
-      parenDepth -= 1;
-      if (parenDepth === 0) { bodyStart = source.indexOf('{', i); break; }
-    }
-  }
-  assert.notEqual(bodyStart, -1, `missing body for ${name}`);
-  let depth = 0;
-  for (let i = bodyStart; i < source.length; i += 1) {
-    if (source[i] === '{') depth += 1;
-    else if (source[i] === '}') {
-      depth -= 1;
-      if (depth === 0) return source.slice(start, i + 1);
-    }
-  }
-  throw new Error(`unclosed function ${name}`);
-}
 
 class FakeNode {
   constructor(tag, text = '', className = '') {
@@ -121,19 +94,10 @@ test('Dogie usage hover shows reset time like Accounts and refreshes when only r
     when: (value) => `AT(${value})`,
   };
 
-  const script = [
-    extractFunction(appSource, 'measurable'),
-    extractFunction(appSource, 'hasLocalUsageData'),
-    extractFunction(appSource, 'formatTokenCount'),
-    extractFunction(appSource, 'windowFor'),
-    extractFunction(appSource, 'percentFor'),
-    extractFunction(appSource, 'usageBar'),
-    extractFunction(appSource, 'updateDogieUsage'),
-    'this.updateDogieUsage = updateDogieUsage; this.usageBar = usageBar;',
-  ].join('\n');
-  vm.runInNewContext(script, sandbox);
+  Object.assign(sandbox, createUsageHelpers(sandbox));
 
   sandbox.updateDogieUsage();
+  assert.equal(sandbox.usageBar(null).textContent, '—');
   const accountsDayBar = sandbox.usageBar(60, { resetAt: firstReset, showPercent: true });
   const dogieUsage = row.querySelector('.dogie-usage');
   assert.ok(dogieUsage, 'dogie usage rendered');
@@ -175,15 +139,11 @@ test('quota alert for Antigravity (provider id gemini) plays Antigravity sound w
     providerAlertAgentId: alerts.providerAlertAgentId,
     alertController: { fireAlert: (type, el, agentId) => fired.push({ type, agentId }) },
   };
-  const script = [
-    extractFunction(appSource, 'queueUsageAlerts'),
-    'this.queueUsageAlerts = queueUsageAlerts;',
-  ].join('\n');
-  vm.runInNewContext(script, sandbox);
+  const queue = createUsageAlertQueue({ ...sandbox, getAlertController: () => sandbox.alertController });
 
-  sandbox.queueUsageAlerts([{ id: 'gemini', label: 'Google Antigravity', percent: 10 }]);
-  sandbox.currentAlert = null;
-  sandbox.queueUsageAlerts([{ id: 'gemini-cli', label: 'Gemini CLI', percent: 10 }]);
+  queue.queueUsageAlerts([{ id: 'gemini', label: 'Google Antigravity', percent: 10 }]);
+  queue.current = null;
+  queue.queueUsageAlerts([{ id: 'gemini-cli', label: 'Gemini CLI', percent: 10 }]);
 
   assert.deepEqual(fired, [
     { type: 'quota', agentId: 'agy' },
