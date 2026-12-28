@@ -3000,15 +3000,19 @@ const guidedSetup = createGuidedSetup({
     return { docked: Boolean(res?.docked) };
   },
   async saveRouting(routes) {
-    await post('preference.save', { preferences: { routes } });
-    await post('allocation.routesSave', { routes }).catch(() => {});
-    const primaryBuilder = routes?.implementation?.[0];
-    if (primaryBuilder) {
-      await post('agents.change', { id: primaryBuilder, preset: 'building', placement: 'primary' }).catch(() => {});
-    }
-    const primaryReviewer = routes?.review?.[0];
-    if (primaryReviewer && primaryReviewer !== primaryBuilder) {
-      await post('agents.change', { id: primaryReviewer, preset: 'reviewing', placement: 'primary' }).catch(() => {});
+    try {
+      await post('preference.save', { preferences: { routes } });
+      await post('allocation.routesSave', { routes });
+      const primaryBuilder = routes?.implementation?.[0];
+      if (primaryBuilder) {
+        await post('agents.change', { id: primaryBuilder, preset: 'building', placement: 'primary' });
+      }
+      const primaryReviewer = routes?.review?.[0];
+      if (primaryReviewer && primaryReviewer !== primaryBuilder) {
+        await post('agents.change', { id: primaryReviewer, preset: 'reviewing', placement: 'primary' });
+      }
+    } catch (error) {
+      return { ok: false, message: 'Could not save helper jobs and routing. Please try again.', details: error?.message || String(error) };
     }
   },
   async installSkillPacks(packs) {

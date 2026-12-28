@@ -1,4 +1,5 @@
 import { closeSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 function pidAlive(pid) {
@@ -21,6 +22,34 @@ function readOwner(file) {
   }
 }
 
+function pidReused(owner) {
+  const lockStarted = Date.parse(owner.startedAt);
+  if (!Number.isFinite(lockStarted)) return false;
+  try {
+    let processStarted;
+    let tolerance = 0;
+    if (owner.pid === process.pid) {
+      processStarted = Date.now() - process.uptime() * 1000;
+      tolerance = 1000;
+    } else if (process.platform === 'win32') {
+      const output = execFileSync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `(Get-Process -Id ${owner.pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`,
+      ], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+      processStarted = Date.parse(output.trim());
+    } else {
+      const output = execFileSync('ps', ['-o', 'etimes=', '-p', String(owner.pid)], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+      const seconds = Number(output.trim());
+      if (!Number.isFinite(seconds)) return false;
+      processStarted = Date.now() - seconds * 1000;
+      tolerance = 1000;
+    }
+    return Number.isFinite(processStarted) && processStarted > lockStarted + tolerance;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Claims primary ownership of a state directory. Several instances may share
  * one state directory, but only the primary may run startup recovery
@@ -39,7 +68,7 @@ export function acquireInstanceLock(stateDirectory) {
     } catch (error) {
       if (error?.code !== 'EEXIST') break;
       const owner = readOwner(file);
-      if (owner && pidAlive(owner.pid)) break;
+      if (owner && pidAlive(owner.pid) && !pidReused(owner)) break;
       rmSync(file, { force: true });
     }
   }
