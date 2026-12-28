@@ -5,6 +5,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- The context meter drops the old figure after a window is compacted or cleared, and shows "ctx reset" until the next reply.
 - Alt+Z now zooms a terminal pane instead of blanking the workbench, and the zoom stays when the layout redraws.
 - Changing or undoing a layout no longer leaves running terminals off screen. They move into the new layout.
 - Closing the app saves conversations and closes their terminals, including when the window disappears without a clean close. A clean close now has 30 seconds to finish instead of being cut off.
