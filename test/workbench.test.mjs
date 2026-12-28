@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createWorkbench, redactExportedScrollback, stripTerminalEscapes, validateExternalUrl } from '../src/workbench.mjs';
-import { extractTerminalFileCandidate, extractTerminalUrlCandidate, normalizeTerminalCandidate, normalizeTerminalUrl } from '../public/terminal-media.mjs';
+import { extractTerminalFileCandidate, extractTerminalUrlCandidate, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl } from '../public/terminal-media.mjs';
 
 async function fixture(t) {
   const temp = resolve(tmpdir());
@@ -217,6 +217,95 @@ test('terminal filename extractor parses paths, bare names, quotes, and rejects 
   assert.equal(normalizeTerminalUrl('javascript:alert(1)'), null);
   assert.equal(normalizeTerminalUrl('file:///C:/Windows/win.ini'), null);
   assert.equal(normalizeTerminalUrl('https://user:pass@example.com/'), null);
+});
+
+test('joinWrappedTerminalRows joins hard-wrapped 2 and 3+ row URLs from any row and preserves negative and soft-wrap cases', () => {
+  const classifyAt = (rows, row, col, cols = 80) => {
+    const loc = joinWrappedTerminalRows(rows, row, col, cols);
+    const url = loc ? extractTerminalUrlCandidate(loc.line, loc.col) : null;
+    const file = !url && loc ? extractTerminalFileCandidate(loc.line, loc.col) : null;
+    return { url, file };
+  };
+
+  // 2-row hard-wrapped URL (row 2 "  31a/" previously misclassified as Explorer file path).
+  const twoRow = [
+    '  See https://github.com/Thoughtformer/jackalope/pull/78/commits/0123456789ab',
+    '  31a/',
+  ];
+  const twoRowExpected = 'https://github.com/Thoughtformer/jackalope/pull/78/commits/0123456789ab31a/';
+  assert.deepEqual(classifyAt(twoRow, 0, twoRow[0].indexOf('github')), { url: twoRowExpected, file: null });
+  assert.deepEqual(classifyAt(twoRow, 1, twoRow[1].indexOf('31a')), { url: twoRowExpected, file: null });
+  assert.deepEqual(classifyAt(twoRow, 1, 0), { url: null, file: null });
+  assert.deepEqual(classifyAt(twoRow, 0, 79), { url: null, file: null });
+
+  // 3-row hard-wrapped URL: click on row 1, middle row, and last row (plus trailing file on last row).
+  const threeRow = [
+    '  https://example.com/org/jackalope/actions/runs/12345678901234567890/job/9876',
+    '  5432109876543210/step/12/logs/artifact-download-token-0123456789abcdef012345',
+    '  6789abcdef/31a/ and edit public/pane-terminal.mjs',
+    '  afterward',
+  ];
+  const threeRowExpected = 'https://example.com/org/jackalope/actions/runs/12345678901234567890/job/98765432109876543210/step/12/logs/artifact-download-token-0123456789abcdef0123456789abcdef/31a/';
+  assert.deepEqual(classifyAt(threeRow, 0, threeRow[0].indexOf('example.com')), { url: threeRowExpected, file: null });
+  assert.deepEqual(classifyAt(threeRow, 1, threeRow[1].indexOf('step/12')), { url: threeRowExpected, file: null });
+  assert.deepEqual(classifyAt(threeRow, 2, threeRow[2].indexOf('31a/')), { url: threeRowExpected, file: null });
+  assert.deepEqual(classifyAt(threeRow, 2, threeRow[2].indexOf('pane-terminal')), { url: null, file: 'public/pane-terminal.mjs' });
+
+  // Negative: short URL followed by an indented word is not joined.
+  const shortUrlRows = [
+    '  https://example.com/docs',
+    '  overview',
+  ];
+  assert.deepEqual(classifyAt(shortUrlRows, 0, shortUrlRows[0].indexOf('example.com')), { url: 'https://example.com/docs', file: null });
+  assert.deepEqual(classifyAt(shortUrlRows, 1, shortUrlRows[1].indexOf('overview')), { url: null, file: null });
+  const wideShortRows = [
+    '  For configuration details and defaults, please consult https://example.com',
+    '  overview',
+  ];
+  assert.deepEqual(classifyAt(wideShortRows, 0, wideShortRows[0].indexOf('example.com'), 120), { url: 'https://example.com/', file: null });
+  assert.deepEqual(classifyAt(wideShortRows, 1, wideShortRows[1].indexOf('overview'), 120), { url: null, file: null });
+
+  // A long URL that stops well short of the right edge is not wrapped.
+  const longShortOfEdge = ['  https://github.com/Thoughtformer/jackalope/pull/79/files', '  public/app.mjs'];
+  assert.deepEqual(classifyAt(longShortOfEdge, 1, 6, 160), { url: null, file: 'public/app.mjs' });
+
+  // Negative: a file path row under unrelated text is still a file.
+  const fileUnderProse = [
+    '  Updated terminal right-click handling across the active workbench modules in',
+    '  public/pane-terminal.mjs',
+  ];
+  assert.deepEqual(classifyAt(fileUnderProse, 1, fileUnderProse[1].indexOf('pane-terminal')), { url: null, file: 'public/pane-terminal.mjs' });
+
+  // Negative: two separate URLs on two rows stay separate.
+  const twoSeparateUrls = [
+    '  https://github.com/Thoughtformer/jackalope/actions/runs/11111111111111111111',
+    '  https://github.com/Thoughtformer/jackalope/actions/runs/22222222222222222222',
+  ];
+  assert.deepEqual(classifyAt(twoSeparateUrls, 0, 10), {
+    url: 'https://github.com/Thoughtformer/jackalope/actions/runs/11111111111111111111',
+    file: null,
+  });
+  assert.deepEqual(classifyAt(twoSeparateUrls, 1, 10), {
+    url: 'https://github.com/Thoughtformer/jackalope/actions/runs/22222222222222222222',
+    file: null,
+  });
+
+  // Soft-wrapped lines (isWrapped: true) keep working for both URLs and spaced paths.
+  const softUrlRows = [
+    { text: 'Visit https://example.com/soft-wrapped/', isWrapped: false },
+    { text: 'middle-part/', isWrapped: true },
+    { text: 'index.html', isWrapped: true },
+  ];
+  const softExpected = 'https://example.com/soft-wrapped/middle-part/index.html';
+  assert.deepEqual(classifyAt(softUrlRows, 0, 10), { url: softExpected, file: null });
+  assert.deepEqual(classifyAt(softUrlRows, 1, 3), { url: softExpected, file: null });
+  assert.deepEqual(classifyAt(softUrlRows, 2, 2), { url: softExpected, file: null });
+
+  const softPathRows = [
+    { text: 'Saved "C:\\Projects\\open ', isWrapped: false },
+    { text: 'sorts\\my file.py"', isWrapped: true },
+  ];
+  assert.deepEqual(classifyAt(softPathRows, 1, 8), { url: null, file: 'C:\\Projects\\open sorts\\my file.py' });
 });
 
 test('validateExternalUrl and tool.resolveTerminalFile enforce strict URL and Range boundaries', async (t) => {
