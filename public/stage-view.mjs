@@ -72,6 +72,18 @@ export function summarizeTask(/** @type {any} */ task, enabled = true) {
   return say('blocked', 'fail', reasons[0] ?? 'Open it to see why.');
 }
 
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', grok: 'Grok Build', gemini: 'Gemini CLI' };
+
+/** "just now" and "4 min ago" for fresh rows; the time alone under a day heading, else the date too. */
+function rowTime(/** @type {string} */ at, underDay) {
+  const time = Date.parse(at);
+  if (!time) return 'no date';
+  const minutes = Math.floor((Date.now() - time) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  return underDay ? new Date(time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : when(at);
+}
+
 /** Which group a row belongs to, and its one line. */
 function rowState(/** @type {any} */ task, enabled) {
   const recent = Date.now() - (Date.parse(task.at) || 0) < RUNNING_WINDOW_MS;
@@ -183,20 +195,31 @@ function tasksView(root, {
     const scrolled = root.scrollTop;
     root.replaceChildren();
 
-    if (!feed) {
-      const head = el('div', '', 'activity-dialog-header');
-      head.append(el('h3', `Tasks — ${folderName}`));
-      head.append(btn('Refresh', () => void render()));
-      if (openPane) head.append(btn('Open as pane', () => { close?.(); openPane(); }));
-      head.append(btn('Close', () => close?.()));
-      root.append(head);
+    const tasks = data.tasks ?? [];
+    const rows = tasks.map((task) => ({ task, state: rowState(task, data.enabled) }));
+    const counts = (kind) => rows.filter((row) => kind === 'all' || row.state.kind === kind).length;
+    const bar = el('div', '', 'stage-bar');
+    if (!feed) bar.append(el('h3', 'Tasks'));
+    const tabs = el('div', '', 'stage-tabs');
+    for (const [kind, label] of [['all', 'All'], ['need', 'Needs you'], ['running', 'In progress'], ['done', 'Done']]) {
+      const tab = btn(`${label} ${counts(kind)}`, () => { filter = kind; void render(); }, 'stage-tab');
+      tab.ariaPressed = String(filter === kind);
+      tabs.append(tab);
     }
+    bar.append(tabs);
+    if (!feed) {
+      const actions = el('div', '', 'stage-actions');
+      actions.append(btn('Refresh', () => void render(), 'stage-tab'));
+      if (openPane) actions.append(btn('Open as pane', () => { close?.(); openPane(); }, 'stage-tab'));
+      actions.append(btn('Close', () => close?.(), 'stage-tab'));
+      bar.append(actions);
+    }
+    root.append(bar);
 
     if (!data.enabled) {
       root.append(el('p', 'Orchestration is off: gate status is not checked; approvals and skill sends are disabled.', 'stage-off-notice'));
     }
 
-    const tasks = data.tasks ?? [];
     const from = tasks.find((task) => task.moved)?.moved;
     if (from) {
       const box = el('div', '', 'stage-review');
@@ -212,16 +235,6 @@ function tasksView(root, {
       root.append(box);
     }
 
-    const rows = tasks.map((task) => ({ task, state: rowState(task, data.enabled) }));
-    const counts = (kind) => rows.filter((row) => kind === 'all' || row.state.kind === kind).length;
-    const tabs = el('div', '', 'stage-tabs');
-    for (const [kind, label] of [['all', 'All'], ['need', 'Needs you'], ['running', 'In progress'], ['done', 'Done']]) {
-      const tab = btn(`${label} ${counts(kind)}`, () => { filter = kind; void render(); }, 'stage-tab');
-      tab.ariaPressed = String(filter === kind);
-      tabs.append(tab);
-    }
-    root.append(tabs);
-
     const listSec = el('section', '', 'stage-tasks-section');
     const shown = rows.filter((row) => filter === 'all' || row.state.kind === filter);
     if (!shown.length) listSec.append(el('p', tasks.length ? 'Nothing here.' : 'No tasks in .agent/tasks or .agent/results yet.', 'stage-hint'));
@@ -234,6 +247,7 @@ function tasksView(root, {
     for (const [name, group] of groups) {
       if (!group.length) continue;
       const list = el('ul', '', 'stage-list');
+      const underDay = name !== 'Needs you' && name !== 'In progress';
       for (const { task, state } of group) {
         const item = el('li', '', `stage-item stage-tone-${state.tone}`);
         const card = fold(`task:${task.id}`, 'stage-task-card');
@@ -241,11 +255,17 @@ function tasksView(root, {
         const text = el('div', '', 'stage-task-text');
         text.append(el('strong', task.title || task.why || task.id), el('span', state.line, 'stage-line'));
         const side = el('div', '', 'stage-task-facts');
-        side.append(el('span', task.builder ?? ''), el('time', when(task.at), 'stage-when'));
+        const agent = task.builder ?? task.doneBy ?? '';
+        side.append(el('span', AGENT_NAMES[agent] ?? agent), el('time', rowTime(task.at, underDay), 'stage-when'));
         top.append(text, side);
         card.append(top);
         card.append(el('span', state.badge, `stage-badge stage-badge-${state.tone}`));
-        if (task.result?.text) card.append(el('pre', task.result.text, 'stage-findings'));
+        if (task.result?.summary) card.append(el('p', task.result.summary, 'stage-summary'));
+        if (task.result?.text) {
+          const full = fold(`result:${task.id}`, 'stage-full');
+          full.append(el('summary', 'Open result'), el('pre', task.result.text, 'stage-findings'));
+          card.append(full);
+        }
         if (task.plain) {
           card.append(el('div', `${task.id}${task.why ? ` · ${task.why}` : ''}`, 'stage-meta'));
           item.append(card);

@@ -1504,6 +1504,10 @@ const heading = (text) => redactProse(text.match(/^#\s+(?:(?:Task|Result|Researc
 const firstFact = (text) => redactProse(text.split(/\r?\n/).map((l) => l.trim().replace(/^(?:[-*>]|\d+\.)\s+/, ''))
   .find((l) => l && !/^(?:#|```|\|)/.test(l)) ?? '').replace(/[*`]/g, '').slice(0, 140);
 
+/** The first few things a result says, as plain sentences. */
+const resultSummary = (text) => redactProse(text.split(/\r?\n/).map((l) => l.trim().replace(/^(?:[-*>]|\d+\.)\s+/, ''))
+  .filter((l) => l && !/^(?:#|```|\||prompts:)/i.test(l)).slice(0, 3).join(' ')).replace(/[*`]/g, '').slice(0, 320);
+
 /** Title and result of a task, from .agent/tasks and .agent/results. */
 export function taskSummary(root, id) {
   const read = (folder) => {
@@ -1514,8 +1518,9 @@ export function taskSummary(root, id) {
   const result = read('results');
   return {
     title: heading(task?.text ?? '') || heading(result?.text ?? '') || id,
-    result: result ? { at: result.at, line: firstFact(result.text), text: redactProse(result.text.slice(0, 1500)) } : null,
+    result: result ? { at: result.at, line: firstFact(result.text), summary: resultSummary(result.text), text: redactProse(result.text.slice(0, 1500)) } : null,
     taskAt: task?.at ?? null,
+    doneBy: (taskLine(task?.text ?? '', 'Builder') || (task?.text.match(/^#.*\(Builder:\s*([\w-]+)/m)?.[1] ?? '')).split(/[\s(,]/)[0].toLowerCase(),
     why: task ? taskWhy(task.text) : '',
   };
 }
