@@ -907,6 +907,7 @@ export async function verifyGate(root, id, { runVerify = runProjectVerify, runCo
   const acceptancePassed = acceptanceRuns.every((run) => run.passed);
   record.verify = {
     passed: Boolean(res.passed && !changedDuringVerify),
+    ...(changedDuringVerify ? { changedFiles: true } : {}),
     exitCode: res.exitCode ?? (res.passed ? 0 : 1),
     command: res.command,
     output: redactOutputTail([res.output ?? '', changedDuringVerify ? 'Files changed while checks were running; run them again.' : ''].filter(Boolean).join('\n')),
@@ -1210,7 +1211,8 @@ export function checkGate(root, id, { readOnly = false } = {}) {
   if (!record.verify) {
     reasons.push('Missing verify record (run `jackalope gate verify <id>`).');
   } else {
-    if (!record.verify.passed) reasons.push(`Verify failed (exit ${record.verify.exitCode}).`);
+    if (record.verify.changedFiles) reasons.push('Files changed while checks were running; run them again.');
+    else if (!record.verify.passed) reasons.push(`Verify failed (exit ${record.verify.exitCode}).`);
     if (record.verify.diffHash !== currentDiffHash) reasons.push('Verify record is stale (diff changed since verify).');
   }
 

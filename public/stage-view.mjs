@@ -38,6 +38,7 @@ export function summarizeTask(/** @type {any} */ task, enabled = true) {
       : say(`ready${self}`, 'ready', 'Passed every check.');
   }
   if (has(/sent this back|standards check did not pass|spec check did not pass/)) return say('failed', 'fail', 'The reviewer sent it back.');
+  if (has(/^Files changed while/)) return say('out of date', 'stale', 'Files changed while it was being tested. Run the checks again.');
   if (has(/^(?:Verify failed|Frozen acceptance tests failed|Exercise command failed)/)) return say('failed', 'fail', 'Its tests failed.');
   if (task.unconfirmed?.length) return say('needs you', 'need', 'Jackalope could not confirm who did part of it.');
   if (task.ask && !task.ask.settled && task.ownedPaths?.length) return say('needs you', 'need', 'Check that the plan matches your request.');
