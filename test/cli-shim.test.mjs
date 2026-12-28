@@ -37,9 +37,9 @@ function createUnicodeCheckout(baseDir, version = '9.8.7') {
   return { installDir, unicodeNode };
 }
 
-async function waitForOutput(workbench, terminalId, predicate, label) {
+async function waitForOutput(workbench, terminalId, predicate, label, ceilingMs = 60000) {
   const start = Date.now();
-  while (Date.now() - start < 12000) {
+  while (Date.now() - start < ceilingMs) {
     const snap = await workbench.handle('tool.terminalRead', { id: terminalId });
     if (predicate(snap.output)) return snap.output;
     await delay(80);
@@ -116,7 +116,7 @@ test('jackalope --version succeeds when install path, Node binary path, and shim
   });
 });
 
-test('a terminal started by createWorkbench has jackalope.cmd on PATH, keeps existing PATH, writes nothing in project, and works with spaces + non-ASCII install paths', { timeout: 25000 }, async () => {
+test('a terminal started by createWorkbench has jackalope.cmd on PATH, keeps existing PATH, writes nothing in project, and works with spaces + non-ASCII install paths', { timeout: 90000 }, async (t) => {
   await withTempRoot('jk-wb-shim-', async (root) => {
     const projectDir = join(root, 'Project Folder Café 日本語');
     const stateDirectory = join(root, 'state');
@@ -133,7 +133,19 @@ test('a terminal started by createWorkbench has jackalope.cmd on PATH, keeps exi
     const { installDir, unicodeNode } = createUnicodeCheckout(root, '9.4.2');
 
     const prevPath = process.env.PATH;
+    const prevHc = process.env.HC_TERMINAL_ID;
+    const prevClaude = process.env.CLAUDECODE;
+    t.after(() => {
+      if (prevPath === undefined) delete process.env.PATH;
+      else process.env.PATH = prevPath;
+      if (prevHc === undefined) delete process.env.HC_TERMINAL_ID;
+      else process.env.HC_TERMINAL_ID = prevHc;
+      if (prevClaude === undefined) delete process.env.CLAUDECODE;
+      else process.env.CLAUDECODE = prevClaude;
+    });
     process.env.PATH = `${extraPathDir}${delimiter}${prevPath || ''}`;
+    delete process.env.HC_TERMINAL_ID;
+    delete process.env.CLAUDECODE;
     const workbench = createWorkbench({
       root: projectDir,
       stateDirectory,

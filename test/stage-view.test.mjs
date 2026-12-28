@@ -9,6 +9,23 @@ import { detectMattPocockSkillVersions } from '../src/skill-status.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { showStageViewDialog } from '../public/stage-view.mjs';
 
+const OUTSIDE = { ancestors: [], runHc: () => '{"terminals":[]}' };
+
+function controlEnv(t, vars) {
+  const saved = {};
+  for (const [key, value] of Object.entries(vars)) {
+    saved[key] = process.env[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
+
 function makeTempRepo(t, { enabled = true, workflow = 'engineering-loop', planner = 'claude' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'jk-stage-'));
   const root = join(dir, 'project');
@@ -90,6 +107,16 @@ test('1. detectMattPocockSkillVersions reads plugin manifests from injected home
 });
 
 test('2. stageViewGet lists only tasks with Stage lines, never records acceptance (read-only), and gateApprove requires confirmation', async (t) => {
+  for (const envCase of [
+    { HC_TERMINAL_ID: undefined, CLAUDECODE: undefined },
+    { HC_TERMINAL_ID: 't-hermetic', CLAUDECODE: '1' },
+  ]) {
+    controlEnv(t, envCase);
+    await assertStageViewReady(t);
+  }
+});
+
+async function assertStageViewReady(t) {
   const { root, stateDir, fakeHome } = makeTempRepo(t);
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
   // Task without Stage lines should be ignored
@@ -100,6 +127,7 @@ test('2. stageViewGet lists only tasks with Stage lines, never records acceptanc
     'Path: small',
     'Builder: codex',
     'Owned paths: src/**',
+    'Gate waiver: existing fixture has no frozen checks',
     'Stage: scope | done | ok',
     'Stage: build | done | ok',
     'Stage: verify | done | ok',
@@ -122,7 +150,7 @@ test('2. stageViewGet lists only tasks with Stage lines, never records acceptanc
   writeFileSync(join(root, '.agent', 'learnings.md'), '- t-ready: none\n- t-full: none\n', 'utf8');
 
   await verifyGate(root, 't-ready');
-  reviewGate(root, 't-ready', { by: 'agy', standards: 'pass', spec: 'pass' });
+  reviewGate(root, 't-ready', { by: 'agy', standards: 'pass', spec: 'pass', ...OUTSIDE });
 
   const wb = createWorkbench({ root, stateDirectory: stateDir, homeDir: fakeHome });
   t.after(() => wb.close());
@@ -148,7 +176,7 @@ test('2. stageViewGet lists only tasks with Stage lines, never records acceptanc
   const app = await wb.handle('tool.gateApprove', { id: 't-full', stage: 'spec', confirmed: true });
   assert.equal(app.ok, true);
   assert.ok(readGateRecord(root, 't-full').approvals?.spec?.at);
-});
+}
 
 test('3. stageSkillSend types /mattpocock-skills:<skill> to Claude planner pane, blocks prompted pane, offers copy-only for Codex/Antigravity, and records no evidence', async (t) => {
   // Case A: Claude planner
