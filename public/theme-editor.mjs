@@ -39,11 +39,13 @@ export function isLightColor(hex) {
   return relativeLuminance(hex) > 0.4;
 }
 
+/** @param {string} a @param {string} b */
 function colorDistance(a, b) {
   const other = oklab(b);
   return Math.hypot(...oklab(a).map((value, i) => value - other[i]));
 }
 
+/** @param {string} hex */
 function oklab(hex) {
   const [r, g, blue] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
     .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -61,12 +63,15 @@ function oklab(hex) {
  * @param {Record<string, string>} colors
  */
 export function usageRoles(colors) {
+  /** @param {string[]} names @param {(color: string) => number} score */
   const farthest = (names, score) => names.reduce((best, name) => (score(colors[name]) > score(colors[best]) ? name : best));
+  /** @param {string} color */
   const fromLow = (color) => colorDistance(color, colors.problem);
   const full = fromLow(colors.phosphor) >= 0.2 ? 'phosphor' : farthest(['phosphor', 'olive', 'attention'], fromLow);
   const mid = colors.attention !== colors[full] ? 'attention'
     : farthest(['phosphor', 'olive'], (color) => Math.min(fromLow(color), colorDistance(color, colors[full])));
   // Blue to amber goes through green, never the long way through pink and purple.
+  /** @param {string} name */
   const hue = (name) => {
     const [, a, b] = oklab(colors[name]);
     return (Math.atan2(b, a) * 180 / Math.PI + 360) % 360;
@@ -75,6 +80,7 @@ export function usageRoles(colors) {
   return { full, mid, low: 'problem', turn };
 }
 
+/** @param {Record<string, string>} colors */
 function applyUsageRoles(colors) {
   const { turn, ...roles } = usageRoles(colors);
   for (const [role, token] of Object.entries(roles)) {

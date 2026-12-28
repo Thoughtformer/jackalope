@@ -133,6 +133,11 @@ test('pane-tree: keepTerminals never drops an open terminal when the layout chan
   assert.deepEqual(ids(one), ['a', 'b', 'c']);
   assert.equal(one.children[0].active, 'a');
 
+  // A named slot stays; the running terminal joins it as the tab in front.
+  const named = keepTerminals({ id: 'g4', tabs: [{ id: 'new4', kind: 'terminal', label: 'Planner' }], active: 'new4' }, [{ ...open[0] }]);
+  assert.deepEqual(ids(named), ['new4', 'a']);
+  assert.equal(named.active, 'a');
+
   // No terminal pane in the new layout, and "Clear all panes".
   assert.deepEqual(ids(keepTerminals({ id: 'f', kind: 'files' }, [...open])), ['a', 'b', 'c']);
   assert.deepEqual(ids(keepTerminals({ id: 'e', kind: 'empty' }, [...open])), ['a', 'b', 'c']);

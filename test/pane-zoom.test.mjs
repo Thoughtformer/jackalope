@@ -36,21 +36,27 @@ test('live browser: Alt+Z fills the workbench with a tabbed terminal and survive
     });
   })()`;
 
+  const zoomed = 'document.getElementById("workbench-panes").classList.contains("pane-zoomed-active")';
+  const terminals = 'document.querySelectorAll(".workbench-pane[data-kind=terminal]").length';
+
   await press({ key: 'z', code: 'KeyZ', altKey: true });
   await wait(filled, 'zoomed terminal is visible and fills the workbench');
+  const before = await evaluate(terminals);
   await press({ key: 't', code: 'KeyT', ctrlKey: true });
-  await wait('document.querySelectorAll(".workbench-pane[data-kind=terminal]").length > 1', 'second terminal');
+  await wait(`${terminals} > ${before}`, 'second terminal');
   await wait(filled, 'a terminal still fills the workbench after the redraw');
 
-  const zoomed = 'document.getElementById("workbench-panes").classList.contains("pane-zoomed-active")';
-  const empties = 'document.querySelectorAll("#workbench-panes .workbench-pane[data-kind=empty]").length';
+  // A loaded layout leaves the zoom, and its focus rests on the split rather than a pane.
+  await evaluate(`fetch('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    action: 'tool.savedLayoutSave', name: 'Zoom proof', layout: { direction: 'right', ratio: 50, children: [{ id: 'z1', kind: 'terminal' }, { id: 'z2', kind: 'files' }] },
+  }) })`);
+  await evaluate('document.querySelector(".workbench-pane[data-kind=terminal]").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 300, clientY: 200 }))');
+  await wait('!document.querySelector(".pane-menu")?.hidden', 'pane menu');
+  await evaluate('[...document.querySelectorAll(".pane-menu button")].find((b) => b.textContent.startsWith("Load Layout")).click()');
+  await wait('[...document.querySelectorAll(".pane-submenu button")].some((b) => b.textContent.includes("Zoom proof"))', 'saved layout listed');
+  await evaluate('[...document.querySelectorAll(".pane-submenu button")].find((b) => b.textContent.includes("Zoom proof")).click()');
+  await evaluate('[...document.querySelectorAll("dialog[open] button")].find((b) => /load|yes|replace|continue/i.test(b.textContent))?.click()');
+  await wait(`!${zoomed}`, 'loading a layout leaves the zoom so no terminal is hidden');
   await press({ key: 'z', code: 'KeyZ', altKey: true });
-  await press({ key: 'p', code: 'KeyP', ctrlKey: true });
-  await wait(`${empties} === 1`, 'empty pane added');
-  await press({ key: 'z', code: 'KeyZ', ctrlKey: true });
-  await wait(`${empties} === 0`, 'empty pane undone');
-  await press({ key: 'z', code: 'KeyZ', altKey: true });
-  await wait(zoomed, 'zoomed again');
-  await press({ key: 'y', code: 'KeyY', ctrlKey: true });
-  await wait(`${empties} === 1 && !${zoomed}`, 'redo leaves the zoom so no terminal is hidden');
+  await wait(filled, 'Alt+Z still zooms a terminal after a layout was loaded');
 });

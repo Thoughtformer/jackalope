@@ -235,7 +235,9 @@ test('all 7 starter layouts render without errors or horizontal overflow at 900p
       })()`);
       await wait('!document.querySelector(".pane-menu")?.hidden', 'pane menu for clear');
       await evaluate(`Array.from(document.querySelectorAll('.pane-menu button')).find((b) => b.textContent === 'Clear all panes').click()`);
-      await wait('Boolean(document.querySelector(".workbench-pane[data-kind=empty]"))', 'cleared to empty pane');
+      // A running shell is kept, so what is left is an empty pane or the kept terminals and nothing else.
+      await wait(`(() => { const kinds = Array.from(document.querySelectorAll('#workbench-panes .workbench-pane')).map((p) => p.dataset.kind);
+        return kinds.length > 0 && kinds.every((kind) => kind === 'empty' || kind === 'terminal'); })()`, 'cleared to an empty pane or running terminals');
 
       // Reset to flow-state -> restores flow-state panes
       await evaluate(`(() => {

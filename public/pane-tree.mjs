@@ -410,7 +410,8 @@ export function keepTerminals(next, kept) {
   });
   const moving = kept.filter((pane) => !present.has(pane.id));
   if (!moving.length) return next;
-  const open = slots.filter((slot) => !kept.some((pane) => pane.id === slot.id));
+  // A named slot such as Planner is part of the layout, so a running terminal never replaces it.
+  const open = slots.filter((slot) => !slot.label && !kept.some((pane) => pane.id === slot.id));
   let last = slots.at(-1);
   for (const slot of open) {
     const pane = moving.shift();
@@ -425,7 +426,10 @@ export function keepTerminals(next, kept) {
   if (!moving.length) return next;
   for (const pane of moving) delete pane.linkGroup;
   if (last) {
-    groupFor(last, next)?.tabs?.push(...moving);
+    const group = groupFor(last, next);
+    group?.tabs?.push(...moving);
+    // Show a terminal that would otherwise sit behind an empty slot.
+    if (group && !group.tabs?.some((pane) => kept.includes(pane) && pane.id === group.active)) group.active = moving[0].id;
     return next;
   }
   const added = { id: crypto.randomUUID(), tabs: moving, active: moving[0].id };
