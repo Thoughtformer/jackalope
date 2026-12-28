@@ -56,3 +56,31 @@ test('live browser: four questions, then the chosen layout with no agent started
   assert.equal(await evaluate('localStorage.getItem("jackalope-setup-choice")'), 'completed');
   assert.equal(errors.length, 0, JSON.stringify(errors));
 });
+
+test('live browser: skipping setup leaves a next step that reopens it', { skip: process.platform !== 'win32' }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'jackalope-skip-'));
+  await mkdir(join(directory, 'ws'));
+  const runtime = await startWorkspace({
+    port: 0, workspaceRoot: join(directory, 'ws'), stateDirectory: join(directory, 'state'),
+    adapters: { discoverProviders: async () => [], runProvider: async () => ({ ok: true, text: '', exitCode: 0, usage: {} }) },
+  });
+  const browser = await browserSession(join(directory, 'edge'));
+  t.after(async () => {
+    await browser.close();
+    await runtime.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+  });
+  const { cdp, evaluate, wait, errors } = browser;
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+  await cdp('Page.navigate', { url: runtime.bootstrapUrl });
+  await wait('document.getElementById("first-run-dialog")?.open === true', 'first run opened');
+  await evaluate('document.getElementById("first-run-skip").click()');
+  await wait('Boolean(document.getElementById("skipped-next-step"))', 'next step shown');
+  // The open button follows the agent check, which finds nothing on a machine without agents.
+  await wait('Boolean(document.getElementById("skipped-open-agent"))', 'open button').catch(() => {});
+  await mkdir(resolve('.agent/design/first-run-built'), { recursive: true });
+  await writeFile(resolve('.agent/design/first-run-built/5-skipped.png'), Buffer.from((await cdp('Page.captureScreenshot', {})).data, 'base64'));
+  await evaluate('document.getElementById("skipped-finish-setup").click()');
+  await wait('document.getElementById("first-run-dialog").open === true', 'setup reopened');
+  assert.equal(errors.length, 0, JSON.stringify(errors));
+});

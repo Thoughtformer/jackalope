@@ -5,7 +5,7 @@ import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController, providerAlertAgentId } from './alerts.mjs';
 import { createInfoPopover, showInstallGitDialog, workflowRequirementsDialog } from './agent-dialogs.mjs';
-import { createFirstRun } from './first-run.mjs';
+import { createFirstRun, showSkippedNextStep } from './first-run.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
 import { NO_AGENT_DETECTED_NOTE, hasDetectedAgent } from './guided-setup-logic.mjs';
 import { measureChromeRects } from './window-chrome.mjs';
@@ -2607,14 +2607,25 @@ const setupActions = {
   },
 };
 const guidedSetup = createGuidedSetup(setupActions);
+async function agentChoices() {
+  const [listRes, catalogRes] = await Promise.all([
+    post('agents.list').catch(() => ({ agents: [] })),
+    post('agents.catalog').catch(() => ({ entries: [] })),
+  ]);
+  return [...(listRes?.agents ?? []), ...(catalogRes?.entries ?? [])];
+}
+const offerNextStep = () => showSkippedNextStep({
+  loadHelpers: agentChoices,
+  hasAgent: () => workbenchPanes.getOpenAgentTerminals().length > 0,
+  openAgents: (agents) => workbenchPanes.openAgentTabs(agents, { waitReady: false }),
+  reopen: () => firstRun.open(),
+});
 const firstRun = createFirstRun({
   ...setupActions,
-  async loadHelpers() {
-    const [listRes, catalogRes] = await Promise.all([
-      post('agents.list').catch(() => ({ agents: [] })),
-      post('agents.catalog').catch(() => ({ entries: [] })),
-    ]);
-    return [...(listRes?.agents ?? []), ...(catalogRes?.entries ?? [])];
+  loadHelpers: agentChoices,
+  onComplete: (status) => {
+    setupActions.onComplete(status);
+    if (status === 'skipped') void offerNextStep();
   },
   canPickFolder: Boolean(native),
   openFolder: () => workbenchPanes.openFolder(),
@@ -3843,6 +3854,7 @@ async function checkFirstRunWelcome(prefs) {
       storedSeen = localStorage.getItem('jackalope-welcome-seen');
       storedChoice = localStorage.getItem('jackalope-setup-choice');
     } catch {}
+    if (storedChoice === 'skipped') void offerNextStep();
     const seen = prefs?.welcomeSeenVersion || storedSeen;
     if (seen === docVersion || storedChoice === 'skipped' || storedChoice === 'completed') return;
     const show = () => firstRun.open();
