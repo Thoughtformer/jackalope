@@ -92,7 +92,8 @@ test('every config example in docs/AGENT-HANDBOOK.md parses cleanly with real pa
 test('every repo path, CLI command, control action, workbench tool, and error code in AGENT-HANDBOOK.md exists', async () => {
   const md = await fs.readFile(HANDBOOK_PATH, 'utf8');
   const controlSrc = await fs.readFile(path.join(REPO_ROOT, 'src/control.mjs'), 'utf8');
-  const workbenchSrc = await fs.readFile(path.join(REPO_ROOT, 'src/workbench.mjs'), 'utf8');
+  const workbenchFiles = (await fs.readdir(path.join(REPO_ROOT, 'src'))).filter((name) => /^workbench.*\.mjs$/.test(name));
+  const workbenchSrc = (await Promise.all(workbenchFiles.map((name) => fs.readFile(path.join(REPO_ROOT, 'src', name), 'utf8')))).join('\n');
   const gitWsSrc = await fs.readFile(path.join(REPO_ROOT, 'src/git-workspace.mjs'), 'utf8');
   const cliSrc = await fs.readFile(path.join(REPO_ROOT, 'bin/jackalope.mjs'), 'utf8');
   const muxCliSrc = await fs.readFile(path.join(REPO_ROOT, 'src/mux/cli.mjs'), 'utf8');

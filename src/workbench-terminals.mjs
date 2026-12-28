@@ -1,0 +1,253 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
+import { ensureCliShim, powershellTerminalBootstrap, prependPathEnv } from './cli-shim.mjs';
+import { isAutoApproveAvailable, isValidConversationId, loadTrustedRegistry } from './agent-registry.mjs';
+import { appendActivity } from './activity-record.mjs';
+import { profileVersion } from './project-team.mjs';
+import { predictableTerminalName } from './workflow-requirements.mjs';
+import { windows, validId, fault } from './workbench-common.mjs';
+import { scoped } from './scoped-path.mjs';
+import { sessionLog, terminalState, findAdoptableTerminal, startHerdrTerminal, adoptHerdrTerminal, sanitizedEnv, startPipeTerminal } from './terminal-backends.mjs';
+
+export function createTerminalActions(context) {
+  const { validateTerminalSize, agentRegistry, rangeRoot, stateDirectory, getProjectSettings, sessions, listCapturedConversationIds, buildAgentLaunchLine, appRoot, cliNodePath, cliShimBaseDir, startTerminal, persistConversationsToSavedLayout, isClosing, prepareTeamFiles, sendRoleToSession, pendingTerminals, item, resolveSessionConversation, redactExportedScrollback, keyBytes } = context;
+  return {
+    'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28, agent, terminalName, approvalMode, paneId, conversationId, resumeConversation = false }) => {
+      validateTerminalSize(cols, rows);
+      if (resume !== undefined && (typeof resume !== 'string' || resume.length > 4096 || !agentRegistry.matchesResume(resume))) throw fault(400, 'Invalid resume command.');
+      if (conversationId !== undefined && conversationId !== null && resumeConversation !== true) {
+        throw fault(400, 'Resume requires resumeConversation.');
+      }
+      const isResuming = resumeConversation === true;
+      if (isResuming && !isValidConversationId(conversationId)) throw fault(400, 'Invalid conversation id.');
+      const safePaneId = validId(paneId) ? paneId : null;
+
+      const folder = scoped(rangeRoot(rangeId), path);
+      if (!folder.stat.isDirectory()) throw fault(400, 'Choose a terminal folder.');
+
+      let manifest = null;
+      let effectiveMode = 'ask';
+      let resolvedName = typeof terminalName === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(terminalName) ? terminalName : undefined;
+      if (agent !== undefined && agent !== null && agent !== '') {
+        const reg = loadTrustedRegistry({ stateDir: stateDirectory });
+        const normalizedId = String(agent).trim().toLowerCase();
+        manifest = reg.byId.get(normalizedId);
+        if (!manifest || manifest.source === 'project') throw fault(400, `Unknown or untrusted agent: ${agent}`);
+        const settings = getProjectSettings(folder.path);
+        const requestedMode = approvalMode ?? settings.approvalModes?.[normalizedId] ?? 'ask';
+        effectiveMode = requestedMode === 'auto' && isAutoApproveAvailable(manifest) ? 'auto' : 'ask';
+        if (!resolvedName) {
+          const activeNames = new Set([...sessions.values()].filter((s) => s.active && s.terminalName).map((s) => s.terminalName));
+          resolvedName = predictableTerminalName(folder.path, normalizedId, activeNames);
+        }
+      }
+      if (isResuming) {
+        if (!manifest?.session) throw fault(400, 'This agent does not support conversation resume.');
+        if ([...sessions.values()].some((s) => s.active && s.conversation?.id === conversationId)) {
+          throw fault(409, 'This conversation is already open in another terminal.');
+        }
+      }
+
+      let initialConversation = null;
+      let captureTracker = null;
+      if (manifest?.session) {
+        if (isResuming) {
+          initialConversation = { agentId: manifest.id, id: conversationId, approvalMode: effectiveMode };
+        } else if (manifest.session.strategy === 'assign') {
+          initialConversation = { agentId: manifest.id, id: randomUUID(), approvalMode: effectiveMode };
+        } else if (manifest.session.strategy === 'codex-jsonl') {
+          captureTracker = {
+            strategy: manifest.session.strategy,
+            preExisting: new Set(listCapturedConversationIds(manifest.session.strategy, folder.path, Date.now() - 15000)),
+          };
+        }
+      }
+      const launchLine = manifest
+        ? buildAgentLaunchLine(manifest, effectiveMode, {
+          conversationId: initialConversation?.id ?? null,
+          resumeConversation: isResuming,
+        })
+        : null;
+
+      const shim = ensureCliShim({
+        ...(appRoot ? { appRoot } : {}),
+        ...(cliNodePath ? { nodePath: cliNodePath } : {}),
+        ...(cliShimBaseDir ? { baseDir: cliShimBaseDir } : {}),
+        projectRoot: folder.path,
+      });
+      const baseEnv = sanitizedEnv();
+      const terminalEnv = prependPathEnv(baseEnv, shim.shimDir);
+      delete terminalEnv.NoDefaultCurrentDirectoryInExePath; // protects the app itself, not the user's own shell
+      const currentPath = baseEnv[Object.keys(baseEnv).find((k) => k.toLowerCase() === 'path') ?? 'PATH'] ?? '';
+      const posixShell = process.env.SHELL && isAbsolute(process.env.SHELL) && existsSync(process.env.SHELL) ? process.env.SHELL : '/bin/sh';
+      const shell = windows ? 'pwsh.exe' : posixShell;
+      const args = windows ? ['-NoLogo', '-NoProfile'] : [];
+      const interactiveArgs = windows
+        ? [...args, '-NoExit', '-Command', powershellTerminalBootstrap(shim.shimDir, { basePath: currentPath, disablePredictions: predictions === false })]
+        : args;
+      const herdrShell = !windows && existsSync('/usr/bin/env') ? '/usr/bin/env' : shell;
+      const herdrArgs = !windows && herdrShell === '/usr/bin/env'
+        ? [`PATH=${terminalEnv.PATH ?? shim.shimDir}`, shell, ...interactiveArgs]
+        : interactiveArgs;
+      const log = sessionLog(true);
+      const starting = (async () => {
+        const session = startTerminal
+          ? await startTerminal({ cwd: folder.path, shell, args: interactiveArgs, env: terminalEnv, shimDir: shim.shimDir, log, cols, rows, terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode })
+          : await startHerdrTerminal(folder.path, herdrShell, herdrArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode }).catch(() =>
+            startPipeTerminal(folder.path, shell, args, log, terminalEnv));
+        const id = randomUUID();
+        sessions.set(id, Object.assign(session, {
+          id,
+          rangeId,
+          paneId: safePaneId,
+          projectRoot: folder.path,
+          path: folder.display,
+          shell,
+          agent: manifest?.id,
+          terminalName: resolvedName,
+          approvalMode: effectiveMode,
+          conversation: initialConversation,
+          captureTracker,
+          startedAt: Date.now(),
+          lastInputAt: 0,
+          profileVersion: profileVersion(folder.path),
+        }));
+        if (initialConversation && safePaneId) {
+          persistConversationsToSavedLayout([session]);
+        }
+        if (manifest && !isClosing() && session.active) {
+          prepareTeamFiles(folder.path);
+          session.input(`${launchLine}\r`);
+          if (!isResuming) {
+            try { sendRoleToSession(session); } catch {}
+          } else {
+            session.profileVersion = profileVersion(folder.path);
+          }
+        } else if (resume && !isClosing() && session.active) {
+          session.input(resume);
+        }
+        try {
+          appendActivity(folder.path, {
+            agentId: manifest?.id ?? '',
+            paneName: resolvedName ?? '',
+            eventType: 'terminal.opened',
+            detail: manifest
+              ? `${isResuming ? 'Resumed' : 'Opened'} ${manifest.label} terminal (${effectiveMode === 'auto' ? 'Auto-approve' : 'Ask me'})`
+              : 'Opened shell terminal',
+          });
+        } catch {}
+        return {
+          id,
+          path: folder.display,
+          shell,
+          agent: manifest?.id ?? null,
+          terminalName: resolvedName ?? null,
+          approvalMode: effectiveMode,
+          transport: session.transport,
+          format: session.format,
+          state: 'idle',
+          terminalRef: session.name ?? null,
+          conversation: session.conversation ?? null,
+        };
+      })();
+      pendingTerminals.add(starting);
+      try { return await starting; }
+      finally { pendingTerminals.delete(starting); }
+    },
+
+    // Reattach a pane to a terminal that outlived the window that started it (crash or force-quit).
+    'tool.terminalAdopt': async ({ rangeId, terminalRef, cols = 100, rows = 28 }) => {
+      validateTerminalSize(cols, rows);
+      const root = rangeRoot(rangeId);
+      if ([...sessions.values()].some((s) => s.active && s.name === terminalRef)) throw fault(409, 'This terminal is already open.');
+      const record = await findAdoptableTerminal(terminalRef, root);
+      if (!record) throw fault(404, 'There is no terminal to reattach.');
+      const starting = (async () => {
+        const session = await adoptHerdrTerminal(record, sessionLog(true), cols, rows).catch(() => null);
+        if (!session) throw fault(409, 'This terminal could not be reattached.');
+        const labelled = session.labels?.jk_agent;
+        const manifest = typeof labelled === 'string' ? loadTrustedRegistry({ stateDir: stateDirectory }).byId.get(labelled) : null;
+        const agent = manifest && manifest.source !== 'project' ? manifest.id : undefined;
+        const approvalMode = session.labels?.jk_mode === 'auto' ? 'auto' : 'ask';
+        const id = randomUUID();
+        sessions.set(id, Object.assign(session, {
+          id, rangeId, projectRoot: root, path: '', shell: record.argv?.[0] ?? (windows ? 'pwsh.exe' : '/bin/sh'),
+          agent, terminalName: undefined, approvalMode, lastInputAt: 0, profileVersion: profileVersion(root),
+        }));
+        try {
+          appendActivity(root, { agentId: agent ?? '', paneName: '', eventType: 'terminal.opened', detail: 'Reattached to a terminal that kept running after the window closed' });
+        } catch {}
+        return {
+          id, path: '', shell: session.shell, agent: agent ?? null, terminalName: null, approvalMode,
+          transport: session.transport, format: session.format, state: 'idle', terminalRef: session.name, adopted: true,
+        };
+      })();
+      pendingTerminals.add(starting);
+      try { return await starting; }
+      finally { pendingTerminals.delete(starting); }
+    },
+
+    'tool.terminalList': () => [...sessions.values()].map((session) =>
+      ({ id: session.id, path: session.path, shell: session.shell, active: session.active, transport: session.transport, format: session.format, state: terminalState(session),
+        agent: session.agent ?? null, terminalName: session.terminalName ?? null,
+        settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) })),
+    'tool.terminalRead': ({ id, offset, tail }) => {
+      const session = item(sessions, id, 'Terminal');
+      const conversation = resolveSessionConversation(session);
+      return { ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)), active: session.active, format: session.format, state: terminalState(session), lastOutputAt: session.log.lastOutputAt, resume: session.log.resume, conversation, settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) };
+    },
+    'tool.terminalExport': ({ id, rangeId }) => {
+      rangeRoot(rangeId);
+      const session = item(sessions, id, 'Terminal');
+      if (rangeId !== undefined && session.rangeId !== undefined && rangeId !== session.rangeId) {
+        throw fault(404, 'Terminal is not in this Range.');
+      }
+      return redactExportedScrollback(session.log.tail(512 * 1024));
+    },
+    'tool.terminalInput': ({ id, text, submit = false }) => {
+      const session = item(sessions, id, 'Terminal');
+      if (!session.active) throw fault(409, 'Terminal is stopped.');
+      if (typeof text !== 'string' || Buffer.byteLength(text) > 16384) throw fault(400, 'Terminal input is limited to 16 KiB.');
+      session.lastInputAt = Date.now();
+      session.input(text + (submit ? '\r' : ''));
+      return { sent: true };
+    },
+    'tool.terminalKeys': ({ id, keys }) => {
+      const session = item(sessions, id, 'Terminal');
+      if (!session.active) throw fault(409, 'Terminal is stopped.');
+      if (!Array.isArray(keys) || keys.length > 16 || !keys.every((key) => keyBytes.has(key))) throw fault(400, 'Invalid terminal keys.');
+      if (session.transport !== 'herdr' && keys.some((key) => key !== 'enter')) throw fault(409, 'This shell supports submitted commands only.');
+      session.lastInputAt = Date.now();
+      session.input(keys.map((key) => keyBytes.get(key)).join(''));
+      return { sent: true };
+    },
+    'tool.terminalResize': ({ id, cols, rows }) => {
+      const session = item(sessions, id, 'Terminal');
+      if (!session.active) throw fault(409, 'Terminal is stopped.');
+      validateTerminalSize(cols, rows);
+      session.resize(cols, rows);
+      return { cols, rows };
+    },
+    'tool.terminalStop': async ({ id, rangeId }) => {
+      const session = sessions.get(id);
+      if (session && rangeId !== undefined && session.rangeId !== undefined && rangeId !== session.rangeId) throw fault(404, 'Terminal is not in this Range.');
+      if (session) {
+        resolveSessionConversation(session);
+        if (session.conversation) persistConversationsToSavedLayout([session]);
+        await session.stop();
+        sessions.delete(id);
+        try {
+          appendActivity(session.projectRoot || rangeRoot(rangeId), {
+            agentId: session.agent ?? '',
+            paneName: session.terminalName ?? '',
+            eventType: 'terminal.closed',
+            detail: session.agent ? `Closed ${session.agent} terminal` : 'Closed shell terminal',
+          });
+        } catch {}
+      }
+      return { stopped: true };
+    },
+
+  };
+}
