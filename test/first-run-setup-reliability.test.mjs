@@ -354,6 +354,6 @@ test('ui-tools.mjs auto-creates a chat panel when autoCreate is true and layout 
   assert.match(uiTools, /attachChatAccountToExistingPane\(id,\s*\{\s*autoCreate\s*=\s*false\s*\}\s*=\s*\{\}\)/);
   assert.ok(uiTools.includes("const created = newPane('chat');"));
   assert.ok(uiTools.includes('addPane(created);'));
-  const appMjs = await fs.readFile(path.resolve('public', 'app.mjs'), 'utf8');
+  const appMjs = await fs.readFile(path.resolve('public', 'app-setup.mjs'), 'utf8');
   assert.ok(appMjs.includes('autoCreatePane: true'));
 });

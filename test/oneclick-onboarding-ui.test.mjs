@@ -8,13 +8,14 @@ import { runInNewContext } from 'node:vm';
 import { startWorkspace } from '../src/server.mjs';
 import { loadAllocation } from '../src/allocation-config.mjs';
 
-const appSource = readFileSyncSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
+const domSource = readFileSyncSync(new URL('../public/app-dom.mjs', import.meta.url), 'utf8');
+const onboardingSource = readFileSyncSync(new URL('../public/app-onboarding-ui.mjs', import.meta.url), 'utf8');
 
-function extractBlock(startMarker, endMarker) {
-  const start = appSource.indexOf(startMarker);
-  const end = appSource.indexOf(endMarker, start);
+function extractBlock(source, startMarker, endMarker) {
+  const start = source.indexOf(startMarker);
+  const end = source.indexOf(endMarker, start);
   assert.ok(start >= 0 && end > start, `Could not extract block ${startMarker}..${endMarker}`);
-  return appSource.slice(start, end);
+  return source.slice(start, end);
 }
 
 class StubTextNode {
@@ -118,9 +119,9 @@ function mountUi({ post, tell = () => {}, showView = () => {}, onAgentsChanged =
     Promise,
   };
   const factory = runInNewContext([
-    extractBlock('function item(', 'function setContent('),
-    extractBlock('function allowedUrl(', 'async function getJson('),
-    extractBlock('function createAgentOnboardingUi(', 'async function checkFirstRunWelcome('),
+    extractBlock(domSource, 'function item(', 'function setContent('),
+    extractBlock(domSource, 'function allowedUrl(', 'export {'),
+    extractBlock(onboardingSource, 'function createAgentOnboardingUi(', 'export {'),
     'createAgentOnboardingUi',
   ].join('\n'), context);
 

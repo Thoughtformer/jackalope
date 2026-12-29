@@ -7,7 +7,7 @@ const REPO_ROOT = path.resolve('.');
 
 test('Welcome dialog choice buttons share an identical neutral class list, have no primary/autofocus, and focus lands on dialog container', async () => {
   const html = await fs.readFile(path.join(REPO_ROOT, 'public/index.html'), 'utf8');
-  const appJs = await fs.readFile(path.join(REPO_ROOT, 'public/app.mjs'), 'utf8');
+  const appJs = await fs.readFile(path.join(REPO_ROOT, 'public/app-about.mjs'), 'utf8');
   const css = await fs.readFile(path.join(REPO_ROOT, 'public/style.css'), 'utf8');
 
   const dialogMatch = /<dialog\s+id="welcome-dialog"([^>]*)>([\s\S]*?)<\/dialog>/i.exec(html);
