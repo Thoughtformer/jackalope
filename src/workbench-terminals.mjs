@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { sessionFeed } from './session-feed.mjs';
+import { resolveAgyConversation } from './session-conversation.mjs';
 import { existsSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { CONTEXT_AGENTS, CONTEXT_FILE_ENV, contextLaunchArgs, inspectGrokStatusLine, readCodexContext, readContextSnapshot, setGrokStatusLine } from './context-usage.mjs';
@@ -266,6 +268,30 @@ export function createTerminalActions(context) {
     'tool.terminalRead': ({ id, offset, tail }) => {
       const session = item(sessions, id, 'Terminal');
       return readSession(session, { offset, tail });
+    },
+    'tool.sessionFeed': ({ id }) => {
+      const session = item(sessions, id, 'Terminal');
+      const agent = session.contextAgent ?? session.agent;
+      let conversation = resolveSessionConversation(session, { throttled: true });
+      if (!conversation?.id && (agent === 'agy' || agent === 'antigravity')) {
+        const agyId = resolveAgyConversation({
+          projectRoot: session.projectRoot,
+          shellPid: session.shellPid,
+          ...(context.homeDir ? { home: context.homeDir } : {}),
+        });
+        if (agyId) conversation = { agentId: 'agy', id: agyId };
+      }
+      const bullets = sessionFeed(agent, conversation?.id, {
+        ...(context.homeDir ? { home: context.homeDir } : {}),
+        workspace: session.projectRoot,
+      });
+      const reason = bullets.length ? null
+        : /muse/i.test(agent ?? '') ? 'No session record is available for this agent yet.'
+        : (agent === 'agy' || agent === 'antigravity') && !conversation?.id
+          ? 'Antigravity conversation is only attached when the workspace and live process both match.'
+          : agent === 'grok' && conversation?.id ? 'Grok session format could not be decoded.'
+          : !conversation?.id ? 'No conversation ID is available for this terminal.' : null;
+      return { bullets, reason };
     },
     'tool.terminalWait': ({ reads, waitMs = 500 }) => {
       if (!Array.isArray(reads) || reads.length > 256) throw fault(400, 'Invalid terminal wait list.');

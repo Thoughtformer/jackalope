@@ -14,6 +14,7 @@ import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt
   shouldAlertNeedsYou,
 } from './pane-terminal-detect.mjs';
 import { defaultTerminalFeed } from './terminal-feed.mjs';
+import { mountPaneSummary } from './pane-summary.mjs';
 
 /** @param {boolean} ok */
 function noteJackalopeContact(ok) {
@@ -243,8 +244,10 @@ export function mountTerminalPane({
     terminal?.dispose();
     terminal = undefined;
     empty.hidden = false;
+    stage.hidden = true;
     output.hidden = true;
     limited.hidden = true;
+    summary.reset();
     agentHint = undefined;
     if (pane.conversation?.agentId && !pane.startedAgent) {
       pane.startedAgent = pane.conversation.agentId;
@@ -269,6 +272,7 @@ export function mountTerminalPane({
     let session;
     empty.hidden = true;
     resumeBtn.hidden = true;
+    stage.hidden = false;
     output.hidden = false;
     attach();
     try {
@@ -329,6 +333,7 @@ export function mountTerminalPane({
     if (isAdopt) leaf.adopting = false;
     renderAgent(leaf);
     renderDogies();
+    summary.sync();
     store();
     queueResize();
     syncFeed();
@@ -405,7 +410,23 @@ export function mountTerminalPane({
       if (!disposed && !pane.session) void safe(start)();
     });
   }
+  const stage = element('div', '', 'pane-terminal-stage');
+  stage.hidden = true;
   output.hidden = true;
+  stage.append(output);
+  const summary = mountPaneSummary({
+    section,
+    stage,
+    output,
+    pane,
+    leaf,
+    element,
+    post,
+    tell,
+    getAgent: () => (pane.session ? (terminalAgents.get(pane.session)?.agent || startedAgent) : undefined),
+    getTerminal: () => terminal,
+    getCellSize: () => terminal?._core?._renderService?.dimensions?.css?.cell,
+  });
   const mediaStrip = element('div', '', 'terminal-media-strip');
   const mediaItems = element('div', '', 'terminal-media-items');
   const clearMedia = button('×', () => {
@@ -472,7 +493,7 @@ export function mountTerminalPane({
     try { await post('tool.teamSync', { rangeId }); staleBadge.hidden = true; } catch (error) { tell(error instanceof Error ? error.message : String(error), true); }
   }));
   staleBadge.hidden = true;
-  section.append(limited, roleNotice, staleBadge, empty, output, mediaStrip);
+  section.append(limited, roleNotice, staleBadge, empty, stage, mediaStrip);
   /** @param {any} result @param {string} id */
   function processResult(result, id) {
     if (disposed || pane.session !== id || !terminal) return;
@@ -481,6 +502,7 @@ export function mountTerminalPane({
       scanTerminalImages(result.output);
       terminal.write(result.output, () => {
         if (!firstOutput && pane.session === id) { firstOutput = true; leaf.updateRole(); queueResize(); }
+        summary.onOutput();
       });
     }
     staleBadge.hidden = !result.settingsStale;
@@ -635,6 +657,8 @@ export function mountTerminalPane({
         });
       }, 120);
     }
+    summary.sync();
+    summary.syncLayout();
     return { cols, rows };
   }
   function attach() {
@@ -654,6 +678,7 @@ export function mountTerminalPane({
     shellSize = undefined;
     empty.hidden = true;
     resumeBtn.hidden = true;
+    stage.hidden = false;
     output.hidden = false;
     const piped = pane.transport === 'pipe';
     limited.hidden = !piped;
@@ -704,6 +729,7 @@ export function mountTerminalPane({
         }
       }
       trackCommand(text);
+      summary.onTerminalInput();
       renderAgent(leaf);
       renderDogies();
       inputQueue = inputQueue.then(async () => {
@@ -746,6 +772,7 @@ export function mountTerminalPane({
     if (pane.session) safe(() => post('tool.terminalAgent', { id: pane.session, agent: agent ?? null }))();
     renderAgent(leaf);
     renderDogies();
+    summary.sync();
   }
   /** @param {string} text */
   function trackCommand(text) {
@@ -842,9 +869,11 @@ export function mountTerminalPane({
         previous: { attention: state.attention, seen: state.seen, acknowledgedKey: state.acknowledgedKey },
       });
       const wasAttention = state.attention;
+      const wasSeen = state.seen;
       state.attention = next.attention;
       state.seen = next.seen;
       state.acknowledgedKey = next.acknowledgedKey;
+      if (wasAttention !== next.attention || wasSeen !== next.seen) renderAgent(leaf);
       if (next.attention && fullScreenTail !== clearedPrompt) {
         if (!wasAttention && shouldAlertNeedsYou({ now: Date.now(), alertedAt: state.alertedAt ?? 0, lastInputAt: state.lastInputAt ?? 0 })) {
           state.alertedAt = Date.now();
@@ -936,6 +965,8 @@ export function mountTerminalPane({
     return loc ? extractTerminalFileCandidate(loc.line, loc.col) : null;
   }
   leaf.contextActions = (/** @type {MouseEvent} */ event) => {
+    const summaryActions = summary.contextActions(event);
+    if (summaryActions.length) return summaryActions;
     const url = urlCandidateAtEvent(event);
     if (url) {
       let host = url;
@@ -996,5 +1027,5 @@ export function mountTerminalPane({
   leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;
   leaf.resize = queueResize;
   document.fonts.ready.then(() => { if (!disposed) queueResize(); });
-  return () => { disposed = true; feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
+  return () => { disposed = true; summary.dispose(); feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
 }

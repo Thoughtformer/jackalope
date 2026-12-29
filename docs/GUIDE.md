@@ -361,6 +361,8 @@ Each bar is one solid color taken from the selected theme: the accent while ther
 - Codex: read from its session log.
 - Grok Build: click the meter and choose **Turn on for Grok**, which adds a status line to `~/.grok/config.toml`, then restart Grok.
 
+**Live | Summary view.** Every terminal where an agent is running—across tabs, splits, zoomed panes, and plain shells where you started an agent by hand—has a **Live | Summary** switch in its header (a shell with no agent has none). **Live** is the default and choice is per pane. **Summary** fills the pane with a plain monospace list of one-line bullets in plain English (completed tasks, files changed, commands, and test results, oldest at the top and newest at the bottom) with a dot in each agent's colour. It updates live while open without losing your scroll position if you scrolled up, and marks steps in progress with a pulsing dot plus `running` before changing them to done or `failed` in place (for Claude Code, Codex, Grok Build, and attached Antigravity sessions; agents without structured session logs list recent terminal lines without guessing step state). The bottom rows of the same live terminal—including the agent's input box and any permission prompt—stay visible underneath so you can type and answer prompts directly without switching views. Click a bullet to expand its detail and highlight the matching text in scrollback; right-click a bullet and choose **Go to in session** to switch back to **Live** at that line (if the line has scrolled off, Jackalope says plainly that it is no longer in scrollback).
+
 ## 15. About & Updates
 
 Open **Settings → About & Updates** to see:
