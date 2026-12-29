@@ -50,13 +50,15 @@ function firstLine(value) {
   return '';
 }
 
+/** @param {string} fragment */
 function unescapeJsonFragment(fragment) {
   return String(fragment ?? '').replace(/\\(["\\/bfnrt]|u[0-9a-fA-F]{4})/g, (_m, seq) => {
     if (seq[0] === 'u') return String.fromCharCode(parseInt(seq.slice(1), 16));
-    return ({ '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' })[seq] ?? seq;
+    return /** @type {Record<string, string>} */ ({ '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' })[seq] ?? seq;
   });
 }
 
+/** @param {unknown} raw */
 function extractExecCommandCmds(raw) {
   const cmds = [];
   const re = /tools\.exec_command\(\s*\{[\s\S]*?\bcmd\s*:\s*(["'])((?:\\.|(?!\1).)*)\1/g;
@@ -64,6 +66,7 @@ function extractExecCommandCmds(raw) {
   return cmds;
 }
 
+/** @param {unknown} raw */
 function extractPatchFiles(raw) {
   const matches = [...String(raw ?? '').matchAll(/\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*([^\r\n]+)/gi)];
   return [...new Set(matches.map((m) => {
@@ -72,6 +75,7 @@ function extractPatchFiles(raw) {
   }))];
 }
 
+/** @param {unknown} text */
 function isCodexExecWrapper(text) {
   const s = String(text ?? '').trim();
   return /tools\.(?:exec_command|apply_patch)\s*\(/.test(s)
@@ -493,6 +497,7 @@ export function mountPaneSummary({
     }
   }
 
+  /** @param {boolean} hasAgent */
   function syncGroupHeaderToggle(hasAgent) {
     const groupHeader = section.closest('.pane-group[data-multiple]')?.querySelector(':scope > .pane-header');
     if (!groupHeader) return;

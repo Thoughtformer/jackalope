@@ -78,6 +78,7 @@ async function withSummaryHarness(fn) {
   let browser;
   try {
     browser = await browserSession(join(dir, 'edge'));
+    await browser.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await browser.cdp('Emulation.setDeviceMetricsOverride', {
       width: 1280,
       height: 820,
