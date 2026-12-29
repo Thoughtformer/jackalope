@@ -221,6 +221,8 @@ function defaultHelperDescription(id) {
   if (id === 'gemini') return 'Google terminal helper (enterprise accounts only).';
   if (id === 'aider') return 'Open-source coding helper in your terminal.';
   if (id === 'grok') return 'xAI helper for trends and quick answers.';
+  if (id === 'muse') return 'Meta coding helper in your terminal.';
+  if (id === 'muse-cli') return 'Unofficial muse.ai chat helper in your terminal.';
   return 'AI helper that runs inside a terminal.';
 }
 

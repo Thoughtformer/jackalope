@@ -53,6 +53,54 @@ export function resolveWindowsNpmShim(shimPath, content, { exists = existsSync }
   return { command: process.execPath, prefixArgs: [scriptPath], scriptPath };
 }
 
+export function resolveWindowsExeShim(shimPath, content, { exists = existsSync, platform = process.platform } = {}) {
+  if (typeof shimPath !== 'string' || typeof content !== 'string') return null;
+  const match = /^\s*@?"([^"\r\n]+\.exe)"\s+%\*\s*$/im.exec(content);
+  if (!match) return null;
+  const raw = match[1].trim();
+  let exePath = null;
+  if (/^(?:%dp0%|%~dp0)[\\/]/i.test(raw)) {
+    const normalizedShim = shimPath.replace(/\\/g, '/');
+    const lastSlash = normalizedShim.lastIndexOf('/');
+    const dir = lastSlash >= 0 ? normalizedShim.slice(0, lastSlash) : '.';
+    const relParts = raw.replace(/^(?:%dp0%|%~dp0)[\\/]+/i, '').split(/[\\/]+/).filter(Boolean);
+    if (!relParts.length || relParts.some((part) => part === '..')) return null;
+    exePath = join(dir, ...relParts);
+  } else {
+    exePath = expandKnownPath(raw, platform);
+  }
+  if (!exePath || /^\\\\/.test(exePath) || !exists(exePath)) return null;
+  return { command: exePath, prefixArgs: [], exePath };
+}
+
+const KNOWN_AGENT_DIRS = {
+  win32: {
+    grok: ['%USERPROFILE%/.grok/bin'],
+    muse: ['%LOCALAPPDATA%/Programs/muse', '%USERPROFILE%/.muse/bin', '%USERPROFILE%/.local/bin'],
+    'muse-cli': ['%LOCALAPPDATA%/Programs/muse-cli/Scripts', '%USERPROFILE%/.local/bin'],
+  },
+  posix: {
+    grok: ['~/.grok/bin'],
+    muse: ['~/.muse/bin', '~/.local/bin'],
+    'muse-cli': ['~/.local/share/muse-cli/bin', '~/.local/bin'],
+  },
+};
+
+export function knownAgentBinDirectories(platform = process.platform) {
+  const table = platform === 'win32' ? KNOWN_AGENT_DIRS.win32 : KNOWN_AGENT_DIRS.posix;
+  const seen = new Set();
+  const dirs = [];
+  for (const raw of Object.values(table).flat()) {
+    const expanded = expandKnownPath(raw, platform);
+    if (!expanded || !existsSync(expanded)) continue;
+    const key = platform === 'win32' ? expanded.toLowerCase() : expanded;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    dirs.push(expanded);
+  }
+  return dirs;
+}
+
 function readCatalogEntriesSync() {
   if (!shippedCatalogCache) {
     try {
@@ -114,12 +162,15 @@ function searchDirectoriesForProvider(providerId, name, platform = process.platf
       result.push(expanded);
     }
   }
-  if (providerId === 'grok' || name === 'grok') {
-    const homeBin = expandKnownPath(platform === 'win32' ? '%USERPROFILE%/.grok/bin' : '~/.grok/bin', platform);
-    if (homeBin) {
-      const key = platform === 'win32' ? homeBin.toLowerCase() : homeBin;
-      if (!seen.has(key)) result.push(homeBin);
-    }
+  const table = platform === 'win32' ? KNOWN_AGENT_DIRS.win32 : KNOWN_AGENT_DIRS.posix;
+  const extraRaw = [...(table[providerId] ?? []), ...(name !== providerId ? (table[name] ?? []) : [])];
+  for (const raw of extraRaw) {
+    const expanded = expandKnownPath(raw, platform);
+    if (!expanded) continue;
+    const key = platform === 'win32' ? expanded.toLowerCase() : expanded;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(expanded);
   }
   return result;
 }
@@ -137,6 +188,15 @@ export function findProviderBinary(providerId, registry = loadTrustedRegistry())
         const native = join(install, packageName, 'vendor', target, 'bin', 'codex.exe');
         if (executable(native)) return native;
       }
+    }
+    if (windows && (providerId === 'muse' || name === 'muse') && executable(join(directory, 'muse.cmd'))) {
+      try {
+        const ver = readFileSync(join(directory, '.muse-version'), 'utf8').trim();
+        if (/^[0-9]+\.[0-9]+\.[0-9]+-R[0-9]+(?:\.[0-9]+)?$/.test(ver)) {
+          const native = join(directory, `muse-bin-${ver}.exe`);
+          if (executable(native)) return native;
+        }
+      } catch {}
     }
     const candidate = join(directory, windows ? `${name}.exe` : name);
     if (executable(candidate)) return candidate;
@@ -159,7 +219,7 @@ export function resolveProviderCommand(providerId, registry = loadTrustedRegistr
       } catch {
         return { command: null, prefixArgs: [], installed: true, error: 'npm shim could not be resolved' };
       }
-      const resolved = resolveWindowsNpmShim(cmdPath, content);
+      const resolved = resolveWindowsNpmShim(cmdPath, content) ?? resolveWindowsExeShim(cmdPath, content);
       if (resolved) {
         return { command: resolved.command, prefixArgs: resolved.prefixArgs, installed: true, error: null };
       }
@@ -394,6 +454,29 @@ async function discoverHeadlessCli(manifest, registry) {
   return { ...empty, available: true, version: version.stdout.trim() };
 }
 
+async function discoverTerminalCli(manifest, registry) {
+  const resolved = resolveProviderCommand(manifest.providerId, registry);
+  if (!resolved.command) return null;
+  const version = await launch(resolved.command, [...resolved.prefixArgs, '--version'], { timeout: 6000 });
+  if (version.code !== 0) return null;
+  const firstLine = version.stdout.split(/\r?\n/).find((line) => line.trim())?.trim() ?? null;
+  return {
+    id: manifest.providerId,
+    label: manifest.label,
+    url: manifest.url ?? null,
+    mode: 'manual',
+    terminalCli: true,
+    installed: true,
+    available: true,
+    availability: 'terminal',
+    version: firstLine,
+    models: [],
+    modelDetails: [],
+    plan: null,
+    supportsWorkspaceWrite: false,
+  };
+}
+
 let discovery;
 export function discoverProviders({ refresh = false, registry = null } = {}) {
   const useCache = !registry;
@@ -403,14 +486,23 @@ export function discoverProviders({ refresh = false, registry = null } = {}) {
     const headlessManifests = (registry?.agents ?? []).filter(
       (manifest) => isHeadlessActive(manifest) && manifest.providerId !== 'codex' && manifest.providerId !== 'gemini',
     );
+    const terminalManifests = (registry?.agents ?? []).filter(
+      (manifest) => manifest.source === 'builtin'
+        && (manifest.id === 'muse' || manifest.id === 'muse-cli')
+        && !headlessManifests.some(({ providerId }) => providerId === manifest.providerId),
+    );
     // Discovery for usage polling is separate from the headless adapter check.
     const grokInstalled = Boolean(findProviderBinary('grok', registry))
       && !headlessManifests.some(({ providerId }) => providerId === 'grok');
     const result = Promise.all([
-      ...cliEntries.map((entry) => discoverCli(entry, registry)),
-      ...headlessManifests.map((manifest) => discoverHeadlessCli(manifest, registry)),
-    ]).then((cli) => [
+      Promise.all([
+        ...cliEntries.map((entry) => discoverCli(entry, registry)),
+        ...headlessManifests.map((manifest) => discoverHeadlessCli(manifest, registry)),
+      ]),
+      Promise.all(terminalManifests.map((manifest) => discoverTerminalCli(manifest, registry))),
+    ]).then(([cli, terminalOnly]) => [
       ...cli,
+      ...terminalOnly.filter(Boolean),
       ...manualSurfaces.map(({ id, label, url }) => ({
         id, label, url, mode: 'manual', available: true, availability: 'handoff',
         version: null, models: [], modelDetails: [], plan: null, supportsWorkspaceWrite: false,

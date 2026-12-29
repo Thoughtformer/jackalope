@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { CONTEXT_AGENTS, CONTEXT_FILE_ENV, contextLaunchArgs, inspectGrokStatusLine, readCodexContext, readContextSnapshot, setGrokStatusLine } from './context-usage.mjs';
-import { ensureCliShim, powershellTerminalBootstrap, prependPathEnv } from './cli-shim.mjs';
+import { appendPathEnv, ensureCliShim, powershellTerminalBootstrap, prependPathEnv } from './cli-shim.mjs';
+import { knownAgentBinDirectories } from './providers.mjs';
 import { isAutoApproveAvailable, isValidConversationId, loadTrustedRegistry } from './agent-registry.mjs';
 import { appendActivity } from './activity-record.mjs';
 import { profileVersion } from './project-team.mjs';
@@ -140,7 +141,7 @@ export function createTerminalActions(context) {
         ...(cliShimBaseDir ? { baseDir: cliShimBaseDir } : {}),
         projectRoot: folder.path,
       });
-      const baseEnv = sanitizedEnv();
+      const baseEnv = appendPathEnv(sanitizedEnv(), knownAgentBinDirectories());
       const terminalEnv = prependPathEnv(baseEnv, shim.shimDir);
       delete terminalEnv.NoDefaultCurrentDirectoryInExePath; // protects the app itself, not the user's own shell
       const currentPath = baseEnv[Object.keys(baseEnv).find((k) => k.toLowerCase() === 'path') ?? 'PATH'] ?? '';

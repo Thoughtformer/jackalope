@@ -433,7 +433,7 @@ export function defineSessionPanes(scope) {
   };
 
   scope.paneMark = function paneMark(agent) {
-    const hasLogo = ['codex', 'claude', 'gemini', 'agy', 'grok'].includes(agent);
+    const hasLogo = ['codex', 'claude', 'gemini', 'agy', 'grok', 'muse', 'muse-cli'].includes(agent);
     const mark = scope.element(hasLogo ? 'img' : 'span', hasLogo ? '' : (agent ? agent[0].toUpperCase() : ''), 'agent-mark');
     if (hasLogo) {
       mark.src = '/assets/agents/' + agent + '.svg';

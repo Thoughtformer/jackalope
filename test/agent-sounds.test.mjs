@@ -6,7 +6,7 @@ import { AGENT_ALERT_SOUNDS, AGENT_SOUNDS, ALERT_TYPES, agentSound, alertAgentId
 test('each registered agent has a distinct, short, safe sound', () => {
   const files = readdirSync(new URL('../agents/', import.meta.url)).filter((name) => name.endsWith('.json'));
   const ids = files.map((name) => JSON.parse(readFileSync(new URL(`../agents/${name}`, import.meta.url), 'utf8')).id);
-  assert.equal(ids.length, 8);
+  assert.equal(ids.length, 10);
   assert.deepEqual(Object.keys(AGENT_SOUNDS).sort(), ids.sort());
   const patterns = Object.values(AGENT_SOUNDS);
   assert.equal(new Set(patterns.map((pattern) => JSON.stringify(pattern))).size, ids.length);
@@ -113,10 +113,10 @@ test('unknown agents play the existing attention sound', () => {
   }
 });
 
-test('all 8 agents have 3 distinct sounds each (24 total) sharing agent timbre', () => {
+test('all 10 agents have 3 distinct sounds each (30 total) sharing agent timbre', () => {
   const agents = Object.keys(AGENT_SOUNDS);
   const types = Object.keys(ALERT_TYPES);
-  assert.equal(agents.length, 8);
+  assert.equal(agents.length, 10);
   assert.deepEqual(types.sort(), ['attention', 'finished', 'quota']);
   const signatures = new Set();
   for (const id of agents) {
@@ -144,7 +144,7 @@ test('all 8 agents have 3 distinct sounds each (24 total) sharing agent timbre',
       }
     }
   }
-  assert.equal(signatures.size, 24);
+  assert.equal(signatures.size, 30);
   assert.equal(agentSound('unknown', 'finished'), null);
   assert.equal(agentSound('claude', 'unknown'), null);
 });

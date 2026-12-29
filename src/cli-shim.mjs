@@ -132,6 +132,20 @@ export function prependPathEnv(env = process.env, shimDir, { platform = process.
   return out;
 }
 
+export function appendPathEnv(env = process.env, extraDirs = [], { platform = process.platform } = {}) {
+  const out = { ...env };
+  const extras = Array.isArray(extraDirs) ? extraDirs.filter(Boolean) : [];
+  if (!extras.length) return out;
+  const sep = platform === 'win32' ? ';' : ':';
+  const keys = platform === 'win32' ? Object.keys(out).filter((k) => k.toLowerCase() === 'path') : ['PATH'];
+  const key = keys[0] ?? 'PATH';
+  const entries = [...keys.flatMap((k) => String(out[k] ?? '').split(sep)), ...extras].filter(Boolean);
+  for (const other of keys) delete out[other];
+  const fold = (value) => (platform === 'win32' ? value.toLowerCase() : value);
+  out[key] = [...new Map(entries.map((entry) => [fold(entry), entry])).values()].join(sep);
+  return out;
+}
+
 export function powershellTerminalBootstrap(shimDir, { basePath = '', disablePredictions = false } = {}) {
   const parts = [];
   const mergedInput = [shimDir, basePath].filter(Boolean).join(';');

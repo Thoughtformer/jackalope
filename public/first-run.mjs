@@ -3,7 +3,7 @@
 
 import { CHAT_CHOICES, normalizeHelperOption, suggestRoleLists, suggestRoutingFromRoles } from './guided-setup-logic.mjs';
 
-const AGENTS = ['claude', 'codex', 'agy', 'grok'];
+const AGENTS = ['claude', 'codex', 'agy', 'grok', 'muse', 'muse-cli'];
 const agentId = (/** @type {string} */ id) => ({ 'claude-code': 'claude', antigravity: 'agy' })[id] ?? id;
 
 export const LAYOUT_CHOICES = Object.freeze([

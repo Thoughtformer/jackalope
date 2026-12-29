@@ -424,10 +424,10 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   let chatAccounts;
   Object.defineProperty(scope, 'chatAccounts', { configurable: true, enumerable: true, get() { return chatAccounts; }, set(v) { chatAccounts = v; } });
 
-  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok Build', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
+  const agentLabels = { codex: 'Codex', claude: 'Claude Code', 'claude-code': 'Claude Code', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok Build', muse: 'Muse Code', 'muse-cli': 'muse.ai', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
   scope.agentLabels = agentLabels;
 
-  const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/, ollama: /OpenAI Codex \(v\d/, lmstudio: /OpenAI Codex \(v\d/ };
+  const agentBanners = { codex: /OpenAI Codex \(v\d/, claude: /Claude Code/, gemini: /Gemini CLI/, agy: /\bAntigravity\b/, grok: /Grok Build/, muse: /\bMuse Code\b/, 'muse-cli': /^You: /, ollama: /OpenAI Codex \(v\d/, lmstudio: /OpenAI Codex \(v\d/ };
   scope.agentBanners = agentBanners;
 
   const agentNeedsYouPatterns = {};

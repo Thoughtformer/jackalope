@@ -89,6 +89,8 @@ const assets = new Map([
   ['/assets/agents/gemini.svg', ['assets/agents/gemini.svg', 'image/svg+xml']],
   ['/assets/agents/agy.svg', ['assets/agents/agy.svg', 'image/svg+xml']],
   ['/assets/agents/grok.svg', ['assets/agents/grok.svg', 'image/svg+xml']],
+  ['/assets/agents/muse.svg', ['assets/agents/muse.svg', 'image/svg+xml']],
+  ['/assets/agents/muse-cli.svg', ['assets/agents/muse-cli.svg', 'image/svg+xml']],
   ['/vendor/xterm.mjs', ['vendor/xterm.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/xterm.css', ['vendor/xterm.css', 'text/css; charset=utf-8']],
 ]);

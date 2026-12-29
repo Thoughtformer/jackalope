@@ -96,7 +96,7 @@ export function summarizeTask(/** @type {any} */ task, enabled = true) {
   return say('blocked', 'fail', reasons[0] ?? 'Open it to see why.');
 }
 
-const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', grok: 'Grok Build', gemini: 'Gemini CLI' };
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', grok: 'Grok Build', gemini: 'Gemini CLI', muse: 'Muse Code', 'muse-cli': 'muse.ai' };
 
 /** "just now" and "4 min ago" for fresh rows; the time alone under a day heading, else the date too. */
 function rowTime(/** @type {string} */ at, underDay) {

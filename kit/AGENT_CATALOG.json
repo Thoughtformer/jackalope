@@ -71,5 +71,56 @@
     "status": "supported"
   },
   { "id": "gemini-cli", "label": "Gemini CLI", "vendor": "Google", "binary": "gemini", "providerId": "gemini-cli", "planNote": "Personal Google accounts are unsupported; use Antigravity instead.", "install": {}, "docsUrl": "https://github.com/google-gemini/gemini-cli", "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": false, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Google", "tier": "paid" }, "caveats": ["Personal Google accounts are unsupported; use Antigravity instead."], "status": "advanced" },
-  { "id": "aider", "label": "Aider", "vendor": "Aider", "binary": "aider", "providerId": "aider", "planNote": "Requires a model backend; Jackalope strips API keys from agent environments.", "install": {}, "docsUrl": "https://aider.chat/docs/install.html", "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": false, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Model backend", "tier": "paid" }, "caveats": ["Requires a model backend; API keys are stripped by design."], "status": "advanced" }
+  { "id": "aider", "label": "Aider", "vendor": "Aider", "binary": "aider", "providerId": "aider", "planNote": "Requires a model backend; Jackalope strips API keys from agent environments.", "install": {}, "docsUrl": "https://aider.chat/docs/install.html", "autoInstall": false, "knownPaths": {}, "signIn": null, "personalAccounts": false, "recipe": null, "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Model backend", "tier": "paid" }, "caveats": ["Requires a model backend; API keys are stripped by design."], "status": "advanced" },
+  {
+    "id": "muse",
+    "label": "Muse Code",
+    "vendor": "Meta",
+    "binary": "muse",
+    "providerId": "muse",
+    "planNote": "Requires a Meta account. Sign in with muse login.",
+    "install": {
+      "win32": "irm https://dev.meta.ai/install.ps1 | iex"
+    },
+    "docsUrl": "https://dev.meta.ai/",
+    "autoInstall": true,
+    "knownPaths": {
+      "win32": ["%LOCALAPPDATA%/Programs/muse", "%USERPROFILE%/.muse/bin", "%USERPROFILE%/.local/bin"],
+      "darwin": ["~/.muse/bin", "~/.local/bin"],
+      "linux": ["~/.muse/bin", "~/.local/bin"]
+    },
+    "signIn": { "login": ["login"] },
+    "personalAccounts": true,
+    "recipe": null,
+    "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "Meta", "tier": "paid" },
+    "caveats": ["Session ID capture stays off until a signed-in session is verified."],
+    "status": "supported"
+  },
+  {
+    "id": "muse-cli",
+    "label": "muse.ai",
+    "vendor": "nikships",
+    "binary": "muse-cli",
+    "providerId": "muse-cli",
+    "planNote": "Unofficial CLI. It copies the muse.ai login from your browser (on Windows: Firefox).",
+    "install": {
+      "win32": "python -m venv \"$env:LOCALAPPDATA\\Programs\\muse-cli\"; & \"$env:LOCALAPPDATA\\Programs\\muse-cli\\Scripts\\python.exe\" -m pip install muse-cli==0.3.39",
+      "darwin": "python3 -m venv ~/.local/share/muse-cli && ~/.local/share/muse-cli/bin/pip install muse-cli==0.3.39",
+      "linux": "python3 -m venv ~/.local/share/muse-cli && ~/.local/share/muse-cli/bin/pip install muse-cli==0.3.39"
+    },
+    "prerequisite": "python",
+    "docsUrl": "https://pypi.org/project/muse-cli/0.3.39/",
+    "autoInstall": true,
+    "knownPaths": {
+      "win32": ["%LOCALAPPDATA%/Programs/muse-cli/Scripts", "%USERPROFILE%/.local/bin"],
+      "darwin": ["~/.local/share/muse-cli/bin", "~/.local/bin"],
+      "linux": ["~/.local/share/muse-cli/bin", "~/.local/bin"]
+    },
+    "signIn": { "login": ["auth", "export", "--browser", "firefox"], "status": ["status"] },
+    "personalAccounts": true,
+    "recipe": null,
+    "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "muse.ai", "tier": "free" },
+    "caveats": ["Not made by Meta. Needs Python 3.10+. Sign-in copies the muse.ai login from Firefox on Windows. Cannot run local commands."],
+    "status": "supported"
+  }
 ]

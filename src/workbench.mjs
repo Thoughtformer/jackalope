@@ -537,7 +537,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     session.profileVersion = profileVersion(session.projectRoot);
     if (!roles.length) return false;
     prepareTeamFiles(session.projectRoot);
-    const text = buildRolePreamble({ roles, project: basename(session.projectRoot), profile: snap.profile, update });
+    const text = buildRolePreamble({ roles, project: basename(session.projectRoot), profile: snap.profile, update, agentId: session.agent });
     const logSent = () => {
       try {
         appendActivity(session.projectRoot, { agentId: session.agent, paneName: session.terminalName ?? '', eventType: 'role.injected', detail: `${update ? 'Sent updated' : 'Sent'} role preamble (${roles.map((r) => ROLE_LABELS[r]).join(', ')})` });
