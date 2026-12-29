@@ -364,6 +364,8 @@ export async function startWorkspace({
   muxAccountsFile = defaultAccountsFile(), openChatProfile = openBrowserProfile,
   appRoot = root, updateFetch, updateDownloadFetch, updateCacheFile, updatePublicKey = UPDATE_PUBLIC_KEY,
   updateUserDataDir, currentVersion = APP_VERSION, quotaPollMs,
+  // Screenshot capture passes simulated terminals here.
+  startTerminal = null,
   showcase = process.env.JACKALOPE_SHOWCASE === '1',
   dataDir = process.env.JACKALOPE_SHOWCASE_DATA_DIR,
   showcaseProject = process.env.JACKALOPE_SHOWCASE_PROJECT,
@@ -434,7 +436,7 @@ export async function startWorkspace({
     return out;
   };
   const cliAppRoot = existsSync(join(appRoot, 'bin', 'jackalope.mjs')) ? appRoot : root;
-  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, appRoot: cliAppRoot, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true });
+  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, appRoot: cliAppRoot, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true, startTerminal });
   const running = new Map();
   const openingProfiles = new Set();
   let closePromise;
