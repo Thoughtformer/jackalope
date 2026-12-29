@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { appSigner } from '../src/app-seal.mjs';
 import { askGate, checkGate, checksGate, readGateRecord, reviewGate, verifyGate } from '../src/gate.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const BIN = join(process.cwd(), 'bin', 'jackalope.mjs');
 const AGY_PID = 4242;
@@ -17,7 +18,7 @@ function makeRepo(t) {
   mkdirSync(join(root, 'src'), { recursive: true });
   mkdirSync(join(root, 'test'), { recursive: true });
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
-  t.after(() => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+  t.after(() => { try { removeTempSync(dir); } catch {} });
   execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root, windowsHide: true });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root, windowsHide: true });

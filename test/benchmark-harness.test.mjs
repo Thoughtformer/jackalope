@@ -45,6 +45,7 @@ import {
   unifiedDiff,
 } from '../scripts/benchmark/report.mjs';
 import { loadAllocation } from '../src/allocation-config.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TASKS = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'kit', 'benchmark', 'tasks.json'), 'utf8'));
@@ -82,8 +83,8 @@ test('fixture generation is deterministic for identical taskId', () => {
     assert.deepEqual(readTreeFiles(d1), readTreeFiles(d2));
     assert.ok(fs.existsSync(path.join(d1, '.git')));
   } finally {
-    fs.rmSync(d1, { recursive: true, force: true });
-    fs.rmSync(d2, { recursive: true, force: true });
+    removeTempSync(d1);
+    removeTempSync(d2);
   }
 });
 
@@ -106,7 +107,7 @@ test('hidden acceptance tests fail on seeded bug and pass when stub applies know
     const after = await verifyTaskResult(task, dir, '');
     assert.equal(after.passed, true, `known fix should pass hidden acceptance: ${after.details}`);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });
 
@@ -158,7 +159,7 @@ test('--dry-run runs nothing and prints exact documented commands', async () => 
     assert.match(joined, /--sandbox read-only/);
     assert.match(joined, /--mode plan --sandbox --disable-slash-commands --print=/);
   } finally {
-    fs.rmSync(outDir, { recursive: true, force: true });
+    removeTempSync(outDir);
   }
 });
 
@@ -223,7 +224,7 @@ test('--resume skips already-completed (taskId, round, agent) runs', async () =>
     assert.equal(second.results.length, 0, 'resumed run should skip already-completed task');
     assert.equal(executed.length, 1, 'stub agent should not be called again');
   } finally {
-    fs.rmSync(outDir, { recursive: true, force: true });
+    removeTempSync(outDir);
   }
 });
 
@@ -291,8 +292,8 @@ test('--budget-minutes and --min-usage-left caps stop or skip runs cleanly', asy
     assert.equal(spawnCount, 0);
     assert.equal(budgeted.stoppedReason, 'budget-minutes');
   } finally {
-    fs.rmSync(outDir, { recursive: true, force: true });
-    fs.rmSync(muxDir, { recursive: true, force: true });
+    removeTempSync(outDir);
+    removeTempSync(muxDir);
   }
 });
 
@@ -344,7 +345,7 @@ test('anonymization strips agent names and --judge skips own candidates without 
     assert.deepEqual(entry.judges, ['codex']);
     assert.equal(entry.agent, 'claude-code');
   } finally {
-    fs.rmSync(runDir, { recursive: true, force: true });
+    removeTempSync(runDir);
   }
 });
 
@@ -446,8 +447,8 @@ test('ratings aggregation enforces n < 3 provisional rule, generates valid TOML 
     assert.equal(reloaded.surfaces.find((s) => s.id === 'claude-code').ratings.implementation, 'TOP');
     assert.equal(reloaded.surfaces.find((s) => s.id === 'codex').ratings.implementation, 'FAIR', 'provisional n=2 cell must stay unchanged');
   } finally {
-    fs.rmSync(runDir, { recursive: true, force: true });
-    fs.rmSync(allocDir, { recursive: true, force: true });
+    removeTempSync(runDir);
+    removeTempSync(allocDir);
   }
 });
 
@@ -674,7 +675,7 @@ test('preflight gates runs: skips failing agent, continues with passing agent, a
     );
     assert.equal(realTasksRun, 0);
   } finally {
-    fs.rmSync(outDir, { recursive: true, force: true });
+    removeTempSync(outDir);
   }
 });
 
@@ -699,7 +700,7 @@ test('instant non-zero exits and policy-blocked runs are marked invalid and excl
     assert.match(md, /## Invalid Runs \(Excluded from Ratings\)/);
     assert.match(md, /invalid: harness error/);
   } finally {
-    fs.rmSync(runDir, { recursive: true, force: true });
+    removeTempSync(runDir);
   }
 });
 
@@ -727,7 +728,7 @@ test('fixture seeds single-turn AGENTS.md and .benchmark/TASK.md is excluded fro
     assert.equal(untrackedDiff.diffLines, 0);
     assert.deepEqual(untrackedDiff.untrackedFiles, ['.agent/plan.md']);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });
 
@@ -745,7 +746,7 @@ test('ratings proposal flags capabilityGap as Not like-for-like', async () => {
     assert.match(md, /\| Not like-for-like \|/);
     assert.match(md, /## Capability Gaps \(Not Like-for-Like\)/);
   } finally {
-    fs.rmSync(runDir, { recursive: true, force: true });
+    removeTempSync(runDir);
   }
 });
 
@@ -833,7 +834,7 @@ test('judge rotation never self-scores, averages two judges, retries and exclude
     assert.match(md, /## Excluded Judges/);
     assert.match(md, /excluded judge `antigravity`/);
   } finally {
-    fs.rmSync(runDir, { recursive: true, force: true });
+    removeTempSync(runDir);
   }
 });
 
@@ -862,7 +863,7 @@ test('graded pass rate uses mean acceptanceScore (0.8 not 100%) and shows both P
     assert.match(md, /\| code-review \| codex \| 3 \| 80% \| 0\.80 \|/);
     assert.match(md, /\| bug-fix \| codex \| 3 \| 100% \| 1\.00 \|/);
   } finally {
-    fs.rmSync(runDir, { recursive: true, force: true });
+    removeTempSync(runDir);
   }
 });
 
@@ -963,7 +964,7 @@ test('unified diff is empty when unchanged, provisional cells never touch diff/a
     );
     assert.equal(fs.readFileSync(allocFile, 'utf8'), expectedAfter, 'apply must preserve everything byte-for-byte except changed rating');
   } finally {
-    fs.rmSync(runDir, { recursive: true, force: true });
-    fs.rmSync(allocDir, { recursive: true, force: true });
+    removeTempSync(runDir);
+    removeTempSync(allocDir);
   }
 });

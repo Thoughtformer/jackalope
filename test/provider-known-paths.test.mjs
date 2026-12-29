@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findProviderBinary, resolveProviderCommand } from '../src/providers.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('findProviderBinary and resolveProviderCommand find claude in knownPaths when absent from PATH', async () => {
   const fakeHome = await mkdtemp(join(tmpdir(), 'jackalope-knownpaths-'));
@@ -45,7 +46,7 @@ test('findProviderBinary and resolveProviderCommand find claude in knownPaths wh
     else process.env.HOME = prevHome;
     if (prevMuxHome === undefined) delete process.env.MUX_HOME;
     else process.env.MUX_HOME = prevMuxHome;
-    await rm(fakeHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(fakeHome);
   }
 });
 
@@ -86,6 +87,6 @@ test('knownPaths does not override a binary already found on PATH', async () => 
     else process.env.HOME = prevHome;
     if (prevMuxHome === undefined) delete process.env.MUX_HOME;
     else process.env.MUX_HOME = prevMuxHome;
-    await rm(fakeHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(fakeHome);
   }
 });

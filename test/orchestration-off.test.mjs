@@ -12,6 +12,7 @@ import { workflows } from '../src/workflows.mjs';
 import { runCli } from '../src/mux/cli.mjs';
 import { saveProjectProfile } from '../src/project-team.mjs';
 import { showProjectTeamDialog } from '../public/project-team-dialog.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const TEAM_TOML = (enabled = true) => [
   'agents = ["claude", "codex", "agy"]',
@@ -60,7 +61,7 @@ function tempProject(enabled = true) {
   mkdirSync(root, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
   writeFileSync(join(root, 'jackalope.toml'), TEAM_TOML(enabled), 'utf8');
-  return { dir, root, stateDir, cleanup: () => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} } };
+  return { dir, root, stateDir, cleanup: () => { removeTempSync(dir); } };
 }
 
 async function waitForJob(control, id, status) {

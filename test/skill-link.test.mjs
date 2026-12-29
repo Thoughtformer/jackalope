@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function withSkill(fn) {
   const dir = await mkdtemp(join(tmpdir(), 'jackalope-skill-link-'));
@@ -20,7 +21,7 @@ async function withSkill(fn) {
   } finally {
     await control.close();
     base.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(dir);
   }
 }
 

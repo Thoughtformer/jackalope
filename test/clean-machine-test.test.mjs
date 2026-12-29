@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { removeTemp } from './remove-temp.mjs';
 
 const repoRoot = path.resolve('.');
 const wsbPath = path.join(repoRoot, 'test', 'clean-machine', 'jackalope-clean.wsb');
@@ -177,7 +178,7 @@ test('make-clean-machine-test.ps1 generates valid .wsb in temp dir', { skip: pro
       { stdio: 'pipe', windowsHide: true }
     );
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTemp(tmpDir);
   }
 });
 

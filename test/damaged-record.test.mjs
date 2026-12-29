@@ -5,12 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkGate, listGateTasks, receiptView, startGate, askGate, confirmMoved, gateRecordPath } from '../src/gate.mjs';
 import { appSigner } from '../src/app-seal.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const DAMAGE = ['{not json', '', 'null', '[]', '{"approvals":null}', '{"review":{},"reviews":[null]}', '{"reviews":"x"}', '{"ask":5}'];
 
 test('a damaged task record is reported, not a crash, and is left as it was', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jk-damaged-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTempSync(root));
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
   writeFileSync(join(root, '.agent', 'tasks', 'a.md'), 'Path: small\nBuilder: codex\nStage: build done x\n');
   startGate(root, 'a');

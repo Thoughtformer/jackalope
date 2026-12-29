@@ -8,6 +8,7 @@ import { checkGate, gateRecordPath, readGateRecord, reviewGate, verifyGate } fro
 import { detectMattPocockSkillVersions } from '../src/skill-status.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { showStageViewDialog } from '../public/stage-view.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const OUTSIDE = { ancestors: [], runHc: () => '{"terminals":[]}' };
 
@@ -34,7 +35,7 @@ function makeTempRepo(t, { enabled = true, workflow = 'engineering-loop', planne
   mkdirSync(join(root, 'src'), { recursive: true });
   mkdirSync(stateDir, { recursive: true });
   mkdirSync(fakeHome, { recursive: true });
-  t.after(() => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+  t.after(() => { try { removeTempSync(dir); } catch {} });
 
   execFileSync('git', ['init', '-q'], { cwd: root });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root });
@@ -81,7 +82,7 @@ function makeFakeTerminalFactory() {
 
 test('1. detectMattPocockSkillVersions reads plugin manifests from injected home and reports "not found" when absent', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jk-skill-home-'));
-  t.after(() => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+  t.after(() => { try { removeTempSync(dir); } catch {} });
 
   assert.deepEqual(detectMattPocockSkillVersions({ homeDir: dir }), {
     claude: 'not found',

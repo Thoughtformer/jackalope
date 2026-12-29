@@ -9,6 +9,7 @@ import {
   resolvePaneAgent,
 } from '../public/pane-terminal-detect.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const AGENT_BANNERS = {
   codex: /OpenAI Codex \(v\d/,
@@ -218,6 +219,6 @@ test('tool.terminalAgent refuses swapping an active session from one named agent
     await wb.handle('tool.terminalAgent', { id: started.id, agent: 'codex' });
   } finally {
     await wb.close();
-    fs.rmSync(root, { recursive: true, force: true });
+    removeTempSync(root);
   }
 });

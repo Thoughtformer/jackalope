@@ -21,7 +21,7 @@
     "check:baseline": "node src/check-baseline.mjs",
     "check:hygiene": "node scripts/check-repo-hygiene.mjs",
     "export:layout": "node scripts/export-layout.mjs",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test --test-concurrency=2 test/*.test.mjs",
     "test:ui": "node test/ui-features-proof.mjs",
     "sandcastle": "node .sandcastle/main.ts"
   },

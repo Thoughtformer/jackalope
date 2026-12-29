@@ -13,6 +13,7 @@ import { herdrExecutable, sessionLog, startHerdrTerminal } from '../src/terminal
 import { browserSession } from '../src/test-browser.mjs';
 import { createWorkbench, verifyCodexLockOwner } from '../src/workbench.mjs';
 import { assignAgentTerminalsToPlaceholders } from '../public/pane-tree.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
   const dir = mkdtempSync(join(resolve(tmpdir()), prefix));
@@ -20,7 +21,7 @@ async function withTempDir(prefix, fn) {
     return await fn(dir);
   } finally {
     // Windows can hold the folder while a test shell exits; that must not replace the test's own result.
-    try { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
+    try { removeTempSync(dir); }
     catch (error) { console.warn(`left behind ${dir}: ${error.code}`); }
   }
 }
@@ -797,7 +798,7 @@ test('headless Edge UI: 1 stopped terminal + 1 empty pane + 3 agents replaces em
       const expected = [`FAKE-claude-ARGS:--resume ${conv1}`, 'FAKE-codex-ARGS:', 'FAKE-grok-ARGS:'];
       let list = [];
       let output = '';
-      for (let tries = 0; tries < 40 && !expected.every((pattern) => new RegExp(pattern).test(output)); tries += 1) {
+      for (let tries = 0; tries < 120 && !expected.every((pattern) => new RegExp(pattern).test(output)); tries += 1) {
         await new Promise((r) => setTimeout(r, 200));
         list = await post('tool.terminalList');
         output = '';

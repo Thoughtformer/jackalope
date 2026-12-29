@@ -5,10 +5,11 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('lost contact banner appears after failed polls and clears when the server recovers', { skip: process.platform !== 'win32', timeout: 45000 }, async (t) => {
   const dir = mkdtempSync(join(resolve(tmpdir()), 'jk-lost-contact-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
+  t.after(() => removeTempSync(dir));
   const workspaceRoot = join(dir, 'workspace');
   const stateDirectory = join(dir, 'state');
   mkdirSync(workspaceRoot, { recursive: true });

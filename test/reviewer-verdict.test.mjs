@@ -6,13 +6,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { appSigner } from '../src/app-seal.mjs';
 import { askGate, checkGate, checksGate, parseTaskFile, reviewGate, reviewView, settleGate } from '../src/gate.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 // Signing as another agent must not depend on which terminal runs the tests.
 const OUTSIDE = { ancestors: [], runHc: () => '{"terminals":[]}' };
 
 test('a later pass does not hide an earlier send-back, and accept cannot contradict a fail', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jk-history-'));
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(root));
   execFileSync('git', ['init', '-q'], { cwd: root });
   mkdirSync(join(root, '.agent'));
   writeFileSync(join(root, 'jackalope.toml'), 'agents = ["claude", "codex"]\n');
@@ -29,7 +30,7 @@ test('a later pass does not hide an earlier send-back, and accept cannot contrad
 
 test('risky work: nothing settles early, overwrites, slips past a glob or a risk word', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jk-risk-'));
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(root));
   execFileSync('git', ['init', '-q'], { cwd: root });
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
   mkdirSync(join(root, 'checks'));
@@ -55,7 +56,7 @@ test('risky work: nothing settles early, overwrites, slips past a glob or a risk
 
 test('the real host lists no process ids, so each agent terminal is asked for its own', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jk-pid-'));
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(root));
   execFileSync('git', ['init', '-q'], { cwd: root });
   writeFileSync(join(root, 'jackalope.toml'), 'agents = ["claude", "codex"]\n');
   const runHc = (args) => JSON.stringify(args[0] === 'get' ? { address: args[1], pid: 77 } : { terminals: [{ address: 't1', agent: 'claude-code' }] });
@@ -66,7 +67,7 @@ test('the real host lists no process ids, so each agent terminal is asked for it
 
 test('a task named like a subcommand is checked, and no variable skips the terminal lookup', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jk-named-'));
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(root));
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
   for (const id of ['ask', 'checks', 'settle', 'vouch']) {
     writeFileSync(join(root, '.agent', 'tasks', `${id}.md`), `# ${id}\nPath: small\n`);

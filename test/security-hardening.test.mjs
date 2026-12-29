@@ -7,13 +7,14 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { commitWorkspaceFiles, git, initVersionHistory, snapshotWorktree } from '../src/git-workspace.mjs';
 import { redactSecrets, scanSecrets } from '../src/guards.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 // This variable makes Windows skip the current folder, which would hide the planted-program bug.
 delete process.env.NoDefaultCurrentDirectoryInExePath;
 
 function temp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-hardening-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  t.after(() => removeTempSync(dir));
   return dir;
 }
 

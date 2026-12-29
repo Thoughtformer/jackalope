@@ -50,6 +50,7 @@ import {
 } from '../src/claude-usage.mjs';
 import { readProviderQuota } from '../src/providers.mjs';
 import { startWorkspace } from '../src/server.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('readClaudeLocalUsage totals Today and This week tokens, deduplicates requestId, ignores old/corrupt lines, and never opens credential paths', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jackalope-claude-usage-'));
@@ -144,7 +145,7 @@ test('readClaudeLocalUsage totals Today and This week tokens, deduplicates reque
       assert.equal(/credentials|auth\.json|token/i.test(p), false, `Must never open credential path: ${p}`);
     }
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(root);
   }
 });
 
@@ -160,7 +161,7 @@ test('readClaudeLocalUsage fails silently for missing or corrupt directories', a
     await writeFile(join(proj, 'corrupt.jsonl'), '{{{broken\nnot json\n', 'utf8');
     assert.equal(readClaudeLocalUsage({ projectsDir: join(root, 'projects') }), null);
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(root);
   }
 });
 
@@ -281,7 +282,7 @@ test('Claude Code local usage is opt-in (off by default) via showUnderAgent and 
     });
   } finally {
     await ws.close();
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(root);
   }
 });
 
@@ -519,7 +520,7 @@ test('writeClaudeRateLimitsSnapshot, readProviderQuota, and jackalope claude-sta
     });
     assert.equal(badRun.status, 0);
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(root);
   }
 });
 
@@ -612,7 +613,7 @@ test('Claude settings.json editor: create, merge, spaces in paths, foreign refus
     assert.equal(inspectClaudeStatusLine({ settingsFile, cliPath: cliWithSpaces }).kind, 'invalid');
     assert.equal(classifyClaudeStatusLine(null).kind, 'none');
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(root);
   }
 });
 
@@ -674,7 +675,7 @@ test('claude.statusline control actions enforce consent:true, reconcile duplicat
     assert.equal(inspectClaudeStatusLine({ settingsFile }).kind, 'none');
   } finally {
     await ws.close();
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(root);
   }
 
   // 5. UI consent dialog + all 5 row states (Off, Waiting, Live, Stale + Repair, Blocked)
@@ -854,7 +855,7 @@ test('snapshot immediately picks up newly written claude-rate-limits.json withou
     assert.equal(s4.localUsage.statusLine.state, 'off');
   } finally {
     await ws.close();
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(root);
   }
 });
 
@@ -971,6 +972,6 @@ test('used_percentage 43 (5h) and 7 (7d) display explicit "used" in footer and "
     assert.match(dogieUsageWrap.dataset.tip, /^Daily: 57\.0% remaining · Resets .+ · Weekly: 93\.0% remaining · Resets .+$/);
     assert.equal(allText(dogieRow).includes('287.8k'), false);
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(root);
   }
 });

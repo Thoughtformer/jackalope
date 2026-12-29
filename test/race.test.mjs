@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { git, initVersionHistory } from '../src/git-workspace.mjs';
 import { createRaceManager } from '../src/race.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('parallel race runs contenders in isolated worktrees, verifies each, applies winner, and cleans up', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-race-'));
   const repo = join(dir, 'repo');
   const stateDir = join(dir, 'state');
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(dir));
 
   const { mkdirSync } = await import('node:fs');
   mkdirSync(repo, { recursive: true });
@@ -72,7 +73,7 @@ test('parallel race enforces ownership/verify guards on keep and prunes orphaned
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-race-crash-'));
   const repo = join(dir, 'repo');
   const stateDir = join(dir, 'state');
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(dir));
 
   const { mkdirSync } = await import('node:fs');
   mkdirSync(join(repo, 'src'), { recursive: true });

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { ROLE_FILES, buildRolePreamble, ensureRoleFiles } from '../src/project-team.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const temp = () => mkdtempSync(join(tmpdir(), 'jk-roles-'));
 
@@ -58,7 +59,7 @@ test('assigning a role puts its charter inside that project only, and the preamb
     const text = buildRolePreamble({ roles: ['planner'], project: 'demo', profile: null });
     assert.match(text, /Read your charter now and follow it: \.agent\/roles\/planner-checker\.md\./);
     assert.equal(ensureRoleFiles(one, ['planner']).length, 0, 'an up-to-date copy is left alone');
-  } finally { rmSync(one, { recursive: true, force: true }); rmSync(two, { recursive: true, force: true }); }
+  } finally { removeTempSync(one); removeTempSync(two); }
 });
 
 test('the library copy wins, a refreshed source updates an untouched copy, and a user edit is never overwritten', () => {
@@ -81,7 +82,7 @@ test('the library copy wins, a refreshed source updates an untouched copy, and a
     writeFileSync(join(project, ROLE_FILES.explorer), 'hand written');
     assert.deepEqual(ensureRoleFiles(project, ['explorer']), []);
     assert.equal(readFileSync(join(project, ROLE_FILES.explorer), 'utf8'), 'hand written');
-  } finally { rmSync(project, { recursive: true, force: true }); rmSync(library, { recursive: true, force: true }); }
+  } finally { removeTempSync(project); removeTempSync(library); }
 });
 
 test('tool.roleSend refuses a session that is not a running agent', async (t) => {
@@ -89,7 +90,7 @@ test('tool.roleSend refuses a session that is not a running agent', async (t) =>
   const root = join(directory, 'workspace');
   mkdirSync(root);
   const workbench = createWorkbench({ root, stateDirectory: join(root, '.jackalope') });
-  t.after(async () => { await workbench.close(); rmSync(directory, { recursive: true, force: true, maxRetries: 4 }); });
+  t.after(async () => { await workbench.close(); removeTempSync(directory); });
   await assert.rejects(workbench.handle('tool.roleSend', { sessionId: 'nope', role: 'planner-checker' }), { statusCode: 404 });
   const shell = await workbench.handle('tool.terminalStart');
   await assert.rejects(workbench.handle('tool.roleSend', { sessionId: shell.id, role: 'planner-checker' }), { statusCode: 404 });

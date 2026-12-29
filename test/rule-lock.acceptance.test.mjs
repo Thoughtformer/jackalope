@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import * as gate from '../src/gate.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { showStageViewDialog } from '../public/stage-view.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const CLI = join(process.cwd(), 'bin', 'jackalope.mjs');
 const ID = 'lock-test';
@@ -32,7 +33,7 @@ function fixture(t, { planned = true, enabled = true } = {}) {
   writeFileSync(join(root, '.agent', 'tasks', `${ID}.md`), planned ? task : '# Task lock-test\nProtect the original intent.\n');
   writeFileSync(join(root, 'src', 'app.mjs'), 'export const value = 1;\n');
   writeFileSync(join(root, 'test', 'acceptance.test.mjs'), 'import { test } from "node:test"; test("ok", () => {});\n');
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(dir));
   return root;
 }
 

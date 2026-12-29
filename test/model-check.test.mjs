@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runModelCheck } from '../src/model-check.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 function tmp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-model-check-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
   return dir;
 }
 

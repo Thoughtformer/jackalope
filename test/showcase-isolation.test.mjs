@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { prepareShowcaseEnvironment, resolveShowcasePaths } from '../src/showcase.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 function isWithin(parent, child) {
   const p = resolve(parent).toLowerCase();
@@ -51,6 +52,6 @@ test('showcase mode resolves every path under its own data dir and never under t
     assert.equal(existsSync(afterReset.layoutFile), true);
     assert.equal(existsSync(afterReset.muxAccountsFile), true);
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    removeTempSync(scratch);
   }
 });

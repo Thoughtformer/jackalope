@@ -9,6 +9,7 @@ import test from 'node:test';
 import { ensureCliShim, prependPathEnv } from '../src/cli-shim.mjs';
 import { APP_VERSION } from '../src/version.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
@@ -17,7 +18,7 @@ async function withTempRoot(prefix, fn) {
   try {
     return await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+    removeTempSync(dir);
   }
 }
 

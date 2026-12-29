@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { startWorkspace } from '../src/server.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function workspaceFor(t) {
   const stateDirectory = await mkdtemp(join(tmpdir(), 'jackalope-http-'));
   const instances = [];
   t.after(async () => {
     for (const instance of instances) await instance.close();
-    await rm(stateDirectory, { recursive: true, force: true, maxRetries: 4 });
+    await removeTemp(stateDirectory);
   });
   return async () => {
     const workspace = await startWorkspace({ port: 0, stateDirectory });
@@ -103,8 +104,8 @@ test('/api/terminal-image enforces token, nosniff+CSP headers, SVG attachment, a
   const workspace = await startWorkspace({ port: 0, stateDirectory, workspaceRoot });
   t.after(async () => {
     await workspace.close();
-    await rm(stateDirectory, { recursive: true, force: true, maxRetries: 4 });
-    await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 4 });
+    await removeTemp(stateDirectory);
+    await removeTemp(workspaceRoot);
     await rm(outsideFile, { force: true, maxRetries: 4 });
   });
 

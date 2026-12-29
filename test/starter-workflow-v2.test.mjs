@@ -6,6 +6,7 @@ import path from 'node:path';
 import { loadAgentRegistry } from '../src/agent-registry.mjs';
 import { seedStarterTemplates } from '../src/starter-templates.mjs';
 import { computeWorkflowRequirements, formatRequirementsPrompt } from '../src/workflow-requirements.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const starterV2Workflow = {
   id: 'plan-build-verify-review.md',
@@ -25,7 +26,7 @@ async function withTempDir(prefix, fn) {
   try {
     return await fn(dir);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(dir);
   }
 }
 

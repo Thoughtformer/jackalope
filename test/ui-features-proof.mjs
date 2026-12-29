@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 if (process.platform !== 'win32') {
   console.log('SKIP: headless Edge UI proof runs on Windows.');
@@ -143,5 +144,5 @@ try {
 } finally {
   if (browser) await browser.close();
   await runtime.close();
-  await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+  await removeTemp(directory);
 }

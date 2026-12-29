@@ -7,12 +7,13 @@ import { runCli } from '../src/mux/cli.mjs';
 import { envelopePath, failureReportPath, validateEnvelope, writeEnvelope } from '../src/mux/envelope.mjs';
 import { storePacket } from '../src/mux/handoff.mjs';
 import { readFailureReport } from '../src/mux/ledger.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const task = { type: 'Fix', goal: 'Fix a thing', acceptance: ['checks pass'], stop_when: 'done' };
 
 test('task and parent IDs cannot escape the project through CLI or direct APIs', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'mux-ids-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeTemp(root));
   const project = path.join(root, 'project');
   await mkdir(project);
   const bad = path.join('..', '..', '..', 'outside');
@@ -38,7 +39,7 @@ test('task and parent IDs cannot escape the project through CLI or direct APIs',
 
 test('existing ID formats remain accepted and stored in the project', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'mux-valid-id-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeTemp(root));
   for (const id of ['20261130-1412-fix-overflow', 'fix_alpha-2']) {
     const written = await writeEnvelope(root, { ...task, id, parent: '20261130-1300-prior-attempt' });
     assert.equal(written.path, path.join(root, '.agent', 'tasks', id, 'envelope.md'));

@@ -10,6 +10,7 @@ import {
   themedIconFilename,
   writeThemedIcon,
 } from '../src/themed-icon.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('themed-icon generator is deterministic, differs per theme and chroma, and persists settings safely', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jackalope-icon-gen-'));
@@ -45,7 +46,7 @@ test('themed-icon generator is deterministic, differs per theme and chroma, and 
     assert.notEqual(updated.icoPath, written.icoPath);
     assert.equal(readIconSettings(dir).iconPath, updated.icoPath);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 });
 
@@ -91,7 +92,7 @@ static class Runner {
     ], { stdio: 'pipe', windowsHide: true });
     execFileSync(runnerExe, [path.join(dir, 'userdata')], { stdio: 'pipe', windowsHide: true });
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 });
 
@@ -140,7 +141,7 @@ $repaired = Repair-JackalopeTaskbarPins -ProjectRoot '${fakeProject.replace(/'/g
     assert.doesNotMatch(parsed.pinIcon, /\\\d{17}\\/, 'IconLocation must never point into a dated build folder');
     assert.doesNotMatch(parsed.pinIcon, /jackalope\.ico/i, 'IconLocation must use themed .ico when present');
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 });
 
@@ -229,6 +230,6 @@ test('package-release.ps1 builds self-contained ZIP extractable to path with spa
     const themedIconSrc = await fs.readFile(path.join(extractDir, 'src', 'themed-icon.mjs'), 'utf8');
     assert.doesNotMatch(themedIconSrc, /build\.ps1|\bgit\b/i, 'themed-icon.mjs must not reference build.ps1 or git');
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 });
