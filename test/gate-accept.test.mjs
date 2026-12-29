@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import * as gate from '../src/gate.mjs';
 import { appSigner } from '../src/app-seal.mjs';
 import { loadProjectProfile, parseProjectProfile } from '../src/project-profile.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 // Reviews signed as another agent must not depend on which terminal runs the tests.
 const OUTSIDE = { ancestors: [], runHc: () => '{"terminals":[]}' };
@@ -15,7 +16,7 @@ const BIN = join(process.cwd(), 'bin', 'jackalope.mjs');
 
 function makeRepo(t, tomlExtra = '') {
   const root = mkdtempSync(join(tmpdir(), 'jk-p12-gate-'));
-  t.after(() => { try { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+  t.after(() => { try { removeTempSync(root); } catch {} });
   execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root, windowsHide: true });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root, windowsHide: true });
@@ -84,7 +85,7 @@ test('1 & 8: profile parses verify_timeout_seconds (default 600) and model_sugge
   assert.throws(() => parseProjectProfile('model_suggestions = "no"\n'), /model_suggestions/);
 
   const missingDir = mkdtempSync(join(tmpdir(), 'jk-noprofile-'));
-  t.after(() => rmSync(missingDir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(missingDir));
   const missing = loadProjectProfile(missingDir);
   assert.equal(missing.verifyTimeoutSeconds, 600);
   assert.equal(missing.modelSuggestions, true);

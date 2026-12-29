@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import * as gate from '../src/gate.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const ID = 'followup';
 const config = 'verify_command = ["node", "-e", "process.exit(0)"]\nagents = ["claude", "codex", "agy"]\n[team]\nenabled = true\norchestrator = "claude"\nbuilder = "codex"\nreviewer = "agy"\n';
@@ -19,7 +20,7 @@ function fixture(t, content = plan) {
   writeFileSync(join(root, '.agent', 'learnings.md'), `- ${ID}: none\n`);
   writeFileSync(join(root, 'src', 'app.mjs'), 'export const value = 1;\n');
   writeFileSync(join(root, 'test', 'acceptance.test.mjs'), 'import { test } from "node:test"; test("ok", () => {});\n');
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(root));
   return root;
 }
 

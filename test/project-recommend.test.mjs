@@ -7,10 +7,11 @@ import { test } from 'node:test';
 import { initVersionHistory } from '../src/git-workspace.mjs';
 import { recommendNextStep, validateProjectName } from '../src/project-recommend.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 function makeTempDir(t, prefix = 'jackalope-rec-') {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
   return dir;
 }
 

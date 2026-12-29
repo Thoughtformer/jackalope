@@ -9,6 +9,7 @@ import { resolveProviderCommand } from '../src/providers.mjs';
 import { createControl } from '../src/control.mjs';
 import { runCli } from '../src/mux/cli.mjs';
 import { writeEnvelope } from '../src/mux/envelope.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('only global and built-in agents supply execution settings across entry points', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-trust-'));
@@ -20,7 +21,7 @@ test('only global and built-in agents supply execution settings across entry poi
     await control?.close();
     if (previous === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = previous;
     if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(dir);
   });
   const stateDir = join(dir, '.jackalope');
   const projectAgents = join(stateDir, 'agents');

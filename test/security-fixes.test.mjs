@@ -6,10 +6,11 @@ import { delimiter, join } from 'node:path';
 import { loadAgentRegistry, validateAgentManifest } from '../src/agent-registry.mjs';
 import { createProviderDecoder, filterProviderEnvironment, providerInvocation, runProvider } from '../src/providers.mjs';
 import { scanSecrets } from '../src/guards.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const base = { id: 'example', label: 'Example' };
 const headless = { enabled: true, verified: true, args: [], access: { 'read-only': [] } };
-const cleanup = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+const cleanup = (dir) => removeTemp(dir);
 
 test('environment filter strips credentials and preserves ordinary and Ollama settings', () => {
   const removed = ['XAI_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'AWS_BEARER_TOKEN_BEDROCK', 'AIDER_OPENAI_API_KEY', 'MY_SERVICE_ACCESS_TOKEN', 'xai_api_key'];

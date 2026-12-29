@@ -7,6 +7,7 @@ import { delimiter, join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { startWorkspace } from '../src/server.mjs';
 import { loadAllocation } from '../src/allocation-config.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const domSource = readFileSyncSync(new URL('../public/app-dom.mjs', import.meta.url), 'utf8');
 const onboardingSource = readFileSyncSync(new URL('../public/app-onboarding-ui.mjs', import.meta.url), 'utf8');
@@ -593,7 +594,7 @@ test('end-to-end UI flow through real authenticated /api/control actions with in
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(root);
   }
 });
 

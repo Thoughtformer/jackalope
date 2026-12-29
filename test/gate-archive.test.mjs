@@ -21,6 +21,7 @@ import {
 import { appSigner } from '../src/app-seal.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { showStageViewDialog, summarizeTask, weakProofPoints } from '../public/stage-view.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const DECLARED = { ancestors: [], runHc: () => '{"terminals":[]}' };
 const TERMINAL_AGY = {
@@ -39,7 +40,7 @@ function makeTempProject(t, { twoAgent = false } = {}) {
   for (const sub of ['src', 'test', '.agent/tasks', '.agent/results']) mkdirSync(join(root, sub), { recursive: true });
   mkdirSync(stateDir, { recursive: true });
   mkdirSync(homeDir, { recursive: true });
-  t.after(() => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+  t.after(() => { try { removeTempSync(dir); } catch {} });
 
   execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root, windowsHide: true });

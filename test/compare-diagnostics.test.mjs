@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { initVersionHistory } from '../src/git-workspace.mjs';
 import { createRaceManager } from '../src/race.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 async function compare(t, adapters) {
   const root = mkdtempSync(join(tmpdir(), 'jackalope-compare-diagnostics-'));
@@ -15,7 +16,7 @@ async function compare(t, adapters) {
   });
   t.after(() => {
     manager.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTempSync(root);
   });
   initVersionHistory(root);
   const race = await manager.start({

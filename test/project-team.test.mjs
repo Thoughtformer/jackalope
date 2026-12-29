@@ -6,10 +6,11 @@ import { test } from 'node:test';
 import { loadProjectProfile } from '../src/project-profile.mjs';
 import { buildRolePreamble, doctorProfile, globToRegExp, matchCounts, profileVersion, recommendTeam, resolveTeam, rolesForAgent, saveProjectProfile, upsertTomlKey } from '../src/project-team.mjs';
 import { buildStarterProfileToml } from '../src/project-setup.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 function tmp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-team-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
   return dir;
 }
 

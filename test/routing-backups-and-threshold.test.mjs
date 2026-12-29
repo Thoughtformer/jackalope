@@ -11,6 +11,7 @@ import {
   providerUsageBlocked,
   routeJob,
 } from '../src/workflows.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const makeProviders = (overrides = {}) => ([
   { id: 'claude', available: true, mode: 'cli', supportsWorkspaceWrite: true, models: ['claude-sonnet'], ...(overrides.claude || {}) },
@@ -89,7 +90,7 @@ test('(c) primary and backup both blocked returns null and control transitions j
     base.close();
     if (priorMuxHome === undefined) delete process.env.MUX_HOME;
     else process.env.MUX_HOME = priorMuxHome;
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempSync(root);
   });
 
   await control.handle('provider.refresh', {});

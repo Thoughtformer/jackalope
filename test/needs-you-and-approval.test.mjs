@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isAutoApproveAvailable, loadAgentRegistry } from '../src/agent-registry.mjs';
 import { matchesNeedsYouPrompt } from '../public/pane-terminal-detect.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const fixturesPath = fileURLToPath(new URL('./fixtures/needs-you-prompts.json', import.meta.url));
 const fixtures = JSON.parse(fs.readFileSync(fixturesPath, 'utf8'));
@@ -79,6 +80,6 @@ test('project-level manifests cannot enable autoApprove or override trusted auto
     const codex = registry.byId.get('codex');
     assert.deepEqual(codex.autoApprove.args, ['-a', 'never', '-s', 'workspace-write']);
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    removeTempSync(tmpDir);
   }
 });

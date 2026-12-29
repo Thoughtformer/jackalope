@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createWorkbench } from '../src/workbench.mjs';
 import { buildContextStatusCommand, contextLaunchArgs, inspectGrokStatusLine, parseContextPayload, readCodexContext, setGrokStatusLine } from '../src/context-usage.mjs';
 import { contextLabel, contextLevel, DEFAULT_THRESHOLDS } from '../public/context-meter.mjs';
+import { removeTemp, removeTempSync } from './remove-temp.mjs';
 
 test('context: each agent payload is read from its own numbers, and no number means not reported', () => {
   const claude = { context_window: { total_input_tokens: 126_000, context_window_size: 200_000, used_percentage: 63 } };
@@ -30,7 +31,7 @@ test('context: warning levels trip on percent or tokens, whichever comes first',
 
 test('context: Codex numbers come from the last token count in its own session log', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'jk-ctx-codex-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  t.after(() => removeTemp(home));
   const id = '11111111-2222-3333-4444-555555555555';
   const day = join(home, 'sessions', '2026', '12', '28');
   await mkdir(day, { recursive: true });
@@ -48,7 +49,7 @@ test('context: Codex /new resets the pane and captures only its new conversation
   process.env.CODEX_HOME = join(dir, '.codex');
   t.after(async () => {
     if (oldHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldHome;
-    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(dir);
   });
   await mkdir(root, { recursive: true });
   await mkdir(day, { recursive: true });
@@ -81,7 +82,7 @@ test('context: Codex /new resets the pane and captures only its new conversation
 
 test('context: a status line of the person\'s own is never replaced', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'jk-ctx-home-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  t.after(() => removeTemp(home));
   const env = { USERPROFILE: home };
   const options = { directory: join(home, 'ctx'), projectRoot: join(home, 'project'), env };
   const [flag, file] = contextLaunchArgs('claude', options);
@@ -116,7 +117,7 @@ test('context: a launched agent is told where to report, and its pane then reads
     input: (text) => inputs.push(text), resize() {}, async stop() {},
   });
   const workbench = createWorkbench({ root, stateDirectory, homeDir: dir, startTerminal, roleDelivery: { delayMs: 5, maxWaitMs: 15, pollMs: 5 } });
-  t.after(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
+  t.after(async () => { await removeTemp(dir); });
 
   const { id } = await workbench.handle('tool.terminalStart', { agent: 'agy' });
   const line = inputs[0];
@@ -155,5 +156,5 @@ test('a cleared or compacted window drops the old figure', async () => {
     }
     writeContextSnapshot(file, full);
     assert.equal(contextLabel(readContextSnapshot(file)), 'ctx 50% · 1k');
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally { removeTempSync(directory); }
 });

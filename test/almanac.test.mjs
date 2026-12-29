@@ -4,13 +4,14 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { run, redact, writerProblem } from '../kit/skill-suite/skills/almanac/almanac.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('a lesson needs evidence, then the user, before it is adopted', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jk-almanac-'));
   const saved = { ...process.env };
   delete process.env.HC_TERMINAL_ID;
   process.env.JACKALOPE_ALMANAC = join(root, 'library');
-  t.after(() => { process.env.HC_TERMINAL_ID = saved.HC_TERMINAL_ID; delete process.env.JACKALOPE_ALMANAC; if (!saved.HC_TERMINAL_ID) delete process.env.HC_TERMINAL_ID; rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
+  t.after(() => { process.env.HC_TERMINAL_ID = saved.HC_TERMINAL_ID; delete process.env.JACKALOPE_ALMANAC; if (!saved.HC_TERMINAL_ID) delete process.env.HC_TERMINAL_ID; removeTempSync(root); });
   const one = join(root, 'alpha');
   const two = join(root, 'beta');
   mkdirSync(one);
@@ -33,7 +34,7 @@ test('secrets and personal folders are removed, and only the orchestrator writes
   const text = redact('password: hunter22 mail a.b@example.com at C:\\Users\\sam\\x token ghp_abcdefghijklmnop');
   assert.doesNotMatch(text, /hunter22|example\.com|sam\\|ghp_abc/);
   const root = mkdtempSync(join(tmpdir(), 'jk-almanac-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTempSync(root));
   writeFileSync(join(root, 'jackalope.toml'), '[team]\norchestrator = "codex"\n');
   const ask = (agent) => writerProblem({ env: { HC_TERMINAL_ID: 't1' }, cwd: root, terminals: [{ address: 't1', agent }] });
   assert.equal(ask('codex'), null);

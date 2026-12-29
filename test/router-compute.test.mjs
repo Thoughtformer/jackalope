@@ -40,6 +40,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('legacy blank-task routes and per-agent fallbacks migrate into task routes and are dropped', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jk-migrate-'));
@@ -67,7 +68,7 @@ test('legacy blank-task routes and per-agent fallbacks migrate into task routes 
     await control.close();
     base.close();
     if (priorMux === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = priorMux;
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });
 

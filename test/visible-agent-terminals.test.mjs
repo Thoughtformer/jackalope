@@ -7,6 +7,7 @@ import { createWorkbench } from '../src/workbench.mjs';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
 import { readActivity } from '../src/activity-record.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function withTempWorkspace(fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jk-vis-term-'));
@@ -15,7 +16,7 @@ async function withTempWorkspace(fn) {
   try {
     return await fn({ root, stateDir });
   } finally {
-    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
+    await removeTemp(root);
   }
 }
 

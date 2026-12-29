@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runProjectVerify, runVerifyCommand } from '../src/verify.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('runProjectVerify executes declared verify_command from jackalope.toml and reports pass/fail', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-verify-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
 
   const none = await runProjectVerify(dir);
   assert.equal(none.ran, false);
@@ -32,7 +33,7 @@ test('runProjectVerify executes declared verify_command from jackalope.toml and 
 
 test('runVerifyCommand kills the full process tree on timeout including grandchild processes', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-verify-timeout-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
 
   const spawner = [
     'const { spawn } = require("node:child_process");',
@@ -49,7 +50,7 @@ test('runVerifyCommand kills the full process tree on timeout including grandchi
 
 test('runVerifyCommand keeps the tail of output when stdout exceeds outputLimit', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-verify-tail-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
 
   const script = 'process.stdout.write("HEAD_START\\n" + "x".repeat(25000) + "\\nTAIL_END\\n");';
   const res = await runVerifyCommand(dir, [process.execPath, '-e', script], { outputLimit: 16 * 1024 });

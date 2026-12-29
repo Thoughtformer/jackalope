@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('Library screen uses the shared .btn button system at original 28px/22px sizes with no primary fill', () => {
   const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
@@ -128,6 +129,6 @@ test('Library buttons and inline inputs/selects have equal computed 28px heights
   } finally {
     if (browser) await browser.close();
     await runtime.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(dir);
   }
 });

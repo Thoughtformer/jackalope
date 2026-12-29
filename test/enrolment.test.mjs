@@ -13,10 +13,11 @@ import {
 import { ENGINEERING_LOOP_ID, WORKFLOW_FILE, doctorProfile, saveProjectProfile } from '../src/project-team.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { inspectManagedFile, readLock, sha256, writeLock, defaultRepoKitDir } from '../src/mux/kit.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 function makeTemp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'jk-enrol-'));
-  t.after(() => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+  t.after(() => { try { removeTempSync(dir); } catch {} });
   return dir;
 }
 

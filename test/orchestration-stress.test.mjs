@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const providers = [
   { id: 'codex', mode: 'cli', available: true, label: 'Codex', models: ['gpt-sol', 'gpt-astra'], supportsWorkspaceWrite: true },
@@ -38,7 +39,7 @@ test('forty queued jobs drain through the concurrency limit without exceeding it
       return { ok: true, text: 'done', exitCode: 0, usage: { inputTokens: 1, outputTokens: 1 } };
     },
   } });
-  t.after(async () => { await control.close(); base.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }); });
+  t.after(async () => { await control.close(); base.close(); removeTempSync(dir); });
   await control.refresh();
   await control.handle('preference.save', { preferences: { guard: { maxConcurrent: 3, maxJobsPerHour: 500 } } });
   const note = await control.handle('note.add', { text: 'Large build' });
@@ -70,7 +71,7 @@ test('the kill switch halts a busy queue, nothing new starts while paused, and r
       request.signal.addEventListener('abort', () => { clearTimeout(timer); resolve({ ok: false, error: 'aborted' }); });
     }),
   } });
-  t.after(async () => { await control.close(); base.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 4 }); });
+  t.after(async () => { await control.close(); base.close(); removeTempSync(dir); });
   await control.refresh();
   await control.handle('preference.save', { preferences: { guard: { maxConcurrent: 2 } } });
   const note = await control.handle('note.add', { text: 'Large build' });

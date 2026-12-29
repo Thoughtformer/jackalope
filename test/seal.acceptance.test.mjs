@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import * as gate from '../src/gate.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const ID = 'seal-test';
 const CLI = join(process.cwd(), 'bin', 'jackalope.mjs');
@@ -24,7 +25,7 @@ function fixture(t, { planned = true } = {}) {
   writeFileSync(join(root, '.agent/learnings.md'), `- ${ID}: none\n`);
   writeFileSync(join(root, 'src/app.mjs'), 'export const value = 1;\n');
   writeFileSync(join(root, 'test/check.test.mjs'), 'import { test } from "node:test"; test("ok", () => {});\n');
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(root));
   return root;
 }
 

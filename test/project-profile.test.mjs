@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { DEFAULT_PROTECTED_PATHS, loadProjectProfile, parseProjectProfile } from '../src/project-profile.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('loadProjectProfile loads repo jackalope.toml and returns safe defaults when absent', (t) => {
   const repoProfile = loadProjectProfile(resolve('.'));
@@ -13,7 +14,7 @@ test('loadProjectProfile loads repo jackalope.toml and returns safe defaults whe
   assert.equal(repoProfile.requireVerifyBeforeMerge, true);
 
   const emptyDir = mkdtempSync(join(tmpdir(), 'jackalope-profile-empty-'));
-  t.after(() => rmSync(emptyDir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(emptyDir));
   const fallback = loadProjectProfile(emptyDir);
   assert.equal(fallback.found, false);
   assert.equal(fallback.verifyCommand, null);
@@ -22,7 +23,7 @@ test('loadProjectProfile loads repo jackalope.toml and returns safe defaults whe
 
 test('parseProjectProfile validates fields and rejects path traversal', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-profile-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
   writeFileSync(join(dir, 'jackalope.toml'), [
     'verify_command = ["npm", "test"]',
     'agents = ["codex", "aider"]',
@@ -64,7 +65,7 @@ test('detectOwnedPaths finds only real source dirs, including <name>/public', as
   const { mkdirSync } = await import('node:fs');
   const { detectOwnedPaths } = await import('../src/project-setup.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-owned-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
   mkdirSync(join(dir, 'synth', 'public'), { recursive: true });
   writeFileSync(join(dir, 'synth', 'public', 'index.html'), '<p>', 'utf8');
   mkdirSync(join(dir, 'src'), { recursive: true });

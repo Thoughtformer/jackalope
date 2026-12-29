@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { acquireInstanceLock } from '../src/instance-lock.mjs';
 import { startWorkspace } from '../src/server.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('only the first instance on a state directory is primary; stale locks are taken over', () => {
   const dir = mkdtempSync(join(tmpdir(), 'jk-lock-'));
@@ -20,7 +21,7 @@ test('only the first instance on a state directory is primary; stale locks are t
     assert.equal(taken.primary, true);
     taken.release();
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });
 
@@ -33,7 +34,7 @@ test('a second instance does not interrupt jobs running in the first', async () 
     assert.equal(existsSync(join(dir, 'instance.lock')), true, 'primary keeps its lock after secondary closes');
   } finally {
     await a.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });
 
@@ -58,7 +59,7 @@ test('two instances keep independent session cookies in a shared browser profile
   } finally {
     await b.close();
     await a.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });
 
@@ -82,7 +83,7 @@ test('host watchdog: does nothing while the host lives, and exits quietly once i
   } finally {
     await live.close();
     await dead.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });
 
@@ -120,6 +121,6 @@ test('host watchdog waits for a running job to finish before exiting', async () 
     host.kill();
     release();
     await runtime.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });

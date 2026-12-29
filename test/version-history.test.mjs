@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { initVersionHistory } from '../src/git-workspace.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('initial history excludes sensitive files without modifying project files', () => {
   const root = mkdtempSync(join(tmpdir(), 'jackalope-history-'));
@@ -19,7 +20,7 @@ test('initial history excludes sensitive files without modifying project files',
     for (const path of ['.env', 'nested/cert.pem', 'nested/secrets.txt', 'node_modules/']) assert.ok(result.excluded.includes(path));
     for (const [path, content] of Object.entries(files)) assert.equal(readFileSync(join(root, path), 'utf8'), content);
     assert.deepEqual(initVersionHistory(root), { initialized: true, excluded: [] });
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTempSync(root); }
 });
 
 test('excludes uppercase sensitive names and files over 10 MB', () => {
@@ -35,7 +36,7 @@ test('excludes uppercase sensitive names and files over 10 MB', () => {
       assert.ok(result.excluded.includes(path));
       assert.ok(readFileSync(join(root, path)).length);
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTempSync(root); }
 });
 
 test('creates an initial commit in an empty folder', () => {
@@ -43,5 +44,5 @@ test('creates an initial commit in an empty folder', () => {
   try {
     assert.deepEqual(initVersionHistory(root), { initialized: true, excluded: [] });
     assert.equal(spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root }).status, 0);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTempSync(root); }
 });

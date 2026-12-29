@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { reviewGate } from '../src/gate.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { showStageViewDialog } from '../public/stage-view.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const BIN = join(process.cwd(), 'bin', 'jackalope.mjs');
 const DECLARED = { ancestors: [], runHc: () => JSON.stringify({ terminals: [] }) };
@@ -16,7 +17,7 @@ function makeRepo(t) {
   const root = join(dir, 'project');
   mkdirSync(join(root, 'src'), { recursive: true });
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
-  t.after(() => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+  t.after(() => { try { removeTempSync(dir); } catch {} });
   execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root, windowsHide: true });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root, windowsHide: true });

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { removeTempSync } from './remove-temp.mjs';
 
 function desktopExePath() {
   const pointer = resolve('output/desktop/current.txt');
@@ -31,7 +32,7 @@ test('desktop host IsApiUri and IsAllowedExplorerPath enforce navigation and Ran
     'utf8',
   );
 
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 4 }));
+  t.after(() => removeTempSync(dir));
 
   const script = `
     $asm = [System.Reflection.Assembly]::LoadFrom($env:HOST_EXE)
