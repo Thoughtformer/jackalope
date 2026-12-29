@@ -324,7 +324,10 @@ export function nextAttentionState({
   return { attention: false, seen: prev.seen, acknowledgedKey: prev.acknowledgedKey };
 }
 
-/** Moving glow follows needs-you only; a red context meter must not set it. */
+/**
+ * Moving glow follows needs-you only; a red context meter must not set it.
+ * @param {{ agent?: string | null, attention?: boolean } | null | undefined} state
+ */
 export function paneNeedsAttentionGlow(state) {
   return Boolean(state?.agent && state.attention);
 }
