@@ -581,11 +581,9 @@ export function autoArchiveOldGateRecords(root, { now = Date.now() } = {}) {
   if (!existsSync(dir)) return { ran: false, archived: [], count: 0 };
   const stampFile = join(dir, '.last-archive-sweep');
   try {
-    if (existsSync(stampFile)) {
-      const lastMs = Date.parse(readFileSync(stampFile, 'utf8').trim());
-      if (Number.isFinite(lastMs) && nowMs - lastMs >= 0 && nowMs - lastMs < DAY_MS) {
-        return { ran: false, archived: [], count: 0 };
-      }
+    const lastMs = Date.parse(readFileSync(stampFile, 'utf8').trim());
+    if (Number.isFinite(lastMs) && nowMs - lastMs >= 0 && nowMs - lastMs < DAY_MS) {
+      return { ran: false, archived: [], count: 0 };
     }
   } catch {}
   let names = [];

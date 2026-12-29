@@ -90,7 +90,8 @@ function writeSmallTask(root, id, extra = []) {
     '',
   ].join('\n'), 'utf8');
   const learnFile = join(root, '.agent', 'learnings.md');
-  const prev = existsSync(learnFile) ? readFileSync(learnFile, 'utf8') : '';
+  let prev = '';
+  try { prev = readFileSync(learnFile, 'utf8'); } catch {}
   if (!prev.includes(`- ${id}:`)) writeFileSync(learnFile, `${prev}- ${id}: none\n`, 'utf8');
 }
 

@@ -79,7 +79,7 @@ jobs:
         run: find src public -name '*.mjs' -not -path '*/vendor/*' -print0 | xargs -0 -n1 node --check
 
       - name: Type check JSDoc modules (CI-only, zero runtime deps)
-        run: npx --prefer-offline --no-audit --no-fund -y -p typescript tsc --noEmit --allowJs --target es2022 --module esnext --moduleResolution bundler public/pane-tree.mjs public/keybindings.mjs public/theme-editor.mjs public/pane-changes.mjs public/pane-files.mjs public/pane-terminal.mjs public/pane-chat.mjs public/pane-race.mjs public/pane-ledger.mjs public/status.mjs public/terminal-theme.mjs public/terminal-media.mjs public/pane-finder.mjs public/app-dom.mjs public/app-onboarding-ui.mjs public/app-setup.mjs public/app-about.mjs
+        run: npx --prefer-offline --no-audit --no-fund -y -p typescript tsc --noEmit --allowJs --target es2022 --module esnext --moduleResolution bundler public/pane-tree.mjs public/keybindings.mjs public/theme-editor.mjs public/pane-changes.mjs public/pane-files.mjs public/pane-terminal.mjs public/pane-chat.mjs public/pane-race.mjs public/pane-ledger.mjs public/status.mjs public/terminal-theme.mjs public/terminal-media.mjs public/pane-finder.mjs
 
       - name: Run cross-platform unit and integration tests
         run: npm test

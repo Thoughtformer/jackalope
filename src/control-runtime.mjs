@@ -30,7 +30,7 @@ export function createControlRuntime(ctx) {
   function readMarkdown(folder, id) {
     if (typeof id !== 'string' || basename(id) !== id || /[:\\/]/.test(id) || !/\.md$/i.test(id)) throw makeError(400, 'Invalid Markdown file name');
     const file = join(folder, id);
-    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw makeError(404, 'Markdown file not found');
+    if (!markdownFiles(folder).includes(id)) throw makeError(404, 'Markdown file not found');
     const content = readFileSync(file, 'utf8');
     const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
     const field = (key) => {
