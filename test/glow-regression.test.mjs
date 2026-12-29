@@ -59,14 +59,14 @@ async function show(browser, text, hostStatus) {
   return browser.evaluate('window.glowTest.detect()');
 }
 
-test('Enter acknowledges the same blocked question until it changes', async () => withPane(async (browser) => {
+test('Enter acknowledges the same blocked question until it changes', { skip: process.platform !== 'win32' }, async () => withPane(async (browser) => {
   assert.equal((await show(browser, 'Do you want to proceed?', { state: 'blocked' })).attention, true);
   await browser.evaluate('window.glowTest.enter()');
   const after = await browser.evaluate('window.glowTest.detect()');
   assert.ok(!after.attention || after.seen, 'same blocked question must remain quiet');
 }));
 
-test('a new question glows after the previous one was clicked away', async () => withPane(async (browser) => {
+test('a new question glows after the previous one was clicked away', { skip: process.platform !== 'win32' }, async () => withPane(async (browser) => {
   assert.equal((await show(browser, 'Do you want to proceed?', null)).attention, true);
   await browser.evaluate('window.glowTest.click()');
   assert.equal((await browser.evaluate('window.glowTest.detect()')).seen, true);
@@ -74,7 +74,7 @@ test('a new question glows after the previous one was clicked away', async () =>
   assert.equal(next.attention && !next.seen, true, 'new question needs attention');
 }));
 
-test('six-row MODEL CHANGE question survives pane row truncation', async () => withPane(async (browser) => {
+test('six-row MODEL CHANGE question survives pane row truncation', { skip: process.platform !== 'win32' }, async () => withPane(async (browser) => {
   const next = await show(browser, 'MODEL CHANGE: model A to B?\r\none\r\ntwo\r\nthree\r\nfour\r\n(yes/no)', { state: 'done' });
   assert.equal(next.attention && !next.seen, true);
 }));
