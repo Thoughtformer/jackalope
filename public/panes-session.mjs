@@ -1,6 +1,6 @@
 import { paintContextMeter, showContextDialog } from './context-meter.mjs';
 import { alertAgentId } from './alerts.mjs';
-import { activePane, addAgentTabsToLayout, assignAgentTerminalsToPlaceholders, groupFor as groupForIn, visitPanes } from './pane-tree.mjs';
+import { activePane, addAgentTabsToLayout, assignAgentTerminalsToPlaceholders, groupFor as groupForIn, paneGroup, replace, visitPanes } from './pane-tree.mjs';
 import { confirmProjectSetupDialog, openAgentTerminalsDialog, workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { SKILL_PACK_OPTIONS } from './guided-setup-logic.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
@@ -577,7 +577,32 @@ export function defineSessionPanes(scope) {
     if (!scope.ready || !Array.isArray(agentsToOpen) || !agentsToOpen.length) return { ok: true, opened: [] };
     const range = scope.activeRange();
     scope.showWorkbench();
+
+    const adoptingPaneIds = new Set();
+    const adopting = [];
+    visitPanes(scope.layout, (pane) => {
+      if (pane.kind !== 'terminal') return;
+      const pending = scope.leaves.get(pane.id)?.adopting;
+      if (typeof pending?.then === 'function') {
+        adoptingPaneIds.add(pane.id);
+        adopting.push(pending.catch(() => {}));
+      }
+    });
+    const [, snap] = await Promise.all([
+      adopting.length ? Promise.all(adopting) : Promise.resolve(),
+      scope.post('preference.get').catch(() => null),
+    ]);
+    if (range.id !== scope.data.activeRange) return { ok: false, reason: 'Active project changed.', opened: [] };
+
     const open = scope.getOpenAgentTerminals();
+    const reconnected = adoptingPaneIds.size
+      ? new Set(open.filter((t) => adoptingPaneIds.has(t.paneId)).map((t) => t.agent))
+      : null;
+    const requested = reconnected?.size
+      ? agentsToOpen.filter((item) => !reconnected.has(item.id))
+      : agentsToOpen;
+    if (!requested.length) return { ok: true, opened: [] };
+
     const preferredPaneId = preferredAgentId
       ? (open.find((t) => t.agent === preferredAgentId)?.paneId ?? null)
       : null;
@@ -588,31 +613,40 @@ export function defineSessionPanes(scope) {
     });
 
     const roleByAgent = {};
-    try {
-      const snap = await scope.post('preference.get').catch(() => null);
-      const routes = snap?.preferences?.routes;
-      if (routes && typeof routes === 'object') {
-        const addRole = (agentId, roleName) => {
-          if (!agentId) return;
-          const norm = agentId === 'gemini' ? 'agy' : agentId;
-          roleByAgent[norm] ??= [];
-          if (!roleByAgent[norm].includes(roleName)) roleByAgent[norm].push(roleName);
-        };
-        addRole(routes.architecture?.[0], 'Planner');
-        addRole(routes.implementation?.[0], 'Builder');
-        addRole(routes.review?.[0], 'Reviewer');
-        addRole(routes.analysis?.[0] ?? routes.research?.[0], 'Explorer');
-      }
-    } catch {}
+    const routes = snap?.preferences?.routes;
+    if (routes && typeof routes === 'object') {
+      const addRole = (agentId, roleName) => {
+        if (!agentId) return;
+        const norm = agentId === 'gemini' ? 'agy' : agentId;
+        roleByAgent[norm] ??= [];
+        if (!roleByAgent[norm].includes(roleName)) roleByAgent[norm].push(roleName);
+      };
+      addRole(routes.architecture?.[0], 'Planner');
+      addRole(routes.implementation?.[0], 'Builder');
+      addRole(routes.review?.[0], 'Reviewer');
+      addRole(routes.analysis?.[0] ?? routes.research?.[0], 'Explorer');
+    }
 
     const plan = assignAgentTerminalsToPlaceholders(
       scope.layout,
-      agentsToOpen.map((item) => ({ ...item, label: scope.agentLabels[item.id] ?? item.id })),
+      requested.map((item) => ({ ...item, label: scope.agentLabels[item.id] ?? item.id })),
       { activePaneIds, roleByAgent },
     );
 
+    for (const { pane, replaces } of plan.assignments) {
+      if (!replaces) continue;
+      scope.unlinkPane(replaces);
+      scope.layout = replace(scope.layout, scope.groupFor(replaces) ?? replaces, paneGroup(pane));
+      range.layout = scope.layout;
+      if (scope.zoomed === replaces.id) scope.zoomed = null;
+      if (scope.zoomedPaneId === replaces.id) scope.zoomedPaneId = null;
+      if (scope.focused === replaces) scope.focused = pane;
+      void scope.safe(scope.disposePane)(replaces);
+    }
     if (plan.created.length) {
-      const placed = addAgentTabsToLayout(scope.layout, plan.created, { preferredPaneId, existingAgentPaneIds });
+      // With nothing running yet, extras join the panes just filled instead of splitting again.
+      const filled = plan.assignments.filter((entry) => entry.reused).map((entry) => entry.pane.id);
+      const placed = addAgentTabsToLayout(scope.layout, plan.created, { preferredPaneId, existingAgentPaneIds: [...existingAgentPaneIds, ...filled] });
       scope.layout = placed.layout;
       range.layout = scope.layout;
     }
@@ -626,12 +660,19 @@ export function defineSessionPanes(scope) {
     const opened = [];
     for (let i = 0; i < plan.assignments.length; i += 1) {
       const { agent: item, pane } = plan.assignments[i];
+      if (!scope.leaves.has(pane.id)) scope.renderPane(pane, range);
       const leaf = scope.leaves.get(pane.id);
       if (!leaf?.start) continue;
       if (item.approvalMode === 'auto') {
         await scope.post('tool.projectApprovalSet', { rangeId: range.id, agentId: item.id, mode: 'auto', confirmed: true }).catch(() => {});
       }
-      const session = await leaf.start(undefined, { agent: item.id, approvalMode: item.approvalMode ?? 'ask' });
+      // An agent going back into its own pane picks up the saved conversation.
+      const saved = pane.conversation?.agentId === item.id && leaf.canResume?.() ? pane.conversation : null;
+      const session = await leaf.start(undefined, {
+        agent: item.id,
+        approvalMode: item.approvalMode ?? 'ask',
+        ...(saved ? { conversationId: saved.id, resumeConversation: true } : {}),
+      });
       if (session?.id && waitReady) {
         const readyCheck = await scope.waitForTerminalReady(session.id);
         if (!readyCheck.ok) {

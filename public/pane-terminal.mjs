@@ -257,7 +257,6 @@ export function mountTerminalPane({
     if (starting || pane.session) return;
     const isAdopt = Boolean(options?.adoptRef);
     starting = true;
-    if (isAdopt) leaf.adopting = true;
     let session;
     empty.hidden = true;
     resumeBtn.hidden = true;
@@ -283,7 +282,6 @@ export function mountTerminalPane({
     }
     finally {
       starting = false;
-      if (isAdopt) leaf.adopting = false;
     }
     if (leaves.get(pane.id) !== leaf) {
       await post('tool.terminalStop', { id: session.id, rangeId });
@@ -319,6 +317,7 @@ export function mountTerminalPane({
     pane.transport = session.transport;
     terminal.options.convertEol = pane.transport === 'pipe';
     limited.hidden = pane.transport !== 'pipe';
+    if (isAdopt) leaf.adopting = false;
     renderAgent(leaf);
     renderDogies();
     store();
@@ -338,7 +337,10 @@ export function mountTerminalPane({
   async function resumePane() {
     if (starting || pane.session || !canResumePane()) return null;
     if (pane.terminalRef) {
-      const adopted = await start(undefined, { adoptRef: pane.terminalRef });
+      const job = start(undefined, { adoptRef: pane.terminalRef });
+      const tracked = job.catch(() => {}).finally(() => { if (leaf.adopting === tracked) leaf.adopting = false; });
+      leaf.adopting = tracked;
+      const adopted = await job;
       if (adopted?.id || pane.session) return adopted;
     }
     const conv = pane.conversation;
@@ -385,10 +387,10 @@ export function mountTerminalPane({
   leaf.syncResume = syncPlaceholder;
   syncPlaceholder();
   if (pane.terminalRef && !pane.session) {
-    leaf.adopting = true;
-    queueMicrotask(() => {
-      if (!disposed && !pane.session) void safe(start)(undefined, { adoptRef: pane.terminalRef });
-    });
+    const job = Promise.resolve().then(() => {
+      if (!disposed && !pane.session && pane.terminalRef) return safe(start)(undefined, { adoptRef: pane.terminalRef });
+    }).finally(() => { if (leaf.adopting === job) leaf.adopting = false; });
+    leaf.adopting = job;
   } else if (pane.autoStart === true && !pane.startedAgent && !pane.conversation && !pane.session) {
     queueMicrotask(() => {
       if (!disposed && !pane.session) void safe(start)();

@@ -275,3 +275,33 @@ test('all 7 starter layouts render without errors or horizontal overflow at 900p
     }
   });
 });
+
+test('restoring agents after a reboot fills the panes already open, each agent back in its own', () => {
+  const quad = listShippedStarterLayouts().find((s) => s.name === 'quad').layout;
+  const layout = cloneCleanLayout(quad);
+  const panes = layout.children.flatMap((row) => row.children.map((group) => group.tabs[0]));
+  const ids = ['claude', 'codex', 'grok', 'agy'];
+  // Saved in a different order than restored; three kept a conversation, one could not capture it.
+  ['grok', 'agy', 'claude', 'codex'].forEach((agent, i) => {
+    panes[i].startedAgent = agent;
+    if (agent !== 'agy') panes[i].conversation = { agentId: agent, id: `conv-${agent}` };
+  });
+
+  const plan = assignAgentTerminalsToPlaceholders(layout, ids.map((id) => ({ id })));
+
+  assert.equal(plan.created.length, 0);
+  for (const { agent, pane } of plan.assignments) assert.equal(pane.startedAgent, agent.id);
+});
+
+test('restoring agents uses empty panes first and adds only the shortfall', () => {
+  const layout = { direction: 'right', children: [
+    { id: 'g', tabs: [{ id: 't', kind: 'terminal' }], active: 't' },
+    { id: 'e', kind: 'empty' },
+  ] };
+
+  const plan = assignAgentTerminalsToPlaceholders(layout, [{ id: 'claude' }, { id: 'codex' }, { id: 'grok' }]);
+
+  assert.equal(plan.assignments[0].pane.id, 't');
+  assert.equal(plan.assignments[1].replaces.id, 'e');
+  assert.equal(plan.created.length, 1);
+});

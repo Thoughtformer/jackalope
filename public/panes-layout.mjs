@@ -579,6 +579,7 @@ export function defineLayoutPanes(scope) {
       scope.layout = replace(scope.layout, group ?? pane, paneGroup(next));
     }
     if (scope.zoomed === pane.id) scope.zoomed = null;
+    if (scope.zoomedPaneId === pane.id) scope.zoomedPaneId = null;
     if (scope.focused === pane) scope.focused = next;
     void scope.safe(scope.disposePane)(pane);
     scope.update();
@@ -1595,7 +1596,7 @@ export function defineLayoutPanes(scope) {
     if (scope.zoomedPaneId && scope.leaves.has(scope.zoomedPaneId)) {
       const leaf = scope.leaves.get(scope.zoomedPaneId);
       const target = leaf?.section?.closest('.pane-group') ?? leaf?.section;
-      if (target) {
+      if (target && scope.root.contains(target)) {
         scope.root.classList.add('pane-zoomed-active');
         target.classList.add('pane-zoomed-target');
         scope.scheduleNativeLayout();
