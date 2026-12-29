@@ -66,6 +66,7 @@ const assets = new Map([
   ['/pane-finder.mjs', ['pane-finder.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-changes.mjs', ['pane-changes.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-files.mjs', ['pane-files.mjs', 'text/javascript; charset=utf-8']],
+  ['/pane-summary.mjs', ['pane-summary.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-terminal.mjs', ['pane-terminal.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-terminal-detect.mjs', ['pane-terminal-detect.mjs', 'text/javascript; charset=utf-8']],
   ['/agent-dialogs.mjs', ['agent-dialogs.mjs', 'text/javascript; charset=utf-8']],

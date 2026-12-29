@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,9 +10,14 @@ import { resolveAgyConversation } from '../src/session-conversation.mjs';
 import { createTerminalActions } from '../src/workbench-terminals.mjs';
 
 const id = '12345678-1234-1234-1234-123456789abc';
-test('reads bounded synthetic session records for each supported agent', () => {
+const put = (path, records) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, records.map((x) => JSON.stringify(x)).join('\n') + '\n');
+};
+
+test('reads bounded synthetic session records and pairs steps in place for each supported agent', () => {
   const home = mkdtempSync(join(tmpdir(), 'session-feed-'));
-  const put = (path, records) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, records.map(x => JSON.stringify(x)).join('\n')); };
+  const workspace = join(home, 'proj');
   try {
     put(join(home, '.claude', 'projects', 'project', `${id}.jsonl`), [
       { type: 'user', uuid: 'u', message: { content: 'Make a thing' } },
@@ -20,44 +25,322 @@ test('reads bounded synthetic session records for each supported agent', () => {
     ]);
     put(join(home, '.codex', 'sessions', '2026', '01', '01', `rollout-test-${id}.jsonl`), [
       { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ text: 'Hello' }] } },
-      { type: 'response_item', payload: { type: 'function_call', name: 'apply_patch', arguments: 'patch', call_id: 'c' } },
+      { type: 'response_item', payload: { type: 'function_call', name: 'apply_patch', arguments: '*** Update File: src/a.mjs', call_id: 'c' } },
       { type: 'response_item', payload: { type: 'function_call_output', output: 'ok', call_id: 'c' } },
       { type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'Finished' } },
     ]);
     put(join(home, '.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs', 'transcript.jsonl'), [
-      { type: 'USER_INPUT', text: 'Hi' }, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'read_file', args: { path: 'a' } }] }, { type: 'GENERIC', text: 'result' },
+      { type: 'USER_INPUT', text: 'Hi' },
+      { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'read_file', args: { path: 'src/a.mjs' } }] },
+      { type: 'GENERIC', text: 'result' },
     ]);
-    assert.deepEqual(sessionFeed('claude', id, { home }).map(x => x.kind), ['prompt', 'command', 'message']);
-    const codex = sessionFeed('codex', id, { home });
-    assert.deepEqual(codex.map(x => x.kind), ['prompt', 'edit', 'tool', 'message']);
+
+    const claude = sessionFeed('claude', id, { home, workspace });
+    assert.deepEqual(claude.map((x) => x.kind), ['prompt', 'command', 'message']);
+    assert.equal(claude[1].state, undefined, 'unpaired tool_use followed by closing text must not guess running');
+
+    const codex = sessionFeed('codex', id, { home, workspace });
+    assert.deepEqual(codex.map((x) => x.kind), ['prompt', 'edit', 'message']);
     assert.equal(codex[0].anchor, 'Hello');
-    assert.deepEqual(sessionFeed('agy', id, { home }).map(x => x.kind), ['prompt', 'read', 'tool']);
+    assert.equal(codex[1].id, 'c');
+    assert.equal(codex[1].state, 'done');
+    assert.equal(codex[1].title, 'Edited src/a.mjs');
+
+    const agy = sessionFeed('agy', id, { home, workspace });
+    assert.deepEqual(agy.map((x) => x.kind), ['prompt', 'read']);
+    assert.equal(agy[1].state, 'done');
+    assert.equal(agy[1].title, 'Read src/a.mjs');
+
     assert.deepEqual(sessionFeed('claude', '../bad', { home }), []);
     assert.deepEqual(sessionFeed('muse', id, { home }), []);
+
     const grokDir = join(home, '.grok', 'agent-host', 'sessions', id);
     mkdirSync(grokDir, { recursive: true });
     const grokDb = new DatabaseSync(join(grokDir, 'session.sqlite'));
     grokDb.exec('CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB); CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB);');
     grokDb.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('agentHost:sessionManifest', JSON.stringify({ sessionId: id }));
-    grokDb.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('agentHost:checkpoints:000000000001:aaa', JSON.stringify({ v: 1, path: join(home, 'proj', 'a.txt') }));
+    grokDb.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('agentHost:checkpoints:000000000001:aaa', JSON.stringify({ v: 1, path: join(workspace, 'a.txt') }));
     grokDb.prepare('INSERT INTO cursorDiskKV VALUES (?, ?)').run('agentKv:blob:u', JSON.stringify({ role: 'user', content: 'Plan the change' }));
     grokDb.prepare('INSERT INTO cursorDiskKV VALUES (?, ?)').run('agentKv:blob:a', JSON.stringify({
       role: 'assistant', id: 'a1', content: [
         { type: 'text', text: 'Working' },
-        { type: 'tool-call', toolCallId: 'c1', toolName: 'Read', args: { path: 'a.txt' } },
+        { type: 'tool-call', toolCallId: 'c1', toolName: 'Read', args: { path: join(workspace, 'a.txt') } },
       ],
     }));
     grokDb.prepare('INSERT INTO cursorDiskKV VALUES (?, ?)').run('agentKv:blob:t', JSON.stringify({
       role: 'tool', content: [{ type: 'tool-result', toolCallId: 'c1', result: 'ok' }],
     }));
     grokDb.close();
-    const grok = sessionFeed('grok', id, { home, workspace: join(home, 'proj') });
-    assert.deepEqual(grok.map(x => x.kind), ['prompt', 'message', 'read', 'tool', 'edit']);
+    const grok = sessionFeed('grok', id, { home, workspace });
+    assert.deepEqual(grok.map((x) => x.kind), ['prompt', 'message', 'read', 'edit']);
     assert.equal(grok[0].anchor, 'Plan the change');
-    assert.deepEqual(sessionFeed('grok', id, { home, workspace: join(home, 'other') }).map(x => x.kind), []);
+    assert.equal(grok[2].state, 'done');
+    assert.equal(grok[2].title, 'Read a.txt');
+    assert.equal(grok[3].title, 'Edited a.txt');
+    assert.deepEqual(sessionFeed('grok', id, { home, workspace: join(home, 'other') }).map((x) => x.kind), []);
+
     const huge = join(home, '.claude', 'projects', 'project', `${id}.jsonl`);
     writeFileSync(huge, `${JSON.stringify({ type: 'user', message: { content: 'x'.repeat(5 * 1024 * 1024) } })}\n${JSON.stringify({ type: 'user', message: { content: 'recent' } })}\n`);
-    assert.deepEqual(sessionFeed('claude', id, { home }).map(x => x.detail), ['recent']);
+    assert.deepEqual(sessionFeed('claude', id, { home }).map((x) => x.detail), ['recent']);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('tracks running steps and transitions them to done or failed in place across claude, codex, agy, and grok', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-feed-states-'));
+  try {
+    const claudeFile = join(home, '.claude', 'projects', 'project', `${id}.jsonl`);
+    put(claudeFile, [
+      { type: 'user', uuid: 'u1', message: { content: 'Run tests' } },
+      { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'tool_use', id: 'toolu_run', name: 'Bash', input: { command: 'npm test' } }] } },
+    ]);
+    let claude = sessionFeed('claude', id, { home });
+    assert.equal(claude.at(-1).id, 'toolu_run');
+    assert.equal(claude.at(-1).state, 'running');
+
+    put(claudeFile, [
+      { type: 'user', uuid: 'u1', message: { content: 'Run tests' } },
+      { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'tool_use', id: 'toolu_run', name: 'Bash', input: { command: 'npm test' } }] } },
+      { type: 'user', uuid: 'u2', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_run', content: '12 passed', is_error: false }] } },
+      { type: 'assistant', uuid: 'a2', message: { content: [{ type: 'tool_use', id: 'toolu_fail', name: 'Bash', input: { command: 'npm run lint' } }] } },
+      { type: 'user', uuid: 'u3', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_fail', content: 'Exit code 1', is_error: true }] } },
+    ]);
+    claude = sessionFeed('claude', id, { home });
+    assert.equal(claude.find((b) => b.id === 'toolu_run')?.state, 'done');
+    assert.match(claude.find((b) => b.id === 'toolu_run')?.title, /12 passed/);
+    assert.equal(claude.find((b) => b.id === 'toolu_fail')?.state, 'failed');
+
+    const codexFile = join(home, '.codex', 'sessions', '2026', '01', '01', `rollout-test-${id}.jsonl`);
+    put(codexFile, [
+      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ text: 'Check build' }] } },
+      { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', arguments: '{"cmd":"node --test"}', call_id: 'call_1' } },
+    ]);
+    let codex = sessionFeed('codex', id, { home });
+    assert.equal(codex.at(-1).id, 'call_1');
+    assert.equal(codex.at(-1).state, 'running');
+
+    put(codexFile, [
+      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ text: 'Check build' }] } },
+      { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', arguments: '{"cmd":"node --test"}', call_id: 'call_1' } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_1', output: JSON.stringify({ output: 'fail', metadata: { exit_code: 1 } }) } },
+    ]);
+    codex = sessionFeed('codex', id, { home });
+    assert.equal(codex.find((b) => b.id === 'call_1')?.state, 'failed');
+
+    const agyFile = join(home, '.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs', 'transcript.jsonl');
+    put(agyFile, [
+      { type: 'USER_INPUT', text: 'Edit file' },
+      { type: 'PLANNER_RESPONSE', id: 'pr1', tool_calls: [{ name: 'edit_file', args: { Path: 'src/x.mjs' } }, { name: 'run_command', args: { CommandLine: 'npm test' } }] },
+      { type: 'GENERIC', text: 'Applied 1 edit' },
+    ]);
+    const agy = sessionFeed('agy', id, { home });
+    assert.equal(agy[1].state, 'done');
+    assert.equal(agy[2].state, 'running');
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('review 1.1: caches by size and mtime (including sqlite -wal), caps to newest 200 bullets, and omits unused fields', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-feed-perf-'));
+  const workspace = join(home, 'proj');
+  try {
+    // 260 records -> capped to newest 200, cached reference returned when unchanged, lean keys only.
+    const claudeFile = join(home, '.claude', 'projects', 'project', `${id}.jsonl`);
+    const many = Array.from({ length: 260 }, (_, i) => ({
+      type: 'assistant',
+      uuid: `m-${i}`,
+      timestamp: '2026-12-29T10:00:00Z',
+      message: { content: [{ type: 'text', text: `Completed step ${i}` }] },
+    }));
+    put(claudeFile, many);
+
+    const first = sessionFeed('claude', id, { home, workspace });
+    const second = sessionFeed('claude', id, { home, workspace });
+    assert.equal(first.length, 200, 'returns only newest 200 bullets');
+    assert.equal(first[0].title, 'Completed step 60');
+    assert.equal(first[199].title, 'Completed step 259');
+    assert.equal(first, second, 'unchanged file returns cached bullets without re-parsing');
+    for (const b of first) {
+      assert.equal('at' in b, false, 'unused timestamp field is not sent');
+      assert.equal('output' in b, false, 'unused duplicate output field is not sent');
+      assert.deepEqual(Object.keys(b).sort(), ['anchor', 'detail', 'id', 'kind', 'state', 'title']);
+    }
+
+    appendFileSync(claudeFile, JSON.stringify({
+      type: 'assistant',
+      uuid: 'm-260',
+      message: { content: [{ type: 'text', text: 'Completed step 260' }] },
+    }) + '\n');
+    const third = sessionFeed('claude', id, { home, workspace });
+    assert.notEqual(third, first, 'appended file invalidates cache');
+    assert.equal(third.at(-1).title, 'Completed step 260');
+
+    // SQLite WAL mode invalidation: commits in WAL mode mutate session.sqlite-wal without changing session.sqlite.
+    const grokDir = join(home, '.grok', 'agent-host', 'sessions', id);
+    mkdirSync(grokDir, { recursive: true });
+    const sqlitePath = join(grokDir, 'session.sqlite');
+    const writer = new DatabaseSync(sqlitePath);
+    writer.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    writer.exec('CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB); CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB);');
+    writer.prepare('INSERT INTO ItemTable VALUES (?, ?)').run('agentHost:sessionManifest', JSON.stringify({ sessionId: id }));
+    writer.prepare('INSERT INTO cursorDiskKV VALUES (?, ?)').run('agentKv:blob:1', JSON.stringify({ role: 'user', content: 'First WAL prompt' }));
+
+    const g1 = sessionFeed('grok', id, { home, workspace });
+    const g1Cached = sessionFeed('grok', id, { home, workspace });
+    assert.equal(g1, g1Cached, 'unchanged WAL hits cache');
+    assert.equal(g1.length, 1);
+
+    // Keep writer open so SQLite appends strictly to session.sqlite-wal without checkpointing session.sqlite.
+    writer.prepare('INSERT INTO cursorDiskKV VALUES (?, ?)').run('agentKv:blob:2', JSON.stringify({
+      role: 'assistant', id: 'a2', content: [{ type: 'text', text: 'WAL reply detected' }],
+    }));
+    const g2 = sessionFeed('grok', id, { home, workspace });
+    writer.close();
+    assert.equal(g2.length, 2, 'WAL file growth invalidates SQLite cache immediately');
+    assert.equal(g2[1].title, 'WAL reply detected');
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('review 1.2: skips harness/meta records across agents and unwraps <hc> wrappers to message text only', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-feed-harness-'));
+  try {
+    put(join(home, '.claude', 'projects', 'project', `${id}.jsonl`), [
+      { type: 'user', uuid: 'm1', isMeta: true, message: { content: 'Caveat: local command caveats' } },
+      { type: 'user', uuid: 'm2', message: { content: '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n</task-notification>' } },
+      { type: 'user', uuid: 'm3', message: { content: '<system-reminder>Internal system instructions</system-reminder>' } },
+      { type: 'user', uuid: 'm4', message: { content: '<command-name>/clear</command-name><command-message>clear</command-message><command-args></command-args>' } },
+      { type: 'user', uuid: 'm5', message: { content: '<local-command-stdout></local-command-stdout>' } },
+      { type: 'user', uuid: 'm6', message: { content: '<hc from="t6rx j-a-c-k-a-l-o-p-e-claude-code">Build summary-ui cleanly</hc>\n<system-reminder>extra</system-reminder>' } },
+    ]);
+    const claude = sessionFeed('claude', id, { home });
+    assert.equal(claude.length, 1, 'all harness/meta wrappers skipped');
+    assert.equal(claude[0].title, 'Task: Build summary-ui cleanly');
+    assert.equal(claude[0].detail, 'Build summary-ui cleanly');
+
+    const codexId = '22345678-1234-1234-1234-123456789abc';
+    put(join(home, '.codex', 'sessions', '2026', '01', '01', `rollout-test-${codexId}.jsonl`), [
+      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ text: '# AGENTS.md instructions for C:\\proj\n<INSTRUCTIONS>\nFollow rules\n</INSTRUCTIONS>' }] } },
+      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ text: '<environment_context>\n<cwd>C:\\proj</cwd>\n</environment_context>' }] } },
+      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ text: '<hc from="orchestrator">Verify the diff</hc>' }] } },
+      { type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'Diff verified.' } },
+    ]);
+    const codex = sessionFeed('codex', codexId, { home });
+    assert.deepEqual(codex.map((b) => b.title), ['Prompt: Verify the diff', 'Diff verified.']);
+
+    const agyId = '32345678-1234-1234-1234-123456789abc';
+    put(join(home, '.gemini', 'antigravity-cli', 'brain', agyId, '.system_generated', 'logs', 'transcript.jsonl'), [
+      { type: 'USER_INPUT', text: '<USER_REQUEST>\n<hc from="t6rx">Inspect src/server.mjs</hc>\n</USER_REQUEST>\n<ADDITIONAL_METADATA>time</ADDITIONAL_METADATA>' },
+      { type: 'USER_INPUT', text: 'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n<SYSTEM_MESSAGE>Task finished</SYSTEM_MESSAGE>' },
+      { type: 'PLANNER_RESPONSE', text: 'Inspected server routes.' },
+    ]);
+    const agy = sessionFeed('agy', agyId, { home });
+    assert.deepEqual(agy.map((b) => b.title), ['Prompt: Inspect src/server.mjs', 'Inspected server routes.']);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('review 1.3: uses record descriptions, unwraps codex exec wrappers, and omits heredocs and inline script bodies', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-feed-cmds-'));
+  const workspace = 'C:\\Projects\\J.A.C.K.A.L.O.P.E';
+  try {
+    put(join(home, '.claude', 'projects', 'project', `${id}.jsonl`), [
+      {
+        type: 'assistant', uuid: 'a1', message: {
+          content: [
+            { type: 'tool_use', id: 'c1', name: 'Bash', input: { command: 'node --test test/foo.test.mjs', description: 'Run foo unit tests' } },
+            { type: 'tool_use', id: 'c2', name: 'Bash', input: { command: "cat >> C:\\Projects\\J.A.C.K.A.L.O.P.E\\.agent\\tasks\\summary-ui.md <<'EOF'\n## Review\nline 2\nEOF" } },
+            { type: 'tool_use', id: 'c3', name: 'Bash', input: { command: 'node -e "\nconst r=await Promise.allSettled([\n  fetch(u)\n]);\n"' } },
+          ],
+        },
+      },
+      {
+        type: 'user', uuid: 'u1', message: {
+          content: [
+            { type: 'tool_result', tool_use_id: 'c1', content: 'ℹ pass 7\nℹ fail 0' },
+            { type: 'tool_result', tool_use_id: 'c2', content: '' },
+            { type: 'tool_result', tool_use_id: 'c3', content: 'ok' },
+          ],
+        },
+      },
+    ]);
+    const claude = sessionFeed('claude', id, { home, workspace });
+    assert.equal(claude[0].title, 'Run foo unit tests — 7 passed');
+    assert.equal(claude[1].title, 'Ran cat >> .agent/tasks/summary-ui.md');
+    assert.ok(!claude[1].title.includes('EOF') && !claude[1].detail.includes('line 2'), 'heredoc body omitted');
+    assert.equal(claude[2].title, 'Ran node -e');
+    assert.ok(!claude[2].title.includes('Promise.allSettled'), 'inline script body omitted');
+
+    const codexId = '42345678-1234-1234-1234-123456789abc';
+    put(join(home, '.codex', 'sessions', '2026', '01', '01', `rollout-test-${codexId}.jsonl`), [
+      { type: 'response_item', payload: { type: 'function_call', call_id: 'x1', name: 'shell', arguments: JSON.stringify({ command: ['powershell.exe', '-NoProfile', '-Command', "Set-Location 'C:\\Projects\\J.A.C.K.A.L.O.P.E'; node --test test/summary-view.test.mjs"] }) } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'x1', output: '2 passed' } },
+      { type: 'response_item', payload: { type: 'function_call', call_id: 'x2', name: 'exec_command', arguments: JSON.stringify({ cmd: '/bin/bash -lc "git status -sb"' }) } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'x2', output: '## feat/summary-view' } },
+    ]);
+    const codex = sessionFeed('codex', codexId, { home, workspace });
+    assert.equal(codex[0].title, 'Ran node --test test/summary-view.test.mjs — 2 passed');
+    assert.equal(codex[1].title, 'Ran git status -sb');
+
+    const agyId = '52345678-1234-1234-1234-123456789abc';
+    put(join(home, '.gemini', 'antigravity-cli', 'brain', agyId, '.system_generated', 'logs', 'transcript.jsonl'), [
+      { type: 'PLANNER_RESPONSE', id: 'p1', tool_calls: [
+        { name: 'run_command', args: { CommandLine: 'node src/check-baseline.mjs', toolSummary: 'Verify runtime baseline integrity' } },
+        { name: 'run_command', args: { CommandLine: "@'\nconst r=await Promise.allSettled([]);\n'@ | node --input-type=module" } },
+        { name: 'edit_file', args: '{"Path":"C:\\\\Projects\\\\J.A.C.K.A.L.O.P.E\\\\public\\\\pane-summary.mjs","Replacement":"very long truncated...' },
+      ] },
+      { type: 'GENERIC', text: 'PASS' },
+      { type: 'GENERIC', text: 'ok' },
+      { type: 'GENERIC', text: 'Applied 1 edit' },
+    ]);
+    const agy = sessionFeed('agy', agyId, { home, workspace });
+    assert.equal(agy[0].title, 'Verify runtime baseline integrity');
+    assert.equal(agy[1].title, 'Ran node --input-type=module');
+    assert.equal(agy[2].title, 'Edited public/pane-summary.mjs');
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('review 1.4 & 1.5: decodes Agy quoted/escaped paths, relativizes to project folder, and drops noise bullets', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-feed-paths-noise-'));
+  const workspace = 'C:\\Projects\\J.A.C.K.A.L.O.P.E';
+  try {
+    put(join(home, '.gemini', 'antigravity-cli', 'brain', id, '.system_generated', 'logs', 'transcript.jsonl'), [
+      {
+        type: 'PLANNER_RESPONSE',
+        id: 'p1',
+        tool_calls: [
+          { name: 'update_steps', args: { steps: [{ title: 'Step 1', status: 'in_progress' }] } },
+          { name: 'read_file', args: JSON.stringify({ Path: '"C:\\\\Projects\\\\J.A.C.K.A.L.O.P.E\\\\public\\\\pane-terminal.mjs"' }) },
+          { name: 'manage_task', args: { Action: 'status', TaskId: 't-1' } },
+          { name: 'schedule', args: { DurationSeconds: 10, Prompt: 'wakeup' } },
+          { name: 'edit_file', args: { Path: 'C:\\\\Projects\\\\J.A.C.K.A.L.O.P.E\\\\src\\\\session-feed.mjs' } },
+          { name: 'run_command', args: { CommandLine: 'Start-Sleep -Seconds 5', toolSummary: 'Wait' } },
+        ],
+      },
+      { type: 'GENERIC', text: 'OK' },
+      { type: 'GENERIC', text: 'Showing lines 1-80' },
+      { type: 'GENERIC', text: 'Task RUNNING' },
+      { type: 'GENERIC', text: 'Scheduled' },
+      { type: 'GENERIC', text: 'Applied 1 edit' },
+      { type: 'GENERIC', text: '' },
+    ]);
+    const agy = sessionFeed('agy', id, { home, workspace });
+    assert.deepEqual(agy.map((b) => b.title), [
+      'Read public/pane-terminal.mjs',
+      'Edited src/session-feed.mjs',
+    ], 'noise steps dropped and Agy escaped project paths decoded & relativized');
+    assert.ok(agy.every((b) => b.state === 'done'), 'positional GENERIC outputs stay aligned when noise calls are skipped');
+
+    // Claude & Codex noise tools (TodoWrite, TaskUpdate, TaskOutput, hc wait, write_stdin empty polling)
+    const codexId = '62345678-1234-1234-1234-123456789abc';
+    put(join(home, '.codex', 'sessions', '2026', '01', '01', `rollout-test-${codexId}.jsonl`), [
+      { type: 'response_item', payload: { type: 'function_call', call_id: 'n1', name: 'update_plan', arguments: '{"plan":[]}' } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'n1', output: 'ok' } },
+      { type: 'response_item', payload: { type: 'function_call', call_id: 'n2', name: 'write_stdin', arguments: '{"session_id":1,"chars":""}' } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'n2', output: 'still running...' } },
+      { type: 'response_item', payload: { type: 'function_call', call_id: 'n3', name: 'exec_command', arguments: '{"cmd":"hc wait builder"}' } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'n3', output: '{"reason":"idle"}' } },
+      { type: 'response_item', payload: { type: 'function_call', call_id: 'r1', name: 'apply_patch', arguments: `*** Update File: ${workspace}\\public\\style.css` } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'r1', output: 'Success' } },
+    ]);
+    const codex = sessionFeed('codex', codexId, { home, workspace });
+    assert.deepEqual(codex.map((b) => b.title), ['Edited public/style.css']);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -74,7 +357,7 @@ test('Antigravity conversation attaches only when workspace and live process bot
   const workspace = join(home, 'proj');
   mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
   const db = new DatabaseSync(join(home, '.gemini', 'antigravity-cli', 'conversation_summaries.db'));
-  db.exec(`CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT);`);
+  db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT);');
   db.prepare('INSERT INTO conversation_summaries VALUES (?, ?)').run(id, JSON.stringify([pathToFileURL(workspace).href]));
   const other = '22345678-1234-1234-1234-123456789abc';
   db.prepare('INSERT INTO conversation_summaries VALUES (?, ?)').run(other, JSON.stringify([pathToFileURL(join(home, 'elsewhere')).href]));
@@ -97,5 +380,42 @@ test('Antigravity conversation attaches only when workspace and live process bot
       projectRoot: workspace, shellPid: 4242, home,
       verifyLiveProcess: () => true,
     }), null);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('review 2.2: Codex exec wrappers show inner cmds, apply_patch files, or Ran a script', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-feed-codex-exec-'));
+  const workspace = 'C:\\Projects\\J.A.C.K.A.L.O.P.E';
+  const conv = '72345678-1234-1234-1234-123456789abc';
+  try {
+    put(join(home, '.codex', 'sessions', '2026', '01', '01', `rollout-test-${conv}.jsonl`), [
+      {
+        type: 'response_item', payload: {
+          type: 'custom_tool_call', call_id: 'e1', name: 'exec',
+          input: 'const r=await Promise.allSettled([\n  tools.exec_command({cmd:"node --test test/session-feed.test.mjs",workdir:"C:\\\\Projects\\\\J.A.C.K.A.L.O.P.E"}),\n  tools.exec_command({cmd:"git status -sb"})\n]); for (const x of r) text(x.status === "fulfilled" ? x.value.output : String(x.reason));\n',
+        },
+      },
+      { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'e1', output: 'ok' } },
+      {
+        type: 'response_item', payload: {
+          type: 'custom_tool_call', call_id: 'e2', name: 'exec',
+          input: 'const patch = "*** Begin Patch\\n*** Update File: C:\\\\Projects\\\\J.A.C.K.A.L.O.P.E\\\\src\\\\session-feed.mjs\\n@@\\n";\ntools.apply_patch({patch});\n',
+        },
+      },
+      { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'e2', output: 'Success' } },
+      {
+        type: 'response_item', payload: {
+          type: 'custom_tool_call', call_id: 'e3', name: 'exec',
+          input: 'const r=await Promise.allSettled([\n  mystery_fn({code:"const patch=..."})\n]);\n',
+        },
+      },
+      { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'e3', output: 'done' } },
+    ]);
+    const bullets = sessionFeed('codex', conv, { home, workspace });
+    assert.equal(bullets[0].title, 'Ran node --test test/session-feed.test.mjs +1 more');
+    assert.ok(!bullets[0].title.includes('Promise.allSettled') && !bullets[0].title.includes('const r'), 'wrapper JS omitted');
+    assert.equal(bullets[1].kind, 'edit');
+    assert.equal(bullets[1].title, 'Edited src/session-feed.mjs');
+    assert.equal(bullets[2].title, 'Ran a script');
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
