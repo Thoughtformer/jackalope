@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createWorkbench, redactExportedScrollback, stripTerminalEscapes, validateExternalUrl } from '../src/workbench.mjs';
 import { extractTerminalFileCandidate, extractTerminalUrlCandidate, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl } from '../public/terminal-media.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function fixture(t) {
   const temp = resolve(tmpdir());
@@ -17,7 +18,7 @@ async function fixture(t) {
   t.after(async () => {
     await workbench.close();
     if (dirname(directory) === temp && /^jackalope-workbench-[a-z0-9]+$/i.test(basename(directory))) {
-      await rm(directory, { recursive: true, maxRetries: 6, force: true });
+      await removeTemp(directory);
     }
   });
   return { directory, root, run: workbench.handle };

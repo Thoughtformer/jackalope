@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { acpRequest, defaultAgentRegistry, loadAgentRegistry, validateAgentManifest } from '../src/agent-registry.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('default agent registry loads built-in manifests and resolves binaries, exit commands, and resume patterns', () => {
   for (const id of ['codex', 'claude', 'gemini', 'agy', 'grok', 'muse', 'muse-cli', 'aider']) {
@@ -29,7 +30,7 @@ test('default agent registry loads built-in manifests and resolves binaries, exi
 
 test('user agent directory adds custom ACP agents and safely ignores malformed files', (t) => {
   const userDir = mkdtempSync(join(tmpdir(), 'jackalope-agents-'));
-  t.after(() => rmSync(userDir, { recursive: true, force: true, maxRetries: 4 }));
+  t.after(() => removeTempSync(userDir));
 
   writeFileSync(join(userDir, 'goose.json'), JSON.stringify({
     id: 'goose',

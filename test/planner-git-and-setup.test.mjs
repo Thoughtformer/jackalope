@@ -12,13 +12,14 @@ import {
 } from '../src/project-setup.mjs';
 import { parseProjectProfile } from '../src/project-profile.mjs';
 import { readActivity, scanAgentCommits } from '../src/activity-record.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   try {
     return await fn(dir);
   } finally {
-    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
+    await removeTemp(dir);
   }
 }
 

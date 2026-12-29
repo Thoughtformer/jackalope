@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('live browser: four questions, then the chosen layout with no agent started unasked', { skip: process.platform !== 'win32' }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'jackalope-first-run-'));
@@ -17,7 +18,7 @@ test('live browser: four questions, then the chosen layout with no agent started
   t.after(async () => {
     await browser.close();
     await runtime.close();
-    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+    await removeTemp(directory);
   });
   const { cdp, evaluate, wait, errors } = browser;
   const shots = resolve('.agent/design/first-run-built');
@@ -71,7 +72,7 @@ test('live browser: skipping setup leaves a next step that reopens it', { skip: 
   t.after(async () => {
     await browser.close();
     await runtime.close();
-    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
+    await removeTemp(directory);
   });
   const { cdp, evaluate, wait, errors } = browser;
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });

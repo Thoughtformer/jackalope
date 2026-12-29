@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { createWorkflowUi } from '../public/app-helpers.mjs';
 import { runCli } from '../src/mux/cli.mjs';
 import { defaultRepoKitDir } from '../src/mux/kit.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 class Element {
   children = [];
@@ -117,7 +118,7 @@ test('Jobs show newest managed steps first, keep text literal, and approve befor
 
 test('mux init prints the ownership hint as its last line', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jackalope-init-hint-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTempSync(root));
   const project = join(root, 'project');
   const kit = join(root, 'kit');
   mkdirSync(project);

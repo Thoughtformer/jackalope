@@ -20,6 +20,7 @@ import {
   measureChromeRects,
   scaleRect,
 } from '../public/window-chrome.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('measureChromeRects scales rects by DPR, excludes maxButton from noDrag, and skips hidden controls', () => {
   const mkEl = (rect, hidden = false) => ({ hidden, getBoundingClientRect: () => rect });
@@ -148,6 +149,6 @@ static class Runner {
     ], { stdio: 'pipe' });
     execFileSync(runnerExe, [], { stdio: 'pipe' });
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 });

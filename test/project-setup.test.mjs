@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { inspectProjectSetup, runProjectSetup } from '../src/project-setup.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 async function withTempDir(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jk-setup-'));
   try {
     return await fn(dir);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 }
 

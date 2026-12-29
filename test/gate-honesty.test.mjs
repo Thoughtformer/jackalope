@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { checkGate, gateRecordPath, verifyGate, readGateRecord } from '../src/gate.mjs';
 import { summarizeTask } from '../public/stage-view.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('edits during verify cannot be certified as tested', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jk-honesty-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTempSync(root));
   execFileSync('git', ['init', '-q'], { cwd: root });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
@@ -38,7 +39,7 @@ test('edits during verify cannot be certified as tested', async (t) => {
 
 test('one- and two-agent teams do not require frozen checks', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jk-small-team-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTempSync(root));
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
   writeFileSync(join(root, '.agent', 'tasks', 't.md'), 'Path: small\nBuilder: codex\n');
   for (const agents of ['["codex"]', '["codex", "claude"]']) {
@@ -51,7 +52,7 @@ test('one- and two-agent teams do not require frozen checks', (t) => {
 
 test('unsealed older records are explained; edited sealed records remain rejected', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jk-old-record-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTempSync(root));
   mkdirSync(join(root, '.agent', 'tasks'), { recursive: true });
   writeFileSync(join(root, 'jackalope.toml'), 'verify_command = ["node", "--version"]\n');
   writeFileSync(join(root, '.agent', 'tasks', 't.md'), 'Path: small\nBuilder: codex\n');

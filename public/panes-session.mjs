@@ -6,6 +6,7 @@ import { SKILL_PACK_OPTIONS } from './guided-setup-logic.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
 import { showAgentHoursCounter, showDogieRunTime, writeAgentHours } from './run-time.mjs';
 import { mountTerminalPane } from './pane-terminal.mjs';
+import { paneNeedsAttentionGlow } from './pane-terminal-detect.mjs';
 
 export function defineSessionPanes(scope) {
   scope.age = function age(timestamp) {
@@ -48,7 +49,7 @@ export function defineSessionPanes(scope) {
       if (leaf && state && (state.agent || includeShells)) {
         if (state.agent && !state.startedAt) state.startedAt = state.activity || Date.now();
         entries.push({ pane, agent: state.agent, name: scope.agentLabels[state.agent] ?? 'Shell',
-          model: state.model, attention: state.attention || state.contextAlert, seen: state.seen, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
+          model: state.model, attention: paneNeedsAttentionGlow(state), seen: state.seen, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
       }
       else if (leaf && plannedAgent) entries.push({ pane, agent: plannedAgent, name: scope.agentLabels[plannedAgent] ?? pane.label ?? plannedAgent,
         model: '', attention: false, working: false, risky: false, approvalMode: 'ask', startedAt: 0, activity: 0 });
@@ -364,7 +365,7 @@ export function defineSessionPanes(scope) {
       icon.replaceWith(scope.paneMark(agent, running));
     }
     leaf.section.querySelector('.pane-name').textContent = scope.agentLabels[agent] ?? (leaf.pane.label || 'Terminal');
-    const needsAttention = Boolean(state?.agent && (state.attention || state.contextAlert));
+    const needsAttention = paneNeedsAttentionGlow(state);
     leaf.section.querySelector('.pane-attention').hidden = !(state?.agent && state.attention);
     leaf.section.toggleAttribute('data-attention', needsAttention);
     leaf.section.toggleAttribute('data-seen', needsAttention && Boolean(state.seen));

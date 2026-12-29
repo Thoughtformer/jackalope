@@ -18,10 +18,11 @@ import {
 import { seedStarterTemplates } from '../src/starter-templates.mjs';
 import { openStore } from '../src/store.mjs';
 import { FULL_REQUIRED_STAGES, SMALL_REQUIRED_STAGES } from '../src/gate.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const tempDir = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jk-eng-loop-'));
-  t.after(() => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+  t.after(() => { try { removeTempSync(dir); } catch {} });
   return dir;
 };
 

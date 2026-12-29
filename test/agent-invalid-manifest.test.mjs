@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadAgentRegistry, loadTrustedRegistry, isHeadlessActive } from '../src/agent-registry.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('invalid manifests and optional sections are recorded and warnings deduplicate by modification time', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'agent-invalid-'));
@@ -14,7 +15,7 @@ test('invalid manifests and optional sections are recorded and warnings deduplic
   t.after(() => {
     console.warn = oldWarn;
     if (oldHome === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = oldHome;
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempSync(dir);
   });
   process.env.MUX_HOME = join(dir, 'home');
   const global = join(process.env.MUX_HOME, 'agents');
@@ -60,7 +61,7 @@ test('invalid manifests and optional sections are recorded and warnings deduplic
 
 test('agents listing reports invalid sections while preserving JSON output', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'agent-invalid-cli-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  t.after(() => removeTempSync(dir));
   const home = join(dir, 'home');
   mkdirSync(join(home, 'agents'), { recursive: true });
   writeFileSync(join(home, 'agents', 'bad.json'), JSON.stringify({ id: 'bad', label: 'Bad', headless: { enabled: true, prompt: 'arg' } }));

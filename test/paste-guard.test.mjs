@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { analyzePaste, hasPermissionBypassFlag } from '../public/paste-guard.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('analyzePaste detects risky shell patterns regardless of agent presence', () => {
   const cases = [
@@ -56,7 +57,7 @@ test('tool.scanText returns secret kinds/count without echoing matches and enfor
   t.after(async () => {
     await wb.close();
     if (dirname(dir) === temp && /^jackalope-scan-[a-z0-9]+$/i.test(basename(dir))) {
-      await rm(dir, { recursive: true, force: true, maxRetries: 4 });
+      await removeTemp(dir);
     }
   });
   const fakeKey = 'sk-proj-' + 'ABCDEFGHIJKLMNOPQRSTUVWX';

@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decodeCodexQuota, decodeGrokQuota, findProviderBinary, readProviderQuota } from '../src/providers.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const now = new Date('2026-12-26T12:00:00Z');
 const live = {
@@ -93,7 +94,7 @@ test('readProviderQuota runs grok usage --json and does not treat a failed exit 
     process.env.PATH = saved.PATH;
     process.env.USERPROFILE = saved.USERPROFILE;
     process.env.HOME = saved.HOME;
-    await rm(root, { recursive: true, force: true });
+    await removeTemp(root);
   }
 });
 

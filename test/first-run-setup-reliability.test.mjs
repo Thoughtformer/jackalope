@@ -15,13 +15,14 @@ import {
   formatFinishTitle,
   suggestRoutingFromRoles,
 } from '../public/guided-setup-logic.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
   try {
     return await fn(dir);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(dir);
   }
 }
 

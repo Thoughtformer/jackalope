@@ -436,7 +436,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const agentManifestMap = new Map();
   scope.agentManifestMap = agentManifestMap;
 
-  const attentionPattern = /(\[y\/n\]|\(y\/n\)|press enter)/i;
+  const attentionPattern = null;
   scope.attentionPattern = attentionPattern;
 
   const processingPattern = /([⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|esc to interrupt|ctrl\+c to (?:cancel|interrupt)|\b(?:thinking|working|processing|searching|running|analyzing|planning)\b(?:\.{2,3}|…))/i;

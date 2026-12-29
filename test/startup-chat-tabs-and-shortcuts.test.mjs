@@ -6,13 +6,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession, sleep } from '../src/test-browser.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
   try {
     return await fn(dir);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await removeTemp(dir);
   }
 }
 

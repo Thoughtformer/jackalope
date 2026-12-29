@@ -10,6 +10,7 @@ import { presets, usageRoles } from '../public/theme-editor.mjs';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
 import { decodePngRgba } from '../src/themed-icon.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -315,6 +316,6 @@ test('live browser: range sliders, usage bars, and <meter> bars update across pr
   } finally {
     if (browser) await browser.close();
     await runtime.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(dir);
   }
 });

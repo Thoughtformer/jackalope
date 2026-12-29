@@ -11,6 +11,7 @@ import { resolveAgentHandbookPath } from '../src/version.mjs';
 import { normalizeTheme } from '../public/theme-editor.mjs';
 import { validatePaneLayout } from '../src/workbench.mjs';
 import { createGuidedSetup } from '../public/guided-setup.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const REPO_ROOT = path.resolve('.');
 const HANDBOOK_PATH = path.join(REPO_ROOT, 'docs', 'AGENT-HANDBOOK.md');
@@ -20,7 +21,7 @@ async function withTempDir(prefix, fn) {
   try {
     return await fn(dir);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(dir);
   }
 }
 

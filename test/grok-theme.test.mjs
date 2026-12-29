@@ -5,13 +5,14 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { defaultAgentRegistry, loadAgentRegistry } from '../src/agent-registry.mjs';
 import { buildAgentLaunchLine, createWorkbench } from '../src/workbench.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
   const dir = mkdtempSync(join(resolve(tmpdir()), prefix));
   try {
     return await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+    removeTempSync(dir);
   }
 }
 

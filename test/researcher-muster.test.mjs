@@ -9,6 +9,7 @@ import { buildMusterRoster, buildRolePreamble, ensureRoleFiles, recommendTeam, r
 import { roleModelPolicy } from '../src/role-policy.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { showProjectTeamDialog } from '../public/project-team-dialog.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('recommendTeam picks grok for researcher when connected, otherwise none; optional role omitted from roster when unassigned', (t) => {
   assert.equal(recommendTeam(['claude', 'codex', 'agy']).team.researcher, null);
@@ -20,7 +21,7 @@ test('recommendTeam picks grok for researcher when connected, otherwise none; op
   assert.equal(roleModelPolicy('researcher')?.tier, 'fast');
 
   const root = mkdtempSync(join(tmpdir(), 'jackalope-researcher-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTempSync(root));
   const file = join(root, 'jackalope.toml');
   writeFileSync(file, 'agents = ["claude", "codex", "agy", "grok"]\n[team]\norchestrator = "claude"\n');
   const profile = loadProjectProfile(root);
@@ -150,7 +151,7 @@ test('tool.muster briefs assigned agents, backup-only agents, and no-role open a
   t.after(async () => {
     for (const c of created) c.session.stop();
     await wb.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   });
 
   const rangeB = randomUUID();

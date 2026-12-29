@@ -14,6 +14,7 @@ import {
   partitionWizardSkills,
   resolveSkillTargets,
 } from '../public/guided-setup-logic.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('normalizeSkillAgentId maps catalog helper IDs to canonical skill-library IDs', () => {
   assert.equal(normalizeSkillAgentId('claude-code'), 'claude');
@@ -138,7 +139,7 @@ test('control skills.libraryInstall accepts catalog aliases (claude-code, antigr
     base.close();
     if (priorProfile === undefined) delete process.env.USERPROFILE;
     else process.env.USERPROFILE = priorProfile;
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempSync(root);
   });
 
   writeFileSync(join(root, 'layout.json'), JSON.stringify({ ranges: [{ id: 'r1', root }] }));

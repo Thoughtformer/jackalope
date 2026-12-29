@@ -7,6 +7,7 @@ import { delimiter, join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
 import { loadAllocation } from '../src/allocation-config.mjs';
 import { loadAgentCatalog } from '../src/onboard.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const CLAUDE_HELP = `
 Usage: claude [options]
@@ -52,7 +53,7 @@ async function withIsolatedEnv(fn) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(root);
   }
 }
 

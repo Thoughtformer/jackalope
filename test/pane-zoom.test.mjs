@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('live browser: Alt+Z fills the workbench with a tabbed terminal and survives a redraw', { skip: process.platform !== 'win32' }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'jackalope-zoom-'));
@@ -17,7 +18,7 @@ test('live browser: Alt+Z fills the workbench with a tabbed terminal and survive
   t.after(async () => {
     await browser.close?.();
     await runtime.close();
-    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await removeTemp(directory);
   });
   const { cdp, evaluate, wait, clickElement } = browser;
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false });

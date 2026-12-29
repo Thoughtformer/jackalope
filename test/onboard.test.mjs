@@ -6,8 +6,9 @@ import { join, basename } from 'node:path';
 import { addAgent, checkRecipe, doctorAgents } from '../src/onboard.mjs';
 import { loadAgentRegistry, loadTrustedRegistry } from '../src/agent-registry.mjs';
 import { launch, readProviderQuota } from '../src/providers.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
-const cleanup = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+const cleanup = (dir) => removeTemp(dir);
 const resolver = () => ({ command: process.execPath, prefixArgs: [], installed: true });
 const help = '--start --safe --write --model --input --quota';
 const launcher = async (_binary, args) => ({ code: 0, stdout: args.at(-1) === '--version' ? 'v1\n' : help });

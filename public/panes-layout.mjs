@@ -8,6 +8,7 @@ import { mountChangesPane, mountLogEditorPane } from './pane-changes.mjs';
 import { commitIcon } from './pane-files.mjs';
 import { mountRacePane } from './pane-race.mjs';
 import { mountLedgerPane } from './pane-ledger.mjs';
+import { paneNeedsAttentionGlow } from './pane-terminal-detect.mjs';
 
 export function defineLayoutPanes(scope) {
   scope.closeFlyouts = function closeFlyouts() {
@@ -1162,7 +1163,7 @@ export function defineLayoutPanes(scope) {
       } else {
         existingYolo?.remove();
       }
-      const needsAttention = Boolean(state?.attention || state?.contextAlert);
+      const needsAttention = paneNeedsAttentionGlow(state);
       attention.hidden = !needsAttention;
       tab.toggleAttribute('data-attention', needsAttention);
       tab.toggleAttribute('data-seen', needsAttention && Boolean(state.seen));

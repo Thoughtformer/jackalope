@@ -7,6 +7,7 @@ import { join, parse, relative } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { test } from 'node:test';
 import * as gate from '../src/gate.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const ID = 'fixes';
 const baseConfig = 'verify_command = ["node", "-e", "process.exit(1)"]\nagents = ["claude", "codex", "agy"]\n[team]\nenabled = true\norchestrator = "claude"\nbuilder = "codex"\nreviewer = "agy"\n[team.routes]\nfrontend = ["claude"]\n';
@@ -20,7 +21,7 @@ function fixture(t) {
   writeFileSync(join(root, '.agent/tasks', `${ID}.md`), plan);
   writeFileSync(join(root, 'src/app.mjs'), 'export const value = 1;\n');
   writeFileSync(join(root, 'test/notes.md'), 'Manual acceptance notes.\n');
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(root));
   return root;
 }
 

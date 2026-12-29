@@ -11,6 +11,7 @@ import {
   installSkills,
 } from '../src/skill-install.mjs';
 import * as skillInstall from '../src/skill-install.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 // Full commit ids from `git ls-remote <repo> HEAD` on 2026-12-27 (public read only).
 const PINNED = {
@@ -77,7 +78,7 @@ test('installers that cannot take a commit are marked unpinned and are not faked
 
 test('installSkills runs the pinned commands for agents that can take a commit', async (t) => {
   const homeDir = mkdtempSync(join(tmpdir(), 'jk-pinned-'));
-  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(homeDir));
   const calls = [];
   await installSkills({
     homeDir,

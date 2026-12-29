@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { providerEnvironment } from '../src/providers.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 // Explicit, commented exception list for child_process calls that intentionally omit windowsHide: true.
 // Format: 'src/file.mjs:<fn>:<snippet>' -> 'reason'
@@ -208,6 +209,6 @@ $out | ConvertTo-Json -Depth 4
     assert.equal(result.backupFiles.length, 2);
     assert.ok(result.backupFiles.every((f) => !f.includes('Notepad')));
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 });

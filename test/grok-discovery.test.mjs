@@ -5,6 +5,7 @@ import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { createControl } from '../src/control.mjs';
 import { discoverProviders, providerInvocation } from '../src/providers.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('an installed Grok keeps mode manual while enabling usage polling', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'grok-discovery-'));
@@ -12,7 +13,7 @@ test('an installed Grok keeps mode manual while enabling usage polling', async (
   t.after(async () => {
     if (path === undefined) delete process.env.PATH;
     else process.env.PATH = path;
-    await rm(directory, { recursive: true, force: true });
+    await removeTemp(directory);
   });
   process.env.PATH = [directory, path].filter(Boolean).join(delimiter);
   const registry = { agents: [], binaryFor: (id) => `test-grok-discovery-${id}-${process.pid}` };
@@ -41,9 +42,9 @@ test('trends job with Grok installed reaches awaiting-handoff and Grok usage is 
     control?.close?.();
     if (path === undefined) delete process.env.PATH;
     else process.env.PATH = path;
-    await rm(root, { recursive: true, force: true });
-    await rm(stateDir, { recursive: true, force: true });
-    await rm(binDir, { recursive: true, force: true });
+    await removeTemp(root);
+    await removeTemp(stateDir);
+    await removeTemp(binDir);
   });
   process.env.PATH = [binDir, path].filter(Boolean).join(delimiter);
   const registry = { agents: [], binaryFor: (id) => `test-grok-trends-${id}-${process.pid}` };

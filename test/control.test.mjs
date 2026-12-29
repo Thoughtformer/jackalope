@@ -10,6 +10,7 @@ import { openStore } from '../src/store.mjs';
 import { routeJob, initialPreferences, workflows } from '../src/workflows.mjs';
 import { checkWorktreeOwnership, snapshotWorktree, createJobWorktree, initVersionHistory, normalizeAllowedPaths } from '../src/git-workspace.mjs';
 import { readAllocation } from '../src/allocation.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const providers = [
   { id: 'codex', mode: 'cli', available: true, label: 'Codex', models: ['gpt-sol', 'gpt-astra'], supportsWorkspaceWrite: true },
@@ -260,7 +261,7 @@ test('J01/J15: reuse manifest records provenance and handoffs redact credentials
 
 test('job.verify loads jackalope.toml from trusted repo root, labels project check, and rejects missing verify_command', async (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'jackalope-verify-trust-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true, maxRetries: 4 }));
+  t.after(() => removeTempSync(repo));
   writeFileSync(join(repo, 'fail.mjs'), 'console.error("ROOT_FAIL"); process.exit(1);\n', 'utf8');
   writeFileSync(join(repo, 'jackalope.toml'), `verify_command = [${JSON.stringify(process.execPath)}, "fail.mjs"]\n`, 'utf8');
   initVersionHistory(repo);
@@ -286,7 +287,7 @@ test('job.verify loads jackalope.toml from trusted repo root, labels project che
   assert.equal(repair.recheck.check, 'project');
 
   const bare = mkdtempSync(join(tmpdir(), 'jackalope-verify-bare-'));
-  t.after(() => rmSync(bare, { recursive: true, force: true, maxRetries: 4 }));
+  t.after(() => removeTempSync(bare));
   const bareFx = await fixture(t, async () => result(), { root: bare });
   const bareJob = await bareFx.control.handle('job.create', { noteId: bareFx.note.id, requireSignoff: false });
   await bareFx.control.handle('job.run', { jobId: bareJob.id });
@@ -296,7 +297,7 @@ test('job.verify loads jackalope.toml from trusted repo root, labels project che
 
 test('owning three disjoint paths with a project verify command launches a swarm with the coordinator tier', async (t) => {
   const repo = mkdtempSync(join(tmpdir(), 'jackalope-swarm-'));
-  t.after(() => rmSync(repo, { recursive: true, force: true, maxRetries: 4 }));
+  t.after(() => removeTempSync(repo));
   for (const area of ['a', 'b', 'c']) { mkdirSync(join(repo, area)); writeFileSync(join(repo, area, 'x.txt'), area); }
   writeFileSync(join(repo, 'jackalope.toml'), `verify_command = [${JSON.stringify(process.execPath)}, "--version"]\n`, 'utf8');
   initVersionHistory(repo);
@@ -343,7 +344,7 @@ test('files the app wrote before launch are not blamed on the agent, but any lat
     assert.deepEqual(check().disallowed, ['other.txt']);
     assert.deepEqual(checkWorktreeOwnership(repo, ['a'], null).disallowed.sort(), ['AGENTS.md', 'other.txt']);
   } finally {
-    rmSync(repo, { recursive: true, force: true, maxRetries: 4 });
+    removeTempSync(repo);
   }
 });
 

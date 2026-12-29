@@ -17,6 +17,7 @@ import {
   DEFAULT_STALL_THRESHOLD_MS,
   stallDecision,
 } from '../public/pane-terminal-detect.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('stallDecision returns none when an approval prompt is on screen', () => {
   const decision = stallDecision({
@@ -190,7 +191,7 @@ test('the stall watchdog only alerts; it never types into a terminal', { skip: n
   } finally {
     if (browser) await browser.close();
     await runtime.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await removeTemp(dir);
   }
 });
 

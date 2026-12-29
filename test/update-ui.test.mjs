@@ -7,13 +7,14 @@ import { test } from 'node:test';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
 import { releaseAssetUrls } from '../src/update-download.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   try {
     return await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    removeTempSync(dir);
   }
 }
 

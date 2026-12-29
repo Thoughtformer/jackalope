@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { commitWorkspaceFiles, initVersionHistory } from '../src/git-workspace.mjs';
 import { checkMergeGuards, matchesPathPattern, redactSecrets, scanSecrets } from '../src/guards.mjs';
 import { createRaceManager } from '../src/race.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('scanSecrets and redactSecrets detect and scrub major provider keys, AWS, JWT, Bearer, and assignments', () => {
   const sample = [
@@ -59,7 +60,7 @@ test('race.keep enforces jackalope.toml protected_paths, secret scanning, and re
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-guard-race-'));
   const repo = join(dir, 'repo');
   const stateDir = join(dir, 'state');
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(dir));
 
   mkdirSync(join(repo, '.github'), { recursive: true });
   mkdirSync(stateDir, { recursive: true });
@@ -130,7 +131,7 @@ test('matchesPathPattern supports globs, case-insensitive protected dirs, nested
 
 test('commitWorkspaceFiles scans newly created untracked files for secrets before committing', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-commit-guard-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(dir));
   writeFileSync(join(dir, 'README.md'), '# demo\n', 'utf8');
   initVersionHistory(dir);
 

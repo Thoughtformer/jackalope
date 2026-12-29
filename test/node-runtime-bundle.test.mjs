@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { removeTemp } from './remove-temp.mjs';
 
 const repoRoot = path.resolve('.');
 const nodeRuntimeJsonPath = path.join(repoRoot, 'desktop', 'node-runtime.json');
@@ -168,7 +169,7 @@ static class Runner {
     const out = execFileSync(runnerExe, [tmpDir], { encoding: 'utf8', windowsHide: true });
     assert.equal(out.trim(), 'OK');
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTemp(tmpDir);
   }
 });
 
@@ -218,7 +219,7 @@ test('node-runtime-verify.ps1 SHA-256 helper passes on match and fails closed on
       );
     }, /missing or invalid/i);
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTemp(tmpDir);
   }
 });
 
@@ -298,7 +299,7 @@ test('package-release.ps1 bundles verified local Node fixture into runtime\\node
     assert.match(shippedNotices, /### Node\.js/);
     assert.ok(shippedNotices.includes('runtime/node/LICENSE'));
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true });
+    await removeTemp(tmpDir);
   }
 });
 

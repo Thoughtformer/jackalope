@@ -10,7 +10,7 @@ import { profileVersion } from './project-team.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
 import { windows, validId, fault } from './workbench-common.mjs';
 import { scoped } from './scoped-path.mjs';
-import { sessionLog, terminalState, findAdoptableTerminal, startHerdrTerminal, adoptHerdrTerminal, sanitizedEnv, startPipeTerminal } from './terminal-backends.mjs';
+import { sessionLog, terminalState, refreshHostStatus, findAdoptableTerminal, startHerdrTerminal, adoptHerdrTerminal, sanitizedEnv, startPipeTerminal } from './terminal-backends.mjs';
 
 export function createTerminalActions(context) {
   const { validateTerminalSize, agentRegistry, rangeRoot, stateDirectory, getProjectSettings, sessions, listCapturedConversationIds, buildAgentLaunchLine, appRoot, cliNodePath, cliShimBaseDir, startTerminal, persistConversationsToSavedLayout, isClosing, prepareTeamFiles, sendRoleToSession, pendingTerminals, item, resolveSessionConversation, redactExportedScrollback, keyBytes } = context;
@@ -54,6 +54,7 @@ export function createTerminalActions(context) {
       active: session.active,
       format: session.format,
       state: terminalState(session),
+      hostStatus: refreshHostStatus(session),
       lastOutputAt: session.log.lastOutputAt,
       resume: session.log.resume,
       conversation,

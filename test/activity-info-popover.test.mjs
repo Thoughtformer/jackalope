@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const EXPECTED_PARAGRAPHS = [
   'Recorded: terminals opened or closed, approval mode changes, workflows started, tasks sent, results received, needs-you prompts shown or answered (the event only, never the prompt text or typed answers), file changes inside each task\'s owned paths (from git status snapshots), and commits that carry an "Agent: <id>" trailer.',
@@ -37,7 +38,7 @@ async function withApp(fn) {
   } finally {
     if (browser) await browser.close();
     await runtime.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await removeTemp(dir);
   }
 }
 
@@ -230,6 +231,6 @@ test('Activity dialog info button toggles popover, shows exact text, closes on E
   } finally {
     if (browser) await browser.close();
     await runtime.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await removeTemp(dir);
   }
 });
