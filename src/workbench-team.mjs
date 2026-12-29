@@ -4,7 +4,7 @@ import { getGitCapability } from './git-workspace.mjs';
 import { loadTrustedRegistry } from './agent-registry.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { appSigner } from './app-seal.mjs';
-import { approveGateConfirmed, listGateTasks, listPlainTasks, taskSummary, settleGate, vouchGate, approveRules, receiptView, confirmMoved } from './gate.mjs';
+import { approveGateConfirmed, archiveOldGateRecord, autoArchiveOldGateRecords, listGateTasks, listPlainTasks, taskSummary, settleGate, vouchGate, approveRules, receiptView, confirmMoved, withGateCache } from './gate.mjs';
 import { detectMattPocockSkillVersions } from './skill-status.mjs';
 import { SKILL_ALIASES } from './skill-install.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
@@ -18,10 +18,13 @@ import { terminalState } from './terminal-backends.mjs';
 export function createTeamActions(context) {
   const { rangeRoot, teamSnapshot, sessions, homeDir, STAGE_SKILLS, getJobs, readyAgentIds, stateDirectory, prepareTeamFiles, syncOpenPanes, sendRoleToSession } = context;
   return {
-    'tool.stageViewGet': ({ rangeId }) => {
+    'tool.stageViewGet': ({ rangeId, archiveOld = false, now } = {}) => {
       const root = rangeRoot(rangeId);
       const snap = teamSnapshot(root);
       const enabled = snap.profile.team?.enabled !== false;
+      const sweep = archiveOld === true && enabled
+        ? autoArchiveOldGateRecords(root, now !== undefined ? { now } : {})
+        : { ran: false, archived: [], count: 0 };
       const workflow = snap.profile.team?.workflow ?? null;
       const plannerAgent = snap.roles.planner?.agent ?? null;
       const plannerPane = plannerAgent
@@ -33,11 +36,13 @@ export function createTeamActions(context) {
         enabled,
         workflow,
         isEngineeringLoop: workflow === 'engineering-loop',
-        tasks: (() => {
+        archivedOldCount: sweep.count,
+        archivedOld: sweep.archived,
+        tasks: withGateCache(() => {
           const checked = listGateTasks(root).map((task) => ({ ...task, ...taskSummary(root, task.id), why: task.why }));
           return [...checked, ...listPlainTasks(root, checked.map((task) => task.id))]
             .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || a.id.localeCompare(b.id));
-        })(),
+        }),
         planner: {
           agent: plannerAgent,
           paneId: plannerPane?.id ?? null,
@@ -45,6 +50,14 @@ export function createTeamActions(context) {
           canSend: enabled && plannerAgent === 'claude' && Boolean(plannerPane) && plannerState !== 'blocked',
         },
       };
+    },
+    'tool.gateArchiveOld': ({ rangeId, id, confirmed }) => {
+      if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
+      let res;
+      try { const root = rangeRoot(rangeId); res = archiveOldGateRecord(root, id, { confirmed: true, signer: appSigner(root) }); }
+      catch (error) { throw fault(400, error.message); }
+      if (!res.ok) throw fault(400, (res.reasons ?? ['Refused.']).join(' '));
+      return res;
     },
     'tool.gateApprove': ({ rangeId, id, stage, confirmed }) => {
       if (confirmed !== true) throw fault(400, 'Explicit user confirmation is required.');
@@ -76,6 +89,7 @@ export function createTeamActions(context) {
         let names = [];
         try { names = readdirSync(folder).sort(); } catch {}
         for (const name of names) {
+          if (name.startsWith('.')) continue;
           try { parts.push(`${name}:${statSync(join(folder, name)).mtimeMs}`); } catch {}
         }
       }

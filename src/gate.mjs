@@ -6,13 +6,18 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { insideTemp, intact, keyStatus, sealed } from './seal.mjs';
 import { git as runGit, hasOwnRepository as findOwnRepository } from './git-workspace.mjs';
 
-// Set only while the task list is built: the same question to git is then asked once.
+// Set only while the task list is built: the same question to git or disk is then asked once.
 let asked = null;
 const once = (key, ask) => {
   if (!asked) return ask();
   if (!asked.has(key)) asked.set(key, ask());
   return asked.get(key);
 };
+export function withGateCache(fn) {
+  if (asked) return fn();
+  asked = new Map();
+  try { return fn(); } finally { asked = null; }
+}
 const git = (root, args, options) => once(JSON.stringify([root, args]), () => runGit(root, args, options));
 const hasOwnRepository = (root) => once(`own:${root}`, () => findOwnRepository(root));
 import { redactSecrets } from './guards.mjs';
@@ -50,14 +55,27 @@ export function gateRecordPath(root, id) {
   return join(root, '.jackalope', 'gate', `${id}.json`);
 }
 
-export function readGateRecord(root, id) {
+export function gateArchiveDir(root) {
+  return join(root, '.jackalope', 'gate', 'archive');
+}
+
+function readGateRecordDisk(root, id) {
   const file = gateRecordPath(root, id);
-  if (!existsSync(file)) return { id, approvals: {} };
+  if (!existsSync(file)) return { id, approvals: {}, exists: false };
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'));
     if (wellFormed(parsed)) return { id, approvals: {}, ...parsed };
   } catch {}
   return { id, approvals: {}, broken: true };
+}
+
+export function readGateRecord(root, id) {
+  const rec = asked ? once(`record:${root}:${id}`, () => readGateRecordDisk(root, id)) : readGateRecordDisk(root, id);
+  if (rec.exists === false) {
+    const { exists: _exists, ...empty } = rec;
+    return empty;
+  }
+  return rec;
 }
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -104,12 +122,21 @@ export function redactOutputTail(raw, maxBytes = MAX_STORED_OUTPUT_BYTES) {
   return sliceTailBytes(text, maxBytes);
 }
 
+function cachedProfileInfo(root) {
+  return once(`profile:${root}`, () => {
+    try {
+      const profile = loadProjectProfile(root);
+      const resolved = resolveTeam({ profile });
+      return { ok: true, profile, resolved };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  });
+}
+
 function isOrchestrationOff(root) {
-  try {
-    return loadProjectProfile(root).team?.enabled === false;
-  } catch {
-    return false;
-  }
+  const info = cachedProfileInfo(root);
+  return info.ok ? info.profile.team?.enabled === false : false;
 }
 
 /** Where a task's locked rules live: outside the project, so deleting project files does not remove them. */
@@ -121,7 +148,7 @@ export function lockPath(root, id) {
 }
 
 function readLock(root, id) {
-  return readLockFile(lockPath(root, id));
+  return once(`lock:${root}:${id}`, () => readLockFile(lockPath(root, id)));
 }
 
 function readLockFile(file) {
@@ -160,17 +187,19 @@ const TASK_RULE_LINES = {
 /** The rules as they read right now. A task rule the plan does not state is left out. */
 function currentRules(root, id) {
   const rules = {};
-  try {
-    const profile = loadProjectProfile(root);
+  const info = cachedProfileInfo(root);
+  if (info.ok) {
+    const { profile } = info;
     rules.enabled = String(profile.team?.enabled !== false);
     rules.verify = JSON.stringify(profile.verifyCommand ?? null);
     rules.timeout = String(profile.verifyTimeoutSeconds ?? 600);
     rules.team = JSON.stringify({ team: profile.team ?? null, agents: profile.agents ?? [] });
-  } catch {
+  } else {
     for (const key of ['enabled', 'verify', 'timeout', 'team']) rules[key] = 'unreadable jackalope.toml';
   }
   let lines = [];
-  try { lines = readFileSync(join(root, '.agent', 'tasks', `${id}.md`), 'utf8').split(/\r?\n/).map((l) => l.trim()); } catch {}
+  const rawTask = cachedTaskText(root, id);
+  if (rawTask !== null) lines = rawTask.split(/\r?\n/).map((l) => l.trim());
   for (const key of TASK_RULES) {
     // Every such line counts, so adding a second one is a change too.
     const found = lines.map((l) => l.match(TASK_RULE_LINES[key])).filter(Boolean).map((m) => m[1].trim());
@@ -210,12 +239,14 @@ function captureLock(root, id, { reopen = true } = {}) {
 }
 
 function ruleChanges(root, id) {
-  const lock = readLock(root, id);
-  if (!lock || (lock.closed && intact(root, id, 'lock', lock))) return [];
-  const now = currentRules(root, id);
-  return Object.keys(lock.rules)
-    .filter((key) => lock.rules[key] !== (now[key] ?? REMOVED))
-    .map((key) => ({ label: RULE_LABELS[key] ?? key, was: shownRule(key, lock.rules[key], now[key]), now: shownRule(key, now[key], lock.rules[key]) }));
+  return once(`ruleChanges:${root}:${id}`, () => {
+    const lock = readLock(root, id);
+    if (!lock || (lock.closed && intact(root, id, 'lock', lock))) return [];
+    const now = currentRules(root, id);
+    return Object.keys(lock.rules)
+      .filter((key) => lock.rules[key] !== (now[key] ?? REMOVED))
+      .map((key) => ({ label: RULE_LABELS[key] ?? key, was: shownRule(key, lock.rules[key], now[key]), now: shownRule(key, now[key], lock.rules[key]) }));
+  });
 }
 
 /** Every team setting as "name=value", so a change to any of them can be named. */
@@ -431,6 +462,45 @@ function movedReason(from) {
   return `Unsealed: the project folder moved from ${from}. Press "This project moved" on the Tasks screen.`;
 }
 
+function recordSections(record) {
+  if (!isObject(record) || record.broken) return [];
+  const out = [];
+  for (const [key, value] of Object.entries(record)) {
+    if (key === 'id' || key === 'sealedRoot' || key === 'exists') continue;
+    if (key === 'approvals') {
+      if (isObject(value)) out.push(...Object.values(value).filter(isObject));
+    } else if (key === 'reviews') {
+      if (Array.isArray(value)) out.push(...value.filter(isObject));
+    } else if (isObject(value)) {
+      out.push(value);
+    }
+  }
+  return out;
+}
+
+const hasAnySealOrKid = (section) => (
+  Object.hasOwn(section, 'seal')
+  || Object.hasOwn(section, 'kid')
+  || Object.hasOwn(section, 'settleSeal')
+  || Object.hasOwn(section, 'settleKid')
+);
+
+function gateRecordExists(root, id) {
+  if (asked) {
+    const rec = once(`record:${root}:${id}`, () => readGateRecordDisk(root, id));
+    return rec.exists !== false;
+  }
+  return existsSync(gateRecordPath(root, id));
+}
+
+/** True only when a readable gate record file exists, has at least one section, and no section has any seal or kid at all. */
+export function isBeforeSealingRecord(root, id, record = readGateRecord(root, id)) {
+  if (!record || record.broken || !gateRecordExists(root, id)) return false;
+  if (movedFrom(root, record)) return false;
+  const sections = recordSections(record);
+  return sections.length > 0 && sections.every((s) => !hasAnySealOrKid(s));
+}
+
 /** Why the records cannot be trusted, in words that match what actually happened. */
 function trustProblem(root, id, record) {
   if (record.broken) return damagedReason(root, id);
@@ -438,9 +508,13 @@ function trustProblem(root, id, record) {
   if (from) return movedReason(from);
   const lock = readLock(root, id);
   if (lock?.broken) return `Unsealed: the rule lock was edited or written by hand and cannot be read (${lockPath(root, id)}). Delete the file and redo the steps.`;
-  const bad = tampered(root, id, record);
+  const bad = tampered(root, id, record, root, lock);
   if (!bad.length) return null;
   const names = bad.join(', ');
+  if (!bad.includes('rule lock') && isBeforeSealingRecord(root, id, record)) {
+    return `Made before sealing: ${names} may be older records created before sealing. Archive the old record on the Tasks screen and redo the steps.`;
+  }
+  const anySealedSection = recordSections(record).some((s) => Boolean(s.seal || s.settleSeal));
   const oldRecord = (name) => {
     if (name === 'second reading') return record.ask && !record.ask.seal;
     if (name === 'settlement') return record.ask && !record.ask.settleSeal;
@@ -450,12 +524,86 @@ function trustProblem(root, id, record) {
     if (name.endsWith(' approval')) return !record.approvals?.[name.slice(0, -9)]?.seal;
     return record[name] && !record[name].seal;
   };
-  if (bad.every(oldRecord)) return `Unsealed: ${names} may be older records created before sealing. Their history cannot be verified. Delete the record file and redo the steps.`;
+  if (!anySealedSection && bad.every(oldRecord)) return `Unsealed: ${names} may be older records created before sealing. Their history cannot be verified.`;
   const key = keyStatus(root);
   if (key.state !== 'ok') return `Unsealed: the seal key is ${key.state} (${key.file}), so these cannot be verified: ${names}.`;
   const stamps = [...COMMAND_SECTIONS.map((k) => record[k]), record.ask, record.review, record.vouched, lock].map((v) => v?.kid).filter(Boolean);
   if (stamps.some((kid) => kid !== key.id)) return `Unsealed: ${names} sealed with a different key (the seal key was replaced). Delete the file and redo the steps.`;
   return `Unsealed: the ${names} ${bad.length > 1 ? 'were' : 'was'} ${UNTRUSTED}. Delete the file and redo the steps.`;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SEVEN_DAYS_MS = 7 * DAY_MS;
+
+function moveBeforeSealingToArchive(root, id) {
+  const src = gateRecordPath(root, id);
+  if (!existsSync(src)) return { ok: false, reason: `No gate record found for "${id}".` };
+  const record = readGateRecordDisk(root, id);
+  if (!isBeforeSealingRecord(root, id, record)) {
+    return { ok: false, reason: `Gate record "${id}" has a seal (or is damaged) and cannot be archived.` };
+  }
+  const dir = gateArchiveDir(root);
+  mkdirSync(dir, { recursive: true });
+  let dest = join(dir, `${id}.json`);
+  if (existsSync(dest)) {
+    let n = 1;
+    while (existsSync(join(dir, `${id}.${n}.json`))) n += 1;
+    dest = join(dir, `${id}.${n}.json`);
+  }
+  renameSync(src, dest);
+  return { ok: true, id, archivedTo: dest };
+}
+
+/** App-only action: move one before-sealing gate record to .jackalope/gate/archive/. Never deletes; never archives a record with any seal or kid. */
+export function archiveOldGateRecord(root, id, { confirmed = false, signer = null } = {}) {
+  assertValidTaskId(id);
+  if (confirmed !== true || !fromApp(root, id, signer)) return refused(id, APP_ONLY);
+  const moved = moveBeforeSealingToArchive(root, id);
+  if (!moved.ok) return refused(id, moved.reason);
+  return { ok: true, exitCode: 0, status: 'archived', id, archivedTo: moved.archivedTo };
+}
+
+function recordNewestEventMs(record) {
+  const stamps = [
+    ...taskEvents(record).map((e) => Date.parse(e.at)),
+    record.exercise?.at ? Date.parse(record.exercise.at) : NaN,
+    record.acceptance?.at ? Date.parse(record.acceptance.at) : NaN,
+    record.vouched?.at ? Date.parse(record.vouched.at) : NaN,
+  ].filter((ms) => Number.isFinite(ms));
+  return stamps.length ? Math.max(...stamps) : NaN;
+}
+
+/** At most once a day per project, move every before-sealing record whose newest event is older than 7 days to .jackalope/gate/archive/. */
+export function autoArchiveOldGateRecords(root, { now = Date.now() } = {}) {
+  const nowMs = typeof now === 'number' ? now : Date.parse(now);
+  if (!Number.isFinite(nowMs)) return { ran: false, archived: [], count: 0 };
+  const dir = join(root, '.jackalope', 'gate');
+  if (!existsSync(dir)) return { ran: false, archived: [], count: 0 };
+  const stampFile = join(dir, '.last-archive-sweep');
+  try {
+    if (existsSync(stampFile)) {
+      const lastMs = Date.parse(readFileSync(stampFile, 'utf8').trim());
+      if (Number.isFinite(lastMs) && nowMs - lastMs >= 0 && nowMs - lastMs < DAY_MS) {
+        return { ran: false, archived: [], count: 0 };
+      }
+    }
+  } catch {}
+  let names = [];
+  try { names = readdirSync(dir); } catch { return { ran: false, archived: [], count: 0 }; }
+  const archived = [];
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const id = name.slice(0, -5);
+    if (!isValidTaskId(id)) continue;
+    const record = readGateRecordDisk(root, id);
+    if (!isBeforeSealingRecord(root, id, record)) continue;
+    const newestMs = recordNewestEventMs(record);
+    if (!Number.isFinite(newestMs) || nowMs - newestMs <= SEVEN_DAYS_MS) continue;
+    const moved = moveBeforeSealingToArchive(root, id);
+    if (moved.ok) archived.push(id);
+  }
+  try { writeFileSync(stampFile, `${new Date(nowMs).toISOString()}\n`, 'utf8'); } catch {}
+  return { ran: true, archived, count: archived.length };
 }
 
 /** The user saying the folder moved: old seals must hold, then everything is sealed for the new one. */
@@ -510,14 +658,10 @@ export function confirmMoved(root, { confirmed = false, signer = null } = {}) {
 
 /** The one agent holding every role and backup, or null when the team has two or more. */
 function soloAgent(root) {
-  try {
-    const profile = loadProjectProfile(root);
-    if (!profile.team) return null;
-    const ids = new Set(Object.values(resolveTeam({ profile })).flatMap((r) => [r.agent, r.backup]).filter(Boolean));
-    return ids.size === 1 ? [...ids][0] : null;
-  } catch {
-    return null;
-  }
+  const info = cachedProfileInfo(root);
+  if (!info.ok || !info.profile.team) return null;
+  const ids = new Set(Object.values(info.resolved).flatMap((r) => [r.agent, r.backup]).filter(Boolean));
+  return ids.size === 1 ? [...ids][0] : null;
 }
 
 function splitList(raw) {
@@ -662,88 +806,172 @@ function matchesOwned(relPath, regexes) {
   return regexes.some((re) => re.test(norm));
 }
 
-function listChangedTrackedFiles(root) {
-  const head = git(root, ['rev-parse', '--verify', 'HEAD']);
-  const names = new Set();
-  const collect = (args) => {
-    const res = git(root, args, { maxBuffer: 10 * 1024 * 1024 });
-    if (res.status !== 0 && !res.stdout) return;
-    for (const entry of (res.stdout ?? '').split('\0')) {
-      const clean = entry.trim().replace(/\\/g, '/');
-      if (clean && !isInternalPath(clean)) names.add(clean);
+/** Split a combined `git diff --no-ext-diff --no-textconv HEAD` into per-file sections when every section is a plain in-place modification. */
+function parseSimpleGitDiff(stdout) {
+  if (stdout === '') return new Map();
+  if (typeof stdout !== 'string' || !stdout.startsWith('diff --git ')) return null;
+  const map = new Map();
+  const starts = [];
+  const re = /^diff --git /gm;
+  let m;
+  while ((m = re.exec(stdout)) !== null) starts.push(m.index);
+  for (let i = 0; i < starts.length; i += 1) {
+    const chunk = stdout.slice(starts[i], i + 1 < starts.length ? starts[i + 1] : stdout.length);
+    const nl = chunk.indexOf('\n');
+    if (nl < 0) return null;
+    const first = chunk.slice(11, nl);
+    if (first.length < 7 || (first.length - 5) % 2 !== 0 || !first.startsWith('a/')) return null;
+    const len = (first.length - 5) / 2;
+    const rel = first.slice(2, 2 + len);
+    if (!rel || rel.startsWith('"') || first.slice(2 + len) !== ` b/${rel}`) return null;
+    let pos = nl + 1;
+    while (pos < chunk.length) {
+      const nextNl = chunk.indexOf('\n', pos);
+      const line = chunk.slice(pos, nextNl < 0 ? chunk.length : nextNl);
+      if (line.startsWith('--- ') || line.startsWith('@@ ') || line.startsWith('Binary files ')) break;
+      if (!line.startsWith('index ') && !line.startsWith('old mode ') && !line.startsWith('new mode ')) return null;
+      if (nextNl < 0) break;
+      pos = nextNl + 1;
     }
-  };
-  if (head.status === 0) {
-    collect(['diff', '--name-only', '--no-renames', '-z', 'HEAD']);
-  } else {
-    collect(['diff', '--name-only', '--no-renames', '-z', '--cached']);
-    collect(['diff', '--name-only', '--no-renames', '-z']);
+    if (map.has(rel)) return null;
+    map.set(rel, chunk);
   }
-  return [...names].sort();
+  return map;
+}
+
+function headTreeInfo(root) {
+  return once(`headTree:${root}`, () => {
+    const tree = git(root, ['ls-tree', '-r', '-z', 'HEAD'], { maxBuffer: 10 * 1024 * 1024 });
+    if (tree.status !== 0) return { hasHead: false, blobs: [] };
+    const blobs = [];
+    for (const rec of (tree.stdout ?? '').split('\0')) {
+      if (!rec) continue;
+      const tab = rec.indexOf('\t');
+      if (tab < 0) continue;
+      const rel = rec.slice(tab + 1).replace(/\\/g, '/');
+      if (isInternalPath(rel)) continue;
+      const oid = rec.slice(0, tab).trim().split(/\s+/)[2] ?? '';
+      blobs.push([rel, oid]);
+    }
+    blobs.sort((a, b) => a[0].localeCompare(b[0]));
+    return { hasHead: true, blobs };
+  });
+}
+
+function simpleHeadDiff(root) {
+  if (!asked) return null;
+  return once(`simpleHeadDiff:${root}`, () => {
+    if (!headTreeInfo(root).hasHead) return null;
+    const res = git(root, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD'], { maxBuffer: 10 * 1024 * 1024 });
+    if (res.status !== 0 && res.stdout === null) return null;
+    const map = parseSimpleGitDiff(res.stdout ?? '');
+    if (!map) return null;
+    const files = [...map.keys()].filter((f) => !isInternalPath(f)).sort();
+    return { map, files };
+  });
+}
+
+function listChangedTrackedFiles(root) {
+  return once(`changedTracked:${root}`, () => {
+    const fast = simpleHeadDiff(root);
+    if (fast) return fast.files;
+    const hasHead = asked ? headTreeInfo(root).hasHead : git(root, ['rev-parse', '--verify', 'HEAD']).status === 0;
+    const names = new Set();
+    const collect = (args) => {
+      const res = git(root, args, { maxBuffer: 10 * 1024 * 1024 });
+      if (res.status !== 0 && !res.stdout) return;
+      for (const entry of (res.stdout ?? '').split('\0')) {
+        const clean = entry.trim().replace(/\\/g, '/');
+        if (clean && !isInternalPath(clean)) names.add(clean);
+      }
+    };
+    if (hasHead) {
+      collect(['diff', '--name-only', '--no-renames', '-z', 'HEAD']);
+    } else {
+      collect(['diff', '--name-only', '--no-renames', '-z', '--cached']);
+      collect(['diff', '--name-only', '--no-renames', '-z']);
+    }
+    return [...names].sort();
+  });
 }
 
 export function computeDiffHash(root, ownedPaths = []) {
+  if (asked) return once(`diffHash:${root}\0${JSON.stringify(ownedPaths ?? [])}`, () => computeDiffHashUncached(root, ownedPaths));
+  return computeDiffHashUncached(root, ownedPaths);
+}
+
+function computeDiffHashUncached(root, ownedPaths = []) {
   const hash = createHash('sha256');
   const regexes = (ownedPaths ?? []).map(globToRegExp);
 
   if (hasOwnRepository(root)) {
-    const head = git(root, ['rev-parse', '--verify', 'HEAD']);
     if (!regexes.length) {
+      const head = git(root, ['rev-parse', '--verify', 'HEAD']);
       const headSha = head.status === 0 ? (head.stdout ?? '').trim() : 'NO_HEAD';
-      const diff = head.status === 0
-        ? git(root, ['diff', 'HEAD', '--', '.', ':!.agent', ':!.jackalope']).stdout
-        : `${git(root, ['diff', '--cached', '--', '.', ':!.agent', ':!.jackalope']).stdout}\n${git(root, ['diff', '--', '.', ':!.agent', ':!.jackalope']).stdout}`;
+      const fast = head.status === 0 ? simpleHeadDiff(root) : null;
+      const canUseFastAll = fast && [...fast.map.keys()].every((f) => !f.split('/').some((seg) => seg === '.agent' || seg === '.jackalope'));
+      const diff = canUseFastAll
+        ? [...fast.map.values()].join('')
+        : (head.status === 0
+          ? git(root, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', '.', ':!.agent', ':!.jackalope'], { maxBuffer: 10 * 1024 * 1024 }).stdout
+          : `${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--cached', '--', '.', ':!.agent', ':!.jackalope'], { maxBuffer: 10 * 1024 * 1024 }).stdout}\n${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', '.', ':!.agent', ':!.jackalope'], { maxBuffer: 10 * 1024 * 1024 }).stdout}`);
       hash.update(`HEAD:${headSha}\nTRACKED\n`);
       hash.update(diff ?? '');
     } else {
-      if (head.status === 0) {
-        const tree = git(root, ['ls-tree', '-r', '-z', 'HEAD'], { maxBuffer: 10 * 1024 * 1024 });
-        const blobs = [];
-        for (const rec of (tree.stdout ?? '').split('\0')) {
-          if (!rec) continue;
-          const tab = rec.indexOf('\t');
-          if (tab < 0) continue;
-          const rel = rec.slice(tab + 1).replace(/\\/g, '/');
-          if (!matchesOwned(rel, regexes)) continue;
-          const oid = rec.slice(0, tab).trim().split(/\s+/)[2] ?? '';
-          blobs.push([rel, oid]);
-        }
-        blobs.sort((a, b) => a[0].localeCompare(b[0]));
+      const { hasHead, blobs } = headTreeInfo(root);
+      if (hasHead) {
         hash.update('OWNED_HEAD_BLOBS\n');
-        for (const [rel, oid] of blobs) hash.update(`${rel}:${oid}\n`);
+        for (const [rel, oid] of blobs) {
+          if (regexes.some((re) => re.test(rel))) hash.update(`${rel}:${oid}\n`);
+        }
       } else {
         hash.update('HEAD:NO_HEAD\n');
       }
-      const changedOwned = listChangedTrackedFiles(root).filter((f) => matchesOwned(f, regexes));
+      const fast = hasHead ? simpleHeadDiff(root) : null;
+      const changedFiles = listChangedTrackedFiles(root);
+      const changedOwned = changedFiles.filter((f) => matchesOwned(f, regexes));
       hash.update('OWNED_TRACKED_DIFF\n');
-      for (let i = 0; i < changedOwned.length; i += 40) {
-        const slice = changedOwned.slice(i, i + 40).map((f) => `:(literal)${f}`);
-        const diff = head.status === 0
-          ? git(root, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout
-          : `${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--cached', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}\n${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}`;
-        hash.update(diff ?? '');
+      if (fast) {
+        for (const f of changedOwned) hash.update(fast.map.get(f) ?? '');
+      } else {
+        for (let i = 0; i < changedOwned.length; i += 40) {
+          const slice = changedOwned.slice(i, i + 40).map((f) => `:(literal)${f}`);
+          const diff = hasHead
+            ? git(root, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout
+            : `${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--cached', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}\n${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}`;
+          hash.update(diff ?? '');
+        }
       }
-      const allOwned = allDeclaredOwnedRegexes(root);
-      const changedUnowned = listChangedTrackedFiles(root).filter((f) => !allOwned.some((re) => re.test(f)));
+      const unownedDiff = once(`unownedDiff:${root}`, () => {
+        const allOwned = allDeclaredOwnedRegexes(root);
+        const changedUnowned = changedFiles.filter((f) => !allOwned.some((re) => re.test(f)));
+        if (fast) return changedUnowned.map((f) => fast.map.get(f) ?? '').join('');
+        let out = '';
+        for (let i = 0; i < changedUnowned.length; i += 40) {
+          const slice = changedUnowned.slice(i, i + 40).map((f) => `:(literal)${f}`);
+          const diff = hasHead
+            ? git(root, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout
+            : `${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--cached', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}\n${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}`;
+          out += diff ?? '';
+        }
+        return out;
+      });
       hash.update('UNOWNED_TRACKED_DIFF\n');
-      for (let i = 0; i < changedUnowned.length; i += 40) {
-        const slice = changedUnowned.slice(i, i + 40).map((f) => `:(literal)${f}`);
-        const diff = head.status === 0
-          ? git(root, ['diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout
-          : `${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--cached', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}\n${git(root, ['diff', '--no-ext-diff', '--no-textconv', '--', ...slice], { maxBuffer: 10 * 1024 * 1024 }).stdout}`;
-        hash.update(diff ?? '');
-      }
+      hash.update(unownedDiff);
     }
 
-    const untracked = (git(root, ['ls-files', '--others', '--exclude-standard']).stdout ?? '')
+    const allUntracked = once(`untrackedList:${root}`, () => (git(root, ['ls-files', '--others', '--exclude-standard']).stdout ?? '')
       .split(/\r?\n/)
       .map((f) => f.trim())
-      .filter((f) => f && matchesOwned(f, regexes))
-      .sort();
+      .filter(Boolean));
+    const untracked = allUntracked.filter((f) => matchesOwned(f, regexes)).sort();
     hash.update('\nUNTRACKED\n');
     for (const rel of untracked) {
       hash.update(`FILE:${rel}\n`);
-      try { hash.update(readFileSync(join(root, rel))); } catch {}
+      const buf = once(`untrackedBuf:${root}:${rel}`, () => {
+        try { return readFileSync(join(root, rel)); } catch { return null; }
+      });
+      if (buf) hash.update(buf);
       hash.update('\n');
     }
     return hash.digest('hex');
@@ -761,35 +989,71 @@ export function computeDiffHash(root, ownedPaths = []) {
 }
 
 function hasLearningLine(root, id) {
-  const file = join(root, '.agent', 'learnings.md');
-  if (!existsSync(file)) return false;
+  const lines = once(`learnings:${root}`, () => {
+    const file = join(root, '.agent', 'learnings.md');
+    return existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/) : null;
+  });
+  if (!lines) return false;
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(`^\\s*(?:[-*]\\s*)?\\[?${escaped}\\]?\\s*[:|-]\\s*\\S`, 'i');
-  return readFileSync(file, 'utf8').split(/\r?\n/).some((line) => re.test(line));
+  return lines.some((line) => re.test(line));
+}
+
+function allTaskFiles(root) {
+  return once(`taskFiles:${root}`, () => {
+    const dir = join(root, '.agent', 'tasks');
+    const map = new Map();
+    if (!existsSync(dir)) return map;
+    let entries = [];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return map; }
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+      const id = entry.name.slice(0, -3);
+      if (!isValidTaskId(id)) continue;
+      const full = join(dir, entry.name);
+      try {
+        const text = readFileSync(full, 'utf8');
+        map.set(id, { id, full, text, parsed: parseTaskFile(text), at: null });
+      } catch {}
+    }
+    return map;
+  });
+}
+
+function cachedTaskText(root, id) {
+  if (asked) return allTaskFiles(root).get(id)?.text ?? null;
+  const file = join(root, '.agent', 'tasks', `${id}.md`);
+  if (!existsSync(file)) return null;
+  try { return readFileSync(file, 'utf8'); } catch { return null; }
+}
+
+function cachedTaskMtimeIso(root, id) {
+  if (asked) {
+    const entry = allTaskFiles(root).get(id);
+    if (!entry) return null;
+    if (!entry.at) {
+      try { entry.at = statSync(entry.full).mtime.toISOString(); } catch {}
+    }
+    return entry.at;
+  }
+  try { return statSync(join(root, '.agent', 'tasks', `${id}.md`)).mtime.toISOString(); } catch { return null; }
 }
 
 function readTaskParsed(root, id) {
+  if (asked) return allTaskFiles(root).get(id)?.parsed ?? null;
   const file = join(root, '.agent', 'tasks', `${id}.md`);
   if (!existsSync(file)) return null;
   return parseTaskFile(readFileSync(file, 'utf8'));
 }
 
 function allDeclaredOwnedRegexes(root) {
-  const dir = join(root, '.agent', 'tasks');
-  if (!existsSync(dir)) return [];
-  let entries = [];
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
-  const regexes = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-    const id = entry.name.slice(0, -3);
-    if (!isValidTaskId(id)) continue;
-    try {
-      const parsed = parseTaskFile(readFileSync(join(dir, entry.name), 'utf8'));
+  return once(`allOwned:${root}`, () => {
+    const regexes = [];
+    for (const { parsed } of allTaskFiles(root).values()) {
       for (const pat of parsed.ownedPaths) regexes.push(globToRegExp(pat));
-    } catch {}
-  }
-  return regexes;
+    }
+    return regexes;
+  });
 }
 
 function safeInsideRoot(root, rel) {
@@ -1117,11 +1381,10 @@ export function checkGate(root, id, { readOnly = false } = {}) {
   }
   const reasons = [];
   const warnings = [];
-  const taskFile = join(root, '.agent', 'tasks', `${id}.md`);
-  if (!existsSync(taskFile)) {
+  const task = readTaskParsed(root, id);
+  if (!task) {
     return { ok: false, exitCode: 1, status: 'failed', id, reasons: [`Task file not found: .agent/tasks/${id}.md`], warnings: [] };
   }
-  const task = parseTaskFile(readFileSync(taskFile, 'utf8'));
   if (!['full', 'small'].includes(task.path)) {
     reasons.push(`Invalid Path "${task.path}" (expected full or small).`);
   }
@@ -1158,21 +1421,24 @@ export function checkGate(root, id, { readOnly = false } = {}) {
   const currentDiffHash = computeDiffHash(root, task.ownedPaths);
   let resolved = {};
   let distinct = new Set();
-  try {
-    const profile = loadProjectProfile(root);
-    resolved = resolveTeam({ profile });
+  const profileInfo = cachedProfileInfo(root);
+  if (profileInfo.ok) {
+    const { profile } = profileInfo;
+    resolved = profileInfo.resolved;
     distinct = new Set([
       ...(profile.agents ?? []).map((a) => canonicalReviewAgent(a)),
       ...Object.values(resolved).flatMap((r) => [r.agent, r.backup]).map((a) => (a ? canonicalReviewAgent(a) : '')),
     ].filter(Boolean));
-  } catch (error) {
-    reasons.push(`Cannot read the team settings: ${error.message}`);
+  } else {
+    reasons.push(`Cannot read the team settings: ${profileInfo.error.message}`);
   }
 
   // 2b. Unowned tracked changes are hashed and named, not refused.
   if (task.ownedPaths.length > 0 && hasOwnRepository(root)) {
-    const allOwned = allDeclaredOwnedRegexes(root);
-    const unowned = listChangedTrackedFiles(root).filter((rel) => !allOwned.some((re) => re.test(rel)));
+    const unowned = once(`unownedNames:${root}`, () => {
+      const allOwned = allDeclaredOwnedRegexes(root);
+      return listChangedTrackedFiles(root).filter((rel) => !allOwned.some((re) => re.test(rel)));
+    });
     if (unowned.length) warnings.push(`Tracked files changed and not owned by any task: ${unowned.join(', ')}.`);
   }
 
@@ -1276,11 +1542,18 @@ export function checkGate(root, id, { readOnly = false } = {}) {
         } else if (canonicalReviewAgent(resolved.orchestrator?.agent) === record.review.by) {
           warnings.push(`Reviewer "${record.review.by}" is also the orchestrator on a ${distinct.size}-agent team; prefer an independent reviewer.`);
         }
+      } else if (!selfReviewed) {
+        if (canonicalReviewAgent(resolved.planner?.agent) === record.review.by) {
+          warnings.push(`Reviewer "${record.review.by}" is also the planner.`);
+        } else if (canonicalReviewAgent(resolved.orchestrator?.agent) === record.review.by) {
+          warnings.push(`Reviewer "${record.review.by}" is also the orchestrator.`);
+        }
       }
     } catch {}
   }
 
   reasons.push(...changed.map(changeReason));
+  const beforeSealing = isBeforeSealingRecord(root, id, record);
   const problem = trustProblem(root, id, record);
   if (problem) reasons.push(problem);
   reasons.push(...riskReasons(root, task, record, id));
@@ -1291,7 +1564,16 @@ export function checkGate(root, id, { readOnly = false } = {}) {
   }
 
   if (reasons.length) {
-    return { ok: false, exitCode: 1, status: 'failed', id, diffHash: currentDiffHash, reasons, warnings };
+    return {
+      ok: false,
+      exitCode: 1,
+      status: 'failed',
+      id,
+      diffHash: currentDiffHash,
+      ...(beforeSealing ? { beforeSealing: true } : {}),
+      reasons,
+      warnings,
+    };
   }
 
   if (readOnly) {
@@ -1344,11 +1626,11 @@ export function reviewView(root, id) {
 function insiders(root, task) {
   let orchestrator = null;
   let builder = task?.builder ?? null;
-  try {
-    const roles = resolveTeam({ profile: loadProjectProfile(root) });
-    orchestrator = canonicalReviewAgent(roles.orchestrator?.agent);
-    builder ??= canonicalReviewAgent(roles.builder?.agent);
-  } catch {}
+  const info = cachedProfileInfo(root);
+  if (info.ok) {
+    orchestrator = canonicalReviewAgent(info.resolved.orchestrator?.agent);
+    builder ??= canonicalReviewAgent(info.resolved.builder?.agent);
+  }
   return { orchestrator, builder };
 }
 
@@ -1397,10 +1679,9 @@ function acceptanceHashes(root, task) {
 
 /** The task file without its progress lines: what the user compared the reading with. */
 function planHash(root, id) {
-  try {
-    const text = readFileSync(join(root, '.agent', 'tasks', `${id}.md`), 'utf8');
-    return createHash('sha256').update(text.split(/\r?\n/).filter((l) => !/^\s*Stage:/i.test(l)).join('\n').trim()).digest('hex');
-  } catch { return null; }
+  const text = cachedTaskText(root, id);
+  if (text === null) return null;
+  return createHash('sha256').update(text.split(/\r?\n/).filter((l) => !/^\s*Stage:/i.test(l)).join('\n').trim()).digest('hex');
 }
 
 /** Who wrote the acceptance checks: someone who neither leads nor builds. */
@@ -1514,58 +1795,47 @@ export function taskSummary(root, id) {
     const path = join(root, '.agent', folder, name);
     try { return { text: readFileSync(path, 'utf8'), at: statSync(path).mtime.toISOString() }; } catch { return null; }
   };
-  const task = read('tasks');
+  const taskText = cachedTaskText(root, id);
   // Audits and reviews write the report their task owns, such as .agent/audit/gaps.md, not a result file.
-  const report = task?.text.match(/^owned_paths:\s*\.agent\/((?:audit|review)\/[\w-]+\.md)\s*$/m)?.[1];
+  const report = taskText?.match(/^owned_paths:\s*\.agent\/((?:audit|review)\/[\w-]+\.md)\s*$/m)?.[1];
   const result = read('results') ?? (report ? read(...report.split('/')) : null);
+  const taskAt = cachedTaskMtimeIso(root, id);
   return {
-    title: heading(task?.text ?? '') || heading(result?.text ?? '') || id,
+    title: heading(taskText ?? '') || heading(result?.text ?? '') || id,
     result: result ? { at: result.at, line: firstFact(result.text), summary: resultSummary(result.text), text: redactProse(result.text.slice(0, 1500)) } : null,
-    taskAt: task?.at ?? null,
-    doneBy: (taskLine(task?.text ?? '', 'Builder') || (task?.text.match(/^#.*\(Builder:\s*([\w-]+)/m)?.[1] ?? '')).split(/[\s(,]/)[0].toLowerCase(),
-    why: task ? taskWhy(task.text) : '',
+    taskAt,
+    doneBy: (taskLine(taskText ?? '', 'Builder') || (taskText?.match(/^#.*\(Builder:\s*([\w-]+)/m)?.[1] ?? '')).split(/[\s(,]/)[0].toLowerCase(),
+    why: taskText !== null ? taskWhy(taskText) : '',
   };
 }
 
 /** Task and result files the gate does not check (no Stage lines), so that nothing finished goes missing. */
 export function listPlainTasks(root, checked = []) {
   const skip = new Set(checked);
-  const ids = new Set();
-  for (const folder of ['tasks', 'results']) {
+  const ids = new Set(asked ? allTaskFiles(root).keys() : []);
+  for (const folder of asked ? ['results'] : ['tasks', 'results']) {
     let names = [];
     try { names = readdirSync(join(root, '.agent', folder)); } catch {}
     for (const name of names) if (name.endsWith('.md')) ids.add(name.slice(0, -3));
   }
   return [...ids].filter((id) => isValidTaskId(id) && !skip.has(id)).map((id) => {
     const summary = taskSummary(root, id);
-    return { id, plain: true, ...summary, at: summary.result?.at ?? summary.taskAt };
+    return { id, plain: true, ...summary, at: summary.result?.at ?? summary.taskAt ?? cachedTaskMtimeIso(root, id) };
   });
 }
 
 export function listGateTasks(root) {
-  asked = new Map();
-  try { return buildTaskList(root); } finally { asked = null; }
+  return withGateCache(() => buildTaskList(root));
 }
 
 function buildTaskList(root) {
-  const dir = join(root, '.agent', 'tasks');
-  if (!existsSync(dir)) return [];
-  let entries = [];
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
   const tasks = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-    const id = entry.name.slice(0, -3);
-    if (!isValidTaskId(id)) continue;
-    let text = '';
-    try { text = readFileSync(join(dir, entry.name), 'utf8'); } catch { continue; }
-    const parsed = parseTaskFile(text);
+  for (const { id, text, parsed } of allTaskFiles(root).values()) {
     if (!parsed.stages.size) continue;
     const record = readGateRecord(root, id);
     const gate = checkGate(root, id, { readOnly: true });
     const events = taskEvents(record);
-    let at = events.at(-1)?.at ?? null;
-    if (!at) { try { at = statSync(join(dir, entry.name)).mtime.toISOString(); } catch {} }
+    const at = events.at(-1)?.at ?? cachedTaskMtimeIso(root, id);
     tasks.push({
       id,
       at,
@@ -1582,12 +1852,13 @@ function buildTaskList(root) {
         tickets: approved(root, id, record, 'tickets'),
       },
       gate,
+      beforeSealing: isBeforeSealingRecord(root, id, record),
       moved: movedFrom(root, record),
       ruleChanges: ruleChanges(root, id),
       review: reviewView(root, id),
       risky: parsed.risky,
-      unconfirmed: unconfirmed(root, id, parsed, readGateRecord(root, id)),
-      ...secondOpinions(readGateRecord(root, id), settled(root, id, readGateRecord(root, id))),
+      unconfirmed: unconfirmed(root, id, parsed, record),
+      ...secondOpinions(record, settled(root, id, record)),
     });
   }
   // Newest first.

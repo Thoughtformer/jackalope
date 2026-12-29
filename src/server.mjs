@@ -847,6 +847,7 @@ export async function startWorkspace({
         }
         if (pathname === '/api/control') {
           if (typeof input.action !== 'string') return send(response, 400, { error: 'Action is required' });
+          if (input.action === 'tool.stageViewGet') delete input.now; // only tests may set the archive clock
           if (input.action === 'app.updateCheck') {
             const enabled = control.snapshot().preferences.checkForUpdates !== false;
             const status = await updateChecker.check({ enabled, force: input.force === true });

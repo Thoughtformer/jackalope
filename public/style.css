@@ -2561,6 +2561,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 
 .stage-dialog { max-width: 760px; width: min(760px, calc(100vw - 24px)); padding: 0; background: var(--background); color: var(--ink); }
 .stage-off-notice { margin: 6px 0 10px; padding: 6px 10px; border: 1px solid var(--attention); border-radius: 6px; background: var(--surface); color: var(--attention); font-size: 12px; }
+.stage-archive-notice { margin: 6px 14px 4px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: 12px; }
 .stage-tasks-section { margin: 0; }
 .stage-hint { margin: 0; padding: 12px 14px; font-size: 12px; color: var(--muted); }
 .tasks-pane-body { flex: 1; min-height: 0; overflow: auto; padding: 0; background: var(--background); }
@@ -2614,6 +2615,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .stage-review-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .stage-findings { margin: 0; max-height: 200px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; }
 .stage-reasons { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--problem); }
+.stage-weak-points { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--attention); }
 .stage-findings:empty { display: none; }
 
 .context-meter { flex: none; margin-left: auto; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-raised); font-size: 11px; white-space: nowrap; }
