@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('failed usage reads show a reason and the background poll recovers usage without a refresh', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jackalope-usage-poll-'));
@@ -41,6 +42,6 @@ test('failed usage reads show a reason and the background poll recovers usage wi
     assert.equal(recovered.usageError, null);
   } finally {
     await ws.close();
-    await rm(root, { recursive: true, force: true });
+    await removeTemp(root);
   }
 });

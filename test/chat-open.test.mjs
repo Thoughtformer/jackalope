@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { startWorkspace } from '../src/server.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('docked chat open isolates legacy browser_profile accounts and falls back across browsers', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-chat-open-'));
@@ -59,6 +60,6 @@ test('docked chat open isolates legacy browser_profile accounts and falls back a
     assert.equal(attempts[1].dock, true);
   } finally {
     await ws.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });

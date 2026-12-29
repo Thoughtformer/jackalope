@@ -149,7 +149,7 @@ Clicking **Install Git** on the Git step can install Git before the review. Clic
 ### Step by step
 
 - **Install Git (shown only when Git is missing):** Click **Install Git** to install via `winget` (or follow the download page fallback). After the installer finishes, Jackalope re-checks automatically for about 15 seconds, shows **Git installed**, and advances to the next step on its own. Click **Next** to skip Git for now.
-- **Which AI helpers will you use?** Tick the helpers you want (Claude Code, Codex, Antigravity, or an unlisted helper). Already-installed helpers are tagged **Found on this computer**; others are tagged **Not installed yet**.
+- **Which AI helpers will you use?** Tick the helpers you want (Claude Code, Codex, Antigravity, Muse Code, muse.ai, or an unlisted helper). Already-installed helpers are tagged **Found on this computer**; others are tagged **Not installed yet**.
 - **Do you also use AI chat websites?** Pick **Yes** or **No**. If **Yes**, tick Claude, ChatGPT, Gemini, Grok, or Other and choose **Free** or **Paid** for each.
 - **Want to use a workflow?** Pick **Yes, use the recommended one** or **No thanks**.
 - **Want to give your helpers jobs?** Pick **Yes** to review and adjust Planner, Explorer, Builder, and Reviewer assignments (including up to 3 ordered choices per job with **+ Add a backup**), or **No**.
@@ -161,7 +161,7 @@ Clicking **Install Git** on the Git step can install Git before the review. Clic
 ### Progress step and closing Sign-in panel
 
 1. The heading changes to **Setting everything up for you...** above the animated progress bar.
-2. Jackalope lists **one automatic row per item**: each agent being installed (**Claude Code**, **Codex**, **Antigravity**, moving from `Installing` to `Installed` with elapsed time), each browser chat, saving helper jobs and routing, saving the chosen look, and **Git** only when Git is still missing and was not skipped. There are no separate "Connect" rows and no warnings for agents you have not signed in to yet.
+2. Jackalope lists **one automatic row per item**: each agent being installed (**Claude Code**, **Codex**, **Antigravity**, **Muse Code**, **muse.ai**, moving from `Installing` to `Installed` with elapsed time), each browser chat, saving helper jobs and routing, saving the chosen look, and **Git** only when Git is still missing and was not skipped. There are no separate "Connect" rows and no warnings for agents you have not signed in to yet.
 3. A row shows a warning only if Jackalope itself failed to complete it, with **Try again**, **Copy details**, and **Open log folder**.
 4. If every automatic row succeeded, the summary says **You're all set!**. If one or more automatic rows failed, it says **Almost there: N thing(s) need attention** (never "all set") with **Continue without these**.
 5. When automatic rows finish, a closing **Sign in to your agents** panel appears with each installed agent, its live status pill, one compact **Sign in** button each, and one **I'll do this later** button for all of them. Signing in is optional and never blocks the wizard.
@@ -185,8 +185,10 @@ Manage agents in **Accounts → CLI providers** (grouped under **Your agents**, 
 | **Claude Code** (`claude`) | `irm https://claude.ai/install.ps1 \| iex` | Opens documented browser sign-in (`claude auth login`) | `claude auth status` |
 | **Codex** (`codex`) | `npm install -g --prefix "$env:LOCALAPPDATA\Jackalope\tools" @openai/codex@0.179.0` (uses bundled `npm.cmd`) | Opens documented browser sign-in (`codex login`) | `codex login status` |
 | **Antigravity** (`agy`) | `irm https://antigravity.google/cli/install.ps1 \| iex` | Opens a visible terminal pane running `agy login` (OAuth cached in OS keyring; signs in inside the terminal, never a browser-wait dialog) | `agy login --status` |
+| **Muse Code** (`muse`) | `irm https://dev.meta.ai/install.ps1 \| iex` | **Connect** runs `muse login`; you sign in on Meta’s page. Jackalope never types your password. | none documented yet |
+| **muse.ai** (`muse-cli chat`) | `python -m venv` then pinned `muse-cli==0.3.39` (needs Python) | **Connect** (unofficial): opens https://muse.ai/ in Firefox, retries `muse-cli auth export --browser firefox`, then `muse-cli status`. Offers to install Firefox if it is missing. | `muse-cli status` |
 
-**Gemini CLI** (`gemini`, enterprise accounts only) and **Aider** (`aider`) are listed under **More agents** as manual-install entries with links to their official install pages. Neither has a documented sign-in status command in Jackalope, so they show **Installed** once detected.
+**Gemini CLI** (`gemini`, enterprise accounts only) and **Aider** (`aider`) are listed under **More agents** as manual-install entries with links to their official install pages. Neither has a documented sign-in status command in Jackalope, so they show **Installed** once detected. **Muse Code** and **muse.ai** also appear on first run and in guided setup. If Firefox is missing, **Get Firefox** opens Mozilla's download page; install Firefox and Connect will continue. You can cancel Connect while it waits. `muse.ai` is a cloud chat REPL that cannot read local files or run local commands; teammates wait on its reply with `hc wait --output "You: " <target>`.
 
 ### Status pills
 

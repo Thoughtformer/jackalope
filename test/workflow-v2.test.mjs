@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const provider = { id: 'codex', mode: 'cli', available: true, label: 'Codex', models: ['gpt-sol'], supportsWorkspaceWrite: true };
 const step = (id, extra = {}) => ({ id, name: id, description: `Do ${id}`, task: 'analysis', ...extra });
@@ -28,7 +29,7 @@ async function fixture(t, { writes = true, runner = async () => ({ ok: true, tex
   t.after(async () => {
     await control.close(); base.close();
     if (previous === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = previous;
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(dir);
   });
   await control.refresh();
   return { control, dir };

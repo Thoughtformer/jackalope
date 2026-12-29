@@ -4,12 +4,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { removeTempSync } from './remove-temp.mjs';
 
 const cli = resolve('bin/jackalope.mjs');
 
 test('jackalope CLI status, agents, verify, and handoff redaction work headlessly', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-cli-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
 
   writeFileSync(join(dir, 'ok.mjs'), 'console.log("CLI_VERIFY_OK");\n', 'utf8');
   writeFileSync(join(dir, 'jackalope.toml'), `verify_command = [${JSON.stringify(process.execPath)}, "ok.mjs"]\n`, 'utf8');

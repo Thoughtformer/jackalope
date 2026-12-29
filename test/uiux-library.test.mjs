@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { run } from '../kit/skill-suite/skills/uiux-improve/uiux.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('decisions accumulate across projects, superseded ones drop out, and private details are removed', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jk-uiux-'));
@@ -15,7 +16,7 @@ test('decisions accumulate across projects, superseded ones drop out, and privat
     for (const [key, value] of [['JACKALOPE_ALMANAC', saved.home], ['HC_TERMINAL_ID', saved.terminal]]) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    removeTempSync(dir);
   });
   const add = (...more) => run(['add', '--area', 'layout', '--rule', 'One question per screen', '--why', 'Setup was hard to follow', ...more], dir);
 

@@ -7,6 +7,7 @@ import test from 'node:test';
 import { createWorkbench } from '../src/workbench.mjs';
 import { sessionLog } from '../src/terminal-backends.mjs';
 import { createTerminalFeed } from '../public/terminal-feed.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 function makeFakeTerminalFactory() {
   const created = [];
@@ -44,7 +45,7 @@ async function fixture(t) {
   t.after(async () => {
     await workbench.close();
     if (dirname(directory) === temp && /^jackalope-terminal-feed-[a-z0-9]+$/i.test(basename(directory))) {
-      await rm(directory, { recursive: true, maxRetries: 6, force: true });
+      await removeTemp(directory);
     }
   });
   return { root, created, run: workbench.handle };

@@ -11,6 +11,7 @@ import {
   validateAlertSoundUpload,
 } from '../src/alert-sounds.mjs';
 import { FLASH_TIMING } from '../public/alerts.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const VALID_WAV = Buffer.from([
   0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00,
@@ -51,7 +52,7 @@ test('createAlertSoundStore round-trips set, list, get, replace-ext, and delete'
   await mkdir(stateDir);
   t.after(async () => {
     if (dirname(dir) === temp && /^jackalope-sounds-[a-z0-9]+$/i.test(basename(dir))) {
-      await rm(dir, { recursive: true, force: true, maxRetries: 4 });
+      await removeTemp(dir);
     }
   });
   const store = createAlertSoundStore(stateDir);

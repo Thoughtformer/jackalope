@@ -78,6 +78,7 @@ Do not loop or retry beyond this.
   5. If `hc read <target>` shows a trust or permission prompt, STOP and tell the user to answer it — never approve prompts yourself and never use `hc send --force`.
   6. Wait for completion with `hc wait <target>` (never sleep-poll).
 - What stays local: `.agent/` (task and result notes) and `.jackalope/` (settings and the activity record) are scratch and local by design and are excluded from git; the work itself is committed by the Planner.
+- Usage first: check an agent's remaining usage (Usage view) before giving it work.
 - Communication: Reply to the user tersely. When writing a task or prompt for another agent, write it in full clear sentences.
 <!-- /mux:managed -->
 

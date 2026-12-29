@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadAgentCatalog } from '../src/onboard.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('catalog merges valid user entries without granting auto-install and reports invalid entries', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'jackalope-catalog-'));
@@ -25,6 +26,6 @@ test('catalog merges valid user entries without granting auto-install and report
   } finally {
     if (previous === undefined) delete process.env.MUX_HOME;
     else process.env.MUX_HOME = previous;
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(dir);
   }
 });

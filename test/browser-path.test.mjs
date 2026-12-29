@@ -5,6 +5,7 @@ import { join, win32 } from 'node:path';
 import test from 'node:test';
 import { BROWSER_LABELS, BROWSER_PATHS, findBrowserExecutable } from '../src/browser-path.mjs';
 import { browserSession } from '../src/test-browser.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const ENV = {
   PROGRAMFILES: 'C:\\Program Files',
@@ -83,6 +84,6 @@ test('browserSession uses shared browser lookup and fails clearly when no browse
       /Microsoft Edge|Google Chrome/i,
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });

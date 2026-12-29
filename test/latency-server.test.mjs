@@ -6,13 +6,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { git, initVersionHistory } from '../src/git-workspace.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
   const dir = mkdtempSync(join(resolve(tmpdir()), prefix));
   try {
     return await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+    removeTempSync(dir);
   }
 }
 

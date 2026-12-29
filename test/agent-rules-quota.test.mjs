@@ -6,10 +6,11 @@ import path from 'node:path';
 import { loadAgentRegistry, quotaPathValue, validateAgentManifest } from '../src/agent-registry.mjs';
 import { installKit, initProject, inspectProject, applyManagedAction } from '../src/mux/kit.mjs';
 import { readProviderQuota } from '../src/providers.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const base = { id: 'example', label: 'Example' };
 const headless = { enabled: true, verified: true, args: [], access: { 'read-only': [] }, prompt: 'stdin' };
-const cleanup = (dir) => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+const cleanup = (dir) => removeTemp(dir);
 
 test('quota paths and manifest fields validate on every platform', () => {
   assert.equal(quotaPathValue({ a: { b: 42 } }, 'a.b'), 42);

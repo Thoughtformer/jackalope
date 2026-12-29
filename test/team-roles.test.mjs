@@ -8,6 +8,7 @@ import { parseProjectProfile } from '../src/project-profile.mjs';
 import { ROLE_FILES, buildRolePreamble, ensureRoleFiles, recommendTeam, resolveTeam, saveProjectProfile } from '../src/project-team.mjs';
 import { modelForTier, roleModelPolicy } from '../src/role-policy.mjs';
 import { initialPreferences, routeJob } from '../src/workflows.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const temp = () => mkdtempSync(join(tmpdir(), 'jk-team-'));
 
@@ -31,7 +32,7 @@ test('backups save to jackalope.toml and read back, and clearing one removes it'
     assert.deepEqual(profile.team.backup, { orchestrator: 'codex', builder: 'claude' });
     saveProjectProfile(root, { team: { backup: { builder: null } } });
     assert.deepEqual(parseProjectProfile(readFileSync(join(root, 'jackalope.toml'), 'utf8')).team.backup, { orchestrator: 'codex' });
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTempSync(root); }
 });
 
 test('a backup covers a role only while its primary is unavailable, and never overrides a pane the person chose', () => {
@@ -145,7 +146,7 @@ test('every charter ends with the lean block and its override rule, and only the
       assert.doesNotMatch(readFileSync(join(root, ROLE_FILES[role]), 'utf8'), /Granting exceptions to lean mode/, role);
     }
     assert.equal(existsSync(join(root, '.agent', 'roles', 'orchestrator.md')), true);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTempSync(root); }
 });
 
 test('the preamble carries the lean rule and the override rule inline, so it holds before the charter is opened', () => {
@@ -187,10 +188,10 @@ test('muster writes every charter and the roster into the project, and says whic
     const bare = temp();
     try {
       await assert.rejects(createWorkbench({ root: bare, stateDirectory: join(bare, '.jackalope') }).handle('tool.muster', {}), { statusCode: 400 });
-    } finally { rmSync(bare, { recursive: true, force: true }); }
+    } finally { removeTempSync(bare); }
     assert.match(readFileSync(join(root, ROLE_FILES.orchestrator), 'utf8'), /## Muster \(command: "muster"\)/);
     assert.match(buildRolePreamble({ roles: ['orchestrator'], project: 'demo', profile: null }), /When the user says "muster", run the Muster procedure in your charter\./);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTempSync(root); }
 });
 
 test('every charter names the several professional occupations it holds, each with a deliverable, and works as that team', () => {
@@ -216,7 +217,7 @@ test('every charter names the several professional occupations it holds, each wi
     assert.match(readFileSync(join(root, ROLE_FILES.reviewer), 'utf8'), /STRIDE/);
     assert.match(readFileSync(join(root, ROLE_FILES.planner), 'utf8'), /INVEST/);
     assert.match(readFileSync(join(root, ROLE_FILES.orchestrator), 'utf8'), /critical path/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTempSync(root); }
 });
 
 test('the orchestration switch is per project, defaults to on, survives saves, and turns off every automatic role message', async () => {
@@ -252,8 +253,8 @@ test('the orchestration switch is per project, defaults to on, survives saves, a
       await other.handle('tool.teamSave', { edits: { team: { enabled: false } } });
       assert.equal(parseProjectProfile(readFileSync(join(bare, 'jackalope.toml'), 'utf8')).team.enabled, false);
       assert.throws(() => parseProjectProfile('[team]\nenabled = "no"\n'), /team\.enabled/);
-    } finally { rmSync(bare, { recursive: true, force: true }); }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally { removeTempSync(bare); }
+  } finally { removeTempSync(root); }
 });
 
 test('an orchestrator is briefed automatically: charters and roster are on disk before launch, and the typed message carries its standing orders', async () => {
@@ -284,7 +285,7 @@ test('an orchestrator is briefed automatically: charters and roster are on disk 
     const offProfile = loadProjectProfile(root);
     assert.equal(prepareProjectTeam(root, { roles, profile: offProfile }).prepared, false);
     assert.equal(prepareProjectTeam(root, { roles, profile: { found: false } }).prepared, false);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTempSync(root); }
 });
 
 test('the rule files every agent reads at startup tell it to find its role and follow its charter from the first prompt', () => {
@@ -302,7 +303,7 @@ test('assigning a role from the Library is saved to the project, even in a proje
     const saved = saveProjectProfile(root, { team: { orchestrator: 'claude' } });
     assert.deepEqual(saved.changed, ['team.orchestrator']);
     assert.equal(parseProjectProfile(readFileSync(join(root, 'jackalope.toml'), 'utf8')).team.orchestrator, 'claude');
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTempSync(root); }
 });
 
 test('every skill the guide offers as ours ships in the Jackalope pack, and a team project gets the guide', () => {
@@ -316,5 +317,5 @@ test('every skill the guide offers as ours ships in the Jackalope pack, and a te
     assert.ok(ensureRoleFiles(root, ['builder']).includes('.agent/skills.md'));
     assert.match(readFileSync(join(root, '.agent', 'skills.md'), 'utf8'), /# Which skill, when/);
     assert.match(buildRolePreamble({ roles: ['builder'], project: 'p', profile: {} }), /\.agent\/skills\.md/);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { removeTempSync(root); }
 });

@@ -15,6 +15,7 @@ import {
   installKit,
   readLock,
 } from '../src/mux/kit.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function withTempDirs(fn) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-kit-test-'));
@@ -24,7 +25,7 @@ async function withTempDirs(fn) {
   try {
     await fn({ root, kitDir, projectDir });
   } finally {
-    await fs.rm(root, { recursive: true, force: true });
+    await removeTemp(root);
   }
 }
 

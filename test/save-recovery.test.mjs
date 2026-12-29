@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { createWorkbench } from '../src/workbench.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const rangeId = '11111111-1111-4111-8111-111111111111';
 const paneA = '22222222-2222-4222-8222-222222222222';
@@ -19,7 +20,7 @@ async function fixture(t) {
   t.after(async () => {
     await workbench.close();
     if (dirname(directory) === temp && /^jackalope-save-recovery-[a-z0-9]+$/i.test(basename(directory))) {
-      await rm(directory, { recursive: true, maxRetries: 6, force: true });
+      await removeTemp(directory);
     }
   });
   return {

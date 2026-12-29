@@ -1,0 +1,35 @@
+{
+  "id": "muse",
+  "label": "Muse Code",
+  "providerId": "muse",
+  "mode": "cli",
+  "protocol": "pty",
+  "binary": "muse",
+  "launchArgs": ["--approval-mode", "on-request"],
+  "exitCommand": "/exit",
+  "resumePattern": "^muse resume [A-Za-z0-9._:-]+$",
+  "bannerPattern": "Muse Code",
+  "url": "https://dev.meta.ai/",
+  "autoApprove": {
+    "enabled": true,
+    "verified": true,
+    "args": ["--disable-approval"]
+  },
+  "needsYouPatterns": [
+    "Open this page to sign in:",
+    "Waiting for approval\\.\\.\\.",
+    "Do you trust this workspace\\?"
+  ],
+  "headless": {
+    "enabled": false,
+    "verified": false,
+    "_note": "Muse Code has not been signed in on this machine yet; session ID capture and headless exec are left disabled until verified against a live session.",
+    "prompt": "stdin",
+    "args": [],
+    "output": "text",
+    "access": {
+      "read-only": []
+    },
+    "timeoutMinutes": 10
+  }
+}

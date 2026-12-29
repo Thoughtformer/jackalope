@@ -17,10 +17,11 @@ import {
 } from '../src/skill-install.mjs';
 import { detectJackalopeSkillVersions } from '../src/skill-status.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('installs both packs for present agents, ignores optional steps, and isolates failures', async (t) => {
   const homeDir = mkdtempSync(join(tmpdir(), 'jk-skills-'));
-  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(homeDir));
   const calls = [];
   const results = await installSkills({
     homeDir,
@@ -66,7 +67,7 @@ test('pstack uses the official repository, skips Gemini and Grok, and only chose
   assert.deepEqual(SKILL_PACK_STEPS.pstack.agy.map((s) => s.args), [['plugin', 'install', 'https://github.com/cursor/plugins/tree/main/pstack']]);
   assert.deepEqual([SKILL_PACK_STEPS.pstack.gemini, SKILL_PACK_STEPS.pstack.grok], [[], []]);
   const homeDir = mkdtempSync(join(tmpdir(), 'jk-skills-pick-'));
-  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(homeDir));
   const resolve = (agent) => ({ command: agent === 'claude' ? agent : null, prefixArgs: [] });
   const calls = [];
   await installSkills({ homeDir, resolve, packs: ['pstack'], run: async (command, args) => { calls.push(args); } });
@@ -78,7 +79,7 @@ test('pstack uses the official repository, skips Gemini and Grok, and only chose
 
 test('an older Jackalope pack counts as missing and is updated, not reinstalled', async (t) => {
   const homeDir = mkdtempSync(join(tmpdir(), 'jk-skills-old-'));
-  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(homeDir));
   mkdirSync(join(homeDir, '.claude', 'plugins'), { recursive: true });
   writeFileSync(join(homeDir, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'jackalope@jackalope': [{ version: '0.2.0' }] } }));
   const resolve = (agent) => ({ command: agent === 'claude' ? agent : null, prefixArgs: [] });
@@ -90,7 +91,7 @@ test('an older Jackalope pack counts as missing and is updated, not reinstalled'
 
 test('partial install runs only missing pack; Grok is covered by Claude plugins for both packs', async (t) => {
   const homeDir = mkdtempSync(join(tmpdir(), 'jk-skills-partial-'));
-  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(homeDir));
   const only = (...ids) => (agent) => ({ command: ids.includes(agent) ? agent : null, prefixArgs: [] });
 
   // Claude already has mattpocock, lacks jackalope
@@ -121,7 +122,7 @@ test('partial install runs only missing pack; Grok is covered by Claude plugins 
 
 test('detectJackalopeSkillVersions reads manifests for claude, codex, agy, gemini, and grok', (t) => {
   const homeDir = mkdtempSync(join(tmpdir(), 'jk-skills-detect-'));
-  t.after(() => rmSync(homeDir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(homeDir));
 
   assert.deepEqual(detectJackalopeSkillVersions({ homeDir }), {
     claude: 'not found',
@@ -170,7 +171,7 @@ test('local model agents alias to codex and need both Codex and the model server
 
 test('dismissed earlier offer is offered once more with whatsNew when mattpocock is installed', async (t) => {
   const base = mkdtempSync(join(tmpdir(), 'jk-skills-offer-'));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  t.after(() => removeTempSync(base));
   const workspace = join(base, 'workspace');
   const stateDir = join(base, 'state');
   const homeDir = join(base, 'home');

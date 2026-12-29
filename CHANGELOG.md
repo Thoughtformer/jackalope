@@ -5,10 +5,15 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Muse Connect now retries the browser login, lets you cancel setup, and keeps Firefox open while you sign in.
+- Installing Muse Code or muse.ai no longer fails with “agent already exists.” Setup also no longer treats Muse Code as signed in when it is not.
+- Terminal glow now follows the host when an agent is waiting for you, stays through redraws until you click or type or the agent works again, and no longer lights up for a red context meter or a stray "(y/n)". After you answer, that same question stays quiet until a new one appears; wrapped MODEL CHANGE prompts still light up.
 - **Reopen recent agents** now fills the panes you already have instead of adding more. Each agent goes back to its own pane and picks up its saved conversation; new tabs are added only when there are not enough panes.
 
 ### Added
 - Terminal sessions can provide a summary of prompts, actions, and messages from supported agent records, including Grok Build. An Antigravity pane is tied to a conversation only when both the workspace and a live process match.
+- **Connect** for Muse Code and muse.ai (first run and add-agent): one click installs if needed, walks you through sign-in, and opens the pane. muse.ai is unofficial and copies the Firefox login from https://muse.ai/; Muse Code uses `muse login`. Jackalope never types or stores your password.
+- **Muse Code** (`muse`) and **muse.ai** (`muse-cli chat`) can now run in terminal panes, join a project team, and receive messages from other agents through `hc`. You can add both on first run and in setup: Muse Code uses Meta’s installer; muse.ai installs pinned PyPI `muse-cli` 0.3.39 (needs Python) and copies an unofficial Firefox login from muse.ai.
 - A **Quad** starter layout: four panes in a two-by-two grid, for watching four agents at once. You can pick it on first run or from Load Layout.
 - First run is now four full-screen questions (project, agents, web chats, layout). When you finish, the workbench is already set up. The longer wizard is still in Settings.
 - If you skip setup, a one-line card offers the next step: open an agent, or finish setup. Nothing runs by itself.

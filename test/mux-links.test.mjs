@@ -6,12 +6,13 @@ import { test } from 'node:test';
 import { writeEnvelope } from '../src/mux/envelope.mjs';
 import { storePacket } from '../src/mux/handoff.mjs';
 import { readFailureReport } from '../src/mux/ledger.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const task = { type: 'Fix', goal: 'Fix a thing', acceptance: ['checks pass'], stop_when: 'done' };
 
 test('junctions inside the project cannot redirect envelope, packet, or failure-report paths outside it', { skip: process.platform !== 'win32' }, async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'mux-links-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeTemp(root));
   const project = path.join(root, 'project');
   const outside = path.join(root, 'outside');
   await mkdir(project);

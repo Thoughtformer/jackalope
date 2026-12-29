@@ -371,7 +371,7 @@ claudeUsageConsentDialog.addEventListener('keydown', (event) => {
 document.body?.append?.(claudeUsageConsentDialog);
 
 function renderProviders() {
-  setContent($('providers'), getProviders().filter((p) => p.mode === 'cli' || p.usagePoll).map((provider) => {
+  setContent($('providers'), getProviders().filter((p) => p.mode === 'cli' || p.usagePoll || p.terminalCli).map((provider) => {
     const wrap = item('div'), row = item('div', null, 'provider-row');
     const usage = state.usage.find((entry) => entry.providerId === provider.id);
     const isClaudeLocal = Boolean(usage?.localUsage?.supported);

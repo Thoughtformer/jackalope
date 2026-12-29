@@ -17,6 +17,7 @@ import {
   registerProject,
 } from '../src/mux/kit.mjs';
 import { openStore } from '../src/store.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function withTempEnv(fn) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-phase2-test-'));
@@ -26,7 +27,7 @@ async function withTempEnv(fn) {
   try {
     await fn({ root, kitDir, projectDir });
   } finally {
-    await fs.rm(root, { recursive: true, force: true });
+    await removeTemp(root);
   }
 }
 

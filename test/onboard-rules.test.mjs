@@ -7,8 +7,9 @@ import { addAgent, ruleCandidates } from '../src/onboard.mjs';
 import { loadAgentRegistry } from '../src/agent-registry.mjs';
 import { providerInvocation } from '../src/providers.mjs';
 import { initProject, defaultRepoKitDir } from '../src/mux/kit.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
-const cleanup = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+const cleanup = (dir) => removeTemp(dir);
 const launcher = async (_command, args) => ({ code: 0, stdout: args.at(-1) === '--version' ? 'v1' : '--input EXTRA.md path/BAD.md nope.txt' });
 const resolver = () => ({ command: 'fake', prefixArgs: [] });
 const prefix = 'Before anything else, read and follow AGENTS.md in the project root if it exists.\n\n';

@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { removeTempSync } from './remove-temp.mjs';
 const serverUrl = pathToFileURL(join(import.meta.dirname, '..', 'src', 'server.mjs')).href;
 const providersUrl = pathToFileURL(join(import.meta.dirname, '..', 'src', 'providers.mjs')).href;
 
 function temp(t, prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => {
-    try { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); }
+    try { removeTempSync(dir); }
     catch { /* child may still be releasing the folder on Windows */ }
   });
   return dir;

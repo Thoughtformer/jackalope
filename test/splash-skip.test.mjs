@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setupLaunchSplash } from '../public/app-helpers.mjs';
 import { startWorkspace } from '../src/server.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('splash without an overlay is inactive', () => {
   const result = setupLaunchSplash({ overlay: null, enabled: true, reducedMotion: false });
@@ -217,6 +218,6 @@ test('preference.save persists splashSeen:true across server restarts on differe
     assert.equal(snap.preferences.splashSeen, true);
   } finally {
     await ws2.close();
-    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeTemp(root);
   }
 });

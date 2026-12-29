@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadProjectProfile } from '../src/project-profile.mjs';
 import { buildMusterRoster, buildRolePreamble, ensureRoleFiles, recommendTeam, resolveTeam, rolesForAgent } from '../src/project-team.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('Scout recommendations prefer Grok and otherwise use a spare fourth or later agent', () => {
   const ready = ['claude', 'codex', 'agy'];
@@ -21,7 +22,7 @@ test('Scout recommendations prefer Grok and otherwise use a spare fourth or late
 
 test('Scout is only briefed when assigned and its charter can be installed', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jackalope-scout-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTempSync(root));
   const path = join(root, 'jackalope.toml');
   const original = 'agents = ["claude", "grok"]\n[team]\norchestrator = "claude"\n';
   writeFileSync(path, original);

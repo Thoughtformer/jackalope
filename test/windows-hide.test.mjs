@@ -41,6 +41,8 @@ test('every child_process spawn/execFile call in src/ and bin/ passes windowsHid
 
       // Allow the GUI chat browser launch in src/server.mjs (windowsHide: true passes SW_HIDE to Edge/Chrome)
       if (file.replace(/\\/g, '/').endsWith('/src/server.mjs') && /spawn\(executable,\s*fullArgs,/.test(lineText)) continue;
+      // Firefox must open a visible window for the muse.ai sign-in (a GUI program, so no console flashes)
+      if (file.replace(/\\/g, '/').endsWith('/src/onboard.mjs') && /spawn\(binary, \[url\],/.test(lineText)) continue;
       // File Explorer must open a visible window
       if (file.replace(/\\/g, '/').endsWith('/src/workbench-files.mjs') && /windowsHide: !windows/.test(lineText)) continue;
       // Inspect a window of up to 12 lines around the call for `windowsHide: true` or `options` carrying it

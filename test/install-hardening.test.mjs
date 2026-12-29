@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { installGitWithWinget } from '../src/git-install.mjs';
 import { addAgent, doctorAgents } from '../src/onboard.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('a second Git install request joins the one already running', async () => {
   let starts = 0;
@@ -54,7 +55,7 @@ test('doctor keeps checking other agents when one agent can no longer be reached
     assert.ok(messages.some((message) => message.startsWith('bbb-changed changed since onboarding')), messages.join('\n'));
   } finally {
     if (previous === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = previous;
-    rmSync(home, { recursive: true, force: true });
+    removeTempSync(home);
   }
 });
 
@@ -101,6 +102,6 @@ test('sign-in refuses unsafe login arguments from a custom agent and ignores a r
     await control.close();
     store.close();
     if (prior === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = prior;
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });

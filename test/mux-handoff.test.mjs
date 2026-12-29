@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { addAccount, capAccount, listAccounts } from '../src/mux/accounts.mjs';
 import { composePacket, importReply, parseChatTemplates, storePacket } from '../src/mux/handoff.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const templates = parseChatTemplates(await fs.readFile(new URL('../kit/CHAT_PREAMBLES.md', import.meta.url), 'utf8'));
 const reviewer = { provider: 'claude', role: 'reviewer' };
@@ -13,7 +14,7 @@ const task = { goal: 'Check the router', own_only: ['src/**'] };
 
 async function projectFixture(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-handoff-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  t.after(() => removeTemp(dir));
   return dir;
 }
 

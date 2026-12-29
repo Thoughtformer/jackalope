@@ -10,6 +10,7 @@ import * as gate from '../src/gate.mjs';
 import { appSigner } from '../src/app-seal.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { showStageViewDialog } from '../public/stage-view.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const ID = 'seal-fix';
 const CLI = join(process.cwd(), 'bin', 'jackalope.mjs');
@@ -28,7 +29,7 @@ function fixture(t) {
   writeFileSync(join(root, '.agent/learnings.md'), `- ${ID}: none\n`);
   writeFileSync(join(root, 'src/app.mjs'), 'export const value = 1;\n');
   writeFileSync(join(root, 'test/check.test.mjs'), 'import { test } from "node:test"; test("ok", () => {});\n');
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(root));
   return root;
 }
 
@@ -125,18 +126,18 @@ test('a moved project is reported as moved and can be re-sealed from the Tasks s
   await accepted(root);
   const copy = `${root}-copy`;
   cpSync(root, copy, { recursive: true });
-  t.after(() => rmSync(copy, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(copy));
   assert.equal(typeof gate.confirmMoved, 'function', 'confirmMoved must be provided');
   assert.equal(gate.confirmMoved(copy, { confirmed: true, signer: appSigner(copy) }).ok, false, 'a copy is not a move');
   const copied = await stageButtons(copy);
   try {
     assert.equal(copied.buttons.some((node) => node.textContent === 'This project moved'), false, 'copy must not offer the move button');
   } finally { await copied.wb.close(); globalThis.document = copied.previous; }
-  rmSync(copy, { recursive: true, force: true, maxRetries: 5 });
+  removeTempSync(copy);
 
   const moved = `${root}-moved`;
   renameSync(root, moved);
-  t.after(() => rmSync(moved, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => removeTempSync(moved));
   const checked = gate.checkGate(moved, ID, { readOnly: true });
   const report = [...(checked.reasons ?? []), gate.receiptView(moved, ID).text].join('\n');
   assert.match(report, /moved/i);

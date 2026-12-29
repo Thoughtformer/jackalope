@@ -8,13 +8,14 @@ import { openStore } from '../src/store.mjs';
 import { seedStarterTemplates } from '../src/starter-templates.mjs';
 import { defaultRepoKitDir, extractManagedBlock, initProject, installKit, readLock } from '../src/mux/kit.mjs';
 import { loadAllocation, writeAllocationProfileAtomic } from '../src/allocation-config.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
   try {
     return await fn(dir);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(dir);
   }
 }
 

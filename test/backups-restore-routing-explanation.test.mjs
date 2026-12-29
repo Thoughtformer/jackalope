@@ -19,6 +19,7 @@ import {
   ROLE_SKIP_VALUE,
   validateRoleAssignments,
 } from '../public/guided-setup-logic.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 test('parseRoutingToml attaches [x.y] sub-tables under [[array]] and unquotes quoted keys', () => {
   const toml = `
@@ -89,7 +90,7 @@ test('config backups are written before change, pruned to last 20 without deleti
     assert.match(entries[0].why, /first choice in your allocation \[routes\]/);
     assert.equal(entries[1].eventType, 'config.restored');
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 });
 

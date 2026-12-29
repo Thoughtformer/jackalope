@@ -6,6 +6,7 @@ import path from 'node:path';
 import { runCli } from '../src/mux/cli.mjs';
 import { appendLedgerRow, onFailure } from '../src/mux/ledger.mjs';
 import { writeEnvelope } from '../src/mux/envelope.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const routingPath = new URL('../kit/ROUTING.md', import.meta.url);
 const task = {
@@ -19,7 +20,7 @@ const task = {
 
 async function fixtureProject(t) {
   const project = await fs.mkdtemp(path.join(os.tmpdir(), 'mux-ledger-'));
-  t.after(() => fs.rm(project, { recursive: true, force: true }));
+  t.after(() => removeTemp(project));
   return project;
 }
 

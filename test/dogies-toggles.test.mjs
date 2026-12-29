@@ -7,6 +7,7 @@ import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
 import { spawnSync } from 'node:child_process';
 import { herdrExecutable } from '../src/terminal-backends.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 // The shell prompt these tests wait for comes from the hc terminal engine; CI runners do not have it.
 const needsTerminalEngine = process.platform !== 'win32' ? 'Windows only'
@@ -179,6 +180,6 @@ test('preferences toggles show Dogie run time and agent-hours immediately on inp
   } finally {
     if (browser) await browser.close();
     await runtime.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await removeTemp(dir);
   }
 });

@@ -1231,7 +1231,7 @@ export function approveGateConfirmed(root, id, stage, { confirmed = false, signe
   return { ok: true, exitCode: 0, status: 'approved', id, stage: stageName };
 }
 
-const AGENT_NAMES = new Set(['claude', 'codex', 'agy', 'grok', 'gemini', 'aider', 'ollama', 'lmstudio']);
+const AGENT_NAMES = new Set(['claude', 'codex', 'agy', 'grok', 'gemini', 'muse', 'muse-cli', 'aider', 'ollama', 'lmstudio']);
 
 function canonicalReviewAgent(raw) {
   const key = String(raw ?? '').trim().toLowerCase();

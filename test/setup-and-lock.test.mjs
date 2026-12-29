@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { acquireInstanceLock } from '../src/instance-lock.mjs';
 import { applyWizardPlan, createInitialWizardState, suggestRoleAssignments } from '../public/guided-setup-logic.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('setup reports route and team save failures instead of success', async () => {
   const source = readFileSync(new URL('../public/app-setup.mjs', import.meta.url), 'utf8');
@@ -45,7 +46,7 @@ test('setup reports route and team save failures instead of success', async () =
 
 test('a reused PID is stale, while a live Jackalope lock is respected', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'jk-reused-pid-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   t.after(() => child.kill());
   await once(child, 'spawn');

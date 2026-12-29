@@ -4,11 +4,12 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkSources, run } from '../scripts/check-sources.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function fixture(value, action) {
   const dir = await mkdtemp(join(tmpdir(), 'quote-check-'));
   try { const path = join(dir, 'data.json'); await writeFile(path, JSON.stringify(value)); return await action(path); }
-  finally { await rm(dir, { recursive: true, force: true }); }
+  finally { await removeTemp(dir); }
 }
 
 test('finds nested quotes in HTML and fetches each URL once', async () => {

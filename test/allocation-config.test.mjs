@@ -13,6 +13,7 @@ import { rm } from 'node:fs/promises';
 import { taskLabelFor } from '../src/workflows.mjs';
 import { canWrite } from '../src/allocation-config.mjs';
 import { readFileSync } from 'node:fs';
+import { removeTemp, removeTempSync } from './remove-temp.mjs';
 
 const cliPath = fileURLToPath(new URL('../bin/jackalope.mjs', import.meta.url));
 const defaultTomlPath = fileURLToPath(new URL('../kit/ALLOCATION.toml', import.meta.url));
@@ -43,7 +44,7 @@ test('custom tasks route, create jobs, and accept skills', async () => {
     if (control) await control.close();
     if (base) base.close();
     if (previous === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = previous;
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTemp(dir);
   }
 });
 
@@ -83,7 +84,7 @@ function withTempDir(fn) {
   try {
     return fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 }
 

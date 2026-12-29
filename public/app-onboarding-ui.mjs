@@ -55,7 +55,7 @@ import { item, button, externalLink } from './app-dom.mjs';
  *   pollIntervalMs?: number,
  * }} options
  */
-function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storage = typeof localStorage !== 'undefined' ? localStorage : null, pollIntervalMs = 1500 }) {
+function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, onOpenAgent, storage = typeof localStorage !== 'undefined' ? localStorage : null, pollIntervalMs = 1500 }) {
   const BANNER_STORAGE_KEY = 'jackalope-dismiss-first-agent-banner';
   const UNTESTED_READONLY_NOTE = 'Jackalope could not test whether this agent respects read-only mode; use it only for review jobs you watch.';
   const PHASE_ORDER = /** @type {const} */ ([
@@ -285,11 +285,22 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
       detailsList.append(installLi);
     }
 
-    detailsList.append(
-      item('li', 'A sign-in window will open in your browser so you can sign in with your own account.'),
-      item('li', 'Jackalope will run about 4 small checks that use a little of your plan allowance.'),
-      item('li', 'Settings will be saved in your user .mux folder (with a backup of your routing file).'),
-    );
+    if (entry.id === 'muse-cli') {
+      detailsList.append(
+        item('li', 'Unofficial CLI. It copies the muse.ai login from Firefox. Jackalope never types or stores your password.'),
+        item('li', 'Firefox will open https://muse.ai/ so you can sign in there. If Firefox is missing, you will be asked to install it.'),
+      );
+    } else if (entry.id === 'muse') {
+      detailsList.append(
+        item('li', 'muse login will open. Sign in on Meta’s page. Jackalope never types or stores your password.'),
+      );
+    } else {
+      detailsList.append(
+        item('li', 'A sign-in window will open in your browser so you can sign in with your own account.'),
+        item('li', 'Jackalope will run about 4 small checks that use a little of your plan allowance.'),
+        item('li', 'Settings will be saved in your user .mux folder (with a backup of your routing file).'),
+      );
+    }
 
     consentBody.replaceChildren(intro, detailsList);
     consentDialog.hidden = false;
@@ -367,6 +378,10 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         if (statusData.status === 'completed') {
           await refreshAgents();
           onAgentsChanged?.();
+          const openedId = activeRunEntry?.id || activeRunEntry?.agentId;
+          if (openedId && (openedId === 'muse' || openedId === 'muse-cli')) {
+            await onOpenAgent?.({ id: openedId, approvalMode: 'ask' });
+          }
         }
       }
     } catch (error) {
@@ -496,9 +511,14 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
     if (status === 'running' && lastRunStatus.needsUser) {
       const callout = item('div', undefined, 'agent-needs-user');
       callout.append(item('p', lastRunStatus.needsUser));
-      const signedInBtn = button("I'm signed in", () => { void confirmSignedIn(); }, { variant: 'primary' });
-      signedInBtn.setAttribute('aria-label', "Confirm I'm signed in");
-      callout.append(signedInBtn);
+      if (lastRunStatus.needsUser.startsWith('Firefox required:')) {
+        callout.append(button('Get Firefox', () => { void post('tool.openExternal', { url: 'https://www.mozilla.org/firefox/new/' }); }));
+      }
+      if (!['muse', 'muse-cli'].includes(lastRunStatus.agentId ?? activeRunEntry?.id)) {
+        const signedInBtn = button("I'm signed in", () => { void confirmSignedIn(); }, { variant: 'primary' });
+        signedInBtn.setAttribute('aria-label', "Confirm I'm signed in");
+        callout.append(signedInBtn);
+      }
       nodes.push(callout);
     }
 
@@ -972,10 +992,11 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, storag
         setupBtn.setAttribute('aria-label', `Set up ${row.label}`);
         actions.append(setupBtn);
       } else if (row.uiState === 'not_installed' && row.autoInstall) {
-        const installBtn = button('Install', (event) => {
+        const museConnect = row.id === 'muse' || row.id === 'muse-cli' || row.catalogEntry?.id === 'muse' || row.catalogEntry?.id === 'muse-cli';
+        const installBtn = button(museConnect ? 'Connect' : 'Install', (event) => {
           openConsent(row.catalogEntry, event?.currentTarget || null);
         }, { variant: 'primary' });
-        installBtn.setAttribute('aria-label', `Install ${row.label}`);
+        installBtn.setAttribute('aria-label', `${museConnect ? 'Connect' : 'Install'} ${row.label}`);
         actions.append(installBtn);
       } else if (row.uiState === 'not_installed' && !row.autoInstall) {
         if (row.catalogEntry?.docsUrl) {

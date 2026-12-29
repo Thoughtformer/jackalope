@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { startWorkspace } from '../src/server.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 function temp(t, prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
+  t.after(() => removeTempSync(dir));
   return dir;
 }
 

@@ -18,6 +18,7 @@ import {
   selectRoute,
 } from '../src/mux/router.mjs';
 import { runCli } from '../src/mux/cli.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 async function makeTempDir(prefix) {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -257,7 +258,7 @@ test('wall-clock cap halts a fake agent and records halted ledger row', async ()
     assert.equal(rows[0].engine, 'codex');
     assert.equal(rows[0].tier, 'sol-medium');
   } finally {
-    await fs.rm(projectDir, { recursive: true, force: true });
+    await removeTemp(projectDir);
   }
 });
 
@@ -331,7 +332,7 @@ test('CLI mux route explains choice and mux task refuses invalid envelope and la
     assert.equal(runnerCalled, true);
     assert.ok(okOut.some((line) => line.includes('pass via codex:sol-medium')));
   } finally {
-    await fs.rm(projectDir, { recursive: true, force: true });
+    await removeTemp(projectDir);
   }
 });
 

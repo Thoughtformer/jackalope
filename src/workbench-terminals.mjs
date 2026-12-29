@@ -4,14 +4,15 @@ import { resolveAgyConversation } from './session-conversation.mjs';
 import { existsSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { CONTEXT_AGENTS, CONTEXT_FILE_ENV, contextLaunchArgs, inspectGrokStatusLine, readCodexContext, readContextSnapshot, setGrokStatusLine } from './context-usage.mjs';
-import { ensureCliShim, powershellTerminalBootstrap, prependPathEnv } from './cli-shim.mjs';
+import { appendPathEnv, ensureCliShim, powershellTerminalBootstrap, prependPathEnv } from './cli-shim.mjs';
+import { knownAgentBinDirectories } from './providers.mjs';
 import { isAutoApproveAvailable, isValidConversationId, loadTrustedRegistry } from './agent-registry.mjs';
 import { appendActivity } from './activity-record.mjs';
 import { profileVersion } from './project-team.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
 import { windows, validId, fault } from './workbench-common.mjs';
 import { scoped } from './scoped-path.mjs';
-import { sessionLog, terminalState, findAdoptableTerminal, startHerdrTerminal, adoptHerdrTerminal, sanitizedEnv, startPipeTerminal } from './terminal-backends.mjs';
+import { sessionLog, terminalState, refreshHostStatus, findAdoptableTerminal, startHerdrTerminal, adoptHerdrTerminal, sanitizedEnv, startPipeTerminal } from './terminal-backends.mjs';
 
 export function createTerminalActions(context) {
   const { validateTerminalSize, agentRegistry, rangeRoot, stateDirectory, getProjectSettings, sessions, listCapturedConversationIds, buildAgentLaunchLine, appRoot, cliNodePath, cliShimBaseDir, startTerminal, persistConversationsToSavedLayout, isClosing, prepareTeamFiles, sendRoleToSession, pendingTerminals, item, resolveSessionConversation, redactExportedScrollback, keyBytes } = context;
@@ -55,6 +56,7 @@ export function createTerminalActions(context) {
       active: session.active,
       format: session.format,
       state: terminalState(session),
+      hostStatus: refreshHostStatus(session),
       lastOutputAt: session.log.lastOutputAt,
       resume: session.log.resume,
       conversation,
@@ -142,7 +144,7 @@ export function createTerminalActions(context) {
         ...(cliShimBaseDir ? { baseDir: cliShimBaseDir } : {}),
         projectRoot: folder.path,
       });
-      const baseEnv = sanitizedEnv();
+      const baseEnv = appendPathEnv(sanitizedEnv(), knownAgentBinDirectories());
       const terminalEnv = prependPathEnv(baseEnv, shim.shimDir);
       delete terminalEnv.NoDefaultCurrentDirectoryInExePath; // protects the app itself, not the user's own shell
       const currentPath = baseEnv[Object.keys(baseEnv).find((k) => k.toLowerCase() === 'path') ?? 'PATH'] ?? '';

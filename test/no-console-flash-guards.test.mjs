@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { providerEnvironment } from '../src/providers.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 // Explicit, commented exception list for child_process calls that intentionally omit windowsHide: true.
 // Format: 'src/file.mjs:<fn>:<snippet>' -> 'reason'
@@ -20,6 +21,12 @@ const WINDOWS_HIDE_EXCEPTIONS = [
     fn: 'spawn',
     match: /windowsHide: !windows, windowsVerbatimArguments: windows/,
     reason: 'Opens File Explorer, whose window is the point of the action.',
+  },
+  {
+    file: 'src/onboard.mjs',
+    fn: 'spawn',
+    match: /spawn\(binary, \[url\], \{ detached: true/,
+    reason: 'Opens Firefox for the muse.ai sign-in; a GUI program whose window the user needs.',
   },
 ];
 
@@ -202,6 +209,6 @@ $out | ConvertTo-Json -Depth 4
     assert.equal(result.backupFiles.length, 2);
     assert.ok(result.backupFiles.every((f) => !f.includes('Notepad')));
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await removeTemp(dir);
   }
 });

@@ -21,6 +21,8 @@ export const PERMISSION_BYPASS_FLAGS = Object.freeze([
   '--dangerously-skip-permissions',
   '--allow-dangerously-skip-permissions',
   '--dangerously-bypass-approvals-and-sandbox',
+  '--disable-approval',
+  '--disable-sandbox',
   '--yolo',
   '--full-auto',
   '--skip-trust',
@@ -33,9 +35,10 @@ export const PERMISSION_BYPASS_FLAGS = Object.freeze([
  */
 export function hasPermissionBypassFlag(command) {
   if (typeof command !== 'string' || !command) return false;
+  if (/(?:^|\s)--approval-mode(?:=|\s+)['"]?never['"]?(?=\s|$)/i.test(command)) return true;
   const tokens = command.trim().split(/\s+/);
   return tokens.some((tok) => {
-    const flag = tok.split('=')[0].toLowerCase();
+    const flag = tok.replace(/^['"]+|['"]+$/g, '').split('=')[0].toLowerCase();
     return PERMISSION_BYPASS_FLAGS.includes(flag);
   });
 }

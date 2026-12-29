@@ -12,10 +12,11 @@ import {
   resolveWindowsNpmShim,
   runProvider,
 } from '../src/providers.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 function makeRegistry(t, { userManifests = [], projectManifests = [] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'jackalope-headless-reg-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 4 }));
+  t.after(() => removeTempSync(dir));
   const userDir = join(dir, 'user-agents');
   mkdirSync(userDir, { recursive: true });
   for (const manifest of userManifests) {
@@ -274,7 +275,7 @@ test('agents.list exposes executable/workspaceWrite flags and Compare refuses no
   });
   t.after(async () => {
     await control.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeTempSync(dir);
   });
 
   const { agents } = await control.handle('agents.list', {});
@@ -308,7 +309,7 @@ test('POSIX end-to-end: fake headless agent on PATH runs through runProvider', {
   const workDir = join(dir, 'work');
   mkdirSync(binDir, { recursive: true });
   mkdirSync(workDir, { recursive: true });
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 4 }));
+  t.after(() => removeTempSync(dir));
 
   const scriptPath = join(binDir, 'fake-agent');
   writeFileSync(scriptPath, [

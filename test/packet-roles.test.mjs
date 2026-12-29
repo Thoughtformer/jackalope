@@ -7,6 +7,7 @@ import { loadAllocation } from '../src/allocation-config.mjs';
 import { addAccount } from '../src/mux/accounts.mjs';
 import { composePacket, importReply, parseChatTemplates } from '../src/mux/handoff.mjs';
 import { runCli } from '../src/mux/cli.mjs';
+import { removeTemp } from './remove-temp.mjs';
 
 const base = await fs.readFile(new URL('../kit/ALLOCATION.toml', import.meta.url), 'utf8');
 const preambles = await fs.readFile(new URL('../kit/CHAT_PREAMBLES.md', import.meta.url), 'utf8');
@@ -21,7 +22,7 @@ test('reviewer accounts use mapped role and generic preferences', () => {
 
 test('custom role selects its mapped account, stores and imports; invalid configurations fail', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'packet-roles-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  t.after(() => removeTemp(dir));
   const kit = path.join(dir, 'kit'); await fs.mkdir(kit);
   await fs.writeFile(path.join(kit, 'CHAT_PREAMBLES.md'), `${preambles}\n## template: my-pitch\n\x60\x60\x60text\nTopic: {{goal}}\n\x60\x60\x60\n`);
   await fs.copyFile(new URL('../kit/ROUTING.md', import.meta.url), path.join(kit, 'ROUTING.md'));

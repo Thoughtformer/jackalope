@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { addAccount, listAccounts, withProcessLock } from '../src/mux/accounts.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 const account = (id) => ({ id, provider: 'codex', label: id, tier: 'paid', surface: 'agent' });
 
@@ -27,7 +28,7 @@ for (let i = 0; i < 8; i += 1) await addAccount(file, { id: prefix + i, provider
     assert.equal(ids.length, 24);
     assert.equal(existsSync(`${file}.lock`), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });
 
@@ -47,6 +48,6 @@ test('a lock left by a dead process is cleared, a live one is respected, and the
     await assert.rejects(withProcessLock(file, async () => { throw new Error('boom'); }), /boom/);
     assert.equal(existsSync(`${file}.lock`), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });

@@ -6,13 +6,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { appSigner } from '../src/app-seal.mjs';
 import { approveGateConfirmed, approveRules, checkGate, gateRecordPath, readGateRecord, reviewGate, verifyGate } from '../src/gate.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 // Reviews signed as another agent must not depend on which terminal runs the tests.
 const OUTSIDE = { ancestors: [], runHc: () => '{"terminals":[]}' };
 
 function makeRepo(t, { enabled = true, verifyOk = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'jk-gate-'));
-  t.after(() => { try { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+  t.after(() => { try { removeTempSync(root); } catch {} });
   execFileSync('git', ['init', '-q'], { cwd: root });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: root });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
@@ -331,7 +332,7 @@ test('review fixes: HEAD commit invalidates clean-tree verify; missing Builder f
 
   // 4) Writing .agent/learnings.md after verify does not invalidate diff hash (even in non-git folder or unignored .agent/)
   const nonGit = mkdtempSync(join(tmpdir(), 'jk-gate-nongit-'));
-  t.after(() => { try { rmSync(nonGit, { recursive: true, force: true, maxRetries: 5 }); } catch {} });
+  t.after(() => { try { removeTempSync(nonGit); } catch {} });
   mkdirSync(join(nonGit, 'src'), { recursive: true });
   writeFileSync(join(nonGit, 'src', 'app.mjs'), 'export const a = 1;\n', 'utf8');
   writeFileSync(join(nonGit, 'jackalope.toml'), 'verify_command = ["node", "-e", "process.exit(0)"]\n[team]\nenabled = true\n', 'utf8');

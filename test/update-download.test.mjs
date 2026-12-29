@@ -10,10 +10,11 @@ import {
   releaseAssetUrls,
 } from '../src/update-download.mjs';
 import { UPDATE_PUBLIC_KEY } from '../src/update-public-key.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 function makeTempDir(t, prefix = 'jk-upd-dl-') {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTempSync(dir));
   return dir;
 }
 

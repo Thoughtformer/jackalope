@@ -899,7 +899,7 @@ const workbenchPanes = createWorkbenchPanes({
   pickFolder: () => pick('pickFolder', { description: 'Choose a Range folder' }),
   onAgentChange: (session, agent) => { post('provider.detected', { session, agent }).then(refresh).catch((error) => tell(error.message, true)); },
   onAlert: (type, paneEl, agentId) => alertController.fireAlert(type, paneEl, agentId),
-  getReadyAgents: () => getProviders().filter((p) => p.available && (p.mode === 'cli' || p.usagePoll)).map((p) => ({
+  getReadyAgents: () => getProviders().filter((p) => p.available && (p.mode === 'cli' || p.usagePoll || p.terminalCli)).map((p) => ({
     id: p.id === 'gemini' ? 'agy' : p.id === 'gemini-cli' ? 'gemini' : p.id,
     label: p.label,
   })),
@@ -1587,6 +1587,7 @@ const agentOnboarding = createAgentOnboardingUi({
     refresh();
     post('provider.refresh').then(() => refresh()).catch(() => {});
   },
+  onOpenAgent: (agent) => workbenchPanes.openAgentTabs([agent], { waitReady: false }),
 });
 accountsView.append(agentOnboarding.agentsSection, chatAccounts, providersGroup);
 document.body.append(agentOnboarding.consentDialog);

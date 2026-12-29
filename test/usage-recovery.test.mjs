@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 test('an agent whose first sign-in check failed is rediscovered and its meter fills in', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jk-usage-'));
@@ -32,6 +33,6 @@ test('an agent whose first sign-in check failed is rediscovered and its meter fi
   } finally {
     await control.close();
     base.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 });

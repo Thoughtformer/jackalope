@@ -8,10 +8,11 @@ import { pathToFileURL } from 'node:url';
 import { createCheckpoint } from '../src/checkpoint.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { startWorkspace } from '../src/server.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 function temp(t, prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }));
+  t.after(() => removeTempSync(dir));
   return dir;
 }
 

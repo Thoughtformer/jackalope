@@ -12,13 +12,14 @@ import {
   scanAgentCommits,
   snapshotGitStatus,
 } from '../src/activity-record.mjs';
+import { removeTempSync } from './remove-temp.mjs';
 
 function withTempDir(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jk-activity-'));
   try {
     return fn(dir);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempSync(dir);
   }
 }
 
