@@ -1,0 +1,30 @@
+{
+  "id": "muse-cli",
+  "label": "muse.ai",
+  "providerId": "muse-cli",
+  "mode": "cli",
+  "protocol": "pty",
+  "binary": "muse-cli",
+  "launchArgs": ["chat"],
+  "exitCommand": "/exit",
+  "bannerPattern": "^You: ",
+  "url": "https://muse.ai/",
+  "autoApprove": {
+    "enabled": false,
+    "verified": false,
+    "args": [],
+    "reason": "muse.ai runs in the cloud and cannot run local commands."
+  },
+  "headless": {
+    "enabled": false,
+    "verified": false,
+    "_note": "muse-cli chat is an interactive line REPL for muse.ai and cannot run local commands.",
+    "prompt": "stdin",
+    "args": [],
+    "output": "text",
+    "access": {
+      "read-only": []
+    },
+    "timeoutMinutes": 10
+  }
+}

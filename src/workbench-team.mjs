@@ -194,7 +194,7 @@ export function createTeamActions(context) {
         }
         if (terminalState(session) === 'blocked') continue;
         const backupRoles = backupRolesForAgent(snap.roles, session.agent);
-        const text = buildStandbyPreamble({ backupRoles, project: basename(root), profile: snap.profile });
+        const text = buildStandbyPreamble({ backupRoles, project: basename(root), profile: snap.profile, agentId: session.agent });
         session.profileVersion = profileVersion(root);
         session.lastInputAt = Date.now();
         session.input(`${text}\r`);
@@ -232,7 +232,7 @@ export function createTeamActions(context) {
         }
       } catch {}
       prepareTeamFiles(root);
-      const text = buildRolePreamble({ roles: [roleKey], project: basename(root), profile });
+      const text = buildRolePreamble({ roles: [roleKey], project: basename(root), profile, agentId: session.agent });
       session.lastInputAt = Date.now();
       session.input(`${text}\r`);
       try { appendActivity(root, { agentId: session.agent, paneName: session.terminalName ?? '', eventType: 'role.injected', detail: `Sent role preamble (${ROLE_LABELS[roleKey]}) from the Roles library` }); } catch {}

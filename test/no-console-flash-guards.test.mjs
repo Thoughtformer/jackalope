@@ -22,6 +22,12 @@ const WINDOWS_HIDE_EXCEPTIONS = [
     match: /windowsHide: !windows, windowsVerbatimArguments: windows/,
     reason: 'Opens File Explorer, whose window is the point of the action.',
   },
+  {
+    file: 'src/onboard.mjs',
+    fn: 'spawn',
+    match: /spawn\(binary, \[url\], \{ detached: true/,
+    reason: 'Opens Firefox for the muse.ai sign-in; a GUI program whose window the user needs.',
+  },
 ];
 
 async function collectMjsFiles(dir) {

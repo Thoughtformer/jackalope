@@ -269,7 +269,7 @@ export async function handleJobs(action, input, context) {
         const registry = loadTrustedRegistry({ stateDir: stateDirectory });
         const readyAgentIds = new Set();
         for (const provider of context.providers) {
-          if (provider.available && provider.mode === 'cli') {
+          if (provider.available && (provider.mode === 'cli' || provider.usagePoll || provider.terminalCli)) {
             const mapped = registry.byProviderId.get(provider.id)?.id ?? provider.id;
             readyAgentIds.add(mapped);
           }

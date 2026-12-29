@@ -32,7 +32,53 @@ export function createAppSetup({
     rememberWelcomeChoice(choice);
   }
 
+  async function runHelperOnboard(helper, opts, mode) {
+    const signal = opts?.signal;
+    const onPhase = opts?.onPhase;
+    const payload = helper.customBinary
+      ? { consent: true, mode, attachIfRunning: true, custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
+      : { consent: true, mode, attachIfRunning: true, catalogId: helper.catalogId || helper.id };
+    let started;
+    try {
+      started = await post('agents.add.start', payload);
+    } catch (error) {
+      return { ok: false, message: error?.message || `Could not start ${mode === 'full' ? 'connecting' : 'installing'} ${helper.label}.`, details: error?.message || '', activeRun: error?.activeRun };
+    }
+    const runId = started?.runId;
+    if (!runId) return { ok: false, message: `Could not start ${mode === 'full' ? 'connecting' : 'installing'} ${helper.label}.` };
+    if (started?.attached) onPhase?.(mode === 'full' ? 'Connecting' : 'Installing');
+    try {
+      while (!signal?.aborted) {
+        const status = await post('agents.add.status', { runId });
+        if (signal?.aborted) break;
+        if (status?.phaseLabel) onPhase?.(status.phaseLabel);
+        if (status?.needsUser) opts?.onNeedsUser?.(status.needsUser);
+        if (status?.status === 'completed' || status?.status === 'done') {
+          window.dispatchEvent(new CustomEvent('jackalope:agents-changed'));
+          return { ok: true, logFile: status.logFile ?? null, logTail: status.logTail ?? '' };
+        }
+        if (status?.status === 'failed' || status?.status === 'canceled' || status?.status === 'cancelled') {
+          const msg = status.error || `Could not ${mode === 'full' ? 'connect' : 'install'} ${helper.label}.`;
+          return {
+            ok: false,
+            message: String(msg).split(/\r?\n/)[0].slice(0, 140),
+            details: status.details || msg,
+            logFile: status.logFile ?? null,
+            logTail: status.logTail ?? '',
+          };
+        }
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      await post('agents.add.cancel', { runId }).catch(() => {});
+      return { ok: false, message: `${mode === 'full' ? 'Connecting' : 'Installing'} ${helper.label} was stopped before it finished.` };
+    } catch (error) {
+      await post('agents.add.cancel', { runId }).catch(() => {});
+      return { ok: false, message: error?.message || `Could not ${mode === 'full' ? 'connect' : 'install'} ${helper.label}.`, details: error?.message || '' };
+    }
+  }
+
   const setupActions = {
+    openFirefoxInstall: () => post('tool.openExternal', { url: 'https://www.mozilla.org/firefox/new/' }),
     async loadHelpers() {
       const [catalogRes, listRes] = await Promise.all([
         post('agents.catalog').catch(() => ({ entries: [] })),
@@ -100,47 +146,10 @@ export function createAppSetup({
     previewTheme: (themeId) => themeEditor.previewTheme(themeId),
     saveTheme: async (themeId) => { themeEditor.selectTheme(themeId); },
     async installHelper(helper, opts) {
-      const signal = opts?.signal;
-      const onPhase = opts?.onPhase;
-      const payload = helper.customBinary
-        ? { consent: true, mode: 'install-only', attachIfRunning: true, custom: { id: helper.id, providerId: helper.id, binary: helper.customBinary, label: helper.label } }
-        : { consent: true, mode: 'install-only', attachIfRunning: true, catalogId: helper.catalogId || helper.id };
-      let started;
-      try {
-        started = await post('agents.add.start', payload);
-      } catch (error) {
-        return { ok: false, message: error?.message || `Could not start installing ${helper.label}.`, details: error?.message || '', activeRun: error?.activeRun };
-      }
-      const runId = started?.runId;
-      if (!runId) return { ok: false, message: `Could not start installing ${helper.label}.` };
-      if (started?.attached) onPhase?.('Installing');
-      try {
-        while (!signal?.aborted) {
-          const status = await post('agents.add.status', { runId });
-          if (signal?.aborted) break;
-          if (status?.phaseLabel) onPhase?.(status.phaseLabel);
-          if (status?.status === 'completed' || status?.status === 'done') {
-            window.dispatchEvent(new CustomEvent('jackalope:agents-changed'));
-            return { ok: true, logFile: status.logFile ?? null, logTail: status.logTail ?? '' };
-          }
-          if (status?.status === 'failed' || status?.status === 'canceled' || status?.status === 'cancelled') {
-            const msg = status.error || `Could not install ${helper.label}.`;
-            return {
-              ok: false,
-              message: String(msg).split(/\r?\n/)[0].slice(0, 140),
-              details: status.details || msg,
-              logFile: status.logFile ?? null,
-              logTail: status.logTail ?? '',
-            };
-          }
-          await new Promise((r) => setTimeout(r, 400));
-        }
-        await post('agents.add.cancel', { runId }).catch(() => {});
-        return { ok: false, message: `Installing ${helper.label} was stopped before it finished.` };
-      } catch (error) {
-        await post('agents.add.cancel', { runId }).catch(() => {});
-        return { ok: false, message: error?.message || `Could not install ${helper.label}.`, details: error?.message || '' };
-      }
+      return runHelperOnboard(helper, opts, 'install-only');
+    },
+    async connectHelper(helper, opts) {
+      return runHelperOnboard(helper, opts, 'full');
     },
     cancelOnboardingRun: (runId) => post('agents.add.cancel', { runId }),
     openLogFolder: (filePath) => post('tool.openLogFolder', filePath ? { filePath } : {}),

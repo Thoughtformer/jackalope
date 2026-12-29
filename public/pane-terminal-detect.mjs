@@ -13,7 +13,7 @@ export function isShellPromptLine(line) {
   return /^PS .*?>\s*$/i.test(line) || /^[A-Z]:\\.*>\s*$/i.test(line);
 }
 
-const COMMAND_AGENT_RE = /^(codex|claude|gemini|agy|grok)(?:\.exe)?(?=\s|$)/i;
+const COMMAND_AGENT_RE = /^(codex|claude|gemini|agy|grok|muse-cli|muse)(?:\.exe|\.cmd)?(?=\s|$)/i;
 
 /**
  * Anchor a banner regex to the start of a trimmed terminal row so roster or

@@ -23,6 +23,8 @@ export const AGENT_SOUNDS = Object.freeze({
   agy: [{ wave: 'sine', start: 0, length: 0.62, frequency: 440, glide: 1320, gain: 0.12, attack: 0.2 }],
   gemini: [{ wave: 'sine', start: 0, length: 0.4, frequency: 659.25, gain: 0.065, detune: -4 }, { wave: 'sine', start: 0, length: 0.4, frequency: 987.77, gain: 0.065, detune: 4 }],
   grok: [{ wave: 'sawtooth', start: 0, length: 0.18, frequency: 900, glide: 300, gain: 0.06, filter: 1800 }, { wave: 'sine', start: 0.2, length: 0.18, frequency: 1200, gain: 0.1 }],
+  muse: [{ wave: 'sine', start: 0, length: 0.14, frequency: 440, gain: 0.1 }, { wave: 'sine', start: 0.12, length: 0.14, frequency: 554.37, gain: 0.1 }, { wave: 'sine', start: 0.24, length: 0.2, frequency: 659.25, gain: 0.1 }],
+  'muse-cli': [{ wave: 'triangle', start: 0, length: 0.15, frequency: 659.25, gain: 0.09, filter: 1700 }, { wave: 'triangle', start: 0.14, length: 0.22, frequency: 987.77, gain: 0.09, filter: 1700 }],
   aider: [{ wave: 'triangle', start: 0, length: 0.09, frequency: 220, gain: 0.12 }, { wave: 'triangle', start: 0.12, length: 0.09, frequency: 220, gain: 0.12 }, { wave: 'triangle', start: 0.25, length: 0.15, frequency: 440, gain: 0.1 }],
   ollama: [{ wave: 'sine', start: 0, length: 0.21, frequency: 300, glide: 450, gain: 0.12 }, { wave: 'sine', start: 0.24, length: 0.21, frequency: 340, glide: 520, gain: 0.12 }],
   lmstudio: [{ wave: 'triangle', start: 0, length: 0.2, frequency: 587.33, gain: 0.1, filter: 1600 }, { wave: 'triangle', start: 0.12, length: 0.2, frequency: 739.99, gain: 0.1, filter: 1600 }, { wave: 'triangle', start: 0.24, length: 0.25, frequency: 880, gain: 0.1, filter: 1600 }],
@@ -53,6 +55,16 @@ export const AGENT_ALERT_SOUNDS = Object.freeze({
     attention: AGENT_SOUNDS.grok,
     finished: [{ wave: 'sawtooth', start: 0, length: 0.1, frequency: 600, glide: 800, gain: 0.05, filter: 1800 }, { wave: 'sine', start: 0.11, length: 0.14, frequency: 1000, gain: 0.08 }],
     quota: [{ wave: 'sawtooth', start: 0, length: 0.28, frequency: 420, glide: 210, gain: 0.05, filter: 1800 }, { wave: 'sine', start: 0.32, length: 0.32, frequency: 260, gain: 0.08 }],
+  }),
+  muse: Object.freeze({
+    attention: AGENT_SOUNDS.muse,
+    finished: [{ wave: 'sine', start: 0, length: 0.12, frequency: 554.37, gain: 0.08 }, { wave: 'sine', start: 0.1, length: 0.18, frequency: 880, gain: 0.08 }],
+    quota: [{ wave: 'sine', start: 0, length: 0.26, frequency: 329.63, gain: 0.08 }, { wave: 'sine', start: 0.22, length: 0.32, frequency: 220, gain: 0.08 }],
+  }),
+  'muse-cli': Object.freeze({
+    attention: AGENT_SOUNDS['muse-cli'],
+    finished: [{ wave: 'triangle', start: 0, length: 0.11, frequency: 783.99, gain: 0.075, filter: 1700 }, { wave: 'triangle', start: 0.09, length: 0.17, frequency: 1174.66, gain: 0.075, filter: 1700 }],
+    quota: [{ wave: 'triangle', start: 0, length: 0.24, frequency: 392, gain: 0.075, filter: 1700 }, { wave: 'triangle', start: 0.2, length: 0.3, frequency: 293.66, gain: 0.075, filter: 1700 }],
   }),
   aider: Object.freeze({
     attention: AGENT_SOUNDS.aider,
@@ -90,7 +102,7 @@ export function providerAlertAgentId(providerId) {
   return alertAgentId(id);
 }
 
-const AGENT_SOUND_NAMES = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini', grok: 'Grok Build', aider: 'Aider', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
+const AGENT_SOUND_NAMES = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini', grok: 'Grok Build', muse: 'Muse Code', 'muse-cli': 'muse.ai', aider: 'Aider', ollama: 'Ollama (local)', lmstudio: 'LM Studio (local)' };
 
 export const MAX_ALERT_SOUND_BYTES = 512 * 1024;
 export const MAX_ALERT_SOUND_SECONDS = 10;

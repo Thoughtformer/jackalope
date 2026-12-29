@@ -1,4 +1,5 @@
 import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { mkdtemp, mkdir, readFile, writeFile, rename, rm, access, readdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -8,9 +9,18 @@ import { createInterface } from 'node:readline/promises';
 import { git } from './git-workspace.mjs';
 import { isHeadlessActive, loadAgentRegistry, loadTrustedRegistry, validateAgentManifest } from './agent-registry.mjs';
 import { launch, readProviderQuota, resolveProviderCommand, runProvider } from './providers.mjs';
+import { findFirefoxExecutable } from './browser-path.mjs';
 import { appendSurface, loadAllocation, removeSurfaceFromRoutes, upsertAgentAllocation } from './allocation-config.mjs';
 import { redactSecrets } from './guards.mjs';
 import { MANAGED_FILES } from './mux/kit.mjs';
+
+function openFirefox(binary, url) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, [url], { detached: true, stdio: 'ignore', windowsHide: false });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
+}
 
 const examples = fileURLToPath(new URL('../agents/', import.meta.url));
 const globalDir = () => join(process.env.MUX_HOME || join(homedir(), '.mux'), 'agents');
@@ -40,6 +50,8 @@ export async function loadAgentCatalog() {
         if (!entry.knownPaths || typeof entry.knownPaths !== 'object' || Array.isArray(entry.knownPaths) || Object.entries(entry.knownPaths).some(([k, v]) => !['win32', 'darwin', 'linux'].includes(k) || !Array.isArray(v) || v.some((p) => typeof p !== 'string' || p.length > 300))) throw new Error('Invalid known paths');
         if (entry.prerequisite !== undefined && entry.prerequisite !== null && (typeof entry.prerequisite !== 'string' || !/^[a-zA-Z0-9._-]{1,64}$/.test(entry.prerequisite))) throw new Error('Invalid prerequisite');
         if (entry.signIn !== null && (!entry.signIn || typeof entry.signIn !== 'object' || ['login', 'status'].some((k) => entry.signIn[k] !== undefined && (!Array.isArray(entry.signIn[k]) || entry.signIn[k].some((v) => typeof v !== 'string' || v.length > 200))))) throw new Error('Invalid sign-in');
+        if (entry.signIn?.openUrl !== undefined && (typeof entry.signIn.openUrl !== 'string' || !/^https:\/\/[^\s]{1,280}$/i.test(entry.signIn.openUrl))) throw new Error('Invalid sign-in');
+        if (entry.signIn?.browser !== undefined && entry.signIn.browser !== 'firefox') throw new Error('Invalid sign-in');
         if (entry.recipe !== null) validateAgentManifest({ ...entry.recipe, id: entry.id, providerId: entry.providerId, binary: entry.binary, label: entry.label }, { source: 'user' });
         seen.add(entry.id);
         entries.push({ ...entry, autoInstall: shipped && entry.autoInstall === true, shipped });
@@ -532,6 +544,8 @@ export async function onboardAgent({
   ttyFallbackDelayMs = 15_000,
   platform = process.platform,
   validateAllocationAfterWrite,
+  firefoxFinder = findFirefoxExecutable,
+  firefoxOpener = openFirefox,
 } = {}) {
   if (!entry || typeof entry !== 'object') throw new Error('An agent catalog or custom entry is required');
   const id = entry.id || entry.providerId;
@@ -560,10 +574,11 @@ export async function onboardAgent({
     signal?.throwIfAborted();
     emit('detect', 'running', `Checking whether ${label} is installed...`);
     const trusted = loadTrustedRegistry();
-    const builtinAgent = entry.shipped === true
-      ? trusted.agents.find((agent) => agent.source === 'builtin' && agent.protocol === 'json-stream' && (agent.id === id || agent.providerId === providerId))
+    const shippedBuiltin = entry.shipped === true
+      ? trusted.agents.find((agent) => agent.source === 'builtin' && (agent.id === id || agent.providerId === providerId))
       : null;
-    if (!builtinAgent) {
+    const builtinAgent = shippedBuiltin?.protocol === 'json-stream' ? shippedBuiltin : null;
+    if (!shippedBuiltin) {
       checkOnboardingIdentity({ id, providerId, force, agents: [...loadAgentRegistry().agents, ...trusted.agents] });
     }
 
@@ -671,14 +686,16 @@ export async function onboardAgent({
     signal?.throwIfAborted();
     emit('sign-in', 'running', `Checking sign-in status for ${label}...`);
 
+    const hasStatusCommand = Array.isArray(entry.signIn?.status) && entry.signIn.status.length > 0;
+    const hasLoginCommand = Array.isArray(entry.signIn?.login) && entry.signIn.login.length > 0;
     const checkStatus = async () => {
       signal?.throwIfAborted();
-      if (Array.isArray(entry.signIn?.status) && entry.signIn.status.length) {
+      if (hasStatusCommand) {
         const result = await launcher(resolved.command, [...resolved.prefixArgs, ...entry.signIn.status], { signal, timeout: 15_000 });
         signal?.throwIfAborted();
         return parseSignInStatus(result);
       }
-      if (recipe?.headless || builtinAgent) {
+      if (builtinAgent || recipe?.headless?.enabled) {
         const probeDir = await mkdtemp(join(tmpdir(), 'jackalope-signin-'));
         try {
           const tempManifest = builtinAgent
@@ -698,6 +715,9 @@ export async function onboardAgent({
         } finally {
           await rm(probeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
         }
+      }
+      if (hasLoginCommand) {
+        return { signedIn: false, planIneligible: false, details: '' };
       }
       return { signedIn: true, planIneligible: false, details: '' };
     };
@@ -736,9 +756,40 @@ export async function onboardAgent({
       };
       onRegisterReopenSignIn?.(reopenLogin);
 
-      if (Array.isArray(entry.signIn?.login) && entry.signIn.login.length) {
-        emit('sign-in', 'waiting', 'Finish signing in in the browser window that just opened.', {
-          needsUser: 'Finish signing in in the browser window that just opened',
+      const openUrl = typeof entry.signIn?.openUrl === 'string' ? entry.signIn.openUrl : '';
+      if (openUrl && entry.signIn?.browser === 'firefox') {
+        let firefox = firefoxFinder({ platform });
+        if (!firefox) emit('sign-in', 'waiting', `${label} is unofficial and copies the site login from Firefox.`, {
+          needsUser: `Firefox required: Install Firefox, then sign in at ${openUrl}. Jackalope never types or stores your password.`,
+          signInMode: 'browser',
+        });
+        while (!firefox) {
+          signal?.throwIfAborted();
+          await sleepOrAbort(Math.max(20, pollIntervalMs), signal);
+          firefox = firefoxFinder({ platform });
+        }
+        signal?.throwIfAborted();
+        await firefoxOpener(firefox, openUrl);
+        emit('sign-in', 'waiting', `Sign in at ${openUrl} in Firefox.`, {
+          needsUser: `Sign in at ${openUrl} in Firefox; Jackalope will copy your login.`, signInMode: 'browser',
+        });
+        while (!signedIn) {
+          signal?.throwIfAborted();
+          const exported = await launcher(resolved.command, [...resolved.prefixArgs, ...entry.signIn.login], { signal, timeout: 15_000 });
+          signal?.throwIfAborted();
+          const status = await checkStatus();
+          if (status.planIneligible) return { ok: false, phase: 'sign-in', error: `${label} cannot be used with this account plan.` };
+          signedIn = exported?.code === 0 && status.signedIn;
+          if (!signedIn) await sleepOrAbort(Math.max(20, pollIntervalMs), signal);
+        }
+      }
+
+      if (!openUrl && Array.isArray(entry.signIn?.login) && entry.signIn.login.length) {
+        const waitCopy = openUrl
+          ? `Sign in at ${openUrl} in Firefox, then wait while Jackalope copies the login.`
+          : 'Finish signing in in the browser window that just opened.';
+        emit('sign-in', 'waiting', waitCopy, {
+          needsUser: waitCopy,
           signInMode: 'browser',
         });
         const loginAbort = new AbortController();
@@ -767,9 +818,9 @@ export async function onboardAgent({
         })();
 
         const races = [loginPromise, pollPromise];
-        if (confirmPromise) races.push(confirmPromise);
+        if (confirmPromise && !(shippedBuiltin && !hasStatusCommand)) races.push(confirmPromise);
         let ttyTimer = null;
-        if (typeof terminalFallback === 'function' && ttyFallbackDelayMs > 0) {
+        if (typeof terminalFallback === 'function' && ttyFallbackDelayMs > 0 && !(shippedBuiltin && !hasStatusCommand)) {
           races.push(new Promise((resolve) => {
             ttyTimer = setTimeout(() => resolve({ kind: 'tty-timeout' }), ttyFallbackDelayMs);
           }));
@@ -803,7 +854,7 @@ export async function onboardAgent({
             emit('sign-in', 'failed', message, { details: after.details });
             return { ok: false, phase: 'sign-in', error: message, details: after.details };
           }
-          signedIn = after.signedIn;
+          signedIn = hasStatusCommand || builtinAgent || recipe?.headless?.enabled ? after.signedIn : true;
         } else if (outcome.kind === 'login-exit') {
           const loginText = `${outcome.result?.stdout || ''}\n${outcome.result?.stderr || ''}`;
           if (PLAN_INELIGIBLE_PATTERN.test(loginText)) {
@@ -817,13 +868,13 @@ export async function onboardAgent({
             emit('sign-in', 'failed', message, { details: after.details });
             return { ok: false, phase: 'sign-in', error: message, details: after.details };
           }
-          signedIn = after.signedIn;
+          signedIn = hasStatusCommand || builtinAgent || recipe?.headless?.enabled ? after.signedIn : outcome.result?.code === 0;
         } else if (outcome.kind === 'tty-timeout') {
           loginAbort.abort();
         }
       }
 
-      if (!signedIn && !usedConfirmation) {
+      if (!signedIn && !usedConfirmation && !openUrl && !(shippedBuiltin && !hasStatusCommand)) {
         const hasBrowserLogin = Array.isArray(entry.signIn?.login) && entry.signIn.login.length > 0;
         const loginCommand = hasBrowserLogin
           ? `${binary} ${entry.signIn.login.join(' ')}`
@@ -869,6 +920,10 @@ export async function onboardAgent({
         }
       }
 
+      if (!signedIn && usedConfirmation && !hasStatusCommand && !shippedBuiltin && !builtinAgent && !recipe?.headless?.enabled) {
+        signedIn = true;
+      }
+
       if (!signedIn) {
         const message = `Could not confirm sign-in for ${label}. Complete sign-in and try again.`;
         emit('sign-in', 'failed', message);
@@ -879,6 +934,47 @@ export async function onboardAgent({
 
     // Phase 4: verify
     signal?.throwIfAborted();
+    const shippedPty = Boolean(shippedBuiltin && !builtinAgent);
+    if (shippedPty) {
+      emit('verify', 'skipped', `${label} runs in a terminal. Jackalope does not run a headless check for it.`);
+      emit('save', 'running', `Saving ${label} routing...`);
+      let allocResult;
+      try {
+        const defaults = entry.defaults || {};
+        allocResult = upsertAgentAllocation({
+          id: providerId,
+          label,
+          subscription: {
+            id: providerId,
+            label: defaults.subscriptionLabel || label,
+            tier: defaults.tier === 'free' ? 'free' : 'paid',
+            headroom: defaults.tier === 'free' ? 'WEAK' : 'STRONG',
+          },
+          preset: preset ?? defaults.preset ?? 'everything',
+          placement: placement ?? defaults.placement ?? 'secondary',
+          canWriteAgent: !(entry.caveats || []).some((line) => /cannot run local commands/i.test(line)),
+          validateAfterWrite: validateAllocationAfterWrite,
+        });
+      } catch (error) {
+        const message = `Could not update routing configuration for ${label}.`;
+        const details = redactAndCap(error.message);
+        emit('save', 'failed', message, { details });
+        return { ok: false, phase: 'save', error: message, details };
+      }
+      emit('save', 'passed', `${label} is ready to use in Jackalope.`);
+      return {
+        ok: true,
+        manifest: shippedBuiltin,
+        file: null,
+        probes: [],
+        rules: null,
+        readOnlyEnforcement: (entry.caveats || []).some((line) => /cannot run local commands/i.test(line)) ? 'untested' : 'verified',
+        note: null,
+        allocation: allocResult.allocation,
+        backupPath: allocResult.backupPath,
+      };
+    }
+
     emit('verify', 'running', `Checking ${label} version, flags, and read-only safety...`);
     const fingerprint = await fingerprintAgent(binary, { launcher, resolver, signal });
     signal?.throwIfAborted();

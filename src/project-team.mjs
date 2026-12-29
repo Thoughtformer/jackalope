@@ -214,11 +214,11 @@ export function resolveTeam({ profile, allocation = null, registry = null, paneA
 // well-specified building to Codex, broad cheap reading to Antigravity (Gemini). Any other agent
 // is tried last, in the order given, so a custom agent can still fill a role.
 const ROLE_PREFERENCE = {
-  orchestrator: ['claude', 'codex', 'agy', 'grok', 'gemini'],
-  planner: ['claude', 'codex', 'agy', 'grok', 'gemini'],
-  builder: ['codex', 'agy', 'claude', 'grok', 'gemini'],
-  explorer: ['agy', 'codex', 'claude', 'grok', 'gemini'],
-  reviewer: ['claude', 'codex', 'agy', 'grok', 'gemini'],
+  orchestrator: ['claude', 'codex', 'agy', 'grok', 'gemini', 'muse'],
+  planner: ['claude', 'codex', 'agy', 'grok', 'gemini', 'muse'],
+  builder: ['codex', 'agy', 'claude', 'grok', 'gemini', 'muse'],
+  explorer: ['agy', 'codex', 'claude', 'grok', 'gemini', 'muse'],
+  reviewer: ['claude', 'codex', 'agy', 'grok', 'gemini', 'muse'],
 };
 
 /**
@@ -229,7 +229,9 @@ const ROLE_PREFERENCE = {
  * @param {string[]} available agent ids that are installed, signed in and not out of usage
  */
 export function recommendTeam(available) {
-  const ids = [...new Set((available ?? []).map((id) => String(id).trim().toLowerCase()).filter(Boolean))];
+  const allIds = [...new Set((available ?? []).map((id) => String(id).trim().toLowerCase()).filter(Boolean))];
+  // muse-cli is a cloud chat REPL and cannot read files or run local commands.
+  const ids = allIds.filter((id) => id !== 'muse-cli');
   const order = (role) => [...new Set([...ROLE_PREFERENCE[role].filter((id) => ids.includes(id)), ...ids])];
   const team = {};
   const backup = {};
@@ -263,11 +265,11 @@ export function recommendTeam(available) {
   const assigned = new Set(Object.values(team));
   team.scout = ids.includes('grok') ? 'grok' : (ids.slice(3).find((id) => !assigned.has(id)) ?? null);
   backup.scout = team.scout
-    ? (ids.find((id) => id !== team.scout && ['claude', 'codex', 'agy', 'gemini', 'grok'].includes(id)) ?? null)
+    ? (ids.find((id) => id !== team.scout && ['claude', 'codex', 'agy', 'gemini', 'grok', 'muse'].includes(id)) ?? null)
     : null;
   team.researcher = ids.includes('grok') ? 'grok' : null;
   backup.researcher = team.researcher
-    ? (ids.find((id) => id !== team.researcher && ['claude', 'codex', 'agy', 'gemini', 'grok'].includes(id)) ?? null)
+    ? (ids.find((id) => id !== team.researcher && ['claude', 'codex', 'agy', 'gemini', 'grok', 'muse'].includes(id)) ?? null)
     : null;
   return { team, backup };
 }
@@ -463,16 +465,23 @@ export function buildMusterRoster({ roles, project, profile }) {
     ...(profile?.team?.workflow === ENGINEERING_LOOP_ID ? [`- Workflow: ${ENGINEERING_LOOP_ID} (\`${WORKFLOW_FILE}\`; learnings in \`.agent/learnings.md\`)`] : []),
     '',
     'Reach a teammate with `hc ls`, `hc send <target> "<message>"`, then confirm with `hc read <target>`. Work for this project stays in this folder; never read or write another project.',
+    ...((TEAM_ROLES.some((r) => roles[r]?.agent === 'muse-cli' || roles[r]?.backup === 'muse-cli') || (profile?.agents ?? []).includes('muse-cli'))
+      ? ['`muse-cli` (muse.ai) cannot read local files or run commands: paste context inline, wait with `hc wait --output "You: " <target>`, then `hc read <target>`.']
+      : []),
     '',
   ].join('\n');
 }
 
-export function buildRolePreamble({ role, roles, project, profile, update = false }) {
+export function buildRolePreamble({ role, roles, project, profile, update = false, agentId = '' }) {
   const list = (roles ?? [role]).filter(Boolean);
   const owned = profile?.ownedPaths?.length ? profile.ownedPaths.join(', ') : '(none set)';
   const verify = profile?.verifyCommand?.length ? profile.verifyCommand.join(' ') : '(none set)';
   const names = list.map((r) => ROLE_LABELS[r]).join(' and ');
   const head = update ? `Settings changed. You are now the ${names} for ${project}.` : `You are the ${names} for ${project}.`;
+  if (agentId === 'muse-cli') {
+    return `${head} You are connected through muse.ai chat and cannot read local files or run commands, so ask teammates to paste needed context inline. Work lean: answer concisely with only what was asked. Reply "ready" and wait for a task.`
+      .replace(/[\r\n]+/g, ' ');
+  }
   const wfNote = profile?.team?.workflow === ENGINEERING_LOOP_ID
     ? ` Workflow: ${WORKFLOW_FILE} (follow stages; user-only skills are started by the user; append learnings to .agent/learnings.md).`
     : '';
@@ -490,13 +499,17 @@ export function backupRolesForAgent(roles, agentId) {
   return TEAM_ROLES.filter((r) => roles[r]?.backup && roles[r].backup === agentId && roles[r]?.agent !== agentId);
 }
 
-export function buildStandbyPreamble({ backupRoles = [], project, profile }) {
+export function buildStandbyPreamble({ backupRoles = [], project, profile, agentId = '' }) {
   const wfNote = profile?.team?.workflow === ENGINEERING_LOOP_ID
     ? ` Workflow: ${WORKFLOW_FILE}.`
     : '';
   const roleNote = backupRoles.length
     ? `You have no primary role yet in ${project}; you are the backup for ${backupRoles.map((r) => ROLE_LABELS[r]).join(' and ')}.`
     : `You have no role yet in ${project}.`;
+  if (agentId === 'muse-cli') {
+    return `${roleNote} You are connected through muse.ai chat and cannot read local files or run commands. Work lean and wait for a task. Reply "ready" and wait for a task.`
+      .replace(/[\r\n]+/g, ' ');
+  }
   return `${roleNote} Read the team roster now: ${ROSTER_FILE}. Which skill when: ${SKILL_GUIDE_FILE}.${wfNote} Work lean and change nothing until a task is assigned. Reply "ready" and wait for a task.`
     .replace(/[\r\n]+/g, ' ');
 }
