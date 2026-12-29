@@ -19,7 +19,9 @@ async function withTempDir(prefix, fn) {
   try {
     return await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+    // Windows can hold the folder while a test shell exits; that must not replace the test's own result.
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
+    catch (error) { console.warn(`left behind ${dir}: ${error.code}`); }
   }
 }
 
@@ -644,4 +646,188 @@ test('a started terminal knows its shell process id', { skip: noHc, timeout: 300
   } finally {
     await session.stop();
   }
+});
+
+test('headless Edge UI: after a reboot, Reopen recent agents fills the same four panes and each agent resumes its own conversation', { skip: process.platform !== 'win32', timeout: 90000 }, async () => {
+  await withTempDir('jk-reopen-', async (dir) => {
+    const workspaceRoot = join(dir, 'workspace'), stateDirectory = join(dir, 'state'), shimDir = join(dir, 'fake');
+    for (const d of [workspaceRoot, stateDirectory, shimDir]) mkdirSync(d, { recursive: true });
+    for (const a of ['claude', 'codex', 'grok', 'agy']) writeFileSync(join(shimDir, a + '.cmd'), `@echo off\r\necho FAKE-${a}-ARGS:%*\r\n`);
+    const rangeId = '11111111-1111-4111-8111-111111111111';
+    const u = (n) => `22222222-2222-4222-8222-22222222222${n}`;
+    const conv = (n) => `${n}${n}${n}${n}${n}${n}${n}${n}-aaaa-4aaa-8aaa-111111111111`;
+    const group = (n, agent, saved) => ({ id: u(n + 4), active: u(n), tabs: [{ id: u(n), kind: 'terminal', startedAgent: agent, terminalRef: 'jk-dead000' + n,
+      ...(saved ? { conversation: { agentId: agent, id: conv(n), approvalMode: 'ask' } } : {}) }] });
+    writeFileSync(join(stateDirectory, 'layout.json'), JSON.stringify({ schemaVersion: 1, activeRange: rangeId, ranges: [{ id: rangeId, name: 'workspace', root: workspaceRoot,
+      layout: { direction: 'below', ratio: 50, children: [
+        { direction: 'right', ratio: 50, children: [group(1, 'grok', true), group(2, 'agy', false)] },
+        { direction: 'right', ratio: 50, children: [group(3, 'claude', true), group(4, 'codex', true)] }] } }] }));
+    const prevPath = process.env.PATH;
+    process.env.PATH = `${shimDir};${prevPath}`;
+    const runtime = await startWorkspace({ port: 0, workspaceRoot, stateDirectory, muxAccountsFile: join(dir, 'mux', 'accounts.toml'), updateCacheFile: join(dir, 'u.json'), adapters: { discoverProviders: async () => [] } });
+    let browser;
+    try {
+      browser = await browserSession(join(dir, 'edge'));
+      const { cdp, evaluate, wait } = browser;
+      await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('jackalope-setup-choice','skipped'); localStorage.setItem('jackalope-skip-splash','true'); } catch {}` });
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1360, height: 860, deviceScaleFactor: 1, mobile: false });
+      await cdp('Page.navigate', { url: runtime.bootstrapUrl });
+      await wait('document.querySelectorAll(".workbench-pane[data-kind=terminal]").length === 4', 'quad mounted');
+      const post = (action, extra = {}) => evaluate(`fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:${JSON.stringify(JSON.stringify({ action, ...extra }))}}).then(r=>r.json()).then(d=>d.result)`);
+      await post('tool.projectSettingsSave', { rangeId, recentAgents: ['claude', 'codex', 'grok', 'agy'] });
+      await cdp('Page.reload', {});
+      await wait('document.querySelectorAll(".pane-resume-btn:not([hidden])").length === 3', 'reloaded with three saved conversations');
+      const open = `document.querySelector('.sidebar-row[aria-current=true]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:100,clientY:200}))`;
+      await evaluate(open);
+      const find = `[...document.querySelectorAll('button')].find(b=>/^Reopen 4 recent/.test(b.textContent)&&!b.hidden)`;
+      await wait(`Boolean(${find})`, 'reopen offered');
+      await evaluate(`${find}.click()`);
+      const expected = [`FAKE-grok-ARGS:.*--resume ${conv(1)}`, 'FAKE-agy-ARGS:', `FAKE-claude-ARGS:--resume ${conv(3)}`, `FAKE-codex-ARGS:.*resume ${conv(4)}`];
+      let list = [];
+      let output = '';
+      for (let tries = 0; tries < 80 && !expected.every((pattern) => new RegExp(pattern).test(output)); tries += 1) {
+        await new Promise((r) => setTimeout(r, 250));
+        list = await post('tool.terminalList');
+        output = '';
+        for (const t of list) output += (await post('tool.terminalRead', { id: t.id, tail: true })).output + '\n';
+      }
+      for (const pattern of expected) assert.match(output, new RegExp(pattern));
+      assert.equal(list.length, 4);
+      assert.equal(await evaluate('document.querySelectorAll(".workbench-pane[data-kind=terminal]").length'), 4, 'no pane added');
+      assert.equal(await evaluate('document.querySelectorAll(".pane-resume-btn:not([hidden])").length'), 0, 'no saved conversation left waiting');
+      assert.deepEqual(browser.errors, []);
+      for (const t of list) await post('tool.terminalStop', { id: t.id, rangeId });
+    } finally {
+      process.env.PATH = prevPath;
+      if (browser) await browser.close();
+      await runtime.close();
+    }
+  });
+});
+
+test('headless Edge UI: 1 stopped terminal + 1 empty pane + 3 agents replaces empty pane, adds third as tab without new split, and starts all 3 even while adopting and zoomed', { skip: process.platform !== 'win32', timeout: 90000 }, async () => {
+  await withTempDir('jk-reopen-empty-', async (dir) => {
+    const workspaceRoot = join(dir, 'workspace'), stateDirectory = join(dir, 'state'), shimDir = join(dir, 'fake');
+    for (const d of [workspaceRoot, stateDirectory, shimDir]) mkdirSync(d, { recursive: true });
+    for (const a of ['claude', 'codex', 'grok']) writeFileSync(join(shimDir, a + '.cmd'), `@echo off\r\necho FAKE-${a}-ARGS:%*\r\n`);
+    const rangeId = '11111111-1111-4111-8111-111111111111';
+    const termId = '22222222-2222-4222-8222-222222222221';
+    const groupId = '22222222-2222-4222-8222-222222222225';
+    const emptyId = '22222222-2222-4222-8222-222222222229';
+    const conv1 = '11111111-aaaa-4aaa-8aaa-111111111111';
+    writeFileSync(join(stateDirectory, 'layout.json'), JSON.stringify({
+      schemaVersion: 1,
+      activeRange: rangeId,
+      ranges: [{
+        id: rangeId,
+        name: 'workspace',
+        root: workspaceRoot,
+        layout: {
+          direction: 'right',
+          ratio: 50,
+          children: [
+            {
+              id: groupId,
+              active: termId,
+              tabs: [{
+                id: termId,
+                kind: 'terminal',
+                startedAgent: 'claude',
+                terminalRef: 'jk-dead0001',
+                conversation: { agentId: 'claude', id: conv1, approvalMode: 'ask' },
+              }],
+            },
+            { id: emptyId, kind: 'empty' },
+          ],
+        },
+      }],
+    }));
+    const prevPath = process.env.PATH;
+    process.env.PATH = `${shimDir};${prevPath}`;
+    const runtime = await startWorkspace({
+      port: 0,
+      workspaceRoot,
+      stateDirectory,
+      muxAccountsFile: join(dir, 'mux', 'accounts.toml'),
+      updateCacheFile: join(dir, 'u.json'),
+      adapters: { discoverProviders: async () => [] },
+    });
+    let browser;
+    try {
+      browser = await browserSession(join(dir, 'edge'));
+      const { cdp, evaluate, wait } = browser;
+      await cdp('Page.addScriptToEvaluateOnNewDocument', {
+        source: `
+          try {
+            localStorage.setItem('jackalope-setup-choice', 'skipped');
+            localStorage.setItem('jackalope-skip-splash', 'true');
+          } catch {}
+          const origFetch = window.fetch.bind(window);
+          window.fetch = async (url, init) => {
+            if (typeof init?.body === 'string' && init.body.includes('"tool.terminalAdopt"')) {
+              await new Promise((r) => setTimeout(r, 900));
+            }
+            return origFetch(url, init);
+          };
+        `,
+      });
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1360, height: 860, deviceScaleFactor: 1, mobile: false });
+      await cdp('Page.navigate', { url: runtime.bootstrapUrl });
+      await wait('document.querySelectorAll("#workbench-panes .workbench-pane[data-kind=empty]").length === 1', 'initial split mounted');
+      const post = (action, extra = {}) => evaluate(`fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:${JSON.stringify(JSON.stringify({ action, ...extra }))}}).then(r=>r.json()).then(d=>d.result)`);
+      await post('tool.projectSettingsSave', { rangeId, recentAgents: ['claude', 'codex', 'grok'] });
+
+      await cdp('Page.reload', {});
+      await wait('document.querySelectorAll("#workbench-panes .workbench-pane[data-kind=terminal]").length === 1', 'reloaded before adopt settles');
+
+      // Menu-zoom the terminal pane while adopt is still in flight and empty pane is off-screen.
+      await evaluate(`(() => {
+        const pane = document.querySelector('#workbench-panes .workbench-pane[data-kind=terminal]:not([hidden])');
+        pane.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 200 }));
+      })()`);
+      await wait('!document.querySelector(".pane-menu")?.hidden', 'pane menu open for zoom');
+      await evaluate(`Array.from(document.querySelectorAll('.pane-menu button')).find((b) => b.textContent === 'Zoom').click()`);
+
+      // Click Reopen 3 recent agents immediately while adopting + zoomed.
+      await evaluate(`document.querySelector('.sidebar-row[aria-current=true]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:100,clientY:200}))`);
+      const findReopen = `[...document.querySelectorAll('button')].find(b=>/^Reopen 3 recent/.test(b.textContent)&&!b.hidden)`;
+      await wait(`Boolean(${findReopen})`, 'reopen 3 offered');
+      await evaluate(`${findReopen}.click()`);
+
+      const expected = [`FAKE-claude-ARGS:--resume ${conv1}`, 'FAKE-codex-ARGS:', 'FAKE-grok-ARGS:'];
+      let list = [];
+      let output = '';
+      for (let tries = 0; tries < 40 && !expected.every((pattern) => new RegExp(pattern).test(output)); tries += 1) {
+        await new Promise((r) => setTimeout(r, 200));
+        list = await post('tool.terminalList');
+        output = '';
+        for (const t of list) output += (await post('tool.terminalRead', { id: t.id, tail: true })).output + '\n';
+      }
+      for (const pattern of expected) assert.match(output, new RegExp(pattern));
+      assert.equal(list.length, 3, 'all 3 agents started even while another pane was zoomed');
+
+      // Restore zoom and check layout structure: empty pane replaced, 3rd joined as tab, no new split.
+      await evaluate(`(() => {
+        const pane = document.querySelector('#workbench-panes .workbench-pane[data-kind=terminal]:not([hidden])');
+        pane.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 200 }));
+      })()`);
+      await wait('!document.querySelector(".pane-menu")?.hidden', 'pane menu open for restore');
+      await evaluate(`Array.from(document.querySelectorAll('.pane-menu button')).find((b) => b.textContent === 'Restore').click()`);
+
+      const shape = await evaluate(`({
+        empty: document.querySelectorAll('#workbench-panes .workbench-pane[data-kind=empty]').length,
+        splits: document.querySelectorAll('#workbench-panes .pane-split').length,
+        groups: document.querySelectorAll('#workbench-panes .pane-group').length,
+        terminals: document.querySelectorAll('#workbench-panes .workbench-pane[data-kind=terminal]').length,
+        tabs: document.querySelectorAll('#workbench-panes .group-tab').length,
+      })`);
+      assert.deepEqual(shape, { empty: 0, splits: 1, groups: 2, terminals: 3, tabs: 2 });
+      assert.deepEqual(browser.errors, []);
+      for (const t of list) await post('tool.terminalStop', { id: t.id, rangeId });
+    } finally {
+      process.env.PATH = prevPath;
+      if (browser) await browser.close();
+      await runtime.close();
+    }
+  });
 });

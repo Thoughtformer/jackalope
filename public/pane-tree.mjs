@@ -284,32 +284,51 @@ export function addAgentTabsToLayout(root, newPanes, { preferredPaneId = null, e
 }
 
 /**
- * Match agents to existing empty placeholder terminal tabs before creating new tabs.
+ * Match agents to the panes already on screen before creating new tabs: first the stopped pane
+ * the agent ran in, then a free terminal placeholder, then an empty pane (returned as `replaces`).
  * Never replaces any terminal pane whose id is in activePaneIds.
  *
  * @param {PaneNode | null | undefined} root
  * @param {Array<{ id: string, label?: string, role?: string }>} agentsToOpen
  * @param {{ activePaneIds?: Iterable<string>, roleByAgent?: Record<string, string[]> }} [options]
- * @returns {{ assignments: Array<{ agent: { id: string, label?: string, role?: string }, pane: PaneNode, reused: boolean }>, created: PaneNode[] }}
+ * @returns {{ assignments: Array<{ agent: { id: string, label?: string, role?: string }, pane: PaneNode, reused: boolean, replaces?: PaneNode }>, created: PaneNode[] }}
  */
 export function assignAgentTerminalsToPlaceholders(root, agentsToOpen, { activePaneIds = [], roleByAgent = {} } = {}) {
   const busy = new Set(activePaneIds);
   /** @type {PaneNode[]} */
   const freePlaceholders = [];
+  /** @type {PaneNode[]} */
+  const stopped = [];
+  /** @type {PaneNode[]} */
+  const emptyPanes = [];
   visitPanes(root, (pane) => {
-    if (pane.kind === 'terminal' && pane.id && !busy.has(pane.id) && !pane.conversation?.id) {
-      freePlaceholders.push(pane);
-    }
+    if (pane.kind === 'empty') emptyPanes.push(pane);
+    if (pane.kind !== 'terminal' || !pane.id || busy.has(pane.id)) return;
+    stopped.push(pane);
+    if (!pane.conversation?.id) freePlaceholders.push(pane);
   });
 
   /** @type {Set<string>} */
   const claimed = new Set();
-  /** @type {Array<{ agent: { id: string, label?: string, role?: string }, pane: PaneNode, reused: boolean }>} */
+  /** @type {Array<{ agent: { id: string, label?: string, role?: string }, pane: PaneNode, reused: boolean, replaces?: PaneNode }>} */
   const assignments = [];
   /** @type {PaneNode[]} */
   const created = [];
 
-  for (const agent of agentsToOpen) {
+  // Every agent's own pane is claimed before anyone else can take a blank one.
+  const own = agentsToOpen.map((agent) => {
+    const mine = stopped.filter((pane) => pane.id && !claimed.has(pane.id) && (pane.conversation?.agentId ?? pane.startedAgent) === agent.id);
+    const pane = mine.find((entry) => entry.conversation?.id) ?? mine[0];
+    if (pane?.id) claimed.add(pane.id);
+    return pane;
+  });
+
+  for (const [index, agent] of agentsToOpen.entries()) {
+    const mine = own[index];
+    if (mine) {
+      assignments.push({ agent, pane: mine, reused: true });
+      continue;
+    }
     const wantedNames = new Set(
       [
         agent.role,
@@ -322,9 +341,8 @@ export function assignAgentTerminalsToPlaceholders(root, agentsToOpen, { activeP
     );
 
     let match = freePlaceholders.find((pane) =>
-      pane.id && !claimed.has(pane.id)
-      && (!pane.startedAgent || pane.startedAgent === agent.id)
-      && (pane.startedAgent === agent.id || (typeof pane.label === 'string' && wantedNames.has(pane.label.trim().toLowerCase()))),
+      pane.id && !claimed.has(pane.id) && !pane.startedAgent
+      && typeof pane.label === 'string' && wantedNames.has(pane.label.trim().toLowerCase()),
     );
     if (!match) {
       match = freePlaceholders.find((pane) => pane.id && !claimed.has(pane.id) && !pane.startedAgent);
@@ -333,6 +351,8 @@ export function assignAgentTerminalsToPlaceholders(root, agentsToOpen, { activeP
     if (match && match.id) {
       claimed.add(match.id);
       assignments.push({ agent, pane: match, reused: true });
+    } else if (emptyPanes.length) {
+      assignments.push({ agent, pane: newPane('terminal'), reused: true, replaces: emptyPanes.shift() });
     } else {
       const fresh = newPane('terminal');
       created.push(fresh);
