@@ -89,6 +89,9 @@ jobs:
         run: |
           assets=(output/release/jackalope-v*-win-x64.zip output/release/SHA256SUMS.txt)
           if [ -f output/release/SHA256SUMS.sig ]; then assets+=(output/release/SHA256SUMS.sig); fi
+          # The release notes people see in the app are this version's plain-language changelog section.
+          awk -v head="## [${GITHUB_REF_NAME#v}]" 'index($0, head) == 1 { on = 1; next } /^## \[/ { on = 0 } on' CHANGELOG.md > release-notes.md
+          grep -q . release-notes.md || { echo "CHANGELOG.md has no section for $GITHUB_REF_NAME" >&2; exit 1; }
+          printf '\n%s\n' "This build is not Authenticode-signed, so Windows SmartScreen may warn on first run. Verify the download with SHA256SUMS.txt or 'gh attestation verify'; see SECURITY.md." >> release-notes.md
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --notes "This build is not Authenticode-signed, so Windows SmartScreen may warn on first run. Verify the download with SHA256SUMS.txt or 'gh attestation verify'; see SECURITY.md."
+            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file release-notes.md
