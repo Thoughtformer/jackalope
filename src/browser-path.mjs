@@ -61,3 +61,26 @@ export function findBrowserExecutable({
     `Could not find ${named} under PROGRAMFILES, PROGRAMFILES(X86), or LOCALAPPDATA. Install Microsoft Edge or Google Chrome and try again.`,
   );
 }
+
+/** Locate Firefox for muse.ai cookie export. Returns null when it is not installed. */
+export function findFirefoxExecutable({
+  platform = process.platform,
+  env = process.env,
+  exists = existsSync,
+} = {}) {
+  const candidates = platform === 'win32'
+    ? [
+      join(env?.PROGRAMFILES || '', 'Mozilla Firefox', 'firefox.exe'),
+      join(env?.['PROGRAMFILES(X86)'] || '', 'Mozilla Firefox', 'firefox.exe'),
+      join(env?.LOCALAPPDATA || '', 'Mozilla Firefox', 'firefox.exe'),
+    ]
+    : [
+      '/usr/bin/firefox',
+      '/usr/local/bin/firefox',
+      '/Applications/Firefox.app/Contents/MacOS/firefox',
+    ];
+  for (const candidate of candidates) {
+    if (candidate && exists(candidate)) return candidate;
+  }
+  return null;
+}

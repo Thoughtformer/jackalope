@@ -1587,6 +1587,7 @@ const agentOnboarding = createAgentOnboardingUi({
     refresh();
     post('provider.refresh').then(() => refresh()).catch(() => {});
   },
+  onOpenAgent: (agent) => workbenchPanes.openAgentTabs([agent], { waitReady: false }),
 });
 accountsView.append(agentOnboarding.agentsSection, chatAccounts, providersGroup);
 document.body.append(agentOnboarding.consentDialog);

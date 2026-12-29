@@ -84,6 +84,8 @@ export function createFirstRun(deps) {
   const history = tick('first-run-history', 'Keep a history of changes, so agent work can be undone');
   const workflow = tick('first-run-workflow', 'Add the Engineering loop workflow (writes a few files to the folder)');
   let step = 0;
+  let connection = null;
+  let firefoxRequired = false;
   /** @type {ReturnType<typeof normalizeHelperOption>[] | null} */
   let helpers = null;
   const agents = new Set();
@@ -94,6 +96,8 @@ export function createFirstRun(deps) {
 
   /** @param {string} status */
   function close(status) {
+    connection?.abort();
+    connection = null;
     if (dialog.open) dialog.close();
     deps.onComplete?.(status);
   }
@@ -165,19 +169,40 @@ export function createFirstRun(deps) {
       choose.setAttribute('aria-pressed', String(picked));
       choose.disabled = !helper.found;
       row.append(choose);
-      if (helper.ready) row.append(el('span', 'ready', 'muted'));
-      else if (helper.found) row.append(el('span', 'signs in when it opens', 'muted'));
-      else if (helper.autoInstall) {
-        row.append(button('Install', () => run(async () => {
-          note = `Installing ${helper.label}…`;
+      const museConnect = helper.id === 'muse' || helper.id === 'muse-cli';
+      if (museConnect && (helper.found || helper.autoInstall) || !helper.found && helper.autoInstall) {
+        const action = museConnect && typeof deps.connectHelper === 'function' ? deps.connectHelper : deps.installHelper;
+        row.append(button(museConnect ? 'Connect' : 'Install', () => run(async () => {
+          if (connection) return;
+          const controller = new AbortController();
+          connection = controller;
+          firefoxRequired = false;
+          note = museConnect
+            ? (helper.id === 'muse-cli'
+              ? `Connecting muse.ai (unofficial). Sign in at muse.ai in Firefox; Jackalope copies that login and never types your password.`
+              : `Connecting ${helper.label}… Sign in on Meta’s page. Jackalope never types your password.`)
+            : `Installing ${helper.label}…`;
           render();
-          const result = await deps.installHelper(helper);
+          const result = await action(helper, { signal: controller.signal, onNeedsUser: (message) => {
+            if (controller.signal.aborted) return;
+            firefoxRequired = message.startsWith('Firefox required:');
+            note = message;
+            render();
+          } });
+          if (connection === controller) connection = null;
+          if (controller.signal.aborted) return;
+          firefoxRequired = false;
           if (result?.ok === false) throw new Error(result.message);
           agents.add(helper.id);
           await loadHelpers();
           note = '';
+          if (museConnect && typeof deps.openAgents === 'function') {
+            await deps.openAgents([{ id: helper.id, approvalMode: 'ask' }]);
+          }
         }), 'link'));
-      } else row.append(el('span', 'not installed', 'muted'));
+      } else if (helper.ready) row.append(el('span', 'ready', 'muted'));
+      else if (helper.found) row.append(el('span', 'signs in when it opens', 'muted'));
+      else row.append(el('span', 'not installed', 'muted'));
       list.append(row);
     }
     body.append(list, button(agents.size ? 'Continue' : 'Continue without an agent', () => { step = 2; render(); }, 'primary', 'first-run-next'));
@@ -228,13 +253,15 @@ export function createFirstRun(deps) {
       line.setAttribute('role', 'status');
       body.append(line);
     }
+    if (firefoxRequired) body.append(button('Get Firefox', () => deps.openFirefoxInstall(), 'link'));
+    if (connection) body.append(button('Cancel connection', () => { connection?.abort(); connection = null; firefoxRequired = false; note = 'Connection canceled.'; render(); }, 'link'));
     const foot = el('div', '', 'first-run-foot');
     if (step > 0) foot.append(button('Back', () => { step -= 1; render(); }, 'link'));
     foot.append(button('Skip setup', () => close('skipped'), 'link', 'first-run-skip'));
     dialog.replaceChildren(progress, body, foot);
   }
 
-  dialog.addEventListener('cancel', () => deps.onComplete?.('skipped'));
+  dialog.addEventListener('cancel', () => { connection?.abort(); connection = null; deps.onComplete?.('skipped'); });
 
   return {
     open() {

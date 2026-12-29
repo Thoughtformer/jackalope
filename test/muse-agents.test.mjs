@@ -15,6 +15,7 @@ import { buildAgentLaunchLine, createWorkbench } from '../src/workbench.mjs';
 import { detectCommandAgentHint, resolvePaneAgent } from '../public/pane-terminal-detect.mjs';
 import { hasPermissionBypassFlag } from '../public/paste-guard.mjs';
 import { normalizeHelperOption } from '../public/guided-setup-logic.mjs';
+import { createFirstRun } from '../public/first-run.mjs';
 
 async function withTempDir(prefix, fn) {
   const dir = mkdtempSync(join(resolve(tmpdir()), prefix));
@@ -122,6 +123,8 @@ test('shipped catalog: Muse Code official installer, pinned PyPI muse-cli, unoff
   assert.equal(JSON.stringify(museCli?.install ?? {}).includes('install.ps1'), false);
   assert.deepEqual(museCli?.signIn?.login, ['auth', 'export', '--browser', 'firefox']);
   assert.deepEqual(museCli?.signIn?.status, ['status']);
+  assert.equal(museCli?.signIn?.openUrl, 'https://muse.ai/');
+  assert.equal(museCli?.signIn?.browser, 'firefox');
   assert.match(museCli?.planNote ?? '', /unofficial/i);
   assert.match(museCli?.planNote ?? '', /Firefox/);
   assert.match(museCli?.caveats?.join(' ') ?? '', /Python/);
@@ -140,35 +143,86 @@ test('shipped catalog: Muse Code official installer, pinned PyPI muse-cli, unoff
 });
 
 test('fake install and sign-in for Muse Code and muse-cli never launch the real tools', async () => {
-  for (const id of ['muse', 'muse-cli']) {
-    const { entries } = await loadAgentCatalog();
-    const entry = entries.find((e) => e.id === id);
-    let installed = false;
-    const installerCalls = [];
-    const launcherArgs = [];
-    const res = await onboardAgent({
-      entry: { ...entry, prerequisite: null },
-      force: true,
-      mode: 'install-only',
-      resolver: () => installed
-        ? { command: `fake-${id}`, prefixArgs: [], installed: true, error: null }
-        : { command: null, prefixArgs: [], installed: false, error: 'not found' },
-      installer: async ({ platform }) => {
-        installerCalls.push(entry.install[platform] || entry.install.win32);
-        installed = true;
-        return { code: 0, stdout: 'installed', stderr: '' };
-      },
-      launcher: async (_cmd, args) => {
-        launcherArgs.push(args);
-        if (args.includes('--version') || args.includes('--help')) return { code: 0, stdout: `${id} 0.0.0\n`, stderr: '' };
-        return { code: 0, stdout: '', stderr: '' };
-      },
-    });
-    assert.equal(res.ok, true, res.error);
-    assert.equal(installerCalls.length, 1);
-    assert.equal(String(installerCalls[0]).includes('muse login'), false);
-    assert.equal(String(installerCalls[0]).includes('muse-cli auth'), false);
-  }
+  await withTempDir('jk-muse-onboard-', async (dir) => {
+    const prevMux = process.env.MUX_HOME;
+    process.env.MUX_HOME = dir;
+    try {
+      for (const id of ['muse', 'muse-cli']) {
+        const { entries } = await loadAgentCatalog();
+        const entry = entries.find((e) => e.id === id);
+        let installed = false;
+        let signedIn = false;
+        const installerCalls = [];
+        const launcherCalls = [];
+        const res = await onboardAgent({
+          entry: { ...entry, prerequisite: null },
+          force: false,
+          mode: 'full',
+          pollIntervalMs: 20,
+          ttyFallbackDelayMs: 0,
+          firefoxFinder: () => 'C:\\Program Files\\Mozilla Firefox\\firefox.exe',
+          firefoxOpener: async (cmd, url) => { launcherCalls.push({ cmd, args: [url] }); },
+          resolver: () => installed
+            ? { command: `fake-${id}`, prefixArgs: [], installed: true, error: null }
+            : { command: null, prefixArgs: [], installed: false, error: 'not found' },
+          installer: async ({ platform }) => {
+            installerCalls.push(entry.install[platform] || entry.install.win32);
+            installed = true;
+            return { code: 0, stdout: 'installed', stderr: '' };
+          },
+          launcher: async (cmd, args) => {
+            launcherCalls.push({ cmd, args: [...args] });
+            if (String(cmd).includes('Firefox')) return { code: 0, stdout: '', stderr: '' };
+            if (args.includes('--version')) return { code: 0, stdout: `${id} 1.0.0\n`, stderr: '' };
+            if (args.includes('--help')) return { code: 0, stdout: 'Usage\n', stderr: '' };
+            if (args.includes('status')) {
+              return { code: 0, stdout: `${JSON.stringify({ authenticated: signedIn })}\n`, stderr: '' };
+            }
+            if (args.includes('login') || args.includes('auth')) {
+              signedIn = true;
+              return { code: 0, stdout: 'ok', stderr: '' };
+            }
+            return { code: 0, stdout: '', stderr: '' };
+          },
+        });
+        assert.equal(res.ok, true, res.error);
+        assert.equal(installerCalls.length, 1);
+        assert.equal(String(installerCalls[0]).includes('muse login'), false);
+        assert.equal(String(installerCalls[0]).includes('muse-cli auth'), false);
+        assert.equal(launcherCalls.some((c) => String(c.cmd).includes('install.ps1')), false);
+        if (id === 'muse') {
+          assert.equal(launcherCalls.some((c) => c.args.includes('login')), true);
+          assert.equal(res.ok, true);
+        } else {
+          assert.equal(launcherCalls.some((c) => String(c.cmd).includes('Firefox') && c.args.includes('https://muse.ai/')), true);
+          assert.equal(launcherCalls.some((c) => c.args.includes('auth') && c.args.includes('export')), true);
+          assert.equal(launcherCalls.some((c) => c.args.includes('status')), true);
+        }
+      }
+
+      const unsignedMuse = await onboardAgent({
+        entry: { ...(await loadAgentCatalog()).entries.find((e) => e.id === 'muse'), prerequisite: null },
+        force: false,
+        mode: 'full',
+        pollIntervalMs: 20,
+        ttyFallbackDelayMs: 0,
+        signInTimeoutMs: 80,
+        resolver: () => ({ command: 'fake-muse', prefixArgs: [], installed: true, error: null }),
+        installer: async () => { throw new Error('must not install'); },
+        launcher: async (_cmd, args) => {
+          if (args.includes('--version')) return { code: 0, stdout: 'muse 1.0.0\n', stderr: '' };
+          if (args.includes('--help')) return { code: 0, stdout: 'Usage\n', stderr: '' };
+          if (args.includes('login')) return { code: 1, stdout: '', stderr: 'not signed in' };
+          return { code: 1, stdout: '', stderr: 'not signed in' };
+        },
+      });
+      assert.equal(unsignedMuse.ok, false);
+      assert.equal(unsignedMuse.phase, 'sign-in');
+    } finally {
+      if (prevMux === undefined) delete process.env.MUX_HOME;
+      else process.env.MUX_HOME = prevMux;
+    }
+  });
 
   const signIn = await probeAgentSignInStatus(
     { binary: 'muse-cli', signIn: { login: ['auth', 'export', '--browser', 'firefox'], status: ['status'] } },
@@ -347,6 +401,137 @@ test('command/banner detection, permission-bypass flags, project team, and cloud
       await wb.close();
     }
   });
+});
+
+function fakeFirstRun(overrides = {}) {
+  class Node {
+    constructor(tag) { this.tagName = tag; this.children = []; this.handlers = {}; this.dataset = {}; this.textContent = ''; this.open = false; }
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    setAttribute() {}
+    addEventListener(type, fn) { this.handlers[type] = fn; }
+    click() { this.handlers.click?.(); }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
+    focus() {}
+  }
+  const dialog = new Node('dialog');
+  const original = globalThis.document;
+  globalThis.document = { getElementById: () => dialog, createElement: tag => new Node(tag) };
+  const deps = { loadHelpers: async () => [{ id: 'muse-cli', label: 'muse.ai', state: 'installed', autoInstall: false }],
+    startHistory: async () => {}, onComplete() {}, openAgents: async () => {}, ...overrides };
+  const ui = createFirstRun(deps);
+  const find = (text, node = dialog) => node.textContent === text ? node : node.children.map(child => find(text, child)).find(Boolean);
+  return { ui, dialog, find, restore() { globalThis.document = original; } };
+}
+
+async function firstRunAgentStep(fixture) {
+  fixture.ui.open();
+  await new Promise(resolve => setImmediate(resolve));
+  fixture.find('Use this folder').click();
+  await new Promise(resolve => setImmediate(resolve));
+}
+
+test('fake Connect: browser opener is separate from the timed CLI launcher', async () => {
+  await withTempDir('jk-muse-open-', async dir => {
+    const old = process.env.MUX_HOME; process.env.MUX_HOME = dir;
+    try {
+      const entry = (await loadAgentCatalog()).entries.find(e => e.id === 'muse-cli');
+      const calls = [];
+      let loggedIn = false;
+      const result = await onboardAgent({ entry: { ...entry, prerequisite: null }, pollIntervalMs: 20,
+        firefoxFinder: () => 'fake-firefox', firefoxOpener: async (binary, url) => calls.push(['open', binary, url]),
+        resolver: () => ({ command: 'fake-cli', prefixArgs: [], installed: true }),
+        launcher: async (binary, args) => { calls.push(['cli', binary, ...args]); if (args.includes('export')) loggedIn = true; return { code: 0, stdout: JSON.stringify({ authenticated: loggedIn }), stderr: '' }; },
+      });
+      assert.equal(result.ok, true);
+      assert.equal(calls.filter(c => c[0] === 'open').length, 1);
+      assert.equal(calls.some(c => c[0] === 'cli' && c[1] === 'fake-firefox'), false);
+    } finally { if (old === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = old; }
+  });
+});
+
+test('fake Connect: retry export after browser login and confirm status', async () => {
+  await withTempDir('jk-muse-retry-', async dir => {
+    const old = process.env.MUX_HOME; process.env.MUX_HOME = dir;
+    try {
+      const entry = (await loadAgentCatalog()).entries.find(e => e.id === 'muse-cli');
+      let attempts = 0;
+      const result = await onboardAgent({ entry: { ...entry, prerequisite: null }, pollIntervalMs: 20, signInTimeoutMs: 1000,
+        firefoxFinder: () => 'fake-firefox', firefoxOpener: async () => {},
+        resolver: () => ({ command: 'fake-cli', prefixArgs: [], installed: true }),
+        launcher: async (_binary, args) => {
+          if (args.includes('export')) return { code: ++attempts === 1 ? 1 : 0, stdout: '', stderr: '' };
+          return { code: 0, stdout: JSON.stringify({ authenticated: attempts >= 2 }), stderr: '' };
+        },
+      });
+      assert.equal(result.ok, true);
+      assert.equal(attempts, 2);
+    } finally { if (old === undefined) delete process.env.MUX_HOME; else process.env.MUX_HOME = old; }
+  });
+});
+
+test('fake Connect: confirmation cannot approve a failed Muse Code login', async () => {
+  const entry = (await loadAgentCatalog()).entries.find(e => e.id === 'muse');
+  const result = await onboardAgent({ entry: { ...entry, prerequisite: null }, signInTimeoutMs: 100, pollIntervalMs: 20,
+    resolver: () => ({ command: 'fake-muse', prefixArgs: [], installed: true }), waitForConfirmation: async () => {},
+    launcher: async () => ({ code: 1, stdout: '', stderr: 'login failed' }),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.phase, 'sign-in');
+});
+
+test('fake first run: installed muse.ai still exposes Connect without starting it', async () => {
+  let connects = 0;
+  const fixture = fakeFirstRun({ connectHelper: async () => { connects++; return { ok: false }; } });
+  try { await firstRunAgentStep(fixture); assert.ok(fixture.find('Connect')); assert.equal(connects, 0); }
+  finally { fixture.restore(); }
+});
+
+test('fake first run: cancel aborts an active Connect', async () => {
+  let signal;
+  const fixture = fakeFirstRun({ connectHelper: (_helper, opts) => { signal = opts.signal; return new Promise(resolve => signal.addEventListener('abort', () => resolve({ ok: false }), { once: true })); } });
+  try {
+    await firstRunAgentStep(fixture);
+    fixture.find('Connect').click();
+    await new Promise(resolve => setImmediate(resolve));
+    fixture.find('Cancel connection').click();
+    assert.equal(signal.aborted, true);
+    await new Promise(resolve => setImmediate(resolve));
+  } finally { fixture.restore(); }
+});
+
+test('fake first run: missing Firefox offers its download only on click', async () => {
+  let opened = 0;
+  const fixture = fakeFirstRun({ openFirefoxInstall: () => { opened++; }, connectHelper: (_helper, opts) => {
+    opts.onNeedsUser('Firefox required: Install Firefox');
+    return new Promise(resolve => opts.signal.addEventListener('abort', () => resolve({ ok: false }), { once: true }));
+  } });
+  try {
+    await firstRunAgentStep(fixture);
+    fixture.find('Connect').click();
+    assert.equal(opened, 0);
+    fixture.find('Get Firefox').click();
+    assert.equal(opened, 1);
+    fixture.find('Cancel connection').click();
+    await new Promise(resolve => setImmediate(resolve));
+  } finally { fixture.restore(); }
+});
+
+test('fake Connect: missing Firefox waits for installation and stops on cancellation', async () => {
+  const entry = (await loadAgentCatalog()).entries.find(e => e.id === 'muse-cli');
+  const controller = new AbortController();
+  const events = [];
+  let opens = 0;
+  const result = await onboardAgent({ entry: { ...entry, prerequisite: null }, signal: controller.signal, pollIntervalMs: 20,
+    firefoxFinder: () => null, firefoxOpener: async () => { opens++; },
+    resolver: () => ({ command: 'fake-cli', prefixArgs: [], installed: true }),
+    launcher: async () => ({ code: 0, stdout: '{"authenticated":false}', stderr: '' }),
+    onProgress: event => { events.push(event); if (event.needsUser?.startsWith('Firefox required:')) controller.abort(); },
+  });
+  assert.equal(result.ok, false);
+  assert.ok(events.some(event => event.needsUser?.startsWith('Firefox required:')));
+  assert.equal(opens, 0);
 });
 
 const noHc = process.platform !== 'win32' ? 'Windows only'

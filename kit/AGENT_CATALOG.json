@@ -116,7 +116,7 @@
       "darwin": ["~/.local/share/muse-cli/bin", "~/.local/bin"],
       "linux": ["~/.local/share/muse-cli/bin", "~/.local/bin"]
     },
-    "signIn": { "login": ["auth", "export", "--browser", "firefox"], "status": ["status"] },
+    "signIn": { "login": ["auth", "export", "--browser", "firefox"], "status": ["status"], "openUrl": "https://muse.ai/", "browser": "firefox" },
     "personalAccounts": true,
     "recipe": null,
     "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "muse.ai", "tier": "free" },
