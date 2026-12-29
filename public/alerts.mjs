@@ -2,7 +2,7 @@
 
 export const ALERT_TYPES = Object.freeze({
   finished: { id: 'finished', label: 'Agent finished', colorVar: 'var(--phosphor)', tones: [523.25, 659.25] },
-  attention: { id: 'attention', label: 'Needs attention', colorVar: 'var(--attention)', tones: [660, 880] },
+  attention: { id: 'attention', label: 'Needs attention', colorVar: 'var(--phosphor)', tones: [660, 880] },
   quota: { id: 'quota', label: 'Quota warning', colorVar: 'var(--problem)', tones: [440, 392] },
 });
 

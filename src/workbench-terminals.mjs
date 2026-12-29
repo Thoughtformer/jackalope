@@ -18,13 +18,33 @@ export function createTerminalActions(context) {
   function sessionContext(session, conversation) {
     const agent = session.contextAgent;
     if (!agent || !session.active) return undefined;
-    if (!session.context || Date.now() - session.context.readAt >= 2000) {
-      const value = agent === 'codex' ? readCodexContext(conversation?.id)
+    if (!session.context || session.contextConversationId !== conversation?.id || Date.now() - session.context.readAt >= 2000) {
+      const value = agent === 'codex' ? (session.contextReset && !conversation ? { reset: true } : readCodexContext(conversation?.id))
         : session.contextFile ? readContextSnapshot(session.contextFile) : null;
       session.context = { readAt: Date.now(), agent, value, ...(agent === 'grok' ? { grok: inspectGrokStatusLine() } : {}) };
+      session.contextConversationId = conversation?.id;
     }
     const { readAt, ...context } = session.context;
     return context;
+  }
+  function trackCodexInput(session, text) {
+    if (session.contextAgent !== 'codex') return;
+    for (const char of text) {
+      if (char === '\r' || char === '\n') {
+        if (session.contextInput === '/new') {
+          session.conversation = null;
+          session.captureTracker = { strategy: 'codex-jsonl', preExisting: new Set(listCapturedConversationIds('codex-jsonl', session.projectRoot, 0)) };
+          session.ownerMiss = null;
+          session.contextReset = true;
+          session.context = null;
+        }
+        session.contextInput = '';
+      } else if (char === '\b' || char === '\x7f') {
+        session.contextInput = (session.contextInput ?? '').slice(0, -1);
+      } else {
+        session.contextInput = ((session.contextInput ?? '') + char).slice(-16384);
+      }
+    }
   }
   function readSession(session, { offset, tail }) {
     const conversation = resolveSessionConversation(session, { throttled: true });
@@ -314,6 +334,7 @@ export function createTerminalActions(context) {
       if (!session.active) throw fault(409, 'Terminal is stopped.');
       if (typeof text !== 'string' || Buffer.byteLength(text) > 16384) throw fault(400, 'Terminal input is limited to 16 KiB.');
       session.lastInputAt = Date.now();
+      trackCodexInput(session, text + (submit ? '\r' : ''));
       session.input(text + (submit ? '\r' : ''));
       return { sent: true };
     },
@@ -323,7 +344,9 @@ export function createTerminalActions(context) {
       if (!Array.isArray(keys) || keys.length > 16 || !keys.every((key) => keyBytes.has(key))) throw fault(400, 'Invalid terminal keys.');
       if (session.transport !== 'herdr' && keys.some((key) => key !== 'enter')) throw fault(409, 'This shell supports submitted commands only.');
       session.lastInputAt = Date.now();
-      session.input(keys.map((key) => keyBytes.get(key)).join(''));
+      const text = keys.map((key) => keyBytes.get(key)).join('');
+      trackCodexInput(session, text);
+      session.input(text);
       return { sent: true };
     },
     'tool.terminalResize': ({ id, cols, rows }) => {

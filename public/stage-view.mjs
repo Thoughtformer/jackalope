@@ -44,6 +44,20 @@ const when = (/** @type {string} */ at) => (Date.parse(at)
   ? new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
   : 'no date');
 
+/** Weak-proof items on an accepted or ready task: shown in its row and listed when opened. */
+export function weakProofPoints(/** @type {any} */ task) {
+  if (Array.isArray(task?.weakPoints)) return task.weakPoints;
+  const warnings = task?.gate?.warnings ?? [];
+  const points = [];
+  for (const w of warnings) {
+    if (/^No frozen checks are recorded/i.test(w)) points.push('No frozen checks are recorded for this task.');
+    else if (/^No exercise_command is declared/i.test(w)) points.push('No exercise command is declared for this task.');
+    else if (/^Reviewer identity is declared/i.test(w)) points.push('Reviewer identity is only declared (not confirmed by terminal).');
+    else if (/^Reviewer .+ is also the (?:planner|orchestrator)/i.test(w)) points.push(w);
+  }
+  return points;
+}
+
 /** One badge and one plain sentence for a task, from everything the gate says about it. */
 export function summarizeTask(/** @type {any} */ task, enabled = true) {
   const say = (badge, tone, line) => ({ badge, tone, line });
@@ -54,6 +68,13 @@ export function summarizeTask(/** @type {any} */ task, enabled = true) {
   if (task.moved) return say('needs you', 'need', 'The project folder moved. Confirm it above.');
   if (task.ruleChanges?.length) return say('needs you', 'need', 'Its rules changed. Approve them or undo the change.');
   if (task.gate?.ok) {
+    const weak = weakProofPoints(task);
+    if (weak.length) {
+      const points = `${weak.length} weak ${weak.length === 1 ? 'point' : 'points'}`;
+      return task.gate.status === 'accepted'
+        ? say(`accepted${self}, ${points}`, 'ok', `Accepted${self}, ${points}`)
+        : say(`ready${self}, ${points}`, 'ready', `Ready${self}, ${points}`);
+    }
     return task.gate.status === 'accepted'
       ? say(`accepted${self}`, 'ok', 'Tested, reviewed and accepted.')
       : say(`ready${self}`, 'ready', 'Passed every check.');
@@ -63,7 +84,10 @@ export function summarizeTask(/** @type {any} */ task, enabled = true) {
   if (has(/^(?:Verify failed|Frozen acceptance tests failed|Exercise command failed)/)) return say('failed', 'fail', 'Its tests failed.');
   if (task.unconfirmed?.length) return say('needs you', 'need', 'Jackalope could not confirm who did part of it.');
   if (task.ask && !task.ask.settled && task.ownedPaths?.length) return say('needs you', 'need', 'Check that the plan matches your request.');
-  if (has(/^Unsealed: .*older records created before sealing/)) return say('out of date', 'stale', 'These records may be from before sealing. Delete the record and redo the steps.');
+  if (task.beforeSealing || task.gate?.beforeSealing || has(/^Made before sealing:/i)) {
+    return say('made before sealing', 'stale', 'Made before sealing. Archive the old record and redo the steps.');
+  }
+  if (has(/^Unsealed: .*older records created before sealing/)) return say('out of date', 'stale', 'These records have no seal (or may be from before sealing).');
   if (has(/^Unsealed/)) return say('out of date', 'stale', 'The records could not be verified. Open the details for the next step.');
   if (has(/Frozen acceptance file/)) return say('failed', 'fail', 'The agreed checks were changed.');
   if (has(/is stale/)) return say('out of date', 'stale', 'The code changed after it was tested or reviewed.');
@@ -180,6 +204,7 @@ function tasksView(root, {
 }) {
   const opened = new Set();
   let filter = 'all';
+  let archivedNoticeCount = 0;
   /** A collapsible block that stays open across a refresh. */
   const fold = (key, cls) => {
     const box = /** @type {HTMLDetailsElement} */ (el('details', '', cls));
@@ -191,7 +216,12 @@ function tasksView(root, {
 
   async function render() {
     /** @type {any} */ let data;
-    try { data = await post('tool.stageViewGet', { rangeId }); } catch (e) { err(e); return; }
+    try { data = await post('tool.stageViewGet', { rangeId, archiveOld: true }); } catch (e) { err(e); return; }
+    if ((data.archivedOldCount ?? 0) > 0) {
+      archivedNoticeCount = data.archivedOldCount;
+      const word = archivedNoticeCount === 1 ? 'record' : 'records';
+      tell(`Archived ${archivedNoticeCount} old before-sealing ${word}.`);
+    }
     const scrolled = root.scrollTop;
     root.replaceChildren();
 
@@ -218,6 +248,11 @@ function tasksView(root, {
 
     if (!data.enabled) {
       root.append(el('p', 'Orchestration is off: gate status is not checked; approvals and skill sends are disabled.', 'stage-off-notice'));
+    }
+
+    if (archivedNoticeCount > 0) {
+      const word = archivedNoticeCount === 1 ? 'record' : 'records';
+      root.append(el('p', `Archived ${archivedNoticeCount} old before-sealing ${word} to .jackalope/gate/archive/.`, 'stage-archive-notice'));
     }
 
     const from = tasks.find((task) => task.moved)?.moved;
@@ -323,6 +358,22 @@ function tasksView(root, {
           card.append(box);
         }
 
+        if (task.beforeSealing || task.gate?.beforeSealing) {
+          const box = el('div', '', 'stage-review');
+          box.append(el('div', 'This gate record was made before sealing and cannot be verified.', 'stage-meta'));
+          const archive = btn('Archive old record', async () => {
+            if (!confirmFn(`Archive the old before-sealing record for ${task.id} to .jackalope/gate/archive/?`)) return;
+            archive.disabled = true;
+            try {
+              await post('tool.gateArchiveOld', { rangeId, id: task.id, confirmed: true });
+              tell(`Archived old record for ${task.id}.`);
+            } catch (e) { err(e); }
+            finally { await render(); }
+          }, 'btn btn-compact');
+          box.append(archive);
+          card.append(box);
+        }
+
         if (task.ruleChanges?.length) {
           const box = el('div', '', 'stage-review');
           box.append(el('div', 'Rules changed since this task was locked:', 'stage-meta'));
@@ -377,6 +428,15 @@ function tasksView(root, {
             approveRow.append(approveBtn);
           }
           card.append(approveRow);
+        }
+
+        if (data.enabled && task.gate?.ok) {
+          const weak = weakProofPoints(task);
+          if (weak.length) {
+            const ul = el('ul', '', 'stage-weak-points');
+            for (const point of weak) ul.append(el('li', point));
+            card.append(ul);
+          }
         }
 
         if (data.enabled && task.gate?.reasons?.length) {

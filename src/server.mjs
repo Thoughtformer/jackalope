@@ -44,6 +44,10 @@ const assets = new Map([
   ['/status.mjs', ['status.mjs', 'text/javascript; charset=utf-8']],
   ['/app.mjs', ['app.mjs', 'text/javascript; charset=utf-8']],
   ['/app-helpers.mjs', ['app-helpers.mjs', 'text/javascript; charset=utf-8']],
+  ['/app-dom.mjs', ['app-dom.mjs', 'text/javascript; charset=utf-8']],
+  ['/app-onboarding-ui.mjs', ['app-onboarding-ui.mjs', 'text/javascript; charset=utf-8']],
+  ['/app-setup.mjs', ['app-setup.mjs', 'text/javascript; charset=utf-8']],
+  ['/app-about.mjs', ['app-about.mjs', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/ui-tools.mjs', ['ui-tools.mjs', 'text/javascript; charset=utf-8']],
   ['/panes-layout.mjs', ['panes-layout.mjs', 'text/javascript; charset=utf-8']],
@@ -364,6 +368,8 @@ export async function startWorkspace({
   muxAccountsFile = defaultAccountsFile(), openChatProfile = openBrowserProfile,
   appRoot = root, updateFetch, updateDownloadFetch, updateCacheFile, updatePublicKey = UPDATE_PUBLIC_KEY,
   updateUserDataDir, currentVersion = APP_VERSION, quotaPollMs,
+  // Screenshot capture passes simulated terminals here.
+  startTerminal = null,
   showcase = process.env.JACKALOPE_SHOWCASE === '1',
   dataDir = process.env.JACKALOPE_SHOWCASE_DATA_DIR,
   showcaseProject = process.env.JACKALOPE_SHOWCASE_PROJECT,
@@ -434,7 +440,7 @@ export async function startWorkspace({
     return out;
   };
   const cliAppRoot = existsSync(join(appRoot, 'bin', 'jackalope.mjs')) ? appRoot : root;
-  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, appRoot: cliAppRoot, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true });
+  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, appRoot: cliAppRoot, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true, startTerminal });
   const running = new Map();
   const openingProfiles = new Set();
   let closePromise;
@@ -487,8 +493,7 @@ export async function startWorkspace({
       if (pathname.startsWith('/api/')) {
         const headerToken = request.headers['x-jackalope-token'];
         const cookieToken = readCookie(request, cookieName);
-        const legacyCookieToken = readCookie(request, 'jackalope_session');
-        const cookieOk = tokenMatches(cookieToken, sessionId) || tokenMatches(legacyCookieToken, sessionId) || tokenMatches(legacyCookieToken, apiToken);
+        const cookieOk = tokenMatches(cookieToken, sessionId);
         const fetchSite = request.headers['sec-fetch-site'];
         const cookieOriginOk = (fetchSite === undefined || fetchSite === 'same-origin' || fetchSite === 'none')
           && (request.headers.origin === undefined || request.headers.origin === origin);
@@ -846,6 +851,7 @@ export async function startWorkspace({
         }
         if (pathname === '/api/control') {
           if (typeof input.action !== 'string') return send(response, 400, { error: 'Action is required' });
+          if (input.action === 'tool.stageViewGet') delete input.now; // only tests may set the archive clock
           if (input.action === 'app.updateCheck') {
             const enabled = control.snapshot().preferences.checkForUpdates !== false;
             const status = await updateChecker.check({ enabled, force: input.force === true });

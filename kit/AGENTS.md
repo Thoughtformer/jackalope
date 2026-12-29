@@ -32,6 +32,10 @@ Do not loop or retry beyond this.
 - Task-file rule: a Builder whose work comes from a task file `.agent/tasks/<id>.md` written by the Planner counts as planned and implements directly inside its `owned_paths`. Plan-first still applies when there is no task file.
 - At a phase boundary write .agent/checkpoint.md: diff summary, verified facts, next action.
 
+## Changelog
+- Every project keeps CHANGELOG.md in plain language a user understands. If a project has none, create it from its history when you first join.
+- Add each user-visible fix or addition under [Unreleased] with the change that makes it. At a release, move those lines under the version and date, and use that text as the release notes.
+
 ## Team & delegation
 - Your role, from your first reply: if `.agent/muster.md` exists, find your agent in its "Who is who" list and read each charter named there (in `.agent/roles/`) before you answer. An Orchestrator charter is binding from the first prompt; every role works lean, and only the Orchestrator or the user can waive a lean limit, in the task file. Never read or write another project.
 - Roles: **Planner/Checker** (plans tasks, writes acceptance criteria & `owned_paths`, owns all git write commands, does final acceptance check, tiny fixes <= 10 lines only; never implements features), **Explorer** (answers codebase questions, researches, proposes wide refactors, writes docs; read-heavy, writes only inside its `owned_paths`, never runs git writes), **Builder** (implements well-specified features, bugfixes, and tests inside `owned_paths`, never runs git writes), **Reviewer** (independent read-only diff review against acceptance criteria, max 8 findings; resolves to a different agent than Builder when >= 2 agents are configured). Keep always-on skills minimal.

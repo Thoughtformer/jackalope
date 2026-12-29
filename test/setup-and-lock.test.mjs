@@ -10,7 +10,7 @@ import { acquireInstanceLock } from '../src/instance-lock.mjs';
 import { applyWizardPlan, createInitialWizardState, suggestRoleAssignments } from '../public/guided-setup-logic.mjs';
 
 test('setup reports route and team save failures instead of success', async () => {
-  const source = readFileSync(new URL('../public/app.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../public/app-setup.mjs', import.meta.url), 'utf8');
   const start = source.indexOf('  async saveRouting(routes) {');
   const end = source.indexOf('  async installSkillPacks(', start);
   assert.ok(start >= 0 && end > start);

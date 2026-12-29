@@ -136,6 +136,7 @@ export function seedStarterTemplates({
 export const STARTER_LAYOUT_ORDER = Object.freeze([
   'flow-state',
   'solo',
+  'quad',
   'crew',
   'review-desk',
   'face-off',

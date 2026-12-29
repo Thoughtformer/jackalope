@@ -309,3 +309,92 @@ test('5. showStageViewDialog renders no skills section, asks for confirmation on
     globalThis.document = origDoc;
   }
 });
+
+test('6. showStageViewDialog shows before-sealing rows, weak-proof summaries, and automatic archive banner', async () => {
+  class FakeEl {
+    constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.listeners = {}; this.disabled = false; this.textContent = ''; this.open = false; this.className = ''; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = [...nodes]; }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
+    findAll(pred, out = []) {
+      if (pred(this)) out.push(this);
+      for (const c of this.children) if (c instanceof FakeEl) c.findAll(pred, out);
+      return out;
+    }
+  }
+  const origDoc = globalThis.document;
+  const body = new FakeEl('body');
+  globalThis.document = { body, createElement: (tag) => new FakeEl(tag), getElementById: (id) => body.findAll((n) => n.id === id)[0] ?? null };
+  try {
+    const calls = [];
+    const post = async (action, payload) => {
+      calls.push({ action, payload });
+      if (action === 'tool.stageViewGet') {
+        return {
+          enabled: true,
+          archivedOldCount: 3,
+          planner: { agent: 'claude', paneId: null, state: null, canSend: false },
+          tasks: [
+            {
+              id: 't-weak',
+              path: 'small',
+              blockedBy: [],
+              stages: [{ name: 'review', status: 'done', detail: 'ok' }],
+              gate: {
+                ok: true,
+                status: 'accepted',
+                reasons: [],
+                warnings: [
+                  'No frozen checks are recorded for this task.',
+                  'Reviewer identity is declared rather than confirmed by terminal.',
+                ],
+              },
+            },
+            {
+              id: 't-legacy',
+              path: 'small',
+              blockedBy: [],
+              beforeSealing: true,
+              stages: [{ name: 'verify', status: 'done', detail: 'ok' }],
+              gate: {
+                ok: false,
+                status: 'failed',
+                beforeSealing: true,
+                reasons: ['Made before sealing: verify may be older records created before sealing.'],
+                warnings: [],
+              },
+            },
+          ],
+        };
+      }
+      if (action === 'tool.gateArchiveOld') return { ok: true };
+      return {};
+    };
+
+    await showStageViewDialog({ folderName: 'demo', rangeId: 'r1', post, tell: () => {}, confirmFn: () => true });
+    assert.equal(calls[0].action, 'tool.stageViewGet');
+    assert.equal(calls[0].payload.archiveOld, true);
+
+    const dlg = globalThis.document.getElementById('jackalope-stage-dialog');
+    const notice = dlg.findAll((n) => n.className === 'stage-archive-notice')[0];
+    assert.ok(notice);
+    assert.match(notice.textContent, /Archived 3 old before-sealing records/);
+
+    const lines = dlg.findAll((n) => n.className === 'stage-line').map((n) => n.textContent);
+    assert.ok(lines.includes('Accepted, 2 weak points'));
+    assert.ok(lines.some((l) => /Made before sealing/i.test(l)));
+
+    const weakItems = dlg.findAll((n) => n.className === 'stage-weak-points')[0].children.map((n) => n.textContent);
+    assert.equal(weakItems.length, 2);
+
+    const archiveBtn = dlg.findAll((n) => n.tagName === 'BUTTON' && n.textContent === 'Archive old record')[0];
+    assert.ok(archiveBtn);
+    await archiveBtn.listeners.click[0]();
+    assert.ok(calls.some((c) => c.action === 'tool.gateArchiveOld' && c.payload.id === 't-legacy' && c.payload.confirmed === true));
+  } finally {
+    globalThis.document = origDoc;
+  }
+});

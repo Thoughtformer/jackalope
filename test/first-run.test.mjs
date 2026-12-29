@@ -47,12 +47,15 @@ test('live browser: four questions, then the chosen layout with no agent started
 
   await heading('How should it be laid out?');
   assert.equal(await evaluate('document.querySelector("#first-run-dialog [data-layout=solo]").getAttribute("aria-pressed")'), 'true');
+  assert.equal(await evaluate('document.querySelectorAll("#first-run-dialog [data-layout=quad] .first-run-picture i").length'), 4);
+  await click('#first-run-dialog [data-layout=quad]');
+  assert.equal(await evaluate('document.querySelector("#first-run-dialog [data-layout=quad]").getAttribute("aria-pressed")'), 'true');
   await shot('4-layout');
   await click('#first-run-workflow');
   await click('#first-run-start');
 
   await wait('document.getElementById("first-run-dialog").open === false', 'setup finished');
-  await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane[data-kind=files]"))', 'solo layout on screen');
+  await wait('document.querySelectorAll("#workbench-panes .workbench-pane[data-kind=terminal]:not([hidden])").length === 4', 'quad layout on screen');
   assert.equal(await evaluate('localStorage.getItem("jackalope-setup-choice")'), 'completed');
   assert.equal(errors.length, 0, JSON.stringify(errors));
 });

@@ -112,7 +112,7 @@ test('attention glow CSS paints pane, grouped pane, Dogie, and hidden tab with t
       const tabButton = document.createElement('button');
       tab.append(tabButton);
       const probe = document.createElement('div');
-      probe.style.color = 'var(--attention)';
+      probe.style.color = 'var(--phosphor)';
       document.body.append(host, pane, group, dogie, tab, probe);
       const attention = getComputedStyle(probe).color;
       const read = (el) => {

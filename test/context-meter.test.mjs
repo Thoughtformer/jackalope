@@ -40,6 +40,45 @@ test('context: Codex numbers come from the last token count in its own session l
   assert.equal(readCodexContext('99999999-2222-3333-4444-555555555555', { env: { CODEX_HOME: home } }), null);
 });
 
+test('context: Codex /new resets the pane and captures only its new conversation', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'jk-ctx-new-'));
+  const root = join(dir, 'project');
+  const day = join(dir, '.codex', 'sessions', '2026', '12', '28');
+  const oldHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = join(dir, '.codex');
+  t.after(async () => {
+    if (oldHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = oldHome;
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await mkdir(root, { recursive: true });
+  await mkdir(day, { recursive: true });
+  const oldId = '11111111-2222-3333-4444-555555555555';
+  const otherId = '22222222-2222-3333-4444-555555555555';
+  const newId = '33333333-2222-3333-4444-555555555555';
+  const rollout = async (id, tokens) => writeFile(join(day, `rollout-2026-12-28T00-00-00-${id}.jsonl`), [
+    JSON.stringify({ type: 'session_meta', payload: { id, cwd: root, timestamp: new Date().toISOString() } }),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: tokens }, model_context_window: 1000 } } }),
+  ].join('\n') + '\n');
+  await rollout(oldId, 500);
+  await rollout(otherId, 800);
+  const startTerminal = async ({ log }) => ({ transport: 'herdr', format: 'ansi', active: true, log, shellPid: 123, input() {}, resize() {}, async stop() {} });
+  const workbench = createWorkbench({ root, stateDirectory: join(dir, 'state'), homeDir: dir, startTerminal, verifySessionProcess: ({ conversationId }) => conversationId === newId, codexSearchIntervalMs: 0 });
+  const { id } = await workbench.handle('tool.terminalStart', { agent: 'codex', resumeConversation: true, conversationId: oldId });
+  const read = () => workbench.handle('tool.terminalRead', { id, offset: 0 });
+  assert.equal((await read()).context.value.tokens, 500);
+  await workbench.handle('tool.terminalInput', { id, text: '/ne' });
+  await workbench.handle('tool.terminalInput', { id, text: 'w' });
+  await workbench.handle('tool.terminalKeys', { id, keys: ['enter'] });
+  assert.deepEqual((await read()).context.value, { reset: true });
+  await rollout(newId, 120);
+  const captured = await read();
+  assert.equal(captured.conversation.id, newId);
+  assert.equal(captured.context.value.tokens, 120);
+  await workbench.handle('tool.terminalInput', { id, text: '/new', submit: true });
+  assert.deepEqual((await read()).context.value, { reset: true });
+  await workbench.handle('tool.terminalStop', { id });
+});
+
 test('context: a status line of the person\'s own is never replaced', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'jk-ctx-home-'));
   t.after(() => rm(home, { recursive: true, force: true }));
