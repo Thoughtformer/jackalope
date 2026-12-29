@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesNeedsYouPrompt } from '../public/pane-terminal-detect.mjs';
+import { attentionPromptKey, matchesNeedsYouPrompt, nextAttentionState, paneNeedsAttentionGlow } from '../public/pane-terminal-detect.mjs';
+import { parseHostStatus } from '../src/terminal-backends.mjs';
 
 test('real Claude approval menu sets needs-you', () => {
   const claudePrompt = [
@@ -33,10 +34,90 @@ test('real Codex approval prompts set needs-you', () => {
   assert.equal(matchesNeedsYouPrompt(editPrompt, { agent: 'codex' }), true);
 });
 
-test('standard [y/n] and press enter prompts set needs-you', () => {
-  assert.equal(matchesNeedsYouPrompt('Continue with deployment? [y/n]'), true);
-  assert.equal(matchesNeedsYouPrompt('Overwrite file? (y/n)'), true);
-  assert.equal(matchesNeedsYouPrompt('Press enter to continue'), true);
+test('stray (y/n) and press enter do not set needs-you', () => {
+  assert.equal(matchesNeedsYouPrompt('Continue with deployment? [y/n]'), false);
+  assert.equal(matchesNeedsYouPrompt('Overwrite file? (y/n)'), false);
+  assert.equal(matchesNeedsYouPrompt('Press enter to continue'), false);
+  assert.equal(matchesNeedsYouPrompt('just writing (y/n) in the log', { agent: 'grok' }), false);
+});
+
+test('Grok approval and Claude edit prompts set needs-you', () => {
+  const grok = ['Allow this edit?', 'src/foo.mjs', '[y] Allow  [n] Deny'].join('\n');
+  const claudeEdit = ['Do you want to make this edit?', 'src/foo.mjs'].join('\n');
+  assert.equal(matchesNeedsYouPrompt(grok, { agent: 'grok' }), true);
+  assert.equal(matchesNeedsYouPrompt(claudeEdit, { agent: 'claude' }), true);
+  assert.equal(matchesNeedsYouPrompt(claudeEdit, { agent: 'claude-code' }), true);
+});
+
+test('host blocked glows, working does not, and regex is fallback only', () => {
+  assert.equal(nextAttentionState({ hostState: 'blocked', fallbackNeedsYou: false }).attention, true);
+  assert.equal(nextAttentionState({ hostState: 'working', fallbackNeedsYou: true }).attention, false);
+  assert.equal(nextAttentionState({ hostState: 'done', fallbackNeedsYou: true, modelChangeOpen: false }).attention, false);
+  assert.equal(nextAttentionState({ hostState: 'done', modelChangeOpen: true }).attention, true);
+  assert.equal(nextAttentionState({ hostState: null, fallbackNeedsYou: true }).attention, true);
+});
+
+test('Enter on a blocked prompt stays quiet until the question changes', () => {
+  const key = attentionPromptKey({ hostState: 'blocked', tail: 'Do you want to proceed?' });
+  const afterEnter = nextAttentionState({
+    hostState: 'blocked',
+    promptKey: key,
+    previous: { attention: false, seen: true, acknowledgedKey: key },
+  });
+  assert.equal(afterEnter.attention, true);
+  assert.equal(afterEnter.seen, true);
+  const nextQuestion = nextAttentionState({
+    hostState: 'blocked',
+    promptKey: attentionPromptKey({ hostState: 'blocked', tail: 'Do you want to make this edit?' }),
+    previous: afterEnter,
+  });
+  assert.equal(nextQuestion.attention, true);
+  assert.equal(nextQuestion.seen, false);
+});
+
+test('a new fallback prompt glows after the previous one was acknowledged', () => {
+  const first = attentionPromptKey({ fallbackNeedsYou: true, tail: 'Do you want to proceed?' });
+  const quiet = nextAttentionState({
+    hostState: null,
+    fallbackNeedsYou: true,
+    promptKey: first,
+    previous: { attention: true, seen: true, acknowledgedKey: first },
+  });
+  assert.equal(quiet.seen, true);
+  const second = attentionPromptKey({ fallbackNeedsYou: true, tail: 'Do you want to make this edit?' });
+  const next = nextAttentionState({
+    hostState: null,
+    fallbackNeedsYou: true,
+    promptKey: second,
+    previous: quiet,
+  });
+  assert.equal(next.attention, true);
+  assert.equal(next.seen, false);
+});
+
+test('glow persists across a redraw until working or seen interaction', () => {
+  const on = nextAttentionState({ hostState: null, fallbackNeedsYou: true });
+  const scrolled = nextAttentionState({ hostState: null, fallbackNeedsYou: false, previous: on });
+  assert.equal(scrolled.attention, true);
+  const seen = nextAttentionState({ hostState: 'blocked', fallbackNeedsYou: false, previous: { attention: true, seen: true } });
+  assert.equal(seen.attention, true);
+  assert.equal(seen.seen, true);
+  const working = nextAttentionState({ hostState: 'working', previous: scrolled });
+  assert.equal(working.attention, false);
+  const processing = nextAttentionState({ hostState: null, processing: true, previous: scrolled });
+  assert.equal(processing.attention, false);
+});
+
+test('context alert does not drive the moving glow', () => {
+  assert.equal(paneNeedsAttentionGlow({ agent: 'claude', attention: false, contextAlert: true }), false);
+  assert.equal(paneNeedsAttentionGlow({ agent: 'claude', attention: true, contextAlert: false }), true);
+  assert.equal(paneNeedsAttentionGlow({ attention: true, contextAlert: true }), false);
+});
+
+test('parseHostStatus reads hc get status.state', () => {
+  assert.deepEqual(parseHostStatus({ status: { app: 'claude', msg: 'ask', state: 'blocked' } }), { state: 'blocked', kind: null });
+  assert.deepEqual(parseHostStatus({ status: { state: 'Working', kind: 'agent' } }), { state: 'working', kind: 'agent' });
+  assert.equal(parseHostStatus({ state: 'live' }), null);
 });
 
 test('generic waiting/allow/roster/NEEDS PANE/typed command lines do not set needs-you', () => {
