@@ -287,10 +287,11 @@ Jackalope arranges panes in a tiling tree that you can split, resize, zoom, drag
 
 ### Starter layouts
 
-Right-click any tab header and open **Layouts** → **Load Layout** to switch between 7 built-in read-only starter layouts (hover or focus a name for 300 ms to see its description):
+Right-click any tab header and open **Layouts** → **Load Layout** to switch between 8 built-in read-only starter layouts (hover or focus a name for 300 ms to see its description):
 
 - **flow-state** — Default starting layout for new users. Balanced workspace.
 - **solo** — Best for one agent or a first project.
+- **quad** — Best for watching four agents at once.
 - **crew** — Best for running a team workflow.
 - **review-desk** — Best for checking finished work.
 - **face-off** — Best for comparing agents on one task.

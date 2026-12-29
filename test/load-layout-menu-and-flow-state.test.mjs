@@ -120,6 +120,7 @@ test('Load Layout submenu shows names only, dark tooltip on hover & focus (not c
 
       assert.equal(rows.hasDivider, true);
       assert.equal(rows.starters[0].name, 'flow-state');
+      assert.equal(rows.starters.find((item) => item.name === 'quad')?.ariaDesc, 'Best for watching four agents at once');
       for (const s of rows.starters) {
         assert.equal(s.text, s.name, `Starter row "${s.name}" must display name only, got "${s.text}"`);
         assert.ok(s.ariaDesc.length > 0, `Starter row "${s.name}" must expose aria-description`);

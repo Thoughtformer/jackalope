@@ -8,6 +8,10 @@
     "description": "Best for one agent, or a first project"
   },
   {
+    "name": "quad",
+    "description": "Best for watching four agents at once"
+  },
+  {
     "name": "crew",
     "description": "Best for running a team workflow"
   },

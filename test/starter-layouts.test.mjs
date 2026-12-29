@@ -18,7 +18,7 @@ async function withTempDir(prefix, fn) {
   }
 }
 
-test('all 7 shipped starter layouts pass workbench validation, have exact proportions, and flow-state is sanitized', async () => {
+test('all 8 shipped starter layouts pass workbench validation, have exact proportions, and flow-state is sanitized', async () => {
   await withTempDir('jk-starters-validate-', async (dir) => {
     const ws = path.join(dir, 'ws');
     const st = path.join(dir, 'st');
@@ -45,6 +45,24 @@ test('all 7 shipped starter layouts pass workbench validation, have exact propor
     for (const name of STARTER_LAYOUT_ORDER) {
       assert.ok(byName[name].description.length > 0, `${name} must have a one-line description`);
     }
+
+    const quad = byName.quad;
+    assert.equal(quad.description, 'Best for watching four agents at once');
+    assert.equal(quad.layout.direction, 'below');
+    assert.equal(quad.layout.ratio, 50);
+    for (const row of quad.layout.children) {
+      assert.equal(row.direction, 'right');
+      assert.equal(row.ratio, 50);
+      assert.equal(row.children.length, 2);
+      for (const pane of row.children) {
+        assert.equal(pane.tabs.length, 1);
+        assert.deepEqual(Object.keys(pane.tabs[0]).sort(), ['id', 'kind', 'label']);
+        assert.equal(pane.tabs[0].kind, 'terminal');
+        assert.equal(pane.active, pane.tabs[0].id);
+      }
+    }
+    assert.equal(quad.layout.children.length, 2);
+    assert.deepEqual(await wb.handle('tool.terminalList'), []);
 
     // solo: Files 20% | Terminal 45% (56.25% of remaining 80%) | Editor 35%
     assert.equal(byName.solo.layout.direction, 'right');

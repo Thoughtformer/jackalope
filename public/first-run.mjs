@@ -10,6 +10,7 @@ export const LAYOUT_CHOICES = Object.freeze([
   { id: 'crew', label: 'Team', note: 'plan, build, review' },
   { id: 'face-off', label: 'Side by side', note: 'compare two' },
   { id: 'solo', label: 'Solo', note: 'one agent, files' },
+  { id: 'quad', label: 'Quad', note: 'Best for watching four agents at once' },
   { id: 'empty', label: 'My own', note: 'start empty' },
 ]);
 
@@ -209,7 +210,7 @@ export function createFirstRun(deps) {
       card.dataset.layout = entry.id;
       card.setAttribute('aria-pressed', String(entry.id === chosen));
       const picture = el('span', '', `first-run-picture first-run-picture-${entry.id}`);
-      for (let i = 0; i < ({ crew: 3, 'face-off': 2, solo: 2, empty: 1 })[entry.id]; i += 1) picture.append(el('i'));
+      for (let i = 0; i < ({ crew: 3, 'face-off': 2, solo: 2, quad: 4, empty: 1 })[entry.id]; i += 1) picture.append(el('i'));
       card.append(picture, el('strong', entry.label), el('span', entry.note, 'muted'));
       row.append(card);
     }

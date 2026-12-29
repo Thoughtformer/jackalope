@@ -1153,20 +1153,20 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 #usage-alert:not([hidden]) { display:flex; position:fixed; top:76px; right:12px; z-index:1100; align-items:center; gap:8px; padding:8px; border:2px solid var(--phosphor); background:var(--surface-raised); }
 @keyframes alert-pulse { 50% { opacity: .35; } }
 .alert-pulse { animation: alert-pulse .4s ease-in-out 3; }
-/* A frame of light that flows around whatever needs you, in the theme's warning colours, until you acknowledge it. */
+/* A frame of light that flows around whatever needs you, in shades of the theme's own accent, until you acknowledge it. */
 @property --flow-turn { syntax: '<angle>'; inherits: true; initial-value: 0deg; }
 @keyframes attention-glow {
-  0% { --flow-turn: 0deg; box-shadow: 0 0 10px 1px color-mix(in srgb, var(--attention) 70%, transparent); }
-  50% { --flow-turn: 180deg; box-shadow: 0 0 20px 3px color-mix(in srgb, var(--problem) 80%, transparent); }
-  100% { --flow-turn: 360deg; box-shadow: 0 0 10px 1px color-mix(in srgb, var(--attention) 70%, transparent); }
+  0% { --flow-turn: 0deg; box-shadow: 0 0 10px 1px color-mix(in srgb, var(--phosphor) 70%, transparent); }
+  50% { --flow-turn: 180deg; box-shadow: 0 0 20px 3px color-mix(in srgb, var(--phosphor-bright) 80%, transparent); }
+  100% { --flow-turn: 360deg; box-shadow: 0 0 10px 1px color-mix(in srgb, var(--phosphor) 70%, transparent); }
 }
 .workbench-pane[data-attention]:not([data-seen]),
 .pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen])),
 .dogie-row[data-attention]:not([data-seen]),
 .group-tab[data-attention]:not([data-seen]) > button:first-child {
   position: relative;
-  border-color: var(--attention);
-  box-shadow: 0 0 12px 1px color-mix(in srgb, var(--attention) 70%, transparent);
+  border-color: var(--phosphor);
+  box-shadow: 0 0 12px 1px color-mix(in srgb, var(--phosphor) 70%, transparent);
   animation: attention-glow 3s linear infinite;
   --flow-depth: 26px;
 }
@@ -1193,7 +1193,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .dogie-row[data-attention]:not([data-seen])::after,
 .group-tab[data-attention]:not([data-seen]) > button:first-child::after {
   padding: 3px;
-  background: conic-gradient(from var(--flow-turn), var(--attention), var(--phosphor-bright) 18%, var(--attention) 32%, var(--problem) 52%, var(--attention) 66%, var(--phosphor-bright) 82%, var(--attention));
+  background: conic-gradient(from var(--flow-turn), var(--phosphor), var(--phosphor-bright) 18%, var(--phosphor) 32%, color-mix(in oklab, var(--phosphor) 55%, var(--surface-raised)) 52%, var(--phosphor) 66%, var(--phosphor-bright) 82%, var(--phosphor));
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
@@ -1204,7 +1204,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .dogie-row[data-attention]:not([data-seen])::before,
 .group-tab[data-attention]:not([data-seen]) > button:first-child::before {
   opacity: .6;
-  background: conic-gradient(from calc(var(--flow-turn) * -2), var(--problem), transparent 14%, var(--attention) 30%, transparent 44%, var(--phosphor-bright) 62%, transparent 76%, var(--attention) 88%, var(--problem));
+  background: conic-gradient(from calc(var(--flow-turn) * -2), color-mix(in oklab, var(--phosphor) 55%, var(--surface-raised)), transparent 14%, var(--phosphor) 30%, transparent 44%, var(--phosphor-bright) 62%, transparent 76%, var(--phosphor) 88%, color-mix(in oklab, var(--phosphor) 55%, var(--surface-raised)));
   -webkit-mask: linear-gradient(to bottom, #000, transparent var(--flow-depth)), linear-gradient(to top, #000, transparent var(--flow-depth)), linear-gradient(to right, #000, transparent var(--flow-depth)), linear-gradient(to left, #000, transparent var(--flow-depth));
   mask: linear-gradient(to bottom, #000, transparent var(--flow-depth)), linear-gradient(to top, #000, transparent var(--flow-depth)), linear-gradient(to right, #000, transparent var(--flow-depth)), linear-gradient(to left, #000, transparent var(--flow-depth));
 }
@@ -1212,7 +1212,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .workbench-pane[data-attention][data-seen],
 .pane-group[data-multiple]:has(> .workbench-pane[data-attention][data-seen]:not([hidden])),
 .dogie-row[data-attention][data-seen],
-.group-tab[data-attention][data-seen] > button:first-child { border-color: var(--attention); }
+.group-tab[data-attention][data-seen] > button:first-child { border-color: var(--phosphor); }
 @media (prefers-reduced-motion: reduce) {
   .workbench-pane[data-attention]:not([data-seen]),
   .pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen])),
@@ -1223,10 +1223,10 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 }
 @keyframes alert-flash-burst {
   0%, 100% { box-shadow: inset 0 0 0 2px transparent; }
-  50% { box-shadow: inset 0 0 0 3px var(--alert-flash-color, var(--attention)); }
+  50% { box-shadow: inset 0 0 0 3px var(--alert-flash-color, var(--phosphor)); }
 }
 .alert-flash-burst { animation: alert-flash-burst 360ms ease-in-out 6; }
-.alert-flash-static { box-shadow: inset 0 0 0 3px var(--alert-flash-color, var(--attention)); }
+.alert-flash-static { box-shadow: inset 0 0 0 3px var(--alert-flash-color, var(--phosphor)); }
 .alerts-settings { display: grid; gap: 8px; }
 /* One name column on the left, one button column on the right. */
 .alert-agent-sounds { font-size: 12px; }
@@ -2652,6 +2652,7 @@ dialog.first-run:focus { outline: none; }
 .first-run-picture-crew i:first-child { grid-row: span 2; }
 .first-run-picture-face-off { grid-template-columns: 1fr 1fr; }
 .first-run-picture-solo { grid-template-columns: 2fr 1fr; }
+.first-run-picture-quad { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
 .first-run-picture-empty i { background: none; border: 1px dashed var(--line-strong); }
 .first-run-foot { display: flex; gap: 8px; }
 .stage-task-card > .stage-badge { display: none; }
