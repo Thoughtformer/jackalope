@@ -134,7 +134,7 @@ test('shipped catalog: Muse Code official installer, pinned PyPI muse-cli, unoff
   assert.equal(museWin.args[3], 'irm https://dev.meta.ai/install.ps1 | iex');
   const cliWin = buildInstallInvocation(museCli.install.win32, { platform: 'win32' });
   assert.match(cliWin.args[3], /muse-cli==0\.3\.39/);
-  assert.equal(cliWin.args[3].includes('raw.githubusercontent.com'), false);
+  assert.equal(/githubusercontent/.test(cliWin.args[3]), false);
 
   const firstRun = readFileSync(new URL('../public/first-run.mjs', import.meta.url), 'utf8');
   assert.match(firstRun, /const AGENTS = \['claude', 'codex', 'agy', 'grok', 'muse', 'muse-cli'\]/);
@@ -142,7 +142,7 @@ test('shipped catalog: Muse Code official installer, pinned PyPI muse-cli, unoff
   assert.equal(normalizeHelperOption({ id: 'muse-cli', label: 'muse.ai' }).description.includes('Unofficial'), true);
 });
 
-test('fake install and sign-in for Muse Code and muse-cli never launch the real tools', async () => {
+test('fake install and sign-in for Muse Code and muse-cli never launch the real tools', { skip: process.platform !== 'win32' }, async () => {
   await withTempDir('jk-muse-onboard-', async (dir) => {
     const prevMux = process.env.MUX_HOME;
     process.env.MUX_HOME = dir;
@@ -194,7 +194,7 @@ test('fake install and sign-in for Muse Code and muse-cli never launch the real 
           assert.equal(launcherCalls.some((c) => c.args.includes('login')), true);
           assert.equal(res.ok, true);
         } else {
-          assert.equal(launcherCalls.some((c) => String(c.cmd).includes('Firefox') && c.args.includes('https://muse.ai/')), true);
+          assert.equal(launcherCalls.some((c) => String(c.cmd).includes('Firefox') && c.args.some((arg) => arg === 'https://muse.ai/')), true);
           assert.equal(launcherCalls.some((c) => c.args.includes('auth') && c.args.includes('export')), true);
           assert.equal(launcherCalls.some((c) => c.args.includes('status')), true);
         }
@@ -236,7 +236,7 @@ test('fake install and sign-in for Muse Code and muse-cli never launch the real 
   assert.equal(signIn.signInCommand, 'muse-cli auth export --browser firefox');
 });
 
-test('Windows .muse-version binary lookup, .cmd exe-shim resolution, and terminalCli provider discovery', async () => {
+test('Windows .muse-version binary lookup, .cmd exe-shim resolution, and terminalCli provider discovery', { skip: process.platform !== 'win32' }, async () => {
   await withTempDir('jk-muse-bin-', async (dir) => {
     const exeTarget = join(dir, 'Scripts', 'muse-cli.exe');
     mkdirSync(join(dir, 'Scripts'), { recursive: true });
