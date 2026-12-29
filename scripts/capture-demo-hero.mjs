@@ -16,6 +16,14 @@ const SCRIPTS = {
   grok: ['Grok Build', '38;5;183', ['Fetch release notes', 'Comparing two tide data sources', 'Cited 4 sources', 'Summary ready for review', 'Waiting for the next task']],
 };
 
+const step = (id, title, detail, state = 'done', output) => ({ id, kind: title === 'Message' ? 'message' : 'command', title, detail, state, output });
+const SUMMARIES = {
+  claude: [step('c1', 'Read', 'src/tides/forecast.mjs'), step('c2', 'Edit', 'src/tides/forecast.mjs'), step('c3', 'Bash', 'node --test test/forecast.test.mjs', 'done', '12 passed'), step('c4', 'Message', 'Cached the station list and added one retry on timeout'), step('c5', 'Bash', 'node --test test/stations.test.mjs', 'running')],
+  agy: [step('a1', 'list_dir', 'public/chart'), step('a2', 'edit_file', 'public/chart/legend.mjs'), step('a3', 'Message', 'Contrast check passed in dark and light themes'), step('a4', 'write_file', 'docs/legend.md', 'running')],
+  codex: [step('x1', 'grep_search', 'stationId'), step('x2', 'edit_file', 'src/map/layers.mjs'), step('x3', 'exec_command', 'npm test', 'done', '48 passed'), step('x4', 'Message', 'Map pins now stay put when you zoom')],
+  grok: [step('g1', 'web_fetch', 'tide data release notes'), step('g2', 'Read', 'docs/data-sources.md'), step('g3', 'Message', 'Compared two tide data sources and cited four'), step('g4', 'Message', 'Summary ready for review')],
+};
+
 // A neutral folder, so no user name appears in the picture.
 await mkdir('C:/Users/Public/jackalope-demo', { recursive: true });
 const home = await mkdtemp('C:/Users/Public/jackalope-demo/hero-');
@@ -96,11 +104,15 @@ try {
   // The panes start as plain shells; name the agent in each start request so the pane and Dogies show it.
   await evaluate(`(() => { const send = window.fetch; window.fetch = (url, init) => {
     if (init?.body && String(init.body).includes('"tool.terminalStart"')) init = { ...init, body: JSON.stringify({ ...JSON.parse(init.body), agent: window.demoAgent }) };
-    return send(url, init); }; })()`);
+    else return send(url, init);
+    const agent = window.demoAgent;
+    return send(url, init).then(async (response) => { const data = await response.clone().json(); (window.demoSessions ??= {})[data?.result?.id ?? data?.id] = agent; return response; }); }; })()`);
   // Buttons are in screen order: left column top and bottom, then the right column.
-  for (const agent of ['claude', 'agy', 'codex', 'grok']) {
-    await evaluate(`window.demoAgent = "${agent}"; [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Start shell" && b.offsetParent)?.click()`);
-    await sleep(1_500);
+  const startButtons = '[...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Start shell" && b.offsetParent)';
+  for (const [i, agent] of ['claude', 'agy', 'codex', 'grok'].entries()) {
+    await evaluate(`window.demoAgent = "${agent}"; ${startButtons}[0]?.click()`);
+    await wait(`${startButtons}.length === ${3 - i}`, `${agent} pane started`);
+    await sleep(500);
   }
   await evaluate('[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "No thanks")?.click()');
   await sleep(9_000);
@@ -108,6 +120,21 @@ try {
   const shot = async (name) => writeFile(join(OUT, `${name}.png`), Buffer.from((await cdp('Page.captureScreenshot', {})).data, 'base64'));
   await mkdir(OUT, { recursive: true });
   await shot('hero-control-room');
+  // The same four panes switched to Summary, fed invented records in place of real session files.
+  await evaluate(`(() => {
+    const feeds = ${JSON.stringify(SUMMARIES)};
+    const send = window.fetch;
+    window.fetch = (url, init) => {
+      const body = String(init?.body ?? '');
+      if (!body.includes('"tool.sessionFeed"')) return send(url, init);
+      const bullets = feeds[window.demoSessions?.[JSON.parse(body).id]] ?? [];
+      return Promise.resolve(new Response(JSON.stringify({ result: { bullets, reason: null } }), { headers: { 'Content-Type': 'application/json' } }));
+    };
+  })()`);
+  await evaluate(`document.querySelectorAll('.pane-view-btn[data-view=summary]').forEach((button) => button.click())`);
+  await sleep(2_500);
+  await shot('summary-view');
+  await evaluate(`document.querySelectorAll('.pane-view-btn[data-view=live]').forEach((button) => button.click())`);
   for (const id of ['tokyo-night', 'green-crt', 'field-notebook']) {
     await evaluate(`(() => { const list = [...document.querySelectorAll('select')].find((s) => s.querySelector('option[value="${id}"]')); list.value = '${id}'; list.dispatchEvent(new Event('change')); })()`);
     await sleep(2_500);

@@ -281,18 +281,18 @@ try {
     await sleep(350);
   };
 
-  // Wait for workbench and Welcome dialog
-  await wait('Boolean(document.querySelector(".workbench-pane[data-kind=files]"))', 'files pane mounted');
-  await wait('document.getElementById("welcome-dialog")?.open === true', 'welcome dialog opened');
+  // First run is what a new user sees; then mark it done and load the workbench.
+  await wait('document.getElementById("first-run-dialog")?.open === true', 'first run opened');
   await wait('document.getElementById("splash")?.hidden === true', 'splash hidden');
   await sleep(700);
 
   // 1. welcome.png
   await shot('welcome');
 
-  // Dismiss Welcome dialog, close empty chat pane, dismiss banners
-  await evaluate('document.getElementById("welcome-start").click()');
-  await wait('document.getElementById("welcome-dialog")?.open === false', 'welcome dismissed');
+  await evaluate('localStorage.setItem("jackalope-setup-choice","completed");localStorage.setItem("jackalope-next-step-dismissed","1")');
+  await cdp('Page.reload', {});
+  await wait('Boolean(document.querySelector(".workbench-pane[data-kind=files]"))', 'files pane mounted');
+  await sleep(1_500);
   await closeEmptyChatPanes();
   await dismissFeedbackAndBanners();
 
@@ -410,6 +410,7 @@ try {
 
   const slides = [
     { file: 'hero-control-room.png', title: 'J.A.C.K.A.L.O.P.E. — Local Meta-Harness Control Room' },
+    { file: 'summary-view.png', title: 'Live | Summary — What Each Agent Did and Is Doing' },
     { file: 'new-project.png', title: 'New Project Setup with Folder Picker' },
     { file: 'recommendation-card.png', title: 'Post-Onboarding Next-Step Recommendation' },
     { file: 'files-diffs.png', title: 'Scoped Files, Editor, Changes & Live Diffs' },
@@ -420,7 +421,7 @@ try {
   ];
 
   const { mp4Size, gifSize } = buildDemoVideos(ffmpeg, slides, DEMO_TMP);
-  console.log(`Captured 8 PNGs + demo.mp4 (${mp4Size} B) + demo.gif (${gifSize} B)`);
+  console.log(`Captured 7 PNGs + demo.mp4 (${mp4Size} B) + demo.gif (${gifSize} B)`);
   if (browser.errors.length) {
     console.log('Browser errors:', JSON.stringify(browser.errors));
   }
