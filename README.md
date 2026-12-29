@@ -8,9 +8,11 @@
 [![CI](https://github.com/Thoughtformer/jackalope/actions/workflows/ci.yml/badge.svg)](https://github.com/Thoughtformer/jackalope/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/Thoughtformer/jackalope)](LICENSE)
 
-![J.A.C.K.A.L.O.P.E. demo: control room, accounts, settings, welcome and guide](docs/assets/showcase/demo.gif)
+![J.A.C.K.A.L.O.P.E. demo: control room, Live | Summary view, project setup, files, themes, sounds, library and first run](docs/assets/showcase/demo.gif)
 
 ![J.A.C.K.A.L.O.P.E. control room](docs/assets/showcase/hero-control-room.png)
+
+![Live | Summary view: one short line per action in each agent's pane](docs/assets/showcase/summary-view.png)
 
 </div>
 
@@ -19,6 +21,7 @@
 ## What you get
 
 - **One window.** Paid CLI agents (plus local Ollama or LM Studio through Codex) and docked free web chats (ChatGPT, Claude, Gemini, Grok) beside Files, Editor, Changes, Log Editor, Compare, Preview and Tasks. Panes can be dragged, linked, zoomed (`Alt+Z`), undone and saved as layouts.
+- **Live or Summary.** Switch any agent's terminal to a plain list of what it finished and what it is doing now, one line each, and keep typing in the terminal underneath. (On `main`; arrives in the next download.)
 - **See what each agent has left.** Usage bars per agent, a context window meter with Compact and New session, and a distinct sound and glow when one finishes or needs you.
 - **A team, not a pile of terminals.** Give agents roles with backups. An agent under 5% quota is skipped and a plain *Why* line explains each choice. A searchable per-project record shows who did what.
 - **Check the work.** Run one task in several agents in isolated Git worktrees, verify each with your own command, and apply the winner. Guards block protected paths, out-of-scope edits, failed checks and obvious secrets.
