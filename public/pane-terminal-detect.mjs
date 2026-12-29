@@ -172,9 +172,6 @@ export function detectNeedsPaneMarker(rows) {
 
 /** @type {RegExp[]} */
 export const DEFAULT_NEEDS_YOU_PATTERNS = [
-  /\[y\/n\]/i,
-  /\(y\/n\)/i,
-  /\bpress enter(?:\s+to\s+(?:continue|confirm|proceed))?/i,
   // Jackalope's model-switch question, at the start of a row (TUI bullets allowed), any agent.
   /^[^\w\n]{0,6}MODEL CHANGE:[^\n]*(?:\n[^\n]*){0,5}?\(yes\/no\)/m,
 ];
@@ -183,13 +180,21 @@ export const DEFAULT_NEEDS_YOU_PATTERNS = [
 export const AGENT_NEEDS_YOU_PATTERNS = {
   claude: [
     /do you want to proceed\?/i,
+    /do you want to make this edit\?/i,
     /do you trust the files in this folder\?/i,
     /is this a project you created or one you trust\?/i,
   ],
   'claude-code': [
     /do you want to proceed\?/i,
+    /do you want to make this edit\?/i,
     /do you trust the files in this folder\?/i,
     /is this a project you created or one you trust\?/i,
+  ],
+  grok: [
+    /allow this (?:edit|change|command|action|call)\?/i,
+    /approve this (?:edit|change|command|action|call)\?/i,
+    /do you want to (?:apply|allow|approve) /i,
+    /permission required/i,
   ],
   codex: [
     /would you like to (?:run the following command|make the following edits)\?/i,
@@ -259,6 +264,72 @@ export function matchesNeedsYouPrompt(text, { agent, attentionPattern = null, ag
     }
   }
   return false;
+}
+
+/**
+ * Stable id for the current needs-you episode so an answered prompt stays quiet
+ * until the question (or a working stretch) changes.
+ * @param {{ hostState?: string | null, fallbackNeedsYou?: boolean, modelChangeOpen?: boolean, tail?: string }} input
+ */
+export function attentionPromptKey({ hostState = null, fallbackNeedsYou = false, modelChangeOpen = false, tail = '' } = {}) {
+  const body = String(tail ?? '').replace(/\s+/g, ' ').trim().slice(-400);
+  if (hostState === 'blocked') return `blocked:${body}`;
+  if (modelChangeOpen) return `change:${body}`;
+  if (fallbackNeedsYou || (hostState == null && body)) return `need:${body}`;
+  return body;
+}
+
+/**
+ * Host `hc get` status.state is the main glow signal.
+ * Regex is only used when the host reports no status, or for MODEL CHANGE when done.
+ * Once on, attention stays until the user has seen it and the agent is working again, or a redraw would otherwise drop it.
+ * A new promptKey after acknowledge starts a fresh glow even if host stayed blocked.
+ * @param {{
+ *   hostState?: string | null,
+ *   fallbackNeedsYou?: boolean,
+ *   modelChangeOpen?: boolean,
+ *   processing?: boolean,
+ *   promptKey?: string,
+ *   previous?: { attention?: boolean, seen?: boolean, acknowledgedKey?: string },
+ * }} input
+ */
+export function nextAttentionState({
+  hostState = null,
+  fallbackNeedsYou = false,
+  modelChangeOpen = false,
+  processing = false,
+  promptKey = '',
+  previous = {},
+} = {}) {
+  const prev = {
+    attention: Boolean(previous.attention),
+    seen: Boolean(previous.seen),
+    acknowledgedKey: String(previous.acknowledgedKey ?? ''),
+  };
+  if (hostState === 'working' || (hostState == null && processing)) {
+    return { attention: false, seen: false, acknowledgedKey: '' };
+  }
+  const wants = hostState === 'blocked'
+    || (hostState == null && (fallbackNeedsYou || modelChangeOpen))
+    || (hostState === 'done' && modelChangeOpen);
+  const sameEpisode = Boolean(promptKey) && promptKey === prev.acknowledgedKey;
+  if (wants) {
+    if (sameEpisode) return { attention: true, seen: true, acknowledgedKey: promptKey };
+    if (prev.seen && !promptKey && !prev.acknowledgedKey) {
+      return { attention: true, seen: true, acknowledgedKey: '' };
+    }
+    return { attention: true, seen: false, acknowledgedKey: prev.acknowledgedKey };
+  }
+  if (prev.attention) return { attention: true, seen: prev.seen, acknowledgedKey: prev.acknowledgedKey };
+  return { attention: false, seen: prev.seen, acknowledgedKey: prev.acknowledgedKey };
+}
+
+/**
+ * Moving glow follows needs-you only; a red context meter must not set it.
+ * @param {{ agent?: string | null, attention?: boolean } | null | undefined} state
+ */
+export function paneNeedsAttentionGlow(state) {
+  return Boolean(state?.agent && state.attention);
 }
 
 export const DEFAULT_STALL_THRESHOLD_MS = 90_000;

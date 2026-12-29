@@ -5,6 +5,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Terminal glow now follows the host when an agent is waiting for you, stays through redraws until you click or type or the agent works again, and no longer lights up for a red context meter or a stray "(y/n)". After you answer, that same question stays quiet until a new one appears; wrapped MODEL CHANGE prompts still light up.
 - **Reopen recent agents** now fills the panes you already have instead of adding more. Each agent goes back to its own pane and picks up its saved conversation; new tabs are added only when there are not enough panes.
 
 ### Added

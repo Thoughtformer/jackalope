@@ -8,6 +8,8 @@ import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCand
 import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
 import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt, matchesNeedsYouPrompt, modelChangeStillOpen, resolvePaneAgent, stallDecision, stripModelChangePrompt,
   isAgentProcessing,
+  attentionPromptKey,
+  nextAttentionState,
   nextOutputStreak,
   shouldAlertNeedsYou,
 } from './pane-terminal-detect.mjs';
@@ -57,7 +59,7 @@ function isLostContactError(error) {
  *   agentLabels: Record<string, string>,
  *   agentBanners: Record<string, RegExp>,
  *   agentNeedsYouPatterns?: Record<string, RegExp[]>,
- *   attentionPattern: RegExp,
+   *   attentionPattern?: RegExp | null,
  *   processingPattern: RegExp,
  *   focusTab: (pane: any, focusInput?: boolean) => void,
  *   startShell: (rangeId: string, resume: any, size: any, options?: any) => Promise<any>,
@@ -95,7 +97,7 @@ export function mountTerminalPane({
   agentLabels,
   agentBanners,
   agentNeedsYouPatterns = {},
-  attentionPattern,
+  attentionPattern = null,
   processingPattern,
   focusTab,
   startShell,
@@ -211,6 +213,13 @@ export function mountTerminalPane({
     if (!state || state.seen || !(state.attention || state.contextAlert)) return;
     state.seen = true;
     state.contextAlert = false;
+    if (terminal) {
+      state.acknowledgedKey = attentionPromptKey({
+        hostState: state.hostStatus?.state ?? null,
+        fallbackNeedsYou: Boolean(state.attention),
+        tail: needsYouTail(),
+      });
+    }
     renderAgent(leaf);
     renderDogies();
   };
@@ -484,7 +493,7 @@ export function mountTerminalPane({
       leaf.context = result.context;
       const measured = terminalAgents.get(pane.session);
       if (measured) {
-        if (turnedRed) { measured.contextAlert = true; measured.seen = false; }
+        if (turnedRed) { measured.contextAlert = true; }
         else if (level !== 'red') measured.contextAlert = false;
       }
       renderAgent(leaf);
@@ -511,6 +520,7 @@ export function mountTerminalPane({
       if (!result.active) end();
       return;
     }
+    if ('hostStatus' in result) state.hostStatus = result.hostStatus ?? null;
     const now = Date.now();
     const nudgeEcho = Boolean(nudgedAt && result.lastOutputAt && result.lastOutputAt - nudgedAt <= 500);
     if (result.lastOutputAt && result.lastOutputAt > lastSeenOutputAt && !nudgeEcho) {
@@ -683,6 +693,12 @@ export function mountTerminalPane({
           }
           if (state.attention) {
             state.attention = false;
+            state.seen = true;
+            state.acknowledgedKey = attentionPromptKey({
+              hostState: state.hostStatus?.state ?? null,
+              fallbackNeedsYou: true,
+              tail: clearedPrompt,
+            });
             onNeedsYouEvent?.('answered', state.agent, pane.terminalName || agentLabels[state.agent] || 'Terminal');
           }
         }
@@ -709,7 +725,7 @@ export function mountTerminalPane({
     return rows.join('\n').trimEnd().split('\n').slice(-5).join('\n');
   }
   function needsYouTail(rows = visibleRows()) {
-    return rows.join('\n').trimEnd().split('\n').slice(-15).join('\n');
+    return rows.join('\n').trimEnd().split('\n').slice(-6).join('\n');
   }
   /** @param {string | undefined} agent */
   function setAgent(agent) {
@@ -789,38 +805,55 @@ export function mountTerminalPane({
 
     const fullScreenTail = needsYouTail(rows);
     const agentPatterns = state?.agent ? (agentNeedsYouPatterns[state.agent] ?? []) : [];
-    let needsYou = Boolean(state?.agent) && matchesNeedsYouPrompt(fullScreenTail, {
+    let fallbackNeedsYou = Boolean(state?.agent) && matchesNeedsYouPrompt(fullScreenTail, {
       agent: state?.agent,
       attentionPattern,
       agentPatterns,
     });
     const openChange = extractModelChangePrompt(fullScreenTail);
-    if (needsYou && openChange && !modelChangeStillOpen(fullScreenTail, answeredModelChange)) {
+    const changeOpen = Boolean(openChange && modelChangeStillOpen(fullScreenTail, answeredModelChange));
+    if (fallbackNeedsYou && openChange && !changeOpen) {
       const withoutChange = stripModelChangePrompt(fullScreenTail);
-      needsYou = matchesNeedsYouPrompt(withoutChange, {
+      fallbackNeedsYou = matchesNeedsYouPrompt(withoutChange, {
         agent: state?.agent,
         attentionPattern,
         agentPatterns,
       });
     }
-    if (openChange && modelChangeStillOpen(fullScreenTail, answeredModelChange)) answeredModelChange = '';
+    if (changeOpen) answeredModelChange = '';
     if (state) {
-      if (needsYou) {
-        if (fullScreenTail !== clearedPrompt) {
-          const wasAttention = state.attention;
-          state.attention = true;
-          if (!wasAttention) state.seen = false;
-          if (!wasAttention && shouldAlertNeedsYou({ now: Date.now(), alertedAt: state.alertedAt ?? 0, lastInputAt: state.lastInputAt ?? 0 })) {
-            state.alertedAt = Date.now();
-            notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
-            onTerminalAlert?.('attention', pane.session, pane.id);
-            onNeedsYouEvent?.('shown', state.agent, pane.terminalName || agentLabels[state.agent] || 'Terminal');
-          }
+      const hostState = state.hostStatus?.state ?? null;
+      const promptKey = attentionPromptKey({
+        hostState,
+        fallbackNeedsYou,
+        modelChangeOpen: changeOpen,
+        tail: fullScreenTail,
+      });
+      const next = nextAttentionState({
+        hostState,
+        fallbackNeedsYou: fallbackNeedsYou && fullScreenTail !== clearedPrompt,
+        modelChangeOpen: changeOpen && fullScreenTail !== clearedPrompt,
+        processing: Boolean(state.agent) && isAgentProcessing({
+          now: Date.now(),
+          streak: outputStreak,
+          indicator: processingPattern.test(fullScreenTail),
+        }),
+        promptKey,
+        previous: { attention: state.attention, seen: state.seen, acknowledgedKey: state.acknowledgedKey },
+      });
+      const wasAttention = state.attention;
+      state.attention = next.attention;
+      state.seen = next.seen;
+      state.acknowledgedKey = next.acknowledgedKey;
+      if (next.attention && fullScreenTail !== clearedPrompt) {
+        if (!wasAttention && shouldAlertNeedsYou({ now: Date.now(), alertedAt: state.alertedAt ?? 0, lastInputAt: state.lastInputAt ?? 0 })) {
+          state.alertedAt = Date.now();
+          notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
+          onTerminalAlert?.('attention', pane.session, pane.id);
+          onNeedsYouEvent?.('shown', state.agent, pane.terminalName || agentLabels[state.agent] || 'Terminal');
         }
-      } else {
-        clearedPrompt = '';
-        if (state.attention) state.attention = false;
       }
+      if (!next.attention) clearedPrompt = '';
     }
   };
   leaf.find = {

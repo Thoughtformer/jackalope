@@ -83,6 +83,33 @@ export function sessionLog(trackResume = false) {
   };
 }
 
+/** @param {any} record */
+export function parseHostStatus(record) {
+  const raw = record && typeof record === 'object' ? record.status : null;
+  if (!raw || typeof raw !== 'object') return null;
+  const state = typeof raw.state === 'string' ? raw.state.toLowerCase() : '';
+  if (!['blocked', 'working', 'done', 'idle', 'error'].includes(state)) return null;
+  return { state, kind: typeof raw.kind === 'string' ? raw.kind : null };
+}
+
+const HOST_STATUS_TTL_MS = 1000;
+
+/** Cached `hc get` status.state for herdr sessions. Refresh is throttled. */
+export function refreshHostStatus(session, { call = callHerdr, now = Date.now() } = {}) {
+  if (session?.transport !== 'herdr' || typeof session.address !== 'string') return session?.hostStatus ?? null;
+  if (!session.hostStatusPending && (!session.hostStatusAt || now - session.hostStatusAt >= HOST_STATUS_TTL_MS)) {
+    session.hostStatusPending = true;
+    call(['get', '--json', session.address]).then((record) => {
+      session.hostStatus = parseHostStatus(record);
+      session.hostStatusAt = Date.now();
+    }).catch(() => {
+      session.hostStatus = null;
+      session.hostStatusAt = Date.now();
+    }).finally(() => { session.hostStatusPending = false; });
+  }
+  return session.hostStatus ?? null;
+}
+
 export function terminalState(session) {
   if (!session.active) return 'done';
   if (!session.lastInputAt) return 'idle';
@@ -182,7 +209,7 @@ export async function attachHerdrSession({ name, address, target, log, cols, row
   const identity = Number.isSafeInteger(shellPid) ? shellIdentity(shellPid) :
     callHerdr(['get', '--json', address]).then((record) =>
       record.name === name ? shellIdentity(record.shell_pid ?? record.pid) : null).catch(() => null);
-  const session = { transport: 'herdr', format: 'ansi', active: true, identity, log, name, adopted, labels: target.labels ?? {}, shellPid: Number.isSafeInteger(shellPid) ? shellPid : undefined };
+  const session = { transport: 'herdr', format: 'ansi', active: true, identity, log, name, address, adopted, labels: target.labels ?? {}, shellPid: Number.isSafeInteger(shellPid) ? shellPid : undefined };
   let channel;
   function accept(message) {
     if (channel === undefined) {
