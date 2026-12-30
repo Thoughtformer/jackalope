@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { sessionFeed } from './session-feed.mjs';
-import { resolveAgyConversation } from './session-conversation.mjs';
+import { resolveAgyConversation, resolveRecordConversation } from './session-conversation.mjs';
 import { existsSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { CONTEXT_AGENTS, CONTEXT_FILE_ENV, contextLaunchArgs, inspectGrokStatusLine, readCodexContext, readContextSnapshot, setGrokStatusLine } from './context-usage.mjs';
+import { CONTEXT_AGENTS, CONTEXT_FILE_ENV, contextLaunchArgs, inspectGrokStatusLine, readCodexContext, readContextSnapshot, setGrokStatusLine, writeContextSnapshot } from './context-usage.mjs';
 import { appendPathEnv, ensureCliShim, powershellTerminalBootstrap, prependPathEnv } from './cli-shim.mjs';
+import { museImageTui, writeMuseTheme } from './muse-images.mjs';
+import { readMuseName } from './muse-name.mjs';
 import { knownAgentBinDirectories } from './providers.mjs';
 import { isAutoApproveAvailable, isValidConversationId, loadTrustedRegistry } from './agent-registry.mjs';
 import { appendActivity } from './activity-record.mjs';
@@ -31,10 +33,15 @@ export function createTerminalActions(context) {
     return context;
   }
   function trackCodexInput(session, text) {
-    if (session.contextAgent !== 'codex') return;
+    const grok = session.contextAgent === 'grok' && Boolean(session.contextFile);
+    if (session.contextAgent !== 'codex' && !grok) return;
     for (const char of text) {
       if (char === '\r' || char === '\n') {
-        if (session.contextInput === '/new') {
+        // Grok sends no status after /new until the next reply, so the old number is cleared here.
+        if (grok && ['/new', '/clear'].includes(session.contextInput)) {
+          writeContextSnapshot(session.contextFile, { context_window: { current_usage: null } });
+          session.context = null;
+        } else if (!grok && session.contextInput === '/new') {
           session.conversation = null;
           session.captureTracker = { strategy: 'codex-jsonl', preExisting: new Set(listCapturedConversationIds('codex-jsonl', session.projectRoot, 0)) };
           session.ownerMiss = null;
@@ -65,7 +72,7 @@ export function createTerminalActions(context) {
     };
   }
   return {
-    'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28, agent, terminalName, approvalMode, paneId, conversationId, resumeConversation = false }) => {
+    'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28, agent, terminalName, approvalMode, paneId, conversationId, resumeConversation = false, dot = false }) => {
       validateTerminalSize(cols, rows);
       if (resume !== undefined && (typeof resume !== 'string' || resume.length > 4096 || !agentRegistry.matchesResume(resume))) throw fault(400, 'Invalid resume command.');
       if (conversationId !== undefined && conversationId !== null && resumeConversation !== true) {
@@ -103,7 +110,9 @@ export function createTerminalActions(context) {
 
       let initialConversation = null;
       let captureTracker = null;
-      if (manifest?.session) {
+      // A dot's conversation lives with OpenAI, so there is no Codex session to capture or brief.
+      const isDot = dot === true && manifest?.binary === 'codex';
+      if (manifest?.session && !isDot) {
         if (isResuming) {
           initialConversation = { agentId: manifest.id, id: conversationId, approvalMode: effectiveMode };
         } else if (manifest.session.strategy === 'assign') {
@@ -132,7 +141,7 @@ export function createTerminalActions(context) {
         : windows ? `$env:${CONTEXT_FILE_ENV}='${contextFile.replaceAll("'", "''")}'; ` : `${CONTEXT_FILE_ENV}='${contextFile.replaceAll("'", `'\\''`)}' `;
       const launchLine = manifest
         ? contextPrefix + buildAgentLaunchLine(manifest, effectiveMode, {
-          extraArgs: contextArgs,
+          extraArgs: isDot ? ['--enable', 'tui_dots'] : contextArgs,
           conversationId: initialConversation?.id ?? null,
           resumeConversation: isResuming,
         })
@@ -152,7 +161,7 @@ export function createTerminalActions(context) {
       const shell = windows ? 'pwsh.exe' : posixShell;
       const args = windows ? ['-NoLogo', '-NoProfile'] : [];
       const interactiveArgs = windows
-        ? [...args, '-NoExit', '-Command', powershellTerminalBootstrap(shim.shimDir, { basePath: currentPath, disablePredictions: predictions === false })]
+        ? [...args, '-NoExit', '-Command', powershellTerminalBootstrap(shim.shimDir, { basePath: currentPath, disablePredictions: predictions === false, museTuiDir: museImageTui() })]
         : args;
       const herdrShell = !windows && existsSync('/usr/bin/env') ? '/usr/bin/env' : shell;
       const herdrArgs = !windows && herdrShell === '/usr/bin/env'
@@ -162,7 +171,7 @@ export function createTerminalActions(context) {
       const starting = (async () => {
         const session = startTerminal
           ? await startTerminal({ cwd: folder.path, shell, args: interactiveArgs, env: terminalEnv, shimDir: shim.shimDir, log, cols, rows, terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode })
-          : await startHerdrTerminal(folder.path, herdrShell, herdrArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode }).catch(() =>
+          : await startHerdrTerminal(folder.path, herdrShell, herdrArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode, dot: isDot }).catch(() =>
             startPipeTerminal(folder.path, shell, args, log, terminalEnv));
         if (resolvedName && session.transport === 'herdr') resolvedName = session.name;
         const id = randomUUID();
@@ -170,6 +179,7 @@ export function createTerminalActions(context) {
           id,
           rangeId,
           paneId: safePaneId,
+          dot: isDot,
           projectRoot: folder.path,
           path: folder.display,
           shell,
@@ -190,7 +200,7 @@ export function createTerminalActions(context) {
         if (manifest && !isClosing() && session.active) {
           prepareTeamFiles(folder.path);
           session.input(`${launchLine}\r`);
-          if (!isResuming) {
+          if (!isResuming && !isDot) {
             try { sendRoleToSession(session); } catch {}
           } else {
             session.profileVersion = profileVersion(folder.path);
@@ -228,7 +238,7 @@ export function createTerminalActions(context) {
     },
 
     // Reattach a pane to a terminal that outlived the window that started it (crash or force-quit).
-    'tool.terminalAdopt': async ({ rangeId, terminalRef, cols = 100, rows = 28 }) => {
+    'tool.terminalAdopt': async ({ rangeId, terminalRef, dot, cols = 100, rows = 28 }) => {
       validateTerminalSize(cols, rows);
       const root = rangeRoot(rangeId);
       if ([...sessions.values()].some((s) => s.active && s.name === terminalRef)) throw fault(409, 'This terminal is already open.');
@@ -244,6 +254,7 @@ export function createTerminalActions(context) {
         const id = randomUUID();
         sessions.set(id, Object.assign(session, {
           id, rangeId, projectRoot: root, path: '', shell: record.argv?.[0] ?? (windows ? 'pwsh.exe' : '/bin/sh'),
+          dot: session.labels?.jk_dot === '1' || dot === true,
           agent, terminalName: undefined, approvalMode, contextAgent: CONTEXT_AGENTS.has(manifest?.binary) && agent ? manifest.binary : undefined, lastInputAt: 0, profileVersion: profileVersion(root),
         }));
         try {
@@ -259,6 +270,8 @@ export function createTerminalActions(context) {
       finally { pendingTerminals.delete(starting); }
     },
 
+    'tool.museTheme': ({ colors }) => writeMuseTheme(colors),
+    'tool.museName': async () => ({ name: await readMuseName() }),
     'tool.contextGrok': ({ on }) => setGrokStatusLine(on === true, cliNodePath ? { nodePath: cliNodePath } : {}),
 
     'tool.terminalList': () => [...sessions.values()].map((session) =>
@@ -273,20 +286,30 @@ export function createTerminalActions(context) {
       const session = item(sessions, id, 'Terminal');
       const agent = session.contextAgent ?? session.agent;
       let conversation = resolveSessionConversation(session, { throttled: true });
+      if (['muse', 'gemini', 'gemini-cli'].includes(agent)) {
+        // The live-process check starts PowerShell and blocks the server, so reuse its answer for a while.
+        if (session.recordMatch?.agent !== agent || Date.now() - session.recordMatch.at > (session.recordMatch.value ? 60_000 : 30_000)) {
+          const value = resolveRecordConversation({ agent, projectRoot: session.projectRoot, shellPid: session.shellPid, ...(context.homeDir ? { home: context.homeDir } : {}) });
+          session.recordMatch = { agent, value, at: Date.now() };
+        }
+        conversation = session.recordMatch.value;
+      }
       if (!conversation?.id && (agent === 'agy' || agent === 'antigravity')) {
-        const agyId = resolveAgyConversation({
-          projectRoot: session.projectRoot,
-          shellPid: session.shellPid,
-          ...(context.homeDir ? { home: context.homeDir } : {}),
-        });
-        if (agyId) conversation = { agentId: 'agy', id: agyId };
+        if (session.agyMatch === undefined || Date.now() - session.agyMatch.at > 30_000) {
+          const id = resolveAgyConversation({ projectRoot: session.projectRoot, shellPid: session.shellPid, since: session.startedAt ?? Date.now() - 86_400_000, ...(context.homeDir ? { home: context.homeDir } : {}) });
+          session.agyMatch = { id, at: Date.now() };
+        }
+        if (session.agyMatch.id) conversation = { agentId: 'agy', id: session.agyMatch.id };
       }
       const bullets = sessionFeed(agent, conversation?.id, {
         ...(context.homeDir ? { home: context.homeDir } : {}),
         workspace: session.projectRoot,
+        recordFile: conversation?.file,
       });
       const reason = bullets.length ? null
+        : agent === 'aider' ? 'Aider chat history is unavailable or could not be read.'
         : /muse/i.test(agent ?? '') ? 'No session record is available for this agent yet.'
+        : (agent === 'gemini' || agent === 'gemini-cli') ? 'Gemini session record is unavailable or could not be read.'
         : (agent === 'agy' || agent === 'antigravity') && !conversation?.id
           ? 'Antigravity conversation is only attached when the workspace and live process both match.'
           : agent === 'grok' && conversation?.id ? 'Grok session format could not be decoded.'

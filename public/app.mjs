@@ -4,6 +4,7 @@ import { createAgentOnboardingUi } from './app-onboarding-ui.mjs';
 import { createAppSetup } from './app-setup.mjs';
 import { createAppAbout } from './app-about.mjs';
 import { createWorkbenchUi } from './pane-files.mjs';
+import { startMuseThemeSync } from './muse-theme.mjs';
 import { createWorkbenchPanes, defaultLogoChroma, logoChromaValue, setLogoChroma, startVersionHistory, syncTerminalTheme, versionHistoryMessage } from './ui-tools.mjs';
 import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
@@ -1427,6 +1428,7 @@ for (const [heading, names] of [
   preferencesForm.append(section);
 }
 let appearanceLoaded = false;
+startMuseThemeSync(post);
 const themeEditor = createThemeEditor({ item, button, pick, post, tell, defaultLogoChroma, setLogoChroma, syncTerminalTheme });
 let earlySplashSkip = false;
 const onEarlySplashInput = () => { earlySplashSkip = true; };

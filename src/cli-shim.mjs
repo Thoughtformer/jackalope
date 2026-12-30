@@ -146,8 +146,10 @@ export function appendPathEnv(env = process.env, extraDirs = [], { platform = pr
   return out;
 }
 
-export function powershellTerminalBootstrap(shimDir, { basePath = '', disablePredictions = false } = {}) {
+export function powershellTerminalBootstrap(shimDir, { basePath = '', disablePredictions = false, museTuiDir = null } = {}) {
   const parts = [];
+  // Jackalope's panes draw sixel. Left to itself Muse picks coarse text blocks there.
+  if (museTuiDir) parts.push(`$env:MUSE_CLI_TUI_DIR='${museTuiDir.replaceAll("'", "''")}'`, "$env:OPENTUI_IMAGE_PROTOCOL='sixel'");
   const mergedInput = [shimDir, basePath].filter(Boolean).join(';');
   if (mergedInput) {
     const b64 = Buffer.from(mergedInput.slice(0, 12000), 'utf8').toString('base64');

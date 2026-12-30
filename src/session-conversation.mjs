@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -26,6 +27,7 @@ export function resolveAgyConversation({
   shellPid,
   home = homedir(),
   verifyLiveProcess,
+  since,
 } = {}) {
   if (typeof projectRoot !== 'string' || !projectRoot) return null;
   if (!Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
@@ -36,6 +38,8 @@ export function resolveAgyConversation({
     shellPid: pid,
     lockPath: join(home, '.gemini', 'antigravity-cli', 'conversations', `${conversationId}.db`),
   }));
+  // Each live check blocks the server for over a second: skip files untouched since the pane opened.
+  const stale = (id) => since > 0 && !(statSync(join(home, '.gemini', 'antigravity-cli', 'conversations', `${id}.db`), { throwIfNoEntry: false })?.mtimeMs >= since - 15000);
   let db;
   try {
     db = new DatabaseSync(indexPath, { readOnly: true });
@@ -43,7 +47,7 @@ export function resolveAgyConversation({
     const matches = [];
     for (const row of rows) {
       const id = row.conversation_id;
-      if (!isValidConversationId(id) || !workspaceMatches(row.workspace_uris, projectRoot)) continue;
+      if (!isValidConversationId(id) || !workspaceMatches(row.workspace_uris, projectRoot) || stale(id)) continue;
       if (verify({ conversationId: id, shellPid }) !== true) continue;
       matches.push(id);
       if (matches.length > 1) return null;
@@ -54,4 +58,45 @@ export function resolveAgyConversation({
   } finally {
     try { db?.close(); } catch {}
   }
+}
+
+// Never associate a record with a pane unless its live process holds that file.
+export function resolveRecordConversation({ agent, projectRoot, shellPid, home = homedir(), verifyLiveProcess } = {}) {
+  if (!projectRoot || !Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
+  if (!verifyLiveProcess && !pidAlive(shellPid)) return null;
+  const verify = verifyLiveProcess ?? (({ file }) => verifyCodexLockOwner({ shellPid, lockPath: file }));
+  const matches = [];
+  const samePath = (a, b) => resolve(a.replace(/^\\\\\?\\/, '')).toLowerCase() === resolve(b).toLowerCase();
+  let db;
+  try {
+    if (agent === 'muse') {
+      db = new DatabaseSync(join(home, '.local', 'share', 'muse', 'session-index.db'), { readOnly: true });
+      for (const row of db.prepare('SELECT session_id, workspace_root, session_log_path FROM sessions').all()) {
+        if (isValidConversationId(row.session_id) && typeof row.workspace_root === 'string' && typeof row.session_log_path === 'string' && samePath(row.workspace_root, projectRoot) && verify({ file: row.session_log_path, conversationId: row.session_id, shellPid }) === true) {
+          matches.push({ id: row.session_id, file: row.session_log_path });
+        }
+      }
+    } else if (agent === 'gemini' || agent === 'gemini-cli') {
+      const tmp = join(home, '.gemini', 'tmp');
+      let slug;
+      try {
+        const projects = JSON.parse(readFileSync(join(home, '.gemini', 'projects.json'), 'utf8')).projects;
+        slug = Object.entries(projects).find(([root]) => samePath(root, projectRoot))?.[1];
+      } catch {}
+      const hash = createHash('sha256').update(resolve(projectRoot)).digest('hex');
+      for (const dir of new Set([hash, slug].filter((v) => typeof v === 'string' && /^[a-zA-Z0-9_-]+$/.test(v)))) {
+        const chats = join(tmp, dir, 'chats');
+        let names;
+        try { names = readdirSync(chats); } catch { continue; }
+        for (const name of names) {
+          if (!/^session-.*\.json$/.test(name)) continue;
+          const file = join(chats, name);
+          if (verify({ file, shellPid }) !== true) continue;
+          const record = JSON.parse(readFileSync(file, 'utf8'));
+          if (isValidConversationId(record.sessionId) && record.projectHash === hash) matches.push({ id: record.sessionId, file });
+        }
+      }
+    }
+  } catch { return null; } finally { try { db?.close(); } catch {} }
+  return matches.length === 1 ? matches[0] : null;
 }

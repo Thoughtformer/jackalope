@@ -6,10 +6,19 @@ import path from 'node:path';
 import {
   detectCommandAgentHint,
   detectNeedsPaneMarker,
+  liveRows,
   resolvePaneAgent,
 } from '../public/pane-terminal-detect.mjs';
 import { createWorkbench } from '../src/workbench.mjs';
 import { removeTempSync } from './remove-temp.mjs';
+
+test('liveRows ignores scrollback and bounds the scan to 40 live rows', () => {
+  const active = { viewportY: 0, baseY: 100, getLine: i => ({ translateToString: () => String(i) }) };
+  const rows = liveRows({ rows: 60, buffer: { active } });
+  assert.equal(rows.length, 40);
+  assert.equal(rows[0], '120');
+  assert.equal(rows.at(-1), '159');
+});
 
 const AGENT_BANNERS = {
   codex: /OpenAI Codex \(v\d/,

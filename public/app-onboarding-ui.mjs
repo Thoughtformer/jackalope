@@ -287,8 +287,8 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, onOpen
 
     if (entry.id === 'muse-cli') {
       detailsList.append(
-        item('li', 'Unofficial CLI. It copies the muse.ai login from Firefox. Jackalope never types or stores your password.'),
-        item('li', 'Firefox will open https://muse.ai/ so you can sign in there. If Firefox is missing, you will be asked to install it.'),
+        item('li', 'Unofficial CLI. It saves your muse.ai login cookie on this computer. Jackalope never types or stores your password.'),
+        item('li', 'Your selected browser, or your system default, will open https://muse.ai/ so you can sign in there.'),
       );
     } else if (entry.id === 'muse') {
       detailsList.append(
@@ -511,9 +511,6 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, onOpen
     if (status === 'running' && lastRunStatus.needsUser) {
       const callout = item('div', undefined, 'agent-needs-user');
       callout.append(item('p', lastRunStatus.needsUser));
-      if (lastRunStatus.needsUser.startsWith('Firefox required:')) {
-        callout.append(button('Get Firefox', () => { void post('tool.openExternal', { url: 'https://www.mozilla.org/firefox/new/' }); }));
-      }
       if (!['muse', 'muse-cli'].includes(lastRunStatus.agentId ?? activeRunEntry?.id)) {
         const signedInBtn = button("I'm signed in", () => { void confirmSignedIn(); }, { variant: 'primary' });
         signedInBtn.setAttribute('aria-label', "Confirm I'm signed in");

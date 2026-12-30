@@ -92,8 +92,9 @@ export function buildTerminalThemeFromTokens(tokens, themeId = '') {
   };
 }
 
-export function buildTerminalTheme() {
-  const css = getComputedStyle(document.documentElement);
+export function buildTerminalTheme(element = document.documentElement) {
+  // Read from the pane, so its own background color applies on top of the theme.
+  const css = getComputedStyle(element);
   /**
    * @param {string} name
    * @param {string} fallback
@@ -114,9 +115,8 @@ export function buildTerminalTheme() {
 }
 
 export function syncTerminalTheme() {
-  const theme = buildTerminalTheme();
   for (const entry of activeTerminals) {
-    entry.terminal.options.theme = theme;
+    entry.terminal.options.theme = buildTerminalTheme(entry.output);
     entry.applyAnsi();
   }
 }

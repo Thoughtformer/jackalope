@@ -5,12 +5,36 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- A display error in one terminal no longer stops updates in every pane.
+- Terminal pictures now come from the selected project, skip protected and linked files, and download with their original international filenames.
+- Reopening a Dot now works without a saved coding session. Team briefings skip Dots and terminals waiting for an answer.
+- Projects using the same pane layout now keep their own conversations when saved or closed.
+- Scrolling back no longer makes old prompts look current. Idle panes do less work, and percent signs in picture names no longer interrupt terminal updates.
+- muse.ai now shows how much of its weekly limit is used and when it resets, the same figure as its Settings page.
+- Muse Code now has its current and weekly usage read from `muse usage` once you have signed in with `muse login`.
+- **New session** on a Grok pane now clears the context meter right away, instead of showing the old percentage until Grok's next reply.
+- Installing muse.ai on Windows now also installs Bun, which its full-screen app needs. Installers also no longer fail with "Expand-Archive ... could not be loaded" when Jackalope was started from PowerShell 7.
+- The Grok Build context meter can now start on Windows. Grok could not run the old command and showed "ctx not reported".
+- The app no longer freezes while **Summary** is open on an Antigravity pane. It was re-checking every saved Antigravity conversation for the project each second.
+- muse.ai **Connect** no longer requires Firefox. It uses the browser selected in Settings, or your system default. Chrome, Edge, Brave and similar browsers open a separate sign-in window that Jackalope closes once your login is copied.
 - Muse Connect now retries the browser login, lets you cancel setup, and keeps Firefox open while you sign in.
 - Installing Muse Code or muse.ai no longer fails with “agent already exists.” Setup also no longer treats Muse Code as signed in when it is not.
 - Terminal glow now follows the host when an agent is waiting for you, stays through redraws until you click or type or the agent works again, and no longer lights up for a red context meter or a stray "(y/n)". After you answer, that same question stays quiet until a new one appears; wrapped MODEL CHANGE prompts still light up.
+- **Needs you** now shows only while an agent is really waiting for your answer. It used to stay lit after you had answered, until that agent started working again.
 - **Reopen recent agents** now fills the panes you already have instead of adding more. Each agent goes back to its own pane and picks up its saved conversation; new tabs are added only when there are not enough panes.
 
 ### Added
+- The agent list and pane headers show your dot's name instead of "Codex" in a Codex dot pane, and muse.ai shows your agent's name, for example "muse.ai (Wren)".
+- muse.ai's full-screen app now takes its colors from your Jackalope theme. A theme change applies the next time you start it.
+- **Reopen recent** and the Resume button bring a Codex dot pane back as your dot, and open the dot chat for you.
+- muse.ai now opens in its full-screen app when Jackalope launches it, instead of the plain line-by-line chat.
+- In the Summary view, a question or permission prompt is no longer cut off: the pane shows the whole terminal until you answer, then returns to the summary.
+- A pane waiting for your answer now glows even when Jackalope did not recognize which agent is in it, for example one started from a script.
+- Terminal panes can now show pictures (sixel and kitty), for example the ones a Codex dot sends. This adds the official xterm.js image add-on and allows WebAssembly on Jackalope's own page.
+- Each pane can have its own background color: right-click it and choose **Pane options > Change Pane BG Color**. It sits on top of the theme and is saved with the layout.
+- On Windows, pictures from muse.ai now show inside its full-screen app, with the download line still under each one. This applies to terminals opened by Jackalope, where they are drawn sharply. Files over 10 MB are not previewed.
+- **Summary** now words actions in plain English, for example "Ran the tests: all 12 passed" or "Looked through 4 files". Click a line to see the exact command or file. It uses fixed rules on your PC, with no AI calls; commands it does not recognize are shown as written.
+- **Live | Summary** now covers open-weight models and every supported harness: **Ollama** and **LM Studio** local models (through Codex), **Muse Code** (attached when both workspace and live process match), **Gemini CLI**, and **Aider** summarize their local session records (saying plainly if a record is unreadable); **muse.ai** (`muse-cli chat`) summarizes conversation turns locally from the pane (`Name: ...`, `Muse: ...`, and `Muse is thinking...` as `running`) without polling Meta's servers; and custom CLI agents show a cleaned-up pane summary that drops prompts, borders, and spinners.
 - **Live | Summary** toggle on every running agent terminal (including agents started by hand in a plain shell, tabs, splits, and zoomed panes): **Summary** shows a live-updating plain list of one-line bullets in plain English with a dot in each agent's colour, marks in-progress steps as `running` and updates them to done or `failed` in place when session logs report it, preserves scroll position while scrolled up, keeps the bottom rows of the same live terminal open underneath for typing and prompts, expands detail and highlights matching terminal text on click, and jumps to that spot in **Live** via right-click **Go to in session**.
 - Terminal sessions can provide a summary of prompts, actions, and messages from supported agent records, including Grok Build. An Antigravity pane is tied to a conversation only when both the workspace and a live process match.
 - **Connect** for Muse Code and muse.ai (first run and add-agent): one click installs if needed, walks you through sign-in, and opens the pane. muse.ai is unofficial and copies the Firefox login from https://muse.ai/; Muse Code uses `muse login`. Jackalope never types or stores your password.

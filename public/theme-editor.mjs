@@ -1,4 +1,5 @@
 // @ts-check
+import { repaintPaneColors } from './pane-color.mjs';
 
 /** @typedef {{ name: string, colors: Record<string, string>, logo: string }} ThemeEntry */
 
@@ -257,6 +258,7 @@ export function createThemeEditor({
     for (const key of tokenNames) document.documentElement.style.setProperty('--' + key, themeColors[key]);
     applyUsageRoles(themeColors);
     const logoReady = setLogoChroma(themeLogo);
+    repaintPaneColors();
     syncTerminalTheme();
     themeRows.replaceChildren();
     for (const [title, keys] of /** @type {Array<[string, string[]]>} */ ([['Core Shell & Chrome', tokenNames.slice(0, 6)], ['Text, Icons & Controls', tokenNames.slice(6)]])) {
@@ -283,6 +285,7 @@ export function createThemeEditor({
             document.documentElement.dataset.colorScheme = scheme;
             document.documentElement.style.colorScheme = scheme;
           }
+          repaintPaneColors();
           syncTerminalTheme();
           reset.hidden = input.value === baseline().colors[key];
           updateModified();

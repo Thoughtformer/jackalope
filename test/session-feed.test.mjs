@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -6,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { sessionFeed } from '../src/session-feed.mjs';
-import { resolveAgyConversation } from '../src/session-conversation.mjs';
+import { resolveAgyConversation, resolveRecordConversation } from '../src/session-conversation.mjs';
 import { createTerminalActions } from '../src/workbench-terminals.mjs';
 
 const id = '12345678-1234-1234-1234-123456789abc';
@@ -14,6 +15,68 @@ const put = (path, records) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, records.map((x) => JSON.stringify(x)).join('\n') + '\n');
 };
+
+test('reads Aider project history and refreshes after an append', () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'aider-feed-'));
+  try {
+    const file = join(workspace, '.aider.chat.history.md');
+    writeFileSync(file, '# aider chat started\n\n#### Fix the bug\n\nFixed it.\n');
+    assert.deepEqual(sessionFeed('aider', undefined, { workspace }).map((b) => [b.kind, b.detail]), [
+      ['prompt', 'Fix the bug'], ['message', 'Fixed it.'],
+    ]);
+    appendFileSync(file, '\n#### Explain it\n\nHere is why.\n');
+    assert.deepEqual(sessionFeed('aider', undefined, { workspace }).map((b) => b.detail),
+      ['Fix the bug', 'Fixed it.', 'Explain it', 'Here is why.']);
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
+
+test('Muse attaches only the matching live workspace and reports run states', () => {
+  const home = mkdtempSync(join(tmpdir(), 'muse-feed-'));
+  try {
+    const workspace = join(home, 'project');
+    const file = join(home, 'session.jsonl');
+    const index = join(home, '.local', 'share', 'muse', 'session-index.db');
+    mkdirSync(dirname(index), { recursive: true });
+    const db = new DatabaseSync(index);
+    db.exec('CREATE TABLE sessions (session_id TEXT, workspace_root TEXT, session_log_path TEXT)');
+    db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(id, workspace, file);
+    db.close();
+    const event = (event) => ({ payload_type: 'runtime.session', payload: { kind: 'run', event } });
+    put(file, [event({ kind: 'started', prompt: 'Inspect the file' })]);
+    const opts = { agent: 'muse', projectRoot: workspace, shellPid: 42, home };
+    assert.equal(resolveRecordConversation({ ...opts, verifyLiveProcess: () => false }), null);
+    assert.equal(resolveRecordConversation({ ...opts, projectRoot: join(home, 'other'), verifyLiveProcess: () => true }), null);
+    const match = resolveRecordConversation({ ...opts, verifyLiveProcess: ({ file: path }) => path === file });
+    assert.deepEqual(match, { id, file });
+    assert.equal(sessionFeed('muse', id, { workspace, recordFile: file })[0].state, 'running');
+    appendFileSync(file, JSON.stringify(event({ kind: 'assistant_message_committed', text: 'Inspected.' })) + '\n' + JSON.stringify(event({ kind: 'terminal', terminal: 'completed' })) + '\n');
+    const bullets = sessionFeed('muse', id, { workspace, recordFile: file });
+    assert.deepEqual(bullets.map((b) => b.state), ['done', 'done']);
+    assert.equal(bullets[1].detail, 'Inspected.');
+    appendFileSync(file, JSON.stringify(event({ kind: 'started', prompt: 'Try again' })) + '\n' + JSON.stringify(event({ kind: 'terminal', terminal: 'failed' })) + '\n');
+    assert.equal(sessionFeed('muse', id, { workspace, recordFile: file }).at(-1).state, 'failed');
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('Gemini reads project chat messages and tool outcomes', () => {
+  const home = mkdtempSync(join(tmpdir(), 'gemini-feed-'));
+  try {
+    const workspace = join(home, 'project');
+    const hash = createHash('sha256').update(workspace).digest('hex');
+    const file = join(home, '.gemini', 'tmp', hash, 'chats', 'session-one.json');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ sessionId: id, projectHash: hash, messages: [
+      { type: 'user', content: [{ text: 'Inspect the file' }] },
+      { type: 'gemini', content: 'Done.', toolCalls: [{ name: 'read_file', args: { file_path: 'a.txt' }, status: 'success', result: 'ok' }] },
+    ] }));
+    const opts = { agent: 'gemini', projectRoot: workspace, shellPid: 42, home };
+    assert.equal(resolveRecordConversation({ ...opts, verifyLiveProcess: () => false }), null);
+    assert.deepEqual(resolveRecordConversation({ ...opts, verifyLiveProcess: () => true }), { id, file });
+    const bullets = sessionFeed('gemini', id, { workspace, recordFile: file });
+    assert.deepEqual(bullets.map((b) => b.state), ['done', 'done', 'done']);
+    assert.equal(bullets[0].detail, 'Inspect the file');
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
 
 test('reads bounded synthetic session records and pairs steps in place for each supported agent', () => {
   const home = mkdtempSync(join(tmpdir(), 'session-feed-'));

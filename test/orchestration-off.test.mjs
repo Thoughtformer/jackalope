@@ -73,6 +73,64 @@ async function waitForJob(control, id, status) {
   throw new Error(`Expected job ${id} to reach ${status}, got ${control.snapshot().jobs.find((j) => j.id === id)?.status}`);
 }
 
+test('startup prompts block queued, muster and direct role delivery until answered', async (t) => {
+  const proj = tempProject();
+  const { created, startTerminal, stopAll } = makeFakeTerminalFactory();
+  const wb = createWorkbench({ root: proj.root, stateDirectory: proj.stateDir, startTerminal, roleDelivery: { delayMs: 5, maxWaitMs: 25, pollMs: 5 } });
+  t.after(async () => { stopAll(); await wb.close(); proj.cleanup(); });
+  const { id } = await wb.handle('tool.terminalStart', { agent: 'codex' });
+  const { session } = created[0];
+  session.emitOutput('Approve? [y/n]: ');
+  await delay(60);
+  assert.equal(session.inputs.length, 1);
+  assert.deepEqual((await wb.handle('tool.muster', {})).briefed, []);
+  await assert.rejects(wb.handle('tool.roleSend', { sessionId: id, role: 'builder' }), /Answer the terminal prompt/);
+  assert.equal(session.inputs.length, 1);
+  session.emitOutput('\nReady');
+  assert.equal((await wb.handle('tool.muster', {})).briefed.length, 1);
+  assert.equal(session.inputs.length, 2);
+});
+
+test('Dot terminals are excluded from team status, muster, sync and direct briefing', async (t) => {
+  const proj = tempProject();
+  const { created, startTerminal, stopAll } = makeFakeTerminalFactory();
+  const wb = createWorkbench({ root: proj.root, stateDirectory: proj.stateDir, startTerminal });
+  t.after(async () => { stopAll(); await wb.close(); proj.cleanup(); });
+  const { id } = await wb.handle('tool.terminalStart', { agent: 'codex', dot: true });
+  const { session } = created[0];
+  assert.match(session.inputs[0], /tui_dots/);
+  assert.equal((await wb.handle('tool.teamGet', {})).roles.builder.pane, null);
+  assert.deepEqual((await wb.handle('tool.muster', {})).briefed, []);
+  await assert.rejects(wb.handle('tool.roleSend', { sessionId: id, role: 'builder' }), /Dot/);
+  session.profileVersion = null;
+  assert.equal((await wb.handle('tool.teamSync', {})).panesUpdated, 0);
+  assert.equal(session.inputs.length, 1);
+  await wb.handle('tool.terminalAgent', { id, agent: 'codex', dot: false });
+  assert.equal((await wb.handle('tool.teamSync', {})).panesUpdated, 1);
+  await wb.handle('tool.terminalAgent', { id, agent: 'codex', dot: true });
+  assert.deepEqual((await wb.handle('tool.muster', {})).briefed, []);
+});
+
+test('same pane ID in two ranges keeps conversation capture and layout saves separate', async (t) => {
+  const proj = tempProject(false);
+  const { startTerminal, stopAll } = makeFakeTerminalFactory();
+  const wb = createWorkbench({ root: proj.root, stateDirectory: proj.stateDir, startTerminal });
+  t.after(async () => { stopAll(); await wb.close(); proj.cleanup(); });
+  const paneId = randomUUID();
+  const ranges = [randomUUID(), randomUUID()].map(id => ({
+    id, layout: { id: randomUUID(), active: paneId, tabs: [{ id: paneId, kind: 'terminal' }] },
+  }));
+  for (const { id } of ranges) await wb.handle('tool.rangeSave', { id, root: proj.root });
+  const save = () => wb.handle('state.save', { state: { activeRange: ranges[0].id, ranges } });
+  const read = async () => (await wb.handle('state.load')).ranges.map(r => r.layout.tabs[0].conversation?.id);
+  await save();
+  const first = await wb.handle('tool.terminalStart', { agent: 'claude', paneId, rangeId: ranges[0].id });
+  assert.deepEqual(await read(), [first.conversation.id, undefined]);
+  const second = await wb.handle('tool.terminalStart', { agent: 'claude', paneId, rangeId: ranges[1].id });
+  await save();
+  assert.deepEqual(await read(), [first.conversation.id, second.conversation.id]);
+});
+
 test('1. queued role preamble is not typed if orchestration is turned Off before delivery', async (t) => {
   const proj = tempProject(true);
   const { created, startTerminal, stopAll } = makeFakeTerminalFactory();

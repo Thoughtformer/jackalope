@@ -1,5 +1,6 @@
 // @ts-check
 
+import { recentKey } from './agent-name.mjs';
 /**
  * @typedef {Object} PaneNode
  * @property {string} [id]
@@ -216,6 +217,7 @@ export function cloneCleanLayout(node) {
     if (item.collapsed) next.collapsed = true;
     if (item.previousRatio !== undefined) next.previousRatio = item.previousRatio;
     if (item.linkGroup) next.linkGroup = remapLink(item.linkGroup);
+    if (item.bg) next.bg = item.bg;
     if (item.kind === 'terminal' && typeof item.label === 'string' && item.label.trim()) next.label = item.label.trim();
     if (item.kind === 'chat') {
       const slots = Number.isInteger(item.slotCount) && /** @type {number} */ (item.slotCount) > 0
@@ -317,7 +319,7 @@ export function assignAgentTerminalsToPlaceholders(root, agentsToOpen, { activeP
 
   // Every agent's own pane is claimed before anyone else can take a blank one.
   const own = agentsToOpen.map((agent) => {
-    const mine = stopped.filter((pane) => pane.id && !claimed.has(pane.id) && (pane.conversation?.agentId ?? pane.startedAgent) === agent.id);
+    const mine = stopped.filter((pane) => pane.id && !claimed.has(pane.id) && recentKey(pane.conversation?.agentId ?? pane.startedAgent, pane) === agent.id);
     const pane = mine.find((entry) => entry.conversation?.id) ?? mine[0];
     if (pane?.id) claimed.add(pane.id);
     return pane;

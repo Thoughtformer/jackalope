@@ -117,7 +117,7 @@ export function extractImagePaths(text) {
   for (const pattern of patterns) {
     for (const match of clean.matchAll(pattern)) {
       const candidate = (match[1] ?? match[0]).trim();
-      if (candidate) found.push(candidate);
+      if (candidate && candidate.isWellFormed()) found.push(candidate);
     }
   }
   return found;

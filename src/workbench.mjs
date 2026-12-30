@@ -336,12 +336,12 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     let state;
     try { state = readSaved(layoutFile, null); } catch { return; }
     if (!state || !Array.isArray(state.ranges)) return;
-    const byPane = new Map(list.map((s) => [s.paneId, s]));
+    const byPane = new Map(list.map((s) => [`${s.rangeId}:${s.paneId}`, s]));
     let changed = false;
     for (const range of state.ranges) {
       visitLayoutPanes(range.layout, (pane) => {
-        if (pane.kind !== 'terminal' || !byPane.has(pane.id)) return;
-        const s = byPane.get(pane.id);
+        const s = byPane.get(`${range.id}:${pane.id}`);
+        if (pane.kind !== 'terminal' || !s) return;
         if (pane.conversation?.id !== s.conversation.id || pane.conversation?.agentId !== s.conversation.agentId) {
           pane.conversation = { ...s.conversation };
           if (s.agent) pane.startedAgent = s.agent;
@@ -512,7 +512,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     const pollMs = opts.pollMs ?? roleDelivery?.pollMs ?? 500;
     const started = Date.now();
     const tick = () => {
-      if (closing || !session.active) return;
+      if (closing || !session.active || session.dot) return;
       if ((session.projectRoot && !isOrchestrationEnabled(session.projectRoot)) || terminalState(session) === 'blocked') {
         session.profileVersion = null;
         return;
@@ -551,7 +551,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     const version = profileVersion(root);
     let sent = 0;
     for (const session of sessions.values()) {
-      if (!session.active || session.projectRoot !== root || !session.agent) continue;
+      if (!session.active || session.projectRoot !== root || !session.agent || session.dot) continue;
       if (session.profileVersion === version) continue;
       if (isOrchestrationEnabled(root) && terminalState(session) === 'blocked') continue;
       if (sendRoleToSession(session, { update: true, wait: false })) sent += 1;
@@ -754,15 +754,15 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       const activeByPane = new Map(
         [...sessions.values()]
           .filter((s) => s.active && s.paneId && s.conversation?.id)
-          .map((s) => [s.paneId, s]),
+          .map((s) => [`${s.rangeId}:${s.paneId}`, s]),
       );
       const ranges = state.ranges.map(({ id, layout }) => {
         const range = registeredRanges.get(id);
         if (!range) throw fault(404, 'Unknown Range.');
         const shaped = paneShape(layout);
         visitLayoutPanes(shaped, (pane) => {
-          if (pane.kind === 'terminal' && !pane.conversation && activeByPane.has(pane.id)) {
-            const live = activeByPane.get(pane.id);
+          const live = activeByPane.get(`${id}:${pane.id}`);
+          if (pane.kind === 'terminal' && !pane.conversation && live) {
             pane.conversation = { ...live.conversation };
             if (live.agent && !pane.startedAgent) pane.startedAgent = live.agent;
           }
@@ -878,13 +878,14 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       registeredRanges.delete(id);
       return { removed: true };
     },
-    'tool.terminalAgent': ({ id, agent }) => {
+    'tool.terminalAgent': ({ id, agent, dot }) => {
       if (agent !== null && !Object.hasOwn(agentExit, agent)) throw fault(400, 'Unknown agent.');
       const session = item(sessions, id, 'Terminal');
       if (session.active && session.agent && agent !== null && session.agent !== agent) {
         throw fault(409, `Terminal session is already locked to agent "${session.agent}". Clear it first before switching.`);
       }
       session.agent = agent ?? undefined;
+      if (agent !== 'codex' || typeof dot === 'boolean') session.dot = agent === 'codex' && dot === true;
       return { detected: true };
     },
     'tool.terminalAgents': ({ rangeId }) => {
@@ -1017,6 +1018,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
   };
 
   return {
+    rangeRoot,
     terminalHandoff({ sessionId, rangeId, providerId, skipVersionHistory }) {
       const session = item(sessions, sessionId, 'Terminal');
       const provider = session.agent === 'agy' ? 'gemini' : session.agent === 'gemini' ? 'gemini-cli' : session.agent;

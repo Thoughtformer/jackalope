@@ -84,7 +84,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     detectedLabels = agentRegistry.labels;
   }
 
-  const { onboardingRuns, getActiveInstallLock, getActiveConnectLock, listActiveOnboardingLocks, detectBinaryVersion, startOnboardingRun, agentCapabilities } = createOnboardRun({ adapters, clock, stateDirectory, openSignInTerminal, reloadAgentsAndAllocation, refresh, get closing() { return closing; }, get discoveredProviders() { return discoveredProviders; }, get agentRegistry() { return agentRegistry; } });
+  const { onboardingRuns, getActiveInstallLock, getActiveConnectLock, listActiveOnboardingLocks, detectBinaryVersion, startOnboardingRun, agentCapabilities } = createOnboardRun({ browserPreference: () => state().preferences.chatBrowser, adapters, clock, stateDirectory, openSignInTerminal, reloadAgentsAndAllocation, refresh, get closing() { return closing; }, get discoveredProviders() { return discoveredProviders; }, get agentRegistry() { return agentRegistry; } });
 
   const raceManager = createRaceManager({
     root,

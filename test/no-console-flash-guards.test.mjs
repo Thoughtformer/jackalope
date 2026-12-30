@@ -28,6 +28,12 @@ const WINDOWS_HIDE_EXCEPTIONS = [
     match: /spawn\(binary, \[url\], \{ detached: true/,
     reason: 'Opens Firefox for the muse.ai sign-in; a GUI program whose window the user needs.',
   },
+  {
+    file: 'src/browser-signin.mjs',
+    fn: 'spawn',
+    match: /spawn\(executable,\s*\[/,
+    reason: 'Opens the muse.ai sign-in window; a GUI browser whose window the user needs.',
+  },
 ];
 
 async function collectMjsFiles(dir) {

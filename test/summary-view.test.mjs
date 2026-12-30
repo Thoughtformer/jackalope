@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession, sleep } from '../src/test-browser.mjs';
-import { agentColorKey, formatBulletDetail, formatBulletLine } from '../public/pane-summary.mjs';
+import { agentColorKey, extractTerminalBullets, formatBulletDetail, formatBulletLine, isUnreadableReason } from '../public/pane-summary.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
 test('pure summary formatting maps agent colours and describes actions in plain English without raw tool names', () => {
@@ -20,19 +20,19 @@ test('pure summary formatting maps agent colours and describes actions in plain 
 
   assert.equal(
     formatBulletLine({ kind: 'command', title: 'exec_command', detail: '{"cmd":"node --test test/forecast.test.mjs"}', state: 'running' }),
-    'Run node --test test/forecast.test.mjs',
+    'Running the tests',
   );
   assert.equal(
     formatBulletLine({ kind: 'command', title: 'Bash', detail: '{"command":"node --test test/forecast.test.mjs"}', output: 'ℹ pass 12\nℹ fail 0', state: 'done' }),
-    'Ran node --test test/forecast.test.mjs — 12 passed',
+    'Ran the tests: all 12 passed',
   );
   assert.equal(
     formatBulletLine({ kind: 'edit', title: 'apply_patch', detail: '*** Update File: src/map/layers.mjs\n@@', state: 'done' }),
-    'Edited src/map/layers.mjs',
+    'Edited layers.mjs',
   );
   assert.equal(
     formatBulletLine({ kind: 'edit', title: 'write_file', detail: '{"Path":"src/new.mjs"}', state: 'running' }),
-    'Editing src/new.mjs',
+    'Editing new.mjs',
   );
   assert.equal(
     formatBulletLine({ kind: 'read', title: 'grep_search', detail: '{"query":"stationId"}', state: 'done' }),
@@ -62,6 +62,99 @@ test('pure summary formatting maps agent colours and describes actions in plain 
     formatBulletDetail({ title: 'Edit', detail: '{"file_path":"src/a.mjs","new_string":"ok"}', output: 'Applied 1 edit' }),
     'file_path: src/a.mjs\nnew_string: ok\n\nApplied 1 edit',
   );
+});
+
+function makeFakeTerminal(rows, { cursorRow = rows.length - 1, wrappedRows = new Set() } = {}) {
+  return {
+    buffer: {
+      active: {
+        length: rows.length,
+        baseY: 0,
+        cursorY: cursorRow,
+        getLine(r) {
+          if (r < 0 || r >= rows.length) return undefined;
+          return {
+            isWrapped: wrappedRows.has(r),
+            translateToString(trimRight = true) {
+              return trimRight ? rows[r].replace(/\s+$/, '') : rows[r];
+            },
+          };
+        },
+      },
+    },
+  };
+}
+
+test('pane-text summaries parse muse-cli conversations locally (Name, Muse, Muse is thinking... running -> done) and clean custom CLI output', () => {
+  // 1. muse-cli: Name: text, multi-line Muse: ... with internal colons, and Muse is thinking... = running
+  const thinkingTerm = makeFakeTerminal([
+    "PS C:\\proj> muse-cli 'chat'",
+    'muse.ai (chat)',
+    '────────────────────────',
+    'Ada Lovelace: Compare two harmonic tide tables',
+    'Muse: NOAA CO-OPS covers 14 harbours.',
+    'Note: datum offsets use MLLW.',
+    '- Source: primary gauge records',
+    'You: <hc from="t6rx">Check storm surge margin</hc>',
+    '⠋ Muse is thinking...',
+  ]);
+  const thinkingBullets = extractTerminalBullets(thinkingTerm, { agent: 'muse-cli' });
+  assert.deepEqual(thinkingBullets.map((b) => ({ id: b.id, kind: b.kind, title: b.title, state: b.state })), [
+    { id: 'muse-prompt-1', kind: 'prompt', title: 'Prompt: Compare two harmonic tide tables', state: 'done' },
+    { id: 'muse-reply-1', kind: 'message', title: 'NOAA CO-OPS covers 14 harbours.', state: 'done' },
+    { id: 'muse-prompt-2', kind: 'prompt', title: 'Prompt: Check storm surge margin', state: 'done' },
+    { id: 'muse-reply-2', kind: 'message', title: 'Muse is thinking...', state: 'running' },
+  ]);
+  assert.match(thinkingBullets[1].detail, /Note: datum offsets use MLLW\./, 'internal colon line stays inside Muse reply detail');
+
+  // When Muse finishes replying, muse-reply-2 transitions IN PLACE to done and empty You: prompt is dropped.
+  const finishedTerm = makeFakeTerminal([
+    "PS C:\\proj> muse-cli 'chat'",
+    'Ada Lovelace: Compare two harmonic tide tables',
+    'Muse: NOAA CO-OPS covers 14 harbours.',
+    'Note: datum offsets use MLLW.',
+    'You: Check storm surge margin',
+    'Muse: Add 0.4m winter surge margin across outer stations.',
+    'You: ',
+  ]);
+  const finishedBullets = extractTerminalBullets(finishedTerm, { agent: 'muse-cli' });
+  assert.equal(finishedBullets.length, 4);
+  assert.equal(finishedBullets[3].id, 'muse-reply-2', 'preserves turn bullet id for in-place DOM update');
+  assert.equal(finishedBullets[3].state, 'done');
+  assert.equal(finishedBullets[3].title, 'Add 0.4m winter surge margin across outer stations.');
+
+  // 2. Custom CLI agent: drops shell prompts, box borders, spinners, progress bars, and shortcut hints; joins wrapped lines; never guesses state.
+  const customTerm = makeFakeTerminal([
+    'PS C:\\proj> my-open-agent --model qwen2.5-coder',
+    '╭──────────────────────────────────────────╮',
+    '│  Ctrl+C to exit · ? for shortcuts        │',
+    '╰──────────────────────────────────────────╯',
+    '❯ Refactor parseStation() to reject NaN heights',
+    '⠋ Thinking...',
+    '⠹ Working... (2s)',
+    '[=========>     ] 64%',
+    '● Read src/tides/stations.mjs',
+    '● Updated src/tides/stations.mjs (+14 -3)',
+    'Summary: parseStation() now rejects NaN ',
+    'tide heights cleanly.',
+    '──────────────────────────────────────────',
+    'my-open-agent> ',
+  ], { wrappedRows: new Set([11]) });
+  const customBullets = extractTerminalBullets(customTerm, { agent: 'my-open-agent' });
+  assert.deepEqual(customBullets.map((b) => b.title), [
+    'Prompt: Refactor parseStation() to reject NaN heights',
+    'Read src/tides/stations.mjs',
+    'Updated src/tides/stations.mjs (+14 -3)',
+    'Summary: parseStation() now rejects NaN tide heights cleanly.',
+  ]);
+  assert.ok(customBullets.every((b) => b.state === null), 'custom agent terminal summary never guesses running/done state');
+
+  // 3. Unreadable record detection distinguishes corrupt/unreadable records from recordless agents.
+  assert.equal(isUnreadableReason('No session record is available for this agent yet.'), false);
+  assert.equal(isUnreadableReason('No conversation ID is available for this terminal.'), false);
+  assert.equal(isUnreadableReason('Muse Code session record is unreadable.'), true);
+  assert.equal(isUnreadableReason('Grok session format could not be decoded.'), true);
+  assert.equal(isUnreadableReason('Aider chat history could not be parsed.'), true);
 });
 
 async function withSummaryHarness(fn) {
@@ -215,6 +308,7 @@ async function withSummaryHarness(fn) {
       const shellPane = await createPane('p-shell', undefined);
 
       window.summaryHarness = {
+        createPane,
         agents,
         leaves,
         feeds,
@@ -341,8 +435,8 @@ test('Live | Summary toggle, bullets, live terminal typing, find/jump, themes an
       };
     })()`);
     assert.deepEqual(claudeStyle.items, [
-      'Read src/tides/forecast.mjs',
-      'Ran node --test test/forecast.test.mjs — 12 passed',
+      'Read forecast.mjs',
+      'Ran the tests: all 12 passed',
       'gone-from-scrollback-999',
     ], 'Bullets ordered oldest to newest in plain English');
     assert.equal(claudeStyle.detailsHidden, true, 'Detail stays hidden until clicked');
@@ -488,6 +582,15 @@ test('Live | Summary toggle, bullets, live terminal typing, find/jump, themes an
     assert.equal(themeAndGlow.hasAttention, true, 'Needs-you glow works while in Summary');
     assert.equal(themeAndGlow.activeBullet, 'b2', 'Keyboard ArrowDown moves between bullets');
 
+    // A waiting question takes the whole pane, and the summary comes back once it is answered.
+    const summaryShown = () => browser.evaluate(`(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return getComputedStyle(document.querySelector('.pane-summary:not([hidden])')).visibility;
+    })()`);
+    assert.equal(await summaryShown(), 'hidden', 'A pending prompt is not covered by the summary');
+    await browser.evaluate(`document.querySelector('.pane-summary:not([hidden])').closest('[data-attention]').removeAttribute('data-attention')`);
+    assert.equal(await summaryShown(), 'visible', 'The summary returns after the answer');
+
     assert.equal(browser.errors.length, 0, `Unexpected browser errors: ${JSON.stringify(browser.errors)}`);
   });
 });
@@ -545,7 +648,7 @@ test('open Summary updates live without switching away, transitions running step
     assert.equal(runningBefore.stateWordHidden, false);
     assert.equal(runningBefore.stateWord, 'running', 'Running step includes visible word, not colour or motion alone');
     assert.equal(runningBefore.dotAnim, 'summary-dot-pulse');
-    assert.equal(runningBefore.lineText, 'Run node --test test/live.test.mjs');
+    assert.equal(runningBefore.lineText, 'Running the tests');
     assert.equal(runningBefore.overflows, true, 'List overflows vertically so reader can scroll up');
     assert.equal(runningBefore.scrollTop, 44);
 
@@ -582,7 +685,7 @@ test('open Summary updates live without switching away, transitions running step
     assert.equal(midUpdate.sameCmdDomNode, true, 'Step transitioned from running to done IN PLACE on the same DOM node');
     assert.equal(midUpdate.cmdState, 'done');
     assert.equal(midUpdate.cmdStateHidden, true);
-    assert.equal(midUpdate.cmdLine, 'Ran node --test test/live.test.mjs — 18 passed');
+    assert.equal(midUpdate.cmdLine, 'Ran the tests: all 18 passed');
     assert.equal(midUpdate.failState, 'running');
     assert.equal(midUpdate.failWord, 'running');
     assert.equal(midUpdate.scrollTopKept, 44, 'Reader scroll place kept while live bullets arrived');
@@ -618,7 +721,7 @@ test('open Summary updates live without switching away, transitions running step
     assert.equal(afterFail.sameFailDomNode, true, 'Failed step transitioned in place on same DOM node');
     assert.equal(afterFail.failWordHidden, false);
     assert.equal(afterFail.failWord, 'failed');
-    assert.equal(afterFail.failLine, 'Ran node --test test/broken.test.mjs — exit 1');
+    assert.equal(afterFail.failLine, 'Ran the tests: it failed (error 1)');
     assert.equal(afterFail.closingLine, '1 test suite failed on broken.test.mjs; awaiting fix.');
     assert.equal(afterFail.scrollTopKept, 44, 'Reader scroll place still preserved');
     assert.equal(browser.errors.length, 0, `Unexpected browser errors: ${JSON.stringify(browser.errors)}`);
@@ -657,7 +760,7 @@ test('plain shell shows no toggle until user starts an agent by hand, then enabl
     })`);
     await evaluate(`document.querySelector('[data-pane="p-shell"] [data-view="summary"]').click()`);
     await wait(
-      `document.querySelector('[data-pane="p-shell"] [data-bullet-id="sh-1"] .summary-line')?.textContent === 'Edited src/hand-started.mjs'`,
+      `document.querySelector('[data-pane="p-shell"] [data-bullet-id="sh-1"] .summary-line')?.textContent === 'Edited hand-started.mjs'`,
       'Summary works on agent started by hand in plain shell',
     );
 
@@ -673,6 +776,121 @@ test('plain shell shows no toggle until user starts an agent by hand, then enabl
     assert.equal(afterExit.toggleHidden, true, 'Toggle hides once agent exits back to plain shell');
     assert.equal(afterExit.mode, 'live');
     assert.equal(afterExit.summaryHidden, true);
+    assert.equal(browser.errors.length, 0, `Unexpected browser errors: ${JSON.stringify(browser.errors)}`);
+  });
+});
+
+test('muse-cli running/done turns, cleaned custom CLI agent panes, and unreadable session records render accurately in headless Edge', { skip: process.platform !== 'win32' }, async () => {
+  await withSummaryHarness(async (browser) => {
+    const { evaluate, wait } = browser;
+
+    // Mount a muse-cli pane and a custom open-weight CLI agent pane
+    await evaluate(`(async () => {
+      const h = window.summaryHarness;
+      h.panes.museCli = await h.createPane('p-muse-cli', 'muse-cli');
+      h.panes.custom = await h.createPane('p-custom', 'qwen-coder');
+      h.setFeed('museCli', { bullets: [], reason: 'No session record is available for this agent yet.' });
+      h.setFeed('custom', { bullets: [], reason: 'No session record is available for this agent yet.' });
+    })()`);
+
+    // 1. muse-cli pane: renders "Name: text", "Muse: ...", and "Muse is thinking..." (running -> done in place), with zero external requests
+    await evaluate(`window.summaryHarness.writeOutput(
+      'museCli',
+      'muse.ai (chat)\\r\\nGrace Hopper: Outline the parser edge cases\\r\\nMuse: Empty input and NaN heights.\\r\\nNote: check negative datums too.\\r\\nYou: Draft the NaN guard\\r\\nMuse is thinking...'
+    )`);
+    await sleep(80);
+    await evaluate(`document.querySelector('[data-pane="p-muse-cli"] [data-view="summary"]').click()`);
+    await wait(
+      `document.querySelectorAll('[data-pane="p-muse-cli"] .summary-item').length === 4`,
+      'muse-cli turns rendered locally from pane text',
+    );
+
+    const museRunning = await evaluate(`(() => {
+      const pane = document.querySelector('[data-pane="p-muse-cli"]');
+      const items = [...pane.querySelectorAll('.summary-item')];
+      const last = items[3];
+      window.__museThinkingNode = last;
+      return {
+        toggleHidden: pane.querySelector('.pane-view-toggle').hidden,
+        lines: items.map((el) => el.querySelector('.summary-line').textContent),
+        lastState: last.dataset.state,
+        lastWord: last.querySelector('.summary-state').textContent,
+        lastWordHidden: last.querySelector('.summary-state').hidden,
+      };
+    })()`);
+    assert.equal(museRunning.toggleHidden, false);
+    assert.deepEqual(museRunning.lines, [
+      'Prompt: Outline the parser edge cases',
+      'Empty input and NaN heights.',
+      'Prompt: Draft the NaN guard',
+      'Muse is thinking...',
+    ]);
+    assert.equal(museRunning.lastState, 'running');
+    assert.equal(museRunning.lastWord, 'running');
+    assert.equal(museRunning.lastWordHidden, false);
+
+    // Overwrite "Muse is thinking..." line in terminal with "Muse: Use Number.isFinite(height).\r\nYou: "
+    await evaluate(`window.summaryHarness.writeOutput(
+      'museCli',
+      '\\r\\x1b[2KMuse: Use Number.isFinite(height).\\r\\nYou: '
+    )`);
+    await wait(
+      `document.querySelector('[data-pane="p-muse-cli"] [data-bullet-id="muse-reply-2"]')?.dataset.state === 'done'`,
+      'muse-cli thinking bullet transitioned to done in place',
+    );
+    const museDone = await evaluate(`(() => {
+      const item = document.querySelector('[data-pane="p-muse-cli"] [data-bullet-id="muse-reply-2"]');
+      return {
+        sameNode: item === window.__museThinkingNode,
+        line: item.querySelector('.summary-line').textContent,
+        wordHidden: item.querySelector('.summary-state').hidden,
+        totalItems: document.querySelectorAll('[data-pane="p-muse-cli"] .summary-item').length,
+      };
+    })()`);
+    assert.equal(museDone.sameNode, true, 'Muse is thinking... updated to reply in place on the same DOM node');
+    assert.equal(museDone.line, 'Use Number.isFinite(height).');
+    assert.equal(museDone.wordHidden, true);
+    assert.equal(museDone.totalItems, 4, 'trailing empty You: prompt excluded');
+
+    // 2. Custom CLI agent pane: drops borders, spinners, shortcut footer, and empty prompt
+    await evaluate(`window.summaryHarness.writeOutput(
+      'custom',
+      '╭──────────────────────────╮\\r\\n│ ? for shortcuts          │\\r\\n╰──────────────────────────╯\\r\\n❯ Check local tide fixture\\r\\n⠋ Thinking...\\r\\n● Loaded fixtures/tides.json\\r\\n● Verified 14 harbour offsets\\r\\nqwen-coder> '
+    )`);
+    await sleep(80);
+    await evaluate(`document.querySelector('[data-pane="p-custom"] [data-view="summary"]').click()`);
+    await wait(
+      `document.querySelectorAll('[data-pane="p-custom"] .summary-item').length === 3`,
+      'cleaned custom CLI agent bullets rendered',
+    );
+    const customRendered = await evaluate(`(() => {
+      const items = [...document.querySelectorAll('[data-pane="p-custom"] .summary-item')];
+      return {
+        lines: items.map((el) => el.querySelector('.summary-line').textContent),
+        states: items.map((el) => el.dataset.state || ''),
+      };
+    })()`);
+    assert.deepEqual(customRendered.lines, [
+      'Prompt: Check local tide fixture',
+      'Loaded fixtures/tides.json',
+      'Verified 14 harbour offsets',
+    ]);
+    assert.ok(customRendered.states.every((s) => s === ''));
+
+    // 3. Unreadable record says so plainly even when terminal already has banner text on screen
+    await evaluate(`(() => {
+      window.summaryHarness.setFeed('custom', {
+        bullets: [],
+        reason: 'Session record could not be read: corrupted JSON line.',
+      });
+    })()`);
+    await wait(
+      `!document.querySelector('[data-pane="p-custom"] .summary-empty').hidden`,
+      'unreadable record reason shown plainly',
+    );
+    const unreadableText = await evaluate(`document.querySelector('[data-pane="p-custom"] .summary-empty').textContent`);
+    assert.equal(unreadableText, 'Session record could not be read: corrupted JSON line.');
+
     assert.equal(browser.errors.length, 0, `Unexpected browser errors: ${JSON.stringify(browser.errors)}`);
   });
 });

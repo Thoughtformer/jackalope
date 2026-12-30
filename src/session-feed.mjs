@@ -84,8 +84,8 @@ function resolveSessionFile(agent, conversationId, home) {
   return file;
 }
 
-function lines(file) {
-  if (!file) return [];
+function readTail(file) {
+  if (!file) return '';
   let fd;
   try {
     fd = openSync(file, 'r');
@@ -95,8 +95,12 @@ function lines(file) {
     const count = readSync(fd, buffer, 0, buffer.length, start);
     const parts = buffer.subarray(0, count).toString('utf8').split('\n');
     if (start) parts.shift();
-    return parts.flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
-  } catch { return []; } finally { if (fd !== undefined) closeSync(fd); }
+    return parts.join('\n');
+  } catch { return ''; } finally { if (fd !== undefined) closeSync(fd); }
+}
+
+function lines(file) {
+  return readTail(file).split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
 }
 
 function textOf(value) {
@@ -896,11 +900,33 @@ function grokSessionFeed(file, { conversationId, workspace, builder }) {
 /**
  * Read a bounded, cached tail (newest 200 bullets) of the specified agent's own session record.
  */
-export function sessionFeed(agent, conversationId, { home = homedir(), workspace } = {}) {
+export function sessionFeed(agent, conversationId, { home = homedir(), workspace, recordFile } = {}) {
+  if (agent === 'aider') {
+    if (!workspace) return [];
+    const file = join(workspace, '.aider.chat.history.md');
+    const sig = feedSignature(file);
+    if (!sig) return [];
+    const key = `aider\0${file}`;
+    const hit = feedResultCache.get(key);
+    if (hit?.sig === sig) return hit.bullets;
+    const builder = makeFeedBuilder(workspace);
+    const sections = readTail(file).split(/^#### /m);
+    for (const [i, section] of sections.entries()) {
+      if (!i) continue;
+      const newline = section.indexOf('\n');
+      const prompt = newline < 0 ? section : section.slice(0, newline);
+      const answer = newline < 0 ? '' : section.slice(newline + 1).trim();
+      builder.addPrompt(prompt, `${i}-prompt`, answer ? 'done' : null);
+      if (answer) builder.addMessage(answer, `${i}-answer`, 'done');
+    }
+    const result = builder.finalize();
+    rememberCache(key, { sig, bullets: result });
+    return result;
+  }
   if (!isValidConversationId(conversationId)) return [];
-  if (agent !== 'claude' && agent !== 'codex' && agent !== 'agy' && agent !== 'grok') return [];
+  if (!['claude', 'codex', 'agy', 'grok', 'muse', 'gemini', 'gemini-cli'].includes(agent)) return [];
 
-  const file = resolveSessionFile(agent, conversationId, home);
+  const file = recordFile ?? resolveSessionFile(agent, conversationId, home);
   if (!file) return [];
 
   const isSqlite = agent === 'grok';
@@ -915,6 +941,39 @@ export function sessionFeed(agent, conversationId, { home = homedir(), workspace
   }
 
   const builder = makeFeedBuilder(workspace);
+  if (agent === 'muse' || agent === 'gemini' || agent === 'gemini-cli') {
+    if (agent === 'muse') {
+      let prompt;
+      for (const [i, record] of lines(file).entries()) {
+        const event = record.payload_type === 'runtime.session' && record.payload?.kind === 'run' ? record.payload.event : null;
+        if (event?.kind === 'started') prompt = builder.addPrompt(event.prompt, `muse-${i}`, 'running');
+        else if (event?.kind === 'assistant_message_committed') builder.addMessage(event.text, `muse-${i}`, 'done');
+        else if (event?.kind === 'terminal' && prompt) {
+          prompt.state = event.terminal === 'completed' ? 'done' : 'failed';
+          prompt = null;
+        }
+      }
+    } else {
+      try {
+        const record = JSON.parse(readTail(file));
+        for (const [i, message] of (record.messages ?? []).entries()) {
+          const id = `gemini-${i}`;
+          if (message.type === 'user') builder.addPrompt(textOf(message.content), id, 'done');
+          if (message.type === 'gemini') {
+            if (message.content) builder.addMessage(textOf(message.content), id, 'done');
+            for (const [n, tool] of (message.toolCalls ?? []).entries()) {
+              const state = tool.status === 'error' || tool.status === 'cancelled' ? 'failed' : tool.status === 'success' ? 'done' : 'running';
+              const step = builder.addToolCall(tool.name, tool.args, `${id}-${n}`, state);
+              if (step && state !== 'running') builder.completeStep(step, textOf(tool.result), state);
+            }
+          }
+        }
+      } catch {}
+    }
+    const result = builder.finalize();
+    rememberCache(cacheKey, { sig, bullets: result });
+    return result;
+  }
   if (agent === 'grok') {
     grokSessionFeed(file, { conversationId, workspace, builder });
     const result = builder.finalize();

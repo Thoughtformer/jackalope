@@ -259,6 +259,8 @@ export function createOnboardRun(ctx) {
       mode,
       signal: controller.signal,
       onRegisterReopenSignIn: (fn) => { reopenSignInFn = fn; },
+      browserPreference: ctx.browserPreference(),
+      browserFinder: adapters?.findSignInBrowsers,
       onProgress: (event) => {
         const currentLock = lockMap.get(agentKey);
         if (currentLock?.runId === runId) {

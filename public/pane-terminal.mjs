@@ -2,12 +2,16 @@
 // @ts-ignore vendored xterm bundle
 import { contextLabel, contextLevel, readThresholds } from './context-meter.mjs';
 import { Terminal } from './vendor/xterm.mjs';
+// @ts-ignore vendored xterm add-on
+import { ImageAddon } from './vendor/addon-image.mjs';
 import { visitPanes } from './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
+import { dotName, resumeOptions } from './agent-name.mjs';
 import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
 import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
 import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt, matchesNeedsYouPrompt, modelChangeStillOpen, resolvePaneAgent, stallDecision, stripModelChangePrompt,
   isAgentProcessing,
+  liveRows,
   attentionPromptKey,
   nextAttentionState,
   nextOutputStreak,
@@ -229,13 +233,14 @@ export function mountTerminalPane({
   let starting = false;
   leaf.adopting = false;
   function canResumePane() {
-    const conv = pane.conversation;
-    const agentId = conv?.agentId || pane.startedAgent;
-    return Boolean(conv?.id && agentId && canAgentResume(agentId));
+    const options = resumeOptions(pane);
+    return Boolean(options && canAgentResume(options.agent));
   }
   function resetStoppedUi() {
     feed.unregister(feedToken);
     pane.session = null;
+    leaf.openDot = null;
+    delete leaf.processingIndicator;
     firstOutput = false;
     delete leaf.context;
     delete leaf.contextKey;
@@ -278,7 +283,7 @@ export function mountTerminalPane({
     try {
       const size = fit() ?? {};
       if (disposed) return;
-      session = await startShell(rangeId, resume, size, { ...options, paneId: pane.id });
+      session = await startShell(rangeId, resume, size, { ...options, paneId: pane.id, ...(isAdopt ? { adoptDot: Boolean(pane.dot) } : {}) });
     } catch (error) {
       starting = false;
       leaf.adopting = false;
@@ -302,6 +307,10 @@ export function mountTerminalPane({
     }
     pane.session = session.id;
     const initialAgent = options?.agent || session.agent || pane.startedAgent || undefined;
+    if (options?.dot) {
+      pane.dot ||= 'Codex dot';
+      leaf.openDot = { tries: 0, at: 0 };
+    } else if (!isAdopt) delete pane.dot;
     const approvalMode = options?.approvalMode || session.approvalMode || 'ask';
     if (initialAgent) {
       startedAgent = initialAgent;
@@ -357,15 +366,8 @@ export function mountTerminalPane({
       const adopted = await job;
       if (adopted?.id || pane.session) return adopted;
     }
-    const conv = pane.conversation;
-    const agentId = conv?.agentId || pane.startedAgent;
-    if (!conv?.id || !agentId) return null;
-    return start(undefined, {
-      agent: agentId,
-      conversationId: conv.id,
-      approvalMode: conv.approvalMode ?? 'ask',
-      resumeConversation: true,
-    });
+    const options = resumeOptions(pane);
+    return options ? start(undefined, options) : null;
   }
   leaf.start = start;
   leaf.canResume = () => !disposed && !pane.session && !starting && !leaf.adopting && canResumePane();
@@ -391,8 +393,7 @@ export function mountTerminalPane({
     resumeBtn.hidden = !resumable;
     if (resumable) {
       const agentId = pane.conversation?.agentId || pane.startedAgent;
-      const label = agentLabels[agentId] ?? agentId;
-      resumeBtn.title = `Resume ${label} (${pane.conversation.id})`;
+      resumeBtn.title = pane.dot ? `Reopen ${pane.dot}` : `Resume ${agentLabels[agentId] ?? agentId} (${pane.conversation.id})`;
     }
     const uncapturedAgent = !pane.session && !starting && !resumable && pane.startedAgent ? (agentLabels[pane.startedAgent] ?? pane.startedAgent) : '';
     noCaptureNote.hidden = !uncapturedAgent;
@@ -450,7 +451,7 @@ export function mountTerminalPane({
       const key = rawPath.toLowerCase();
       if (seenMedia.has(key)) continue;
       const url = `/api/terminal-image?path=${encodeURIComponent(rawPath)}&rangeId=${encodeURIComponent(rangeId ?? '')}`;
-      const name = decodeURIComponent(rawPath.replace(/^file:\/\/\//i, '')).split(/[\\/]/).pop() || rawPath;
+      const name = (normalizeTerminalCandidate(rawPath) ?? rawPath).split(/[\\/]/).pop() || rawPath;
       const card = element('div', '', 'terminal-media-card');
       card.dataset.tip = rawPath;
       const openBtn = /** @type {HTMLButtonElement} */ (element('button', '', 'terminal-media-open'));
@@ -501,6 +502,8 @@ export function mountTerminalPane({
     if (result.output) {
       scanTerminalImages(result.output);
       terminal.write(result.output, () => {
+        if (pane.session !== id) return;
+        delete leaf.processingIndicator;
         if (!firstOutput && pane.session === id) { firstOutput = true; leaf.updateRole(); queueResize(); }
         summary.onOutput();
       });
@@ -512,7 +515,8 @@ export function mountTerminalPane({
       const turnedRed = level === 'red' && leaf.contextLevel !== 'red';
       leaf.contextKey = meterKey;
       leaf.contextLevel = level;
-      leaf.context = result.context;
+      // A dot is not the Codex session the context figure belongs to.
+      leaf.context = terminalAgents.get(pane.session)?.dotName ? undefined : result.context;
       const measured = terminalAgents.get(pane.session);
       if (measured) {
         if (turnedRed) { measured.contextAlert = true; }
@@ -558,7 +562,7 @@ export function mountTerminalPane({
     state.activity = result.lastOutputAt;
     const typingEcho = Boolean(state.lastTypingAt && result.lastOutputAt - state.lastTypingAt <= 400);
     if (!typingEcho) outputStreak = nextOutputStreak(outputStreak, result.lastOutputAt ?? 0);
-    const indicator = processingPattern.test(needsYouTail());
+    const indicator = Boolean(state.agent) && (leaf.processingIndicator ??= processingPattern.test(needsYouTail()));
     const working = Boolean(state.agent && !state.attention) && isAgentProcessing({ now, streak: outputStreak, indicator });
     if (state.working !== working) {
       state.working = working;
@@ -686,9 +690,11 @@ export function mountTerminalPane({
       cursorStyle: 'block', cursorBlink: false, cursorInactiveStyle: 'block',
       fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 14,
       convertEol: piped,
-      theme: buildTerminalTheme(),
+      theme: buildTerminalTheme(output),
     });
     const untrackTerminal = openTerminal(terminal, output);
+    // Pictures come from whatever runs in the pane, so their size and the memory kept are capped.
+    terminal.loadAddon(new ImageAddon({ iipSupport: false, pixelLimit: 8_000_000, sixelSizeLimit: 8_000_000, kittySizeLimit: 8_000_000, storageLimit: 64 }));
     terminal.attachCustomKeyEventHandler((/** @type {KeyboardEvent} */ event) => {
       if (event.type === 'keydown' && event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'v') {
         return false;
@@ -742,10 +748,7 @@ export function mountTerminalPane({
     syncFeed();
   }
   function visibleRows() {
-    const buffer = terminal.buffer.active;
-    const count = Math.min(40, terminal.rows);
-    return Array.from({ length: count }, (_, row) =>
-      buffer.getLine(buffer.viewportY + terminal.rows - count + row)?.translateToString(true) ?? '');
+    return liveRows(terminal);
   }
   function promptText(rows = visibleRows()) {
     return rows.join('\n').trimEnd().split('\n').slice(-5).join('\n');
@@ -818,9 +821,40 @@ export function mountTerminalPane({
     if (resolved.clearStarted) {
       startedAgent = undefined;
       delete pane.startedAgent;
+      delete pane.dot;
     }
     if (resolved.shellPrompt) setAgent(undefined);
     else if (resolved.agent) setAgent(resolved.agent);
+
+    const named = terminalAgents.get(pane.session);
+    if (named?.agent === 'codex') {
+      const dot = dotName(rows);
+      // Codex has no launch option for this, so /dot is typed once its input line is ready.
+      // Codex refuses it until its thread has started, so it is typed again while it says so.
+      if (dot) leaf.openDot = null;
+      const early = () => rows.some((row) => row.includes('Wait for the coding thread'));
+      if (leaf.openDot && dot === null && leaf.openDot.tries < 8 && Date.now() - leaf.openDot.at > 4000
+        && (leaf.openDot.tries === 0 || early())) {
+        leaf.openDot = { tries: leaf.openDot.tries + 1, at: Date.now() };
+        const id = pane.session;
+        void post('tool.terminalInput', { id, text: '/dot' })
+          .then(() => new Promise((resolve) => setTimeout(resolve, 600)))
+          .then(() => post('tool.terminalInput', { id, text: '\r' }))
+          .catch(() => {});
+      }
+      if (dot !== undefined && dot !== named.dotName) {
+        if (dot || named.dotName) void safe(() => post('tool.terminalAgent', { id: pane.session, agent: 'codex', dot: Boolean(dot) }))();
+        if (dot) pane.dot = dot;
+        else if (named.dotName) delete pane.dot;
+        store();
+        named.dotName = dot;
+        renderAgent(leaf);
+      }
+    } else if (named?.agent === 'muse-cli' && !named.museName && Date.now() - (named.museAsked ?? 0) > 60_000) {
+      // Asked again later when there was no answer, for example while still signing in.
+      named.museAsked = Date.now();
+      void post('tool.museName', {}).then((result) => { named.museName = result.name; renderAgent(leaf); }).catch(() => {});
+    }
 
     const needsPaneAgent = detectNeedsPaneMarker(rows);
     if (needsPaneAgent && needsPaneAgent !== lastNeedsPaneMarker) {
@@ -831,6 +865,7 @@ export function mountTerminalPane({
     }
 
     const fullScreenTail = needsYouTail(rows);
+    leaf.processingIndicator = processingPattern.test(fullScreenTail);
     const agentPatterns = state?.agent ? (agentNeedsYouPatterns[state.agent] ?? []) : [];
     let fallbackNeedsYou = Boolean(state?.agent) && matchesNeedsYouPrompt(fullScreenTail, {
       agent: state?.agent,
@@ -863,7 +898,7 @@ export function mountTerminalPane({
         processing: Boolean(state.agent) && isAgentProcessing({
           now: Date.now(),
           streak: outputStreak,
-          indicator: processingPattern.test(fullScreenTail),
+          indicator: leaf.processingIndicator,
         }),
         promptKey,
         previous: { attention: state.attention, seen: state.seen, acknowledgedKey: state.acknowledgedKey },
@@ -877,7 +912,8 @@ export function mountTerminalPane({
       if (next.attention && fullScreenTail !== clearedPrompt) {
         if (!wasAttention && shouldAlertNeedsYou({ now: Date.now(), alertedAt: state.alertedAt ?? 0, lastInputAt: state.lastInputAt ?? 0 })) {
           state.alertedAt = Date.now();
-          notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
+          const titleLabel = (state.agent ? agentLabels[state.agent] ?? state.agent : '') || pane.terminalName || pane.label || 'Terminal';
+          notifyDesktop(`${titleLabel} needs input`, 'An agent terminal is waiting for your response.', 'warning');
           onTerminalAlert?.('attention', pane.session, pane.id);
           onNeedsYouEvent?.('shown', state.agent, pane.terminalName || agentLabels[state.agent] || 'Terminal');
         }

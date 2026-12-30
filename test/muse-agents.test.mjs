@@ -8,6 +8,8 @@ import { defaultAgentRegistry, isAutoApproveAvailable, isHeadlessActive } from '
 import { startWorkspace } from '../src/server.mjs';
 import { herdrExecutable } from '../src/terminal-backends.mjs';
 import { browserSession } from '../src/test-browser.mjs';
+import { findSignInBrowsers, openSignInWindow, saveMuseCookies } from '../src/browser-signin.mjs';
+import { findBrowserExecutable } from '../src/browser-path.mjs';
 import { discoverProviders, findProviderBinary, providerInvocation, resolveWindowsExeShim } from '../src/providers.mjs';
 import { buildInstallInvocation, loadAgentCatalog, onboardAgent, probeAgentSignInStatus } from '../src/onboard.mjs';
 import { buildMusterRoster, buildRolePreamble, recommendTeam, resolveTeam } from '../src/project-team.mjs';
@@ -83,7 +85,7 @@ test('muse & muse-cli manifests, launch lines, approval flags, resume pattern, a
 
   assert.equal(museCli.label, 'muse.ai');
   assert.equal(museCli.binary, 'muse-cli');
-  assert.deepEqual(museCli.launchArgs, ['chat']);
+  assert.deepEqual(museCli.launchArgs, []);
   assert.equal(museCli.session, null);
   assert.equal(museCli.resumePattern, null);
   assert.equal(isHeadlessActive(museCli), false);
@@ -91,11 +93,11 @@ test('muse & muse-cli manifests, launch lines, approval flags, resume pattern, a
   assert.match(museCli.autoApprove?.reason ?? '', /cannot run local commands/i);
   assert.equal(
     buildAgentLaunchLine(museCli, 'ask', { env: {}, isWindows: true }),
-    "muse-cli 'chat'",
+    'muse-cli',
   );
   assert.equal(
     buildAgentLaunchLine(museCli, 'auto', { env: {}, isWindows: true }),
-    "muse-cli 'chat'",
+    'muse-cli',
     'muse-cli never appends auto-approve flags',
   );
 
@@ -107,7 +109,7 @@ test('muse & muse-cli manifests, launch lines, approval flags, resume pattern, a
   }
 });
 
-test('shipped catalog: Muse Code official installer, pinned PyPI muse-cli, unofficial Firefox sign-in', async () => {
+test('shipped catalog: Muse Code official installer, pinned PyPI muse-cli, unofficial any-browser sign-in', async () => {
   const { entries, invalid } = await loadAgentCatalog();
   assert.deepEqual(invalid, []);
   const muse = entries.find((e) => e.id === 'muse');
@@ -120,13 +122,14 @@ test('shipped catalog: Muse Code official installer, pinned PyPI muse-cli, unoff
   assert.match(museCli?.install?.win32 ?? '', /venv .*muse-cli.*pip(\.exe"|) .*install muse-cli==0\.3\.39|venv .*muse-cli.*install muse-cli==0\.3\.39/);
   assert.match(museCli?.install?.darwin ?? '', /venv .*muse-cli.*pip(\.exe"|) .*install muse-cli==0\.3\.39|venv .*muse-cli.*install muse-cli==0\.3\.39/);
   assert.match(museCli?.install?.linux ?? '', /venv .*muse-cli.*pip(\.exe"|) .*install muse-cli==0\.3\.39|venv .*muse-cli.*install muse-cli==0\.3\.39/);
-  assert.equal(JSON.stringify(museCli?.install ?? {}).includes('install.ps1'), false);
-  assert.deepEqual(museCli?.signIn?.login, ['auth', 'export', '--browser', 'firefox']);
+  assert.equal(JSON.stringify(museCli?.install ?? {}).includes('dev.meta.ai'), false);
+  assert.match(museCli?.install?.win32 ?? '', /irm https:\/\/bun\.sh\/install\.ps1 \| iex/);
+  assert.deepEqual(museCli?.signIn?.login, ['auth', 'export']);
   assert.deepEqual(museCli?.signIn?.status, ['status']);
   assert.equal(museCli?.signIn?.openUrl, 'https://muse.ai/');
-  assert.equal(museCli?.signIn?.browser, 'firefox');
+  assert.equal(museCli?.signIn?.browser, 'any');
   assert.match(museCli?.planNote ?? '', /unofficial/i);
-  assert.match(museCli?.planNote ?? '', /Firefox/);
+  assert.doesNotMatch(museCli?.planNote ?? '', /Firefox/);
   assert.match(museCli?.caveats?.join(' ') ?? '', /Python/);
 
   const museWin = buildInstallInvocation(muse.install.win32, { platform: 'win32' });
@@ -134,6 +137,8 @@ test('shipped catalog: Muse Code official installer, pinned PyPI muse-cli, unoff
   assert.equal(museWin.args[3], 'irm https://dev.meta.ai/install.ps1 | iex');
   const cliWin = buildInstallInvocation(museCli.install.win32, { platform: 'win32' });
   assert.match(cliWin.args[3], /muse-cli==0\.3\.39/);
+  const fromPwsh = buildInstallInvocation(museCli.install.win32, { platform: 'win32', env: { PSModulePath: 'C:\\pwsh7\\Modules' } });
+  assert.equal('PSModulePath' in fromPwsh.env, false);
   assert.equal(/githubusercontent/.test(cliWin.args[3]), false);
 
   const firstRun = readFileSync(new URL('../public/first-run.mjs', import.meta.url), 'utf8');
@@ -160,7 +165,7 @@ test('fake install and sign-in for Muse Code and muse-cli never launch the real 
           mode: 'full',
           pollIntervalMs: 20,
           ttyFallbackDelayMs: 0,
-          firefoxFinder: () => 'C:\\Program Files\\Mozilla Firefox\\firefox.exe',
+          browserFinder: async () => [{ kind: 'firefox', path: 'C:\\Program Files\\Mozilla Firefox\\firefox.exe', label: 'Firefox' }],
           firefoxOpener: async (cmd, url) => { launcherCalls.push({ cmd, args: [url] }); },
           resolver: () => installed
             ? { command: `fake-${id}`, prefixArgs: [], installed: true, error: null }
@@ -345,7 +350,7 @@ test('command/banner detection, permission-bypass flags, project team, and cloud
     registry: defaultAgentRegistry,
   });
   const roster = buildMusterRoster({ roles, project: 'demo', profile: { agents: ['claude', 'muse', 'muse-cli'], team: { enabled: true } } });
-  assert.match(roster, /hc wait --output "You: "/);
+  assert.match(roster, /muse-cli send/);
 
   const cloudBrief = buildRolePreamble({ roles: ['researcher'], project: 'demo', profile: {}, agentId: 'muse-cli' });
   assert.match(cloudBrief, /cannot read local files or run commands/);
@@ -390,13 +395,13 @@ test('command/banner detection, permission-bypass flags, project team, and cloud
 
       await new Promise((r) => setTimeout(r, 40));
       assert.match(created[0].session.inputs[0], /muse '--approval-mode' 'on-request'/);
-      assert.match(created[1].session.inputs[0], /muse-cli 'chat'/);
+      assert.match(created[1].session.inputs[0], /^muse-cli\r/m);
       assert.match(created[1].session.inputs[1] ?? '', /cannot read local files or run commands/);
 
       const musterText = readFileSync(join(root, '.agent', 'muster.md'), 'utf8');
       assert.match(musterText, /\| Builder \| muse \|/);
       assert.match(musterText, /\| Researcher \| muse-cli \|/);
-      assert.match(musterText, /hc wait --output "You: "/);
+      assert.match(musterText, /muse-cli send/);
     } finally {
       await wb.close();
     }
@@ -440,7 +445,7 @@ test('fake Connect: browser opener is separate from the timed CLI launcher', asy
       const calls = [];
       let loggedIn = false;
       const result = await onboardAgent({ entry: { ...entry, prerequisite: null }, pollIntervalMs: 20,
-        firefoxFinder: () => 'fake-firefox', firefoxOpener: async (binary, url) => calls.push(['open', binary, url]),
+        browserFinder: async () => [{ kind: 'firefox', path: 'fake-firefox', label: 'Firefox' }], firefoxOpener: async (binary, url) => calls.push(['open', binary, url]),
         resolver: () => ({ command: 'fake-cli', prefixArgs: [], installed: true }),
         launcher: async (binary, args) => { calls.push(['cli', binary, ...args]); if (args.includes('export')) loggedIn = true; return { code: 0, stdout: JSON.stringify({ authenticated: loggedIn }), stderr: '' }; },
       });
@@ -458,7 +463,7 @@ test('fake Connect: retry export after browser login and confirm status', async 
       const entry = (await loadAgentCatalog()).entries.find(e => e.id === 'muse-cli');
       let attempts = 0;
       const result = await onboardAgent({ entry: { ...entry, prerequisite: null }, pollIntervalMs: 20, signInTimeoutMs: 1000,
-        firefoxFinder: () => 'fake-firefox', firefoxOpener: async () => {},
+        browserFinder: async () => [{ kind: 'firefox', path: 'fake-firefox', label: 'Firefox' }], firefoxOpener: async () => {},
         resolver: () => ({ command: 'fake-cli', prefixArgs: [], installed: true }),
         launcher: async (_binary, args) => {
           if (args.includes('export')) return { code: ++attempts === 1 ? 1 : 0, stdout: '', stderr: '' };
@@ -501,37 +506,59 @@ test('fake first run: cancel aborts an active Connect', async () => {
   } finally { fixture.restore(); }
 });
 
-test('fake first run: missing Firefox offers its download only on click', async () => {
-  let opened = 0;
-  const fixture = fakeFirstRun({ openFirefoxInstall: () => { opened++; }, connectHelper: (_helper, opts) => {
-    opts.onNeedsUser('Firefox required: Install Firefox');
-    return new Promise(resolve => opts.signal.addEventListener('abort', () => resolve({ ok: false }), { once: true }));
-  } });
-  try {
-    await firstRunAgentStep(fixture);
-    fixture.find('Connect').click();
-    assert.equal(opened, 0);
-    fixture.find('Get Firefox').click();
-    assert.equal(opened, 1);
-    fixture.find('Cancel connection').click();
-    await new Promise(resolve => setImmediate(resolve));
-  } finally { fixture.restore(); }
+test('fake Connect: a Chromium browser signs in through its own window, which is then closed', async () => {
+  const entry = (await loadAgentCatalog()).entries.find(e => e.id === 'muse-cli');
+  let reads = 0, closed = 0, saved = false;
+  const opened = [];
+  const result = await onboardAgent({ entry: { ...entry, prerequisite: null }, pollIntervalMs: 20, browserPreference: 'brave',
+    browserFinder: async ({ preference }) => { assert.equal(preference, 'brave'); return [{ kind: 'chromium', path: 'broken', label: 'Brave' }, { kind: 'chromium', path: 'fake-edge', label: 'Edge' }]; },
+    signInWindowOpener: async (path) => {
+      if (path === 'broken') throw new Error('no window');
+      opened.push(path);
+      return { cookies: async () => [++reads], close: async () => { closed++; } };
+    },
+    cookieSaver: async ([read]) => { saved = read > 1; return saved; },
+    resolver: () => ({ command: 'fake-cli', prefixArgs: [], installed: true }),
+    launcher: async (_binary, args) => {
+      assert.equal(args.includes('export'), false);
+      return { code: 0, stdout: JSON.stringify({ authenticated: saved }), stderr: '' };
+    },
+  });
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(opened, ['fake-edge']);
+  assert.equal(closed, 1);
 });
 
-test('fake Connect: missing Firefox waits for installation and stops on cancellation', async () => {
-  const entry = (await loadAgentCatalog()).entries.find(e => e.id === 'muse-cli');
-  const controller = new AbortController();
-  const events = [];
-  let opens = 0;
-  const result = await onboardAgent({ entry: { ...entry, prerequisite: null }, signal: controller.signal, pollIntervalMs: 20,
-    firefoxFinder: () => null, firefoxOpener: async () => { opens++; },
-    resolver: () => ({ command: 'fake-cli', prefixArgs: [], installed: true }),
-    launcher: async () => ({ code: 0, stdout: '{"authenticated":false}', stderr: '' }),
-    onProgress: event => { events.push(event); if (event.needsUser?.startsWith('Firefox required:')) controller.abort(); },
+test('sign-in browsers: the selected or default browser comes first', async () => {
+  const env = { PROGRAMFILES: 'C:\\PF' };
+  const edge = 'C:\\PF\\Microsoft\\Edge\\Application\\msedge.exe';
+  const brave = 'C:\\PF\\BraveSoftware\\Brave-Browser\\Application\\brave.exe';
+  const exists = path => path === edge || path === brave;
+  const picked = await findSignInBrowsers({ preference: 'brave', platform: 'win32', env, exists });
+  assert.deepEqual(picked.map(b => b.label), ['Brave', 'Edge']);
+  const run = async (_file, args) => ({ stdout: args.includes('ProgId') ? '    ProgId    REG_SZ    VivaldiHTM' : '    (Default)    REG_SZ    "C:\\V\\vivaldi.exe" -- "%1"' });
+  const fallback = await findSignInBrowsers({ platform: 'win32', env, exists, run });
+  assert.deepEqual(fallback.map(b => b.label), ['vivaldi', 'Edge', 'Brave']);
+});
+
+test('only a muse.ai login is saved for muse-cli', async () => {
+  await withTempDir('jk-muse-cookie-', async dir => {
+    const file = join(dir, 'muse-cli', 'cookies.txt');
+    assert.equal(await saveMuseCookies([{ domain: 'muse.ai', name: 'other', value: 'x' }], { file }), false);
+    assert.equal(await saveMuseCookies([
+      { domain: '.muse.ai', name: 'hatch_sess', value: 'abc', expires: -1 },
+      { domain: 'example.com', name: 'secret', value: 'no' },
+    ], { file }), true);
+    assert.equal(readFileSync(file, 'utf8'), 'hatch_sess=abc\n');
   });
-  assert.equal(result.ok, false);
-  assert.ok(events.some(event => event.needsUser?.startsWith('Firefox required:')));
-  assert.equal(opens, 0);
+});
+
+test('a real sign-in window hands back cookies and closes', { skip: process.platform !== 'win32' }, async () => {
+  const executable = findBrowserExecutable({ allowMissing: true });
+  if (!executable) return;
+  const signInWindow = await openSignInWindow(executable, 'about:blank', { args: ['--headless=new'] });
+  try { assert.ok(Array.isArray(await signInWindow.cookies())); }
+  finally { await signInWindow.close(); }
 });
 
 const noHc = process.platform !== 'win32' ? 'Windows only'

@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline/promises';
 import { git } from './git-workspace.mjs';
 import { isHeadlessActive, loadAgentRegistry, loadTrustedRegistry, validateAgentManifest } from './agent-registry.mjs';
 import { launch, readProviderQuota, resolveProviderCommand, runProvider } from './providers.mjs';
-import { findFirefoxExecutable } from './browser-path.mjs';
+import { findSignInBrowsers, openSignInWindow, saveMuseCookies } from './browser-signin.mjs';
 import { appendSurface, loadAllocation, removeSurfaceFromRoutes, upsertAgentAllocation } from './allocation-config.mjs';
 import { redactSecrets } from './guards.mjs';
 import { MANAGED_FILES } from './mux/kit.mjs';
@@ -51,7 +51,7 @@ export async function loadAgentCatalog() {
         if (entry.prerequisite !== undefined && entry.prerequisite !== null && (typeof entry.prerequisite !== 'string' || !/^[a-zA-Z0-9._-]{1,64}$/.test(entry.prerequisite))) throw new Error('Invalid prerequisite');
         if (entry.signIn !== null && (!entry.signIn || typeof entry.signIn !== 'object' || ['login', 'status'].some((k) => entry.signIn[k] !== undefined && (!Array.isArray(entry.signIn[k]) || entry.signIn[k].some((v) => typeof v !== 'string' || v.length > 200))))) throw new Error('Invalid sign-in');
         if (entry.signIn?.openUrl !== undefined && (typeof entry.signIn.openUrl !== 'string' || !/^https:\/\/[^\s]{1,280}$/i.test(entry.signIn.openUrl))) throw new Error('Invalid sign-in');
-        if (entry.signIn?.browser !== undefined && entry.signIn.browser !== 'firefox') throw new Error('Invalid sign-in');
+        if (entry.signIn?.browser !== undefined && entry.signIn.browser !== 'any') throw new Error('Invalid sign-in');
         if (entry.recipe !== null) validateAgentManifest({ ...entry.recipe, id: entry.id, providerId: entry.providerId, binary: entry.binary, label: entry.label }, { source: 'user' });
         seen.add(entry.id);
         entries.push({ ...entry, autoInstall: shipped && entry.autoInstall === true, shipped });
@@ -459,6 +459,9 @@ export function buildInstallInvocation(installText, { platform = process.platfor
     }
   }
   if (platform === 'win32') {
+    // PowerShell 7 puts its own module folders in PSModulePath. Windows PowerShell then
+    // cannot load Expand-Archive and others; without the variable it builds its own.
+    for (const key of Object.keys(childEnv)) if (key.toLowerCase() === 'psmodulepath') delete childEnv[key];
     let commandText = String(installText || '').trim();
     // On Windows with default Restricted PowerShell ExecutionPolicy, invoking `npm`
     // resolves `npm.ps1` before `npm.cmd` and fails with PSSecurityException.
@@ -544,8 +547,11 @@ export async function onboardAgent({
   ttyFallbackDelayMs = 15_000,
   platform = process.platform,
   validateAllocationAfterWrite,
-  firefoxFinder = findFirefoxExecutable,
+  browserPreference = 'default',
+  browserFinder = findSignInBrowsers,
   firefoxOpener = openFirefox,
+  signInWindowOpener = openSignInWindow,
+  cookieSaver = saveMuseCookies,
 } = {}) {
   if (!entry || typeof entry !== 'object') throw new Error('An agent catalog or custom entry is required');
   const id = entry.id || entry.providerId;
@@ -757,37 +763,49 @@ export async function onboardAgent({
       onRegisterReopenSignIn?.(reopenLogin);
 
       const openUrl = typeof entry.signIn?.openUrl === 'string' ? entry.signIn.openUrl : '';
-      if (openUrl && entry.signIn?.browser === 'firefox') {
-        let firefox = firefoxFinder({ platform });
-        if (!firefox) emit('sign-in', 'waiting', `${label} is unofficial and copies the site login from Firefox.`, {
-          needsUser: `Firefox required: Install Firefox, then sign in at ${openUrl}. Jackalope never types or stores your password.`,
-          signInMode: 'browser',
-        });
-        while (!firefox) {
+      if (openUrl && entry.signIn?.browser === 'any') {
+        const site = new URL(openUrl).host;
+        const browsers = await browserFinder({ preference: browserPreference, platform });
+        let signInWindow = null;
+        let browser = null;
+        for (const candidate of browsers) {
           signal?.throwIfAborted();
-          await sleepOrAbort(Math.max(20, pollIntervalMs), signal);
-          firefox = firefoxFinder({ platform });
+          try {
+            if (candidate.kind === 'firefox') await firefoxOpener(candidate.path, openUrl);
+            else signInWindow = await signInWindowOpener(candidate.path, openUrl, { signal });
+          } catch {
+            signal?.throwIfAborted();
+            continue;
+          }
+          browser = candidate;
+          break;
         }
-        signal?.throwIfAborted();
-        await firefoxOpener(firefox, openUrl);
-        emit('sign-in', 'waiting', `Sign in at ${openUrl} in Firefox.`, {
-          needsUser: `Sign in at ${openUrl} in Firefox; Jackalope will copy your login.`, signInMode: 'browser',
-        });
-        while (!signedIn) {
-          signal?.throwIfAborted();
-          const exported = await launcher(resolved.command, [...resolved.prefixArgs, ...entry.signIn.login], { signal, timeout: 15_000 });
-          signal?.throwIfAborted();
-          const status = await checkStatus();
-          if (status.planIneligible) return { ok: false, phase: 'sign-in', error: `${label} cannot be used with this account plan.` };
-          signedIn = exported?.code === 0 && status.signedIn;
-          if (!signedIn) await sleepOrAbort(Math.max(20, pollIntervalMs), signal);
+        if (!browser) {
+          const message = `Jackalope could not open a browser for signing in to ${site}. Choose another browser in Settings, then try again.`;
+          emit('sign-in', 'failed', message);
+          return { ok: false, phase: 'sign-in', error: message };
+        }
+        const waitCopy = `${browser === browsers[0] ? '' : `${browsers[0].label} could not be used. `}Sign in at ${site} in the ${browser.label} window Jackalope opened; it will copy your login.`;
+        emit('sign-in', 'waiting', waitCopy, { needsUser: waitCopy, signInMode: 'browser' });
+        try {
+          while (!signedIn && Date.now() < deadline) {
+            signal?.throwIfAborted();
+            const exported = signInWindow
+              ? await cookieSaver(await signInWindow.cookies())
+              : (await launcher(resolved.command, [...resolved.prefixArgs, ...entry.signIn.login, '--browser', 'firefox'], { signal, timeout: 15_000 }))?.code === 0;
+            signal?.throwIfAborted();
+            const status = exported ? await checkStatus() : null;
+            if (status?.planIneligible) return { ok: false, phase: 'sign-in', error: `${label} cannot be used with this account plan.` };
+            signedIn = status?.signedIn === true;
+            if (!signedIn) await sleepOrAbort(Math.max(20, pollIntervalMs), signal);
+          }
+        } finally {
+          await signInWindow?.close();
         }
       }
 
       if (!openUrl && Array.isArray(entry.signIn?.login) && entry.signIn.login.length) {
-        const waitCopy = openUrl
-          ? `Sign in at ${openUrl} in Firefox, then wait while Jackalope copies the login.`
-          : 'Finish signing in in the browser window that just opened.';
+        const waitCopy = 'Finish signing in in the browser window that just opened.';
         emit('sign-in', 'waiting', waitCopy, {
           needsUser: waitCopy,
           signInMode: 'browser',

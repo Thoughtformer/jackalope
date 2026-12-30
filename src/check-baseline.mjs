@@ -18,6 +18,8 @@ try {
     '../public/index.html',
     '../public/vendor/xterm.mjs',
     '../public/vendor/xterm-LICENSE.txt',
+    '../public/vendor/addon-image.mjs',
+    '../public/vendor/addon-image-LICENSE.txt',
     './server.mjs',
   ];
   for (const rel of requiredFiles) {

@@ -9,11 +9,26 @@ const RAW_TASK_TOOLS = /^(task|agent|invoke_subagent|subagent)$/i;
 const RAW_PLAN_TOOLS = /^(todowrite|todo_write|update_steps|exitplanmode|exit_plan_mode)$/i;
 const RAW_WEB_TOOLS = /^(webfetch|web_fetch|search_web|web_search)$/i;
 const GENERIC_TITLES = /^(prompt|message|tool result|tool|bash|shell|shell_command|exec|terminal|run_command|exec_command|read|read_file|view_file|edit|edit_file|write|write_file|patch|apply_patch|grep|search|glob|find|list|list_dir|task|agent|invoke_subagent)$/i;
-const RULE_ONLY_LINE = /^[─━═╌╍┄┅┈┉╭╮╯╰┌┐└┘├┤┬┴┼│┃_\-=~\s]+$/;
-const PROMPT_ONLY_LINE = /^(?:[❯›>$%]|[a-z0-9_.-]+>)\s*$/i;
-const LEADING_BULLET = /^[●•]\s+/;
+const RULE_ONLY_LINE = /^[─━═╌╍┄┅┈┉╭╮╯╰┌┐└┘├┤┬┴┼│┃╔╗╚╝╠╣╦╩╬_\-=~*+.\s]+$/;
+const BOX_FRAME_LINE = /^[│┃║]\s*(.*?)\s*[│┃║]$/;
+const PROMPT_ONLY_LINE = /^(?:[❯›>$%]+|>>>|\.\.\.|[a-z0-9_.-]{1,28}>|You:|User:|Human:)\s*$/i;
+const ACTIVE_INPUT_PROMPT_LINE = /^(?:[❯›>$%]|>>>|[a-z0-9_.-]{1,28}>|You:|User:|Human:)\s+/i;
+const SUBMITTED_USER_PROMPT_LINE = /^(?:[❯›]|>>>|You:|User:|Human:|Prompt:)\s+(.+)$/i;
+const SHELL_PROMPT_LINE = /^(?:PS\s+[A-Za-z]:\\[^>]*>|[A-Za-z]:\\[^>]*>)\s*.*$/;
+const LEADING_SPINNER_RE = /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒◴◷◶◵⣾⣽⣻⢿⡿⣟⣯⣷✻✶✸✹✺✢✳∗⏳🔄]+\s*/;
+const TRANSIENT_SPINNER_TEXT_RE = /^(?:thinking|working|generating|processing|loading(?:\s+model)?|connecting|please\s+wait|waiting\s+for\s+response)(?:\.{0,3}|…)?(?:\s*\([^)]*\))?$/i;
+const PROGRESS_BAR_LINE_RE = /^(?:\[[=#>-]+\s*\]\s*\d{1,3}%.*|\d{1,3}%\s*\|[█▉▊▋▌▍▎▏░▒▓\s]+\|.*|[█▓▒░]{4,}\s*\d{1,3}%.*)$/;
+const TUI_CHROME_FOOTER_RE = /^(?:\?\s+for\s+shortcuts\b.*|.*?\bctrl\+[a-z]\s+to\s+(?:exit|quit|cancel|interrupt|close)\b.*|^(?:esc|q)\s+to\s+(?:cancel|quit|exit|interrupt)\b.*|shift\+tab\s+to\b.*)$/i;
+const LEADING_BULLET = /^[●•▪◦◆▸▹►]\s+/;
+const UNREADABLE_REASON_RE = /unreadable|could not (?:be )?(?:read|decoded?|parsed?|opened?)|cannot (?:be )?(?:read|decoded?|parsed?|opened?)|unable to (?:read|decode|parse|open)|corrupt(?:ed)?|damaged|malformed|invalid .*record|failed to (?:read|decode|parse|open)|permission denied|access is denied/i;
+const MUSE_THINKING_RE = /^(?:[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒◴◷◶◵⣾⣽⣻⢿⡿⣟⣯⣷✻✶✸✹✺✢✳∗⏳🔄*·•]\s*)?(?:Muse\s+is\s+thinking|Thinking)(?:\.{0,3}|…)?(?:\s*\([^)]*\))?\s*$/i;
+const MUSE_REPLY_RE = /^(?:[●•]\s*)?(?:Muse(?:\s+AI)?|MUSE-AI-REPLY)\s*:\s*(.*)$/i;
+const MUSE_CHROME_RE = /^(?:muse-cli(?:\.(?:exe|cmd))?\b.*|&\s+['"]?.*muse-cli.*|muse\.ai\s*\(.*\)|welcome\s+to\s+muse\b.*|type\s+(?:\/exit|'exit'|"exit"|quit|ctrl\+c)\b.*|connected\s+(?:to|as)\b.*)$/i;
+const MUSE_NON_SPEAKER_RE = /^(?:Muse(?:\s+AI)?|MUSE-AI-REPLY|https?|ftp|file|mailto|Error|Exception|Warning|Info|Note|Tip|Hint|Summary|Result|Output|Usage|Example|Todo|Context|Source|Sources|Ref|References|Step\s+\d+|Phase\s+\d+)$/i;
+const MUSE_ERROR_LINE_RE = /^(?:Error|Exception|Authentication\s+(?:error|failed)|Session\s+expired|Connection\s+(?:error|failed)|Failed\s+to\b)\s*:?\s*(.*)$/i;
 const POLL_MS = 1000;
 const MAX_FALLBACK_LINES = 60;
+const MAX_SCAN_PHYSICAL_ROWS = 240;
 
 /**
  * Map an agent id to its dot colour slot:
@@ -28,9 +43,23 @@ export function agentColorKey(agent) {
   if (id === 'codex' || id.startsWith('codex-')) return 'codex';
   if (id === 'agy' || id === 'antigravity' || id.startsWith('agy-')) return 'agy';
   if (id === 'grok' || id === 'grok-build' || id.startsWith('grok-')) return 'grok';
+  if (id === 'muse' || id === 'muse-code') return 'theme-0';
+  if (id === 'muse-cli' || id === 'ollama') return 'theme-1';
+  if (id === 'gemini' || id === 'gemini-cli' || id === 'lmstudio' || id === 'lm-studio') return 'theme-2';
+  if (id === 'aider') return 'theme-3';
   let hash = 0;
   for (let i = 0; i < id.length; i += 1) hash = ((hash * 31) + id.charCodeAt(i)) >>> 0;
   return `theme-${hash % 4}`;
+}
+
+/**
+ * True when `tool.sessionFeed` reported an existing record that could not be read or decoded.
+ * @param {unknown} reason
+ * @returns {boolean}
+ */
+export function isUnreadableReason(reason) {
+  const text = String(reason ?? '').trim();
+  return Boolean(text && UNREADABLE_REASON_RE.test(text));
 }
 
 /** @param {unknown} value */
@@ -188,12 +217,115 @@ function humanizeToolIdentifier(rawName) {
   return stripped[0].toUpperCase() + stripped.slice(1).toLowerCase();
 }
 
+// Plain wording for shell commands: [pattern, finished, in progress]. Unmatched commands stay as written.
+const COMMAND_WORDING = [
+  [/^(?:node --test|(?:npm|pnpm|yarn)(?: run)? test|pytest|python3? -m pytest|cargo test|go test|(?:npx )?(?:vitest|jest))\b/i, 'Ran the tests', 'Running the tests'],
+  [/^git (?:status|diff)\b/i, 'Checked what changed', 'Checking what changed'],
+  [/^git (?:log|show|blame)\b/i, 'Looked at the history', 'Looking at the history'],
+  [/^git add\b/i, 'Staged changes', 'Staging changes'],
+  [/^git commit\b/i, 'Saved a commit', 'Saving a commit'],
+  [/^git push\b/i, 'Pushed the work', 'Pushing the work'],
+  [/^git (?:pull|fetch)\b/i, 'Got the latest changes', 'Getting the latest changes'],
+  [/^git (?:switch|checkout)\b/i, 'Switched branch', 'Switching branch'],
+  [/^(?:(?:npm|pnpm|yarn) (?:install|ci|add)|pip3? install|winget install)\b/i, 'Installed packages', 'Installing packages'],
+  [/^(?:(?:npm|pnpm|yarn) run build|cargo build|dotnet build)\b|\bbuild\.ps1\b/i, 'Built the project', 'Building the project'],
+  [/^(?:npx )?tsc\b/i, 'Checked the types', 'Checking the types'],
+  [/^(?:npm|pnpm|yarn) start\b/i, 'Started the app', 'Starting the app'],
+  [/^(?:rg|grep|findstr|Select-String)\b/i, 'Searched the files', 'Searching the files'],
+  [/^(?:ls|dir|Get-ChildItem)\b/i, 'Listed files', 'Listing files'],
+  [/^cat >/i, 'Wrote a file', 'Writing a file'],
+  [/^(?:cat|head|tail|type|Get-Content|sed -n)\b/i, 'Looked at a file', 'Looking at a file'],
+  [/^(?:rm|del|Remove-Item)\b/i, 'Deleted files', 'Deleting files'],
+  [/^(?:mkdir|New-Item)\b/i, 'Created a folder or file', 'Creating a folder or file'],
+  [/^(?:curl|Invoke-WebRequest|Invoke-RestMethod)\b/i, 'Fetched from the web', 'Fetching from the web'],
+  [/^hc send\b/i, 'Sent a message to a teammate', 'Sending a message to a teammate'],
+  [/^hc read\b/i, 'Checked on a teammate', 'Checking on a teammate'],
+  [/^hc wait\b/i, 'Waited for a teammate', 'Waiting for a teammate'],
+  [/^(?:node|python3?|py|pwsh|bash) (?:-\S+ )*-(?:e|c|-eval|-input-type=\S+)(?:\s|$)|^a script$/i, 'Ran a short script', 'Running a short script'],
+];
+
+/** @param {string} outcome */
+function plainOutcome(outcome) {
+  const passed = /^(\d+) passed$/.exec(outcome);
+  if (passed) return passed[1] === '1' ? 'it passed' : `all ${passed[1]} passed`;
+  const exit = /^exit (\d+)$/.exec(outcome);
+  return exit ? `it failed (error ${exit[1]})` : outcome;
+}
+
+/**
+ * Reword one action line into plain English by fixed rules. The full command or path stays in the detail.
+ * @param {string} line
+ * @param {string | null | undefined} state
+ */
+function plainLine(line, state) {
+  const [, body = line, outcome] = /^(.*?)(?: — (\d+ (?:passed|failed)(?:, \d+ (?:passed|failed))?|exit \d+))?$/.exec(line) ?? [];
+  let text = body;
+  const command = /^(?:Ran|Run) (.+?)(?: \+(\d+) more)?$/.exec(body);
+  const file = /^(Read|Reading|Edit|Edited|Editing) (\S*[\\/]\S+)( \(\+\d+ more\))?$/.exec(body);
+  if (command?.[1]) {
+    const wording = COMMAND_WORDING.find(([pattern]) => /** @type {RegExp} */ (pattern).test(command[1]));
+    if (wording) {
+      text = String(wording[state === 'done' || state === 'failed' ? 1 : 2]);
+      if (command[2]) text += `, plus ${command[2]} more ${command[2] === '1' ? 'step' : 'steps'}`;
+    }
+  } else if (file) {
+    text = `${file[1]} ${file[2].split(/[\\/]/).pop()}${file[3] ?? ''}`;
+  }
+  return outcome ? `${text}: ${plainOutcome(outcome)}` : text;
+}
+
+/**
+ * Fold a run of finished file reads into one line.
+ * @param {Array<any>} items
+ */
+export function foldReads(items) {
+  /** @type {Array<any>} */
+  const folded = [];
+  /** @type {Array<{ bullet: any, line: string }>} */
+  let run = [];
+  const flush = () => {
+    if (run.length > 1) {
+      const last = run[run.length - 1].bullet;
+      folded.push({
+        id: `reads-${run[0].bullet.id}`,
+        kind: 'read-group',
+        title: `Looked through ${run.length} files`,
+        detail: run.map((r) => r.line).join('\n'),
+        anchor: last.anchor,
+        state: 'done',
+      });
+    } else if (run.length) folded.push(run[0].bullet);
+    run = [];
+  };
+  for (const bullet of items) {
+    const line = bullet.kind === 'terminal' ? '' : rawBulletLine(bullet);
+    if (bullet.state !== 'failed' && bullet.state !== 'running' && /^Read \S+$/.test(line)) {
+      run.push({ bullet, line });
+      continue;
+    }
+    flush();
+    folded.push(bullet);
+  }
+  flush();
+  return folded;
+}
+
 /**
  * Format one short plain-English action line for a bullet (never raw tool names).
  * @param {{ id?: string, kind?: string, title?: string, detail?: string, output?: string, anchor?: string, state?: 'running' | 'done' | 'failed' | null }} bullet
  * @returns {string}
  */
 export function formatBulletLine(bullet) {
+  const line = rawBulletLine(bullet);
+  if (bullet?.kind === 'terminal' || bullet?.kind === 'prompt') return line;
+  return plainLine(line, bullet?.state);
+}
+
+/** The line before rewording; terminal scrollback search needs the original command and path.
+ * @param {{ id?: string, kind?: string, title?: string, detail?: string, output?: string, anchor?: string, state?: 'running' | 'done' | 'failed' | null }} bullet
+ * @returns {string}
+ */
+function rawBulletLine(bullet) {
   const title = String(bullet?.title ?? '').trim().replace(LEADING_BULLET, '');
   const detail = String(bullet?.detail ?? '').trim();
   const state = bullet?.state ?? null;
@@ -294,34 +426,270 @@ export function formatBulletDetail(bullet) {
 }
 
 /**
- * Read bounded recent non-empty lines from xterm buffer when sessionFeed has no bullets.
- * State is always null so terminal-line fallback never guesses running vs finished.
- * @param {any} terminal
+ * Unwrap `<hc ...>message</hc>` tags when present so pane summaries show only the message text.
+ * @param {string} raw
+ * @returns {string}
  */
-export function extractTerminalBullets(terminal) {
+function unwrapHcText(raw) {
+  const text = String(raw ?? '');
+  const matches = [...text.matchAll(/<hc\b[^>]*>([\s\S]*?)<\/hc>/gi)];
+  if (matches.length > 0) {
+    return matches.map((m) => m[1].trim()).filter(Boolean).join(' ');
+  }
+  return text.replace(/<\/?hc\b[^>]*>/gi, '').trim();
+}
+
+/**
+ * Join wrapped physical xterm rows into logical lines over a bounded tail window.
+ * @param {any} terminal
+ * @returns {{ lines: Array<{ startRow: number, endRow: number, text: string }>, cursorRow: number }}
+ */
+function readLogicalTerminalLines(terminal) {
   const buf = terminal?.buffer?.active;
-  if (!buf || typeof buf.length !== 'number') return [];
+  if (!buf || typeof buf.length !== 'number') return { lines: [], cursorRow: -1 };
   const cursorRow = (buf.baseY ?? 0) + (buf.cursorY ?? 0);
+  let start = Math.max(0, buf.length - MAX_SCAN_PHYSICAL_ROWS);
+  while (start > 0 && buf.getLine(start)?.isWrapped) start -= 1;
+  /** @type {Array<{ startRow: number, endRow: number, text: string }>} */
+  const lines = [];
+  for (let row = start; row < buf.length; row += 1) {
+    const lineObj = buf.getLine(row);
+    if (!lineObj) continue;
+    const nextWrapped = row + 1 < buf.length && Boolean(buf.getLine(row + 1)?.isWrapped);
+    const chunk = lineObj.translateToString(!nextWrapped) ?? '';
+    if (row > start && lineObj.isWrapped && lines.length > 0) {
+      const prev = lines[lines.length - 1];
+      prev.text += chunk;
+      prev.endRow = row;
+    } else {
+      lines.push({ startRow: row, endRow: row, text: chunk });
+    }
+  }
+  return { lines, cursorRow };
+}
+
+/** @param {string} raw */
+function unboxLine(raw) {
+  const trimmed = raw.trim();
+  const framed = BOX_FRAME_LINE.exec(trimmed);
+  return (framed ? framed[1] : trimmed).trim();
+}
+
+/**
+ * Parse `muse-cli chat` pane text locally without polling Meta's servers.
+ * Recognizes `"Name: text"` / `"You: text"` user turns, multi-line `"Muse: ..."` replies (done),
+ * and `"Muse is thinking..."` (running, transitioning to done/failed in place by turn id).
+ * @param {Array<{ startRow: number, endRow: number, text: string }>} logicalLines
+ * @param {number} cursorRow
+ */
+function extractMuseCliBullets(logicalLines, cursorRow) {
+  /** @type {Array<{ startRow: number, endRow: number, text: string }>} */
+  const cleanedLines = [];
+  for (const entry of logicalLines) {
+    const text = unboxLine(entry.text);
+    if (!text || RULE_ONLY_LINE.test(text)) continue;
+    if (SHELL_PROMPT_LINE.test(text) || MUSE_CHROME_RE.test(text)) continue;
+    cleanedLines.push({ startRow: entry.startRow, endRow: entry.endRow, text });
+  }
+
+  /** @type {Array<any>} */
+  const bullets = [];
+  /** @type {Set<string>} */
+  const knownSpeakers = new Set(['you', 'user', 'human']);
+  let turnIndex = 0;
+  /** @type {{ id: string, lines: string[], anchorRow: number } | null} */
+  let openReply = null;
+  let sawThinkingForTurn = false;
+
+  const flushOpenReply = () => {
+    if (!openReply) return;
+    const joined = openReply.lines.join('\n').trim();
+    const summary = firstLine(joined) || 'Muse replied';
+    bullets.push({
+      id: openReply.id,
+      kind: 'message',
+      title: summary.slice(0, 160),
+      detail: (joined || summary).slice(0, 600),
+      anchor: summary.slice(0, 120),
+      state: 'done',
+    });
+    openReply = null;
+  };
+
+  for (let i = 0; i < cleanedLines.length; i += 1) {
+    const { startRow, endRow, text } = cleanedLines[i];
+    const onCursor = cursorRow >= startRow && cursorRow <= endRow;
+
+    if (MUSE_THINKING_RE.test(text)) {
+      flushOpenReply();
+      sawThinkingForTurn = true;
+      continue;
+    }
+
+    const replyMatch = MUSE_REPLY_RE.exec(text);
+    if (replyMatch) {
+      flushOpenReply();
+      sawThinkingForTurn = false;
+      const body = replyMatch[1].trim();
+      openReply = {
+        id: `muse-reply-${turnIndex}`,
+        lines: body ? [body] : [],
+        anchorRow: startRow,
+      };
+      continue;
+    }
+
+    // Drop empty waiting prompt (`You:` or `Name:`)
+    if (/^(?:You|[A-Za-z][A-Za-z0-9_.' -]{0,30})\s*:\s*$/.test(text)) {
+      flushOpenReply();
+      continue;
+    }
+
+    const speakerMatch = /^([A-Za-z][A-Za-z0-9_.' -]{0,30})\s*:\s+(.+)$/.exec(text);
+    if (speakerMatch) {
+      const speaker = speakerMatch[1].trim();
+      const message = speakerMatch[2].trim();
+      const lowerSpeaker = speaker.toLowerCase();
+      const validNameShape = /^[A-Za-z][A-Za-z0-9_.'-]*(?:\s+[A-Za-z][A-Za-z0-9_.'-]*){0,3}$/.test(speaker)
+        && !MUSE_NON_SPEAKER_RE.test(speaker);
+      const nextText = i + 1 < cleanedLines.length ? cleanedLines[i + 1].text : '';
+      const followedByMuse = Boolean(nextText && (MUSE_THINKING_RE.test(nextText) || MUSE_REPLY_RE.test(nextText)));
+      const isUserTurn = validNameShape && (
+        knownSpeakers.has(lowerSpeaker)
+        || openReply === null
+        || followedByMuse
+      );
+
+      if (isUserTurn) {
+        flushOpenReply();
+        sawThinkingForTurn = false;
+        // Skip half-typed prompt still being edited on the active cursor row
+        if (onCursor && lowerSpeaker === 'you' && i === cleanedLines.length - 1) continue;
+        knownSpeakers.add(lowerSpeaker);
+        turnIndex += 1;
+        const cleanMsg = unwrapHcText(message);
+        const promptLine = firstLine(cleanMsg) || cleanMsg;
+        if (promptLine) {
+          bullets.push({
+            id: `muse-prompt-${turnIndex}`,
+            kind: 'prompt',
+            title: `Prompt: ${promptLine}`.slice(0, 160),
+            detail: `${speaker}: ${cleanMsg}`.slice(0, 600),
+            anchor: promptLine.slice(0, 120),
+            state: 'done',
+          });
+        }
+        continue;
+      }
+    }
+
+    if (openReply) {
+      openReply.lines.push(text);
+      continue;
+    }
+
+    if (MUSE_ERROR_LINE_RE.test(text)) {
+      sawThinkingForTurn = false;
+      const cleanedErr = firstLine(text) || text;
+      bullets.push({
+        id: `muse-reply-${turnIndex}`,
+        kind: 'message',
+        title: cleanedErr.slice(0, 160),
+        detail: text.slice(0, 600),
+        anchor: cleanedErr.slice(0, 120),
+        state: 'failed',
+      });
+      continue;
+    }
+  }
+
+  flushOpenReply();
+
+  if (sawThinkingForTurn) {
+    bullets.push({
+      id: `muse-reply-${turnIndex}`,
+      kind: 'message',
+      title: 'Muse is thinking...',
+      detail: 'Muse is thinking...',
+      anchor: 'Muse is thinking',
+      state: 'running',
+    });
+  }
+
+  return bullets.slice(-MAX_FALLBACK_LINES);
+}
+
+/**
+ * Cleaned-up terminal summary for custom CLI agents or any agent without a session record:
+ * drops prompts, borders, spinners, progress bars, and shortcut footers without guessing step state.
+ * @param {Array<{ startRow: number, endRow: number, text: string }>} logicalLines
+ * @param {number} cursorRow
+ */
+function extractCleanedTerminalBullets(logicalLines, cursorRow) {
+  /** @type {Array<any>} */
   const collected = [];
-  for (let row = buf.length - 1; row >= 0 && collected.length < MAX_FALLBACK_LINES; row -= 1) {
-    const raw = buf.getLine(row)?.translateToString(true) ?? '';
-    const trimmed = raw.trim();
-    if (!trimmed || RULE_ONLY_LINE.test(trimmed)) continue;
-    if (row === cursorRow && PROMPT_ONLY_LINE.test(trimmed)) continue;
-    const cleaned = trimmed.replace(LEADING_BULLET, '').trim();
-    if (!cleaned) continue;
+  for (const { startRow, endRow, text: rawRow } of logicalLines) {
+    const unboxed = unboxLine(rawRow);
+    if (!unboxed || RULE_ONLY_LINE.test(unboxed)) continue;
+    if (SHELL_PROMPT_LINE.test(unboxed) || PROMPT_ONLY_LINE.test(unboxed)) continue;
+    if (TUI_CHROME_FOOTER_RE.test(unboxed) || PROGRESS_BAR_LINE_RE.test(unboxed)) continue;
+
+    const onCursor = cursorRow >= startRow && cursorRow <= endRow;
+    if (onCursor && ACTIVE_INPUT_PROMPT_LINE.test(unboxed)) continue;
+
+    const withoutSpinner = unboxed.replace(LEADING_SPINNER_RE, '').trim();
+    if (!withoutSpinner || RULE_ONLY_LINE.test(withoutSpinner) || PROMPT_ONLY_LINE.test(withoutSpinner)) continue;
+    if (TRANSIENT_SPINNER_TEXT_RE.test(withoutSpinner) || PROGRESS_BAR_LINE_RE.test(withoutSpinner)) continue;
+
+    const promptMatch = !onCursor ? SUBMITTED_USER_PROMPT_LINE.exec(withoutSpinner) : null;
+    if (promptMatch?.[1]) {
+      const cleanMsg = unwrapHcText(promptMatch[1]);
+      const line = firstLine(cleanMsg);
+      if (!line) continue;
+      const title = `Prompt: ${line}`.slice(0, 160);
+      if (collected.length > 0 && collected[collected.length - 1].title === title) continue;
+      collected.push({
+        id: `term-${startRow}`,
+        kind: 'prompt',
+        title,
+        detail: cleanMsg.slice(0, 600),
+        anchor: line.slice(0, 120),
+        state: null,
+      });
+      continue;
+    }
+
+    const cleaned = withoutSpinner.replace(LEADING_BULLET, '').replace(/\s+/g, ' ').trim();
+    if (!cleaned || PROMPT_ONLY_LINE.test(cleaned) || TUI_CHROME_FOOTER_RE.test(cleaned)) continue;
+    const title = cleaned.slice(0, 160);
+    if (collected.length > 0 && collected[collected.length - 1].title === title) continue;
     collected.push({
-      id: `term-${row}`,
+      id: `term-${startRow}`,
       kind: 'terminal',
-      title: cleaned.slice(0, 160),
-      detail: trimmed,
+      title,
+      detail: withoutSpinner.slice(0, 600),
       anchor: cleaned.slice(0, 120),
-      at: null,
       state: null,
     });
   }
-  collected.reverse();
-  return collected;
+  return collected.slice(-MAX_FALLBACK_LINES);
+}
+
+/**
+ * Read bounded pane-text summary bullets from xterm buffer when sessionFeed has no record bullets.
+ * Uses the dedicated local `muse-cli` parser for `muse-cli`, and a cleaned-up summary (dropping
+ * prompts, borders, and spinners without guessing state) for custom or unattached agents.
+ * @param {any} terminal
+ * @param {{ agent?: string }} [options]
+ */
+export function extractTerminalBullets(terminal, options = {}) {
+  const { lines, cursorRow } = readLogicalTerminalLines(terminal);
+  if (!lines.length) return [];
+  const agentId = String(options?.agent ?? '').trim().toLowerCase();
+  if (agentId === 'muse-cli') {
+    return extractMuseCliBullets(lines, cursorRow);
+  }
+  return extractCleanedTerminalBullets(lines, cursorRow);
 }
 
 /**
@@ -355,7 +723,7 @@ export function findBulletMatch(find, bullet) {
     push(detailLine.slice(0, 80));
     push(detailLine.slice(0, 44));
   }
-  const line = formatBulletLine(bullet);
+  const line = rawBulletLine(bullet);
   push(line);
   push(line.replace(/^(?:Ran|Run|Reading|Read|Editing|Edited|Edit|Searching for|Searched for|Search|Listing|Listed|List|Task:|Completed task:|Prompt:)\s+/i, '').replace(/\s+—\s+.*$/, '').replace(/^"+|"+$/g, ''));
   const title = String(bullet?.title ?? '').trim().replace(LEADING_BULLET, '');
@@ -529,9 +897,18 @@ export function mountPaneSummary({
       stage.removeAttribute('data-summary-open');
       stage.style.removeProperty('--summary-strip-height');
       output.style.removeProperty('--summary-shift-y');
+      summaryEl.style.removeProperty('visibility');
       return;
     }
     stage.dataset.summaryOpen = 'true';
+    // A waiting question can be taller than the strip, so the whole terminal shows until it is answered.
+    const asking = section.hasAttribute('data-attention');
+    summaryEl.style.visibility = asking ? 'hidden' : '';
+    if (asking) {
+      stage.style.setProperty('--summary-strip-height', `${stage.clientHeight}px`);
+      output.style.setProperty('--summary-shift-y', '0px');
+      return;
+    }
     const stageHeight = stage.clientHeight;
     const cellH = getCellSize()?.height || 18;
     const maxStrip = stageHeight > 0 ? Math.max(36, Math.floor(stageHeight * 0.36)) : 96;
@@ -800,14 +1177,17 @@ export function mountPaneSummary({
     try {
       let feedBullets = [];
       let reason = '';
+      const currentAgent = getAgent();
       try {
         const res = await post('tool.sessionFeed', { id: sessionId });
         if (Array.isArray(res?.bullets)) feedBullets = res.bullets;
         if (typeof res?.reason === 'string') reason = res.reason;
       } catch {}
       if (disposed || mode !== 'summary' || pane.session !== sessionId) return;
-      const items = feedBullets.length > 0 ? feedBullets : extractTerminalBullets(getTerminal());
-      renderItems(items, reason);
+      const items = feedBullets.length > 0
+        ? feedBullets
+        : (isUnreadableReason(reason) ? [] : extractTerminalBullets(getTerminal(), { agent: currentAgent }));
+      renderItems(foldReads(items), reason);
       syncStageLayout();
     } finally {
       inFlight = false;
@@ -985,8 +1365,8 @@ export function mountPaneSummary({
     if (term && !term.hasSelection?.()) term.focus();
   });
 
-  const sectionObserver = new MutationObserver(() => sync());
-  sectionObserver.observe(section, { attributes: true, attributeFilter: ['hidden'] });
+  const sectionObserver = new MutationObserver(() => { sync(); queueStageLayout(); });
+  sectionObserver.observe(section, { attributes: true, attributeFilter: ['hidden', 'data-attention'] });
   const themeObserver = new MutationObserver(() => {
     if (!disposed && mode === 'summary') syncThemeTokens();
   });

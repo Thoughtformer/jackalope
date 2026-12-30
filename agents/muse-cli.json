@@ -5,7 +5,7 @@
   "mode": "cli",
   "protocol": "pty",
   "binary": "muse-cli",
-  "launchArgs": ["chat"],
+  "launchArgs": [],
   "exitCommand": "/exit",
   "bannerPattern": "^You: ",
   "url": "https://muse.ai/",

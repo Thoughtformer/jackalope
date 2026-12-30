@@ -336,6 +336,30 @@ test('client feed keeps one request outstanding with 3 panes, restarts on add/re
   assert.equal(inFlight.length, 0);
 });
 
+test('client feed keeps polling all panes after one throws', { timeout: 2000 }, async (t) => {
+  const errors = t.mock.method(console, 'error', () => {});
+  const bad = {}, good = {};
+  const seen = [];
+  const done = Promise.withResolvers();
+  const feed = createTerminalFeed({ post: async (_, { reads }, { signal }) => {
+    await delay(1);
+    signal.throwIfAborted();
+    return { results: reads.map(({ id, offset }) => ({ id, nextOffset: offset + 1 })) };
+  } });
+  t.after(() => { feed.unregister(bad); feed.unregister(good); });
+  feed.register(bad, { id: 'bad', onResult: r => {
+    if (r.nextOffset === 1) throw new Error('preview failed');
+    seen.push('recovered');
+  } });
+  feed.register(good, { id: 'good', onResult: r => {
+    seen.push(r.nextOffset);
+    if (r.nextOffset === 2) done.resolve();
+  } });
+  await done.promise;
+  assert.deepEqual(seen, [1, 'recovered', 2]);
+  assert.equal(errors.mock.callCount(), 1);
+});
+
 test('client feed backs off on error (no tight loop) and recovers when server succeeds', async () => {
   const callTimes = [];
   const contacts = [];
