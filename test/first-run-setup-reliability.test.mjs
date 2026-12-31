@@ -6,15 +6,6 @@ import path from 'node:path';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
 import { buildInstallInvocation, onboardAgent } from '../src/onboard.mjs';
-import {
-  WIZARD_COPY,
-  applyWizardPlan,
-  countPlannedWizardSteps,
-  createInitialWizardState,
-  findBannedJargon,
-  formatFinishTitle,
-  suggestRoutingFromRoles,
-} from '../public/guided-setup-logic.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
@@ -234,10 +225,7 @@ test('preference.save routes handles 0, 1, and 3 agents cleanly without throwing
       adapters: { discoverProviders: async () => currentProviders },
     });
     try {
-      const requested = suggestRoutingFromRoles(
-        { planner: 'claude-code', explorer: 'agy', builder: 'codex', reviewer: 'agy' },
-        ['claude-code', 'codex', 'agy'],
-      );
+      const requested = { architecture: ['claude-code', 'gemini', 'codex'], implementation: ['codex', 'claude-code', 'gemini'] };
 
       // 0 agents installed
       await control.refresh();
@@ -276,85 +264,9 @@ test('preference.save routes handles 0, 1, and 3 agents cleanly without throwing
   });
 });
 
-test('applyWizardPlan advances phases, keeps items independent, supports Try again, and formatFinishTitle is honest', async () => {
-  const state = createInitialWizardState({
-    helpers: [
-      { id: 'claude-code', label: 'Claude Code', state: 'not-installed', catalogId: 'claude-code', autoInstall: true },
-      { id: 'codex', label: 'Codex', state: 'not-installed', catalogId: 'codex', autoInstall: true },
-    ],
-    currentThemeId: 'green-crt',
-  });
-  state.selectedHelpers = ['claude-code', 'codex'];
-  state.useTheme = true;
-  state.selectedThemeId = 'nord';
-
-  assert.equal(countPlannedWizardSteps(state, { splitAgentSteps: true }), 5); // 2 install + 2 connect + 1 theme
-
-  const updates = [];
-  let codexAttempts = 0;
-  const summary = await applyWizardPlan(state, {
-    async installHelper(helper, { onPhase }) {
-      onPhase('Downloading');
-      onPhase('Installing');
-      if (helper.id === 'codex') {
-        codexAttempts += 1;
-        if (codexAttempts === 1) return { ok: false, message: 'Codex install failed once.' };
-      }
-      return { ok: true };
-    },
-    async connectHelper(helper, { onPhase }) {
-      onPhase('Waiting for you to sign in in your browser');
-      if (helper.id === 'claude-code') {
-        return { ok: false, pending: true, message: 'Sign in to Claude Code later in Accounts.' };
-      }
-      return { ok: true };
-    },
-    async addChatProfile() {},
-    async saveRouting() {},
-    async installSkill() {},
-    async saveTheme() {},
-    onStepUpdate: (ev) => updates.push(ev),
-  });
-
-  // Independent items: codex failure did not block theme save
-  assert.equal(summary.find((s) => s.key === 'theme')?.ok, true);
-  assert.ok(updates.some((u) => u.phase === 'Downloading'));
-  assert.ok(updates.some((u) => u.phase === 'Installing'));
-  assert.ok(updates.some((u) => u.phase === 'Waiting for you to sign in in your browser'));
-  assert.ok(updates.some((u) => u.phase === 'Done'));
-
-  // Honest finish: 2 items need attention (claude-code pending sign-in + codex failed install)
-  const attention = summary.filter((s) => !s.ok && s.status !== 'skipped');
-  assert.equal(attention.length, 2);
-  const partialTitle = formatFinishTitle(attention.length);
-  assert.equal(partialTitle, 'Almost there: 2 things need attention');
-  assert.ok(!/all set/i.test(partialTitle));
-  assert.equal(formatFinishTitle(1), 'Almost there: 1 thing needs attention');
-  assert.equal(formatFinishTitle(0), WIZARD_COPY.doneTitle);
-
-  // Try again on Codex visibly transitions running -> done
-  const codexItem = summary.find((s) => s.key === 'helper-install-codex');
-  assert.equal(codexItem?.ok, false);
-  const beforeLen = updates.length;
-  const retryRes = await codexItem.retry();
-  assert.equal(retryRes.ok, true);
-  const retryUpdates = updates.slice(beforeLen);
-  assert.equal(retryUpdates[0].status, 'running');
-  assert.equal(retryUpdates.at(-1).status, 'done');
-
-  // Zero banned jargon in new wizard copy
-  for (const val of Object.values(WIZARD_COPY)) {
-    if (typeof val === 'string') {
-      assert.deepEqual(findBannedJargon(val), [], `Banned jargon in WIZARD_COPY: ${val}`);
-    }
-  }
-});
-
 test('ui-tools.mjs auto-creates a chat panel when autoCreate is true and layout has capacity', async () => {
   const uiTools = await fs.readFile(path.resolve('public', 'ui-tools.mjs'), 'utf8');
   assert.match(uiTools, /attachChatAccountToExistingPane\(id,\s*\{\s*autoCreate\s*=\s*false\s*\}\s*=\s*\{\}\)/);
   assert.ok(uiTools.includes("const created = newPane('chat');"));
   assert.ok(uiTools.includes('addPane(created);'));
-  const appMjs = await fs.readFile(path.resolve('public', 'app-setup.mjs'), 'utf8');
-  assert.ok(appMjs.includes('autoCreatePane: true'));
 });

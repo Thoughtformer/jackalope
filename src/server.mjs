@@ -77,6 +77,8 @@ const assets = new Map([
   ['/pane-terminal.mjs', ['pane-terminal.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-terminal-detect.mjs', ['pane-terminal-detect.mjs', 'text/javascript; charset=utf-8']],
   ['/agent-dialogs.mjs', ['agent-dialogs.mjs', 'text/javascript; charset=utf-8']],
+  ['/team-logic.mjs', ['team-logic.mjs', 'text/javascript; charset=utf-8']],
+  ['/team-watch.mjs', ['team-watch.mjs', 'text/javascript; charset=utf-8']],
   ['/guided-setup-logic.mjs', ['guided-setup-logic.mjs', 'text/javascript; charset=utf-8']],
   ['/first-run.mjs', ['first-run.mjs', 'text/javascript; charset=utf-8']],
   ['/guided-setup.mjs', ['guided-setup.mjs', 'text/javascript; charset=utf-8']],
@@ -442,7 +444,9 @@ export async function startWorkspace({
     return out;
   };
   const cliAppRoot = existsSync(join(appRoot, 'bin', 'jackalope.mjs')) ? appRoot : root;
-  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, appRoot: cliAppRoot, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents, seedLayouts: true, startTerminal });
+  const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, appRoot: cliAppRoot, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents,
+    // Discovery files Antigravity under its older provider name.
+    getModels: (agent) => control.snapshot().providers.find((provider) => provider.id === (agent === 'agy' ? 'gemini' : agent))?.modelDetails ?? [], seedLayouts: true, startTerminal });
   const running = new Map();
   const openingProfiles = new Set();
   let closePromise;

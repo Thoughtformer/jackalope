@@ -15,6 +15,7 @@ import { recentKey } from './agent-name.mjs';
  * @property {number} [slotCount]
  * @property {string} [label]
  * @property {string} [startedAgent]
+ * @property {{ role?: string, model?: string, effort?: string }} [job]
  * @property {string} [terminalRef]
  * @property {{ agentId: string, id: string, approvalMode?: string }} [conversation]
  * @property {string} [active]

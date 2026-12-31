@@ -11,7 +11,7 @@ If a task envelope is given (Type, Goal, Own only, Do not touch, Acceptance, Sto
 - Touch only files named in Own only. If others need changes, stop and say which and why.
 - Do not explore the repo broadly. Start from the named files; use rg to find callers.
 - Prefer dedicated read, search, and patch tools over shell. Batch independent reads.
-- Run targeted tests, not the full suite, unless told. On success report pass/fail counts only; show full logs only on failure.
+- Run targeted tests, not the full suite, unless told. If the project already has checks on GitHub, full runs happen there (`gh pr checks`), not on the user's PC. On success report pass/fail counts only; show full logs only on failure.
 - Run the Acceptance checks before declaring done. Then stop and summarize the diff in 10 lines or fewer. Do not keep improving.
 - Do not spawn subagents or parallel agents unless the envelope says Parallel: yes or Swarm: yes.
 - Respect Caps (max turns, tool calls, minutes). On reaching a cap, stop and write a failure report.

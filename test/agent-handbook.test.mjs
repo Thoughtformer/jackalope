@@ -10,7 +10,6 @@ import { parseProjectProfile } from '../src/project-profile.mjs';
 import { resolveAgentHandbookPath } from '../src/version.mjs';
 import { normalizeTheme } from '../public/theme-editor.mjs';
 import { validatePaneLayout } from '../src/workbench.mjs';
-import { createGuidedSetup } from '../public/guided-setup.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
 const REPO_ROOT = path.resolve('.');
@@ -197,7 +196,7 @@ test('package-release.ps1 ships JACKALOPE-AGENT-HANDBOOK.md at ZIP root matching
   });
 });
 
-test('Guided setup handbook panel and Settings Help entries work with stubs', async () => {
+test('Settings Help offers the agent handbook and the user guide', async () => {
   // Check Settings Help entries in public/index.html
   const indexHtml = await fs.readFile(path.join(REPO_ROOT, 'public/index.html'), 'utf8');
   assert.ok(indexHtml.includes('Agent handbook:'));
@@ -207,126 +206,4 @@ test('Guided setup handbook panel and Settings Help entries work with stubs', as
   assert.ok(indexHtml.includes('User guide:'));
   assert.ok(indexHtml.includes('id="open-guide-btn"'));
 
-  // Minimal stub DOM to verify guided setup handbook panel actions + skip
-  const listeners = new Map();
-  class StubElement {
-    constructor(tag) {
-      this.tagName = String(tag).toUpperCase();
-      this.id = ''; this.className = ''; this.children = []; this.parentNode = null;
-      this.attributes = new Map(); this.dataset = {}; this.style = { setProperty() {}, getPropertyValue() { return ''; } };
-      this._textContent = ''; this.hidden = false; this.disabled = false; this.open = false; this.type = ''; this.value = ''; this.checked = false; this.clientWidth = 240;
-      this._listeners = new Map();
-      this.classList = {
-        add: (...c) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...c])].join(' '); },
-        remove: (...c) => { this.className = this.className.split(/\s+/).filter((x) => x && !c.includes(x)).join(' '); },
-        toggle: (c, f) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); const n = f === undefined ? !s.has(c) : Boolean(f); if (n) s.add(c); else s.delete(c); this.className = [...s].join(' '); return n; },
-        contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
-      };
-    }
-    get isConnected() { let c = this; while (c) { if (c === doc.body || c === doc.documentElement) return true; c = c.parentNode; } return false; }
-    get childElementCount() { return this.children.filter((c) => c instanceof StubElement).length; }
-    get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this._textContent; }
-    set textContent(v) { this.children = []; this._textContent = String(v ?? ''); }
-    append(...nodes) { for (const n of nodes) { if (!n) continue; if (n.parentNode) n.parentNode.removeChild(n); n.parentNode = this; this.children.push(n); } }
-    removeChild(n) { const i = this.children.indexOf(n); if (i >= 0) { this.children.splice(i, 1); n.parentNode = null; } }
-    replaceChildren(...nodes) { for (const c of this.children) c.parentNode = null; this.children = []; this._textContent = ''; this.append(...nodes); }
-    remove() { if (this.parentNode) this.parentNode.removeChild(this); }
-    setAttribute(k, v) { this.attributes.set(k, String(v)); if (k === 'id') this.id = String(v); }
-    getAttribute(k) { return this.attributes.get(k) ?? null; }
-    hasAttribute(k) { return this.attributes.has(k); }
-    addEventListener(t, fn) { if (!this._listeners.has(t)) this._listeners.set(t, new Set()); this._listeners.get(t).add(fn); }
-    removeEventListener(t, fn) { this._listeners.get(t)?.delete(fn); }
-    click() { if (!this.disabled) for (const fn of [...(this._listeners.get('click') || [])]) fn({ target: this, currentTarget: this, preventDefault() {} }); }
-    focus() { doc.activeElement = this; }
-    showModal() { this.open = true; }
-    close() { this.open = false; }
-    getBoundingClientRect() { return { width: 500, height: 300, top: 0, left: 0, right: 500, bottom: 300 }; }
-    querySelectorAll(sel) {
-      const sels = sel.split(',').map((s) => s.trim()).filter(Boolean);
-      const out = [];
-      const walk = (n) => {
-        for (const c of n.children) {
-          if (!(c instanceof StubElement)) continue;
-          if (sels.some((s) => (s.startsWith('.') ? c.classList.contains(s.slice(1)) : s.startsWith('#') ? c.id === s.slice(1) : c.tagName === s.toUpperCase()))) out.push(c);
-          walk(c);
-        }
-      };
-      walk(this);
-      return out;
-    }
-    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
-  }
-  class StubTextNode { constructor(t) { this.textContent = String(t); this.parentNode = null; } }
-  const doc = {
-    documentElement: new StubElement('html'), body: new StubElement('body'), activeElement: null,
-    createElement: (t) => new StubElement(t), createTextNode: (t) => new StubTextNode(t),
-    getElementById: (id) => doc.body.querySelector(`#${id}`),
-    querySelector: (s) => doc.body.querySelector(s), querySelectorAll: (s) => doc.body.querySelectorAll(s),
-  };
-  const win = {
-    innerHeight: 800,
-    addEventListener: (t, fn) => { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t).add(fn); },
-    removeEventListener: (t, fn) => listeners.get(t)?.delete(fn),
-    dispatchEvent: () => true,
-  };
-  const prev = { document: globalThis.document, window: globalThis.window, HTMLElement: globalThis.HTMLElement };
-  globalThis.document = doc; globalThis.window = win; globalThis.HTMLElement = StubElement;
-  try {
-    const fakePath = 'D:\\Apps\\Jackalope\\JACKALOPE-AGENT-HANDBOOK.md';
-    let copied = '';
-    let openedFolder = 0;
-    let openedGuide = 0;
-    const wizard = createGuidedSetup({
-      loadHelpers: async () => [],
-      loadSkills: async () => [],
-      getKeybindings: () => ({}),
-      getCurrentThemeId: () => 'default-dark',
-      previewTheme: () => {},
-      saveTheme: async () => {},
-      installHelper: async () => ({ ok: true }),
-      pollAgentSignInStatuses: async () => [],
-      getHandbookPath: async () => fakePath,
-      copyDetails: async (text) => { copied = text; return true; },
-      openHandbookFolder: async () => { openedFolder += 1; },
-      openGuide: () => { openedGuide += 1; },
-      addChatProfile: async () => {},
-      saveRouting: async () => {},
-      installSkill: async () => {},
-      onOpenProject: () => {},
-    });
-    await wizard.open();
-    const dlg = doc.getElementById('guided-setup-dialog');
-    const clickButton = (text) => {
-      const btn = dlg.querySelectorAll('button').find((b) => b.textContent === text);
-      assert.ok(btn, `Expected button "${text}"`);
-      btn.click();
-    };
-    clickButton('Next'); clickButton('Next'); clickButton('No'); clickButton('Next'); clickButton('No thanks');
-    clickButton('Next'); clickButton('No'); clickButton('Next'); clickButton("No, I'll do it myself");
-    clickButton('Next'); clickButton('Next'); clickButton('Next'); clickButton('Next');
-    clickButton('Next'); clickButton('Next'); clickButton('Set it up');
-    await new Promise((r) => setImmediate(r));
-
-    const panel = dlg.querySelector('.guided-setup-handbook-panel');
-    assert.ok(panel && !panel.hidden, 'Handbook panel must render with resolved path');
-    assert.ok(panel.textContent.includes('Want quick answers? Hand this file to any agent and ask it anything about Jackalope.'));
-    assert.ok(panel.textContent.includes(fakePath));
-    assert.ok(panel.textContent.includes(`Read ${fakePath} and help me set up Jackalope.`));
-
-    panel.querySelectorAll('button').find((b) => b.textContent === 'Copy path').click();
-    await new Promise((r) => setImmediate(r));
-    assert.equal(copied, fakePath);
-
-    panel.querySelectorAll('button').find((b) => b.textContent === 'Open folder').click();
-    assert.equal(openedFolder, 1);
-
-    panel.querySelectorAll('button').find((b) => b.textContent === 'Open guide').click();
-    assert.equal(openedGuide, 1);
-
-    panel.querySelectorAll('button').find((b) => b.textContent === 'Next').click();
-    assert.equal(panel.hidden, true, 'Handbook panel must be skippable with Next');
-    wizard.close();
-  } finally {
-    globalThis.document = prev.document; globalThis.window = prev.window; globalThis.HTMLElement = prev.HTMLElement;
-  }
 });

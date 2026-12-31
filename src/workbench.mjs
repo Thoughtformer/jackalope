@@ -20,7 +20,8 @@ import {  SKILL_OFFER_VERSION, SKILL_PACKS, installSkills, isSkillOfferDismissed
 import { resolveAgentCommand } from './providers.mjs';
 import {  isOrchestrationEnabled, loadProjectProfile } from './project-profile.mjs';
 import './role-policy.mjs';
-import {  ROLE_LABELS, buildRolePreamble, prepareProjectTeam, profileVersion, resolveTeam, rolesForAgent } from './project-team.mjs';
+import {  ROLE_LABELS, buildRolePreamble, buildStandbyPreamble, prepareProjectTeam, profileVersion, resolveTeam, rolesForAgent } from './project-team.mjs';
+import { JOB_ROLES } from './role-policy.mjs';
 import './verify.mjs';
 import { loadAllocation } from './allocation-config.mjs';
 import './workflow-requirements.mjs';
@@ -127,7 +128,7 @@ function validateTerminalSize(cols, rows) {
 const STAGE_SKILLS = ['grill-with-docs', 'to-spec', 'to-tickets', 'handoff', 'improve-codebase-architecture'];
 const CODEX_SEARCH_INTERVAL_MS = 2000;
 
-export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cliShimBaseDir, getJobs = () => [], getUnavailable = () => ({}), seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null, verifySessionProcess = null, codexSearchIntervalMs = CODEX_SEARCH_INTERVAL_MS }) {
+export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cliShimBaseDir, getJobs = () => [], getUnavailable = () => ({}), getModels = () => [], seedLayouts = false, startTerminal = null, roleDelivery = null, homeDir = null, skillTools = {}, agentInstalled = null, verifySessionProcess = null, codexSearchIntervalMs = CODEX_SEARCH_INTERVAL_MS }) {
   const workspace = realpathSync(root);
   const sessions = new Map();
   const agentRegistry = loadTrustedRegistry({ stateDir: stateDirectory });
@@ -529,15 +530,26 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     try { const snap = teamSnapshot(root); return prepareProjectTeam(root, snap, { libraryDir: join(stateDirectory, 'roles') }); } catch { return { prepared: false, files: [], roster: null }; }
   }
 
+  /** The jobs this pane does: all its agent's roles, or its share when one agent splits them over panes. */
+  function sessionRoles(session, roles) {
+    const held = rolesForAgent(roles, session.agent);
+    return session.job?.role ? held.filter((role) => JOB_ROLES[session.job.role].includes(role)) : held;
+  }
+
   function sendRoleToSession(session, { update = false, wait = true } = {}) {
     if (!session.agent || !session.projectRoot) return false;
     const snap = teamSnapshot(session.projectRoot);
     if (!snap.profile.found || !snap.profile.team || snap.profile.team.enabled === false) return false;
-    const roles = rolesForAgent(snap.roles, session.agent);
+    const roles = sessionRoles(session, snap.roles);
     session.profileVersion = profileVersion(session.projectRoot);
-    if (!roles.length) return false;
+    if (!roles.length) {
+      // This pane's job went to another agent, and it was told otherwise earlier.
+      if (update && session.job?.role) { session.lastInputAt = Date.now(); session.input(`${buildStandbyPreamble({ project: basename(session.projectRoot), profile: snap.profile, agentId: session.agent })}\r`); return true; }
+      return false;
+    }
     prepareTeamFiles(session.projectRoot);
-    const text = buildRolePreamble({ roles, project: basename(session.projectRoot), profile: snap.profile, update, agentId: session.agent });
+    const text = buildRolePreamble({ roles, project: basename(session.projectRoot), profile: snap.profile, update, agentId: session.agent })
+      + (session.job?.role === 'lead' ? ' Every job has its own terminal, named <project>-<agent>-<job> (builder, reviewer, explorer), each on a model chosen for it. Find them with `hc ls` and hand work to them there instead of doing it yourself.' : '');
     const logSent = () => {
       try {
         appendActivity(session.projectRoot, { agentId: session.agent, paneName: session.terminalName ?? '', eventType: 'role.injected', detail: `${update ? 'Sent updated' : 'Sent'} role preamble (${roles.map((r) => ROLE_LABELS[r]).join(', ')})` });
@@ -872,6 +884,15 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       }
       return { ...range, gitInitialized, ...(gitError ? { gitError } : {}) };
     },
+    /** Where a first project should go when the app opened on its own program folder. */
+    'tool.setupFolder': ({ rangeId }) => {
+      const root = rangeRoot(rangeId);
+      const real = (path) => { try { return realpathSync(path); } catch { return path; } };
+      if (!appRoot || real(root) !== real(appRoot) || existsSync(join(root, '.git'))) return { root, suggested: null };
+      const parent = [join(effectiveHome, 'Documents'), join(effectiveHome, 'OneDrive', 'Documents')].find((path) => existsSync(path)) ?? effectiveHome;
+      const name = 'my-first-project';
+      return { root, suggested: { parent, name, path: join(parent, name), exists: existsSync(join(parent, name)) } };
+    },
     'tool.projectRecommend': ({ rangeId }) => recommendNextStep(rangeRoot(rangeId)),
     'tool.rangeRemove': ({ id }) => {
       rangeRoot(id);
@@ -1014,7 +1035,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       if (packs !== undefined && !(Array.isArray(packs) && packs.every((p) => SKILL_PACKS.includes(p)))) throw fault(400, 'Unknown skill pack.');
       return { results: await installSkills({ homeDir, ...skillTools, ...(packs ? { packs } : {}) }) };
     },
-    ...createTeamActions({ rangeRoot, teamSnapshot, sessions, homeDir, STAGE_SKILLS, getJobs, readyAgentIds, stateDirectory, prepareTeamFiles, syncOpenPanes, sendRoleToSession }),
+    ...createTeamActions({ rangeRoot, teamSnapshot, sessions, homeDir, STAGE_SKILLS, getJobs, readyAgentIds, stateDirectory, prepareTeamFiles, syncOpenPanes, sendRoleToSession, sessionRoles, getModels }),
     ...createTerminalActions({ validateTerminalSize, agentRegistry, rangeRoot, stateDirectory, getProjectSettings, sessions, listCapturedConversationIds, buildAgentLaunchLine, appRoot, cliNodePath, cliShimBaseDir, startTerminal, persistConversationsToSavedLayout, isClosing: () => closing, prepareTeamFiles, sendRoleToSession, pendingTerminals, item, resolveSessionConversation, redactExportedScrollback, keyBytes }),
     ...createPreviewActions({ readSaved, savedLayoutsFile, paneShape, takeNotice, save, alertSoundStore, previews, rangeRoot, isClosing: () => closing, item, stateDirectory, workspace }),
   };

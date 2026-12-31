@@ -1,5 +1,6 @@
 import { isValidConversationId } from './agent-registry.mjs';
 import { validId, TERMINAL_NAME, fault } from './workbench-common.mjs';
+import { cleanJob } from './role-policy.mjs';
 
 export const paneKinds = new Set(['empty', 'terminal', 'files', 'editor', 'chat', 'changes', 'log-editor', 'preview', 'compare', 'ledger', 'tasks']);
 
@@ -49,6 +50,7 @@ export function validatePaneLayout(pane, { matchesResume = () => false, depth = 
     if (typeof pane.label === 'string' && pane.label.trim() && pane.label.length <= 64) shape.label = pane.label.trim();
     if (typeof pane.resume === 'string' && pane.resume.length <= 4096 && matchesResume(pane.resume)) shape.resume = pane.resume;
     if (typeof pane.startedAgent === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(pane.startedAgent)) shape.startedAgent = pane.startedAgent;
+    if (cleanJob(pane.job)) shape.job = cleanJob(pane.job);
     if (pane.autoStart === true) shape.autoStart = true;
     if (typeof pane.dot === 'string' && pane.dot.trim() && pane.dot.length <= 40) shape.dot = pane.dot.trim();
     if (typeof pane.muse === 'string' && pane.muse.trim() && pane.muse.length <= 40) shape.muse = pane.muse.trim();

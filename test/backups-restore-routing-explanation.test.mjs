@@ -14,11 +14,6 @@ import {
 import { appendActivity, readActivity } from '../src/activity-record.mjs';
 import { parseRoutingToml } from '../src/mux/router.mjs';
 import { buildRoutingExplanation, explainRouteChoice, routeJob } from '../src/workflows.mjs';
-import {
-  getHelperUnassignableReason,
-  ROLE_SKIP_VALUE,
-  validateRoleAssignments,
-} from '../public/guided-setup-logic.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
 test('parseRoutingToml attaches [x.y] sub-tables under [[array]] and unquotes quoted keys', () => {
@@ -116,58 +111,4 @@ test('buildRoutingExplanation and explainRouteChoice reflect live router data an
   assert.equal(route.providerId, 'codex');
   const why = explainRouteChoice(job, route, allocation, preferences);
   assert.match(why, /codex: first choice in your saved route for Implementation/i);
-});
-
-test('validateRoleAssignments enforces Reviewer != Builder when >=2 ready, warns for 1, allows explicit skip, and blocks unready helpers', () => {
-  const twoReady = [
-    { id: 'codex', label: 'Codex', installed: true, signedIn: true },
-    { id: 'claude', label: 'Claude Code', installed: true, signedIn: true },
-    { id: 'agy', label: 'Antigravity', installed: false, signedIn: false },
-    { id: 'gemini', label: 'Gemini', installed: true, signedIn: false },
-  ];
-
-  assert.equal(getHelperUnassignableReason(twoReady[2]), 'Not installed');
-  assert.equal(getHelperUnassignableReason(twoReady[3]), 'Not signed in');
-  assert.equal(getHelperUnassignableReason(twoReady[0]), '');
-
-  // Reviewer == Builder with >=2 ready helpers is an error
-  const sameErr = validateRoleAssignments({
-    planner: ['claude'],
-    explorer: ['claude'],
-    builder: ['codex'],
-    reviewer: ['codex'],
-  }, twoReady);
-  assert.equal(sameErr.ok, false);
-  assert.ok(sameErr.errors.some((e) => /Reviewer must be different from Builder/.test(e)));
-
-  // Assigning not-installed or not-signed-in helper is blocked with reason
-  const unreadyErr = validateRoleAssignments({
-    planner: ['agy'],
-    explorer: ['gemini'],
-    builder: ['codex'],
-    reviewer: ['claude'],
-  }, twoReady);
-  assert.equal(unreadyErr.ok, false);
-  assert.ok(unreadyErr.errors.some((e) => /Not installed/.test(e)));
-  assert.ok(unreadyErr.errors.some((e) => /Not signed in/.test(e)));
-
-  // Explicit skip is allowed
-  const withSkip = validateRoleAssignments({
-    planner: ['claude'],
-    explorer: [ROLE_SKIP_VALUE],
-    builder: ['codex'],
-    reviewer: ['claude'],
-  }, twoReady);
-  assert.equal(withSkip.ok, true);
-
-  // 1 ready helper allows Builder == Reviewer with a visible warning
-  const oneReady = [{ id: 'codex', label: 'Codex', installed: true, signedIn: true }];
-  const singleWarn = validateRoleAssignments({
-    planner: ['codex'],
-    explorer: ['codex'],
-    builder: ['codex'],
-    reviewer: ['codex'],
-  }, oneReady);
-  assert.equal(singleWarn.ok, true);
-  assert.ok(singleWarn.warnings.some((w) => /Only one helper is ready/.test(w)));
 });

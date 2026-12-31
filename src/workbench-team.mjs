@@ -8,7 +8,7 @@ import { approveGateConfirmed, archiveOldGateRecord, autoArchiveOldGateRecords, 
 import './skill-status.mjs';
 import { SKILL_ALIASES } from './skill-install.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
-import { roleModelPolicy } from './role-policy.mjs';
+import { JOB_ROLES, jobModel, roleModelPolicy } from './role-policy.mjs';
 import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, backupRolesForAgent, buildRolePreamble, buildStandbyPreamble, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, rolesForAgent, saveProjectProfile } from './project-team.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { redactSecrets } from './guards.mjs';
@@ -16,7 +16,7 @@ import {  fault } from './workbench-common.mjs';
 import { terminalState } from './terminal-backends.mjs';
 
 export function createTeamActions(context) {
-  const { rangeRoot, teamSnapshot, sessions, STAGE_SKILLS, getJobs, readyAgentIds, stateDirectory, prepareTeamFiles, syncOpenPanes, sendRoleToSession } = context;
+  const { rangeRoot, teamSnapshot, sessions, STAGE_SKILLS, getJobs, readyAgentIds, stateDirectory, prepareTeamFiles, syncOpenPanes, sendRoleToSession, sessionRoles, getModels } = context;
   return {
     'tool.stageViewGet': ({ rangeId, archiveOld = false, now } = {}) => {
       const root = rangeRoot(rangeId);
@@ -153,13 +153,19 @@ export function createTeamActions(context) {
         role.pane = pane ? { id: pane.id, name: pane.terminalName ?? '', state: terminalState(pane), settingsStale: pane.profileVersion !== profileVersion(root) } : null;
       }
       return {
-        root, found: profile.found, error, version: profileVersion(root), enabled: profile.team?.enabled !== false,
+        root, found: profile.found, hasTeam: Boolean(profile.team), error, version: profileVersion(root), enabled: profile.team?.enabled !== false,
         roles, workflow: profile.team?.workflow ?? null, workflows: WORKFLOWS, layout: profile.layout,
         verifyCommand: profile.verifyCommand, ownedPaths: profile.ownedPaths, protectedPaths: profile.protectedPaths,
         matchCounts: counts, warnings: profile.warnings ?? [], resolutionOrder: RESOLUTION_ORDER,
         agents: registry.agents.filter((a) => a.source !== 'project').map((a) => ({ id: a.id, label: a.label, unavailable: unavailable[a.id] ?? null })),
         recommended: recommendTeam(readyAgentIds(registry, unavailable)),
       };
+    },
+    // Setup asks before it knows which project to use, so this takes the connected agents instead.
+    'tool.teamRecommend': ({ agents }) => {
+      if (!Array.isArray(agents) || agents.length > 32 || agents.some((id) => typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(id))) throw fault(400, 'Provide the connected agents.');
+      const models = Object.fromEntries(agents.map((id) => [id, Object.fromEntries(Object.keys(JOB_ROLES).map((job) => [job, jobModel(id, job, getModels(id))]))]));
+      return { ...recommendTeam(agents), models };
     },
     'tool.teamSave': ({ rangeId, edits }) => {
       const root = rangeRoot(rangeId);
@@ -186,8 +192,9 @@ export function createTeamActions(context) {
       const open = [...sessions.values()].filter((s) => s.active && !s.dot && s.projectRoot === root && s.agent);
       const briefed = [];
       for (const session of open) {
-        if (briefed.some((b) => b.agent === session.agent) || terminalState(session) === 'blocked') continue;
-        const roles = rolesForAgent(snap.roles, session.agent);
+        // Sessions of one agent that split its jobs between them are each briefed on their own.
+        if ((!session.job?.role && briefed.some((b) => b.agent === session.agent)) || terminalState(session) === 'blocked') continue;
+        const roles = sessionRoles(session, snap.roles);
         if (roles.length) {
           if (sendRoleToSession(session, { update: false, wait: false })) briefed.push({ agent: session.agent, roles: roles.map((r) => ROLE_LABELS[r]) });
           continue;

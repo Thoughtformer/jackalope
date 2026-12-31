@@ -44,7 +44,7 @@ test('the orchestrator charter carries the operating rules every new orchestrato
     /Stop all runs/, /one per tier/, /stronger one|stronger model|lighter one/, /Never read or write another project/, /never call work done|never call work done on the strength/i]) {
     assert.match(charter, rule);
   }
-  assert.match(charter, /version: 3/);
+  assert.match(charter, /version: 4/);
 });
 
 test('assigning a role puts its charter inside that project only, and the preamble points at it', () => {

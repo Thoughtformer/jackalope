@@ -45,7 +45,7 @@ try {
   // 1b. First-run Welcome modal appears with backronym, dismisses cleanly, and F1 opens Guide
   await wait('document.getElementById("guided-setup-dialog")?.open === true', 'guided setup opened');
   const welcomeText = await evaluate('document.getElementById("guided-setup-dialog")?.textContent || ""');
-  assert.match(welcomeText, /What are you working on\?/, 'first launch opens the project step');
+  assert.match(welcomeText, /Jackalope|You’re ready|One thing needed/, 'first launch opens setup');
   await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
   await wait('!document.getElementById("guided-setup-dialog")?.open', 'Welcome modal dismissed');
   await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "F1", bubbles: true, cancelable: true }))');

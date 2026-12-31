@@ -316,21 +316,6 @@ export function generateThemedIcoBytes({ theme = DEFAULT_THEME, chroma = DEFAULT
   return buildPngIco(renderThemedIconPng({ size: 64, theme, chroma, well }), 64);
 }
 
-/**
- * Deterministically generate a multi-size PNG-in-ICO (16..256) for embedded exe/shortcut icons.
- */
-export function generateMultiSizeIcoBytes({
-  sizes = MULTI_ICON_SIZES,
-  theme = DEFAULT_THEME,
-  chroma = DEFAULT_CHROMA,
-  well = DEFAULT_WELL,
-} = {}) {
-  return buildMultiPngIco(sizes.map((size) => ({
-    size,
-    pngBytes: renderThemedIconPng({ size, theme, chroma, well }),
-  })));
-}
-
 function writeAtomic(filePath, content) {
   mkdirSync(dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;

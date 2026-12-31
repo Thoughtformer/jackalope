@@ -385,10 +385,6 @@ export function isClaudeProviderId(providerId) {
   return providerId === 'claude-code' || providerId === 'claude';
 }
 
-export function clearClaudeLocalUsageCache() {
-  cachedReading = null;
-}
-
 function defaultProjectsDir() {
   const root = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
   return join(root, 'projects');

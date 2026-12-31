@@ -63,6 +63,46 @@ export function modelForTier(providerId, tier, models = []) {
     if (tier === 'balanced') return find(/neon-medium$/i, /carbon-(medium|low)$/i, /hydrogen-medium$/i);
     return find(/hydrogen-(low|medium)$/i, /carbon-(low|medium)$/i);
   }
-  if (providerId === 'codex') return tier === 'deep' ? find(/astra/i, /sol/i) : find(/sol/i);
+  if (providerId === 'codex') return tier === 'deep' ? find(/astra/i, /sol/i) : tier === 'balanced' ? find(/sol/i) : find(/luna/i, /sol/i);
   return null;
+}
+
+/** The four jobs a team is split into, and the project roles each one covers. */
+export const JOB_ROLES = Object.freeze({
+  lead: ['orchestrator', 'planner'], builder: ['builder'], reviewer: ['reviewer'], explorer: ['explorer', 'scout', 'researcher'],
+});
+
+// Claude Code's own names for the newest model of each size, so a new release needs no change here.
+const CLAUDE_TIERS = { deep: ['opus', 'Opus'], balanced: ['sonnet', 'Sonnet'], fast: ['haiku', 'Haiku'] };
+
+/**
+ * The model one job should run on in its own pane, or null when the agent chooses its model itself.
+ * @param {string} agent @param {keyof typeof JOB_ROLES} job @param {Array<{ id: string, label: string }>} [models] what the account offers, newest first
+ * @returns {{ model: string, label: string, effort: string } | null}
+ */
+export function jobModel(agent, job, models = []) {
+  const { tier, effort } = roleModelPolicy(JOB_ROLES[job][0]);
+  if (agent === 'claude') return { model: CLAUDE_TIERS[tier][0], label: CLAUDE_TIERS[tier][1], effort };
+  const model = modelForTier(agent, tier, models.map((entry) => entry.id));
+  return model ? { model, label: models.find((entry) => entry.id === model)?.label ?? model, effort } : null;
+}
+
+/** Launch arguments that select a model. Antigravity's model names already carry the effort. */
+export function modelLaunchArgs(agent, { model, effort } = {}) {
+  if (!model) return [];
+  if (agent === 'claude') return ['--model', model, ...(effort ? ['--effort', effort] : [])];
+  if (agent === 'codex') return ['-m', model, ...(effort ? ['-c', `model_reasoning_effort=${effort}`] : [])];
+  return agent === 'agy' ? ['--model', model] : [];
+}
+
+/** A pane's job as saved or sent by the app; anything malformed is dropped. */
+export function cleanJob(job) {
+  if (!job || typeof job !== 'object') return null;
+  const clean = {};
+  if (Object.hasOwn(JOB_ROLES, job.role ?? '')) clean.role = job.role;
+  if (typeof job.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(job.model)) {
+    clean.model = job.model;
+    if (EFFORTS.includes(job.effort)) clean.effort = job.effort;
+  }
+  return Object.keys(clean).length ? clean : null;
 }

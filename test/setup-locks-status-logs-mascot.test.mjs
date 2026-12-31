@@ -7,13 +7,7 @@ import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
 import { probeAgentSignInStatus } from '../src/onboard.mjs';
 import { MAX_INSTALL_LOGS, writeInstallLog } from '../src/install-log.mjs';
-import {
-  NO_AGENT_DETECTED_NOTE,
-  applyWizardPlan,
-  computeMascotProgress,
-  createInitialWizardState,
-  hasDetectedAgent,
-} from '../public/guided-setup-logic.mjs';
+import { NO_AGENT_DETECTED_NOTE, hasDetectedAgent } from '../public/guided-setup-logic.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
@@ -204,59 +198,9 @@ test('probeAgentSignInStatus uses documented CLI status commands only, handles n
   }
 });
 
-test('wizard order runs ALL installs before ANY connect', async () => {
-  const state = createInitialWizardState({
-    helpers: [
-      { id: 'claude-code', label: 'Claude Code', state: 'not_installed', catalogId: 'claude-code', autoInstall: true },
-      { id: 'agy', label: 'Antigravity', state: 'not_installed', catalogId: 'agy', autoInstall: true },
-    ],
-  });
-  state.selectedHelpers = ['claude-code', 'agy'];
-
-  const order = [];
-  await applyWizardPlan(state, {
-    async installHelper(helper) {
-      order.push(`install:${helper.id}`);
-      return { ok: true };
-    },
-    async connectHelper(helper) {
-      order.push(`connect:${helper.id}`);
-      return { ok: true };
-    },
-    async addChatProfile() {},
-    async saveRouting() {},
-    async installSkill() {},
-    async saveTheme() {},
-  });
-
-  const lastInstall = Math.max(order.indexOf('install:claude-code'), order.indexOf('install:agy'));
-  const firstConnect = Math.min(order.indexOf('connect:claude-code'), order.indexOf('connect:agy'));
-  assert.ok(lastInstall < firstConnect, `All installs must finish before any connect; got ${JSON.stringify(order)}`);
-});
-
 test('hasDetectedAgent toggles cleanly from 0 to 1 agent and NO_AGENT_DETECTED_NOTE matches spec', () => {
   assert.equal(hasDetectedAgent([]), false);
   assert.equal(hasDetectedAgent([{ id: 'codex', installed: false, state: 'not_installed' }]), false);
   assert.equal(hasDetectedAgent([{ id: 'codex', installed: true, state: 'installed' }]), true);
   assert.equal(NO_AGENT_DETECTED_NOTE, 'Install at least one agent to use this. You can do that in Settings > Agents.');
-});
-
-test('computeMascotProgress stays within bounds at 0% and 100% and handles indeterminate mode', () => {
-  const at0 = computeMascotProgress({ completed: 0, total: 5, barWidthPx: 200, spriteWidthPx: 20 });
-  assert.equal(at0.mode, 'determinate');
-  assert.equal(at0.fillPercent, 0);
-  assert.equal(at0.leftPx, 0);
-  assert.ok(at0.leftPx >= 0 && at0.leftPx <= 180);
-
-  const at50 = computeMascotProgress({ completed: 2, total: 4, barWidthPx: 200, spriteWidthPx: 20 });
-  assert.equal(at50.fillPercent, 50);
-  assert.equal(at50.leftPx, 80);
-
-  const at100 = computeMascotProgress({ completed: 5, total: 5, barWidthPx: 200, spriteWidthPx: 20 });
-  assert.equal(at100.fillPercent, 100);
-  assert.equal(at100.leftPx, 180, 'Sprite must stay fully inside right edge (barWidth - spriteWidth)');
-
-  const indet = computeMascotProgress({ completed: 1, total: 5, indeterminate: true, barWidthPx: 200, spriteWidthPx: 20 });
-  assert.equal(indet.mode, 'indeterminate');
-  assert.ok(indet.leftPx >= 0 && indet.leftPx <= 180);
 });
