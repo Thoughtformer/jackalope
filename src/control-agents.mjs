@@ -15,6 +15,8 @@ export async function handleAgents(action, input, context) {
           const live = isBuiltIn && discovered
             ? { installed: Boolean(discovered.installed), version: discovered.version ?? null }
             : await detectBinaryVersion(agent.binary, agent.providerId);
+          // Ollama and LM Studio run through Codex: having Codex does not mean the local model app is there.
+          if (live.installed && agent.requires) live.installed = (await detectBinaryVersion(agent.requires, agent.requires)).installed;
           const version = live.version ?? agent.fingerprint?.version ?? null;
           const verified = isBuiltIn ? true : Boolean(agent.headless?.verified !== false);
           const changedSinceOnboarding = isBuiltIn

@@ -77,6 +77,11 @@ export function createAppSetup({
     }
   }
 
+  const hideSkillOffer = () => {
+    const banner = document.getElementById('skill-offer-banner');
+    if (banner) banner.hidden = true;
+  };
+
   const setupActions = {
     async loadHelpers() {
       const [catalogRes, listRes] = await Promise.all([
@@ -181,8 +186,13 @@ export function createAppSetup({
         return { ok: false, message: 'Could not save helper jobs and routing. Please try again.', details: error?.message || String(error) };
       }
     },
+    async declineSkillPacks() {
+      hideSkillOffer();
+      await post('tool.skillsDismiss', {}).catch(() => {});
+    },
     async installSkillPacks(packs) {
       const { results } = await post('tool.skillsInstall', { confirmed: true, packs });
+      hideSkillOffer();
       await post('tool.skillsDismiss', {}).catch(() => {});
       const failed = results.filter((r) => r.status === 'failed');
       if (!failed.length) return { ok: true };

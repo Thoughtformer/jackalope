@@ -2152,7 +2152,9 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
   overflow-y: auto;
   display: grid;
   gap: 10px;
-  padding-right: 2px;
+  /* Scrolling clips at the edge: leave room for button borders and focus rings, still lined up with the rest. */
+  margin: -4px -6px;
+  padding: 4px 6px;
 }
 .guided-setup-text { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink); }
 .guided-setup-note { margin: 0; font-size: 12px; color: var(--muted); }
