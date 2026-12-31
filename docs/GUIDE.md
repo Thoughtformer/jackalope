@@ -11,7 +11,7 @@ If this is your first time opening Jackalope, follow these four steps:
 1. Unzip the Windows release folder and double-click `Jackalope.Desktop.exe`.
 2. Setup opens by itself. Pick your project folder, then the AI helpers you use. You can skip it and come back later with **Finish setup** or **Settings → Run setup again**.
 3. Follow the steps. Jackalope installs the AI helpers you pick, sets up your starting layout, and opens a closing **Sign in to your agents** panel when it finishes.
-4. Start working. To add another project folder (called a **Range**), click **+** beside **Ranges**.
+4. Click **Open a project** on the last screen, or close it and start working. To add another project folder (called a **Range**), click **+** beside **Ranges**.
 
 Nothing leaves your computer except requests to the AI tools you choose, GitHub skill catalog and skill-pack downloads, optional agent or Git installs you approve, and an optional once-a-day check for new Jackalope releases. You can turn off the update check in **Settings**.
 
