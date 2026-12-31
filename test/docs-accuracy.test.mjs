@@ -106,8 +106,7 @@ test('UI labels cited in docs/GUIDE.md appear in public/ source', async () => {
   const publicSource = await readAllPublicText();
 
   const citedUiLabels = [
-    "I'm new - help me set up",
-    'I know my way around - skip setup',
+    'Finish setup',
     'Run setup again',
     'Install Git',
     'Set it up',
