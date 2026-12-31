@@ -356,11 +356,17 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     }
   }
 
-  function resolveSessionConversation(session, { throttled = false } = {}) {
+  function resolveSessionConversation(session, { throttled = false, checked = false } = {}) {
     if (!session) return null;
     if (session.conversation) return session.conversation;
     if (!session.captureTracker || session.agent !== 'codex' || !session.projectRoot) return null;
-    if (session.scan) return session.scan.result;
+    // Closing is the last chance to match, so an earlier miss or a scan that began too soon is not the final word.
+    const last = closing || session.stopping;
+    if (session.scan) {
+      const { controller, result } = session.scan;
+      return !last ? result : result.then((found) =>
+        found ?? (controller.signal.aborted || !session.active ? null : resolveSessionConversation(session, { checked: true })));
+    }
     const unresolvedPeers = [...sessions.values()].filter((other) =>
       other.active && !other.conversation && other.captureTracker
       && other.agent === session.agent && sameWorkspaceFolder(other.projectRoot, session.projectRoot),
@@ -384,7 +390,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     );
     // The owner check starts PowerShell, so a failed one is not retried on every refresh.
     const key = candidates.map((record) => record.id).join();
-    if (!key || (session.ownerMiss?.key === key && Date.now() - session.ownerMiss.at < 5000)) return null;
+    if (!key || ((!last || checked) && session.ownerMiss?.key === key && Date.now() - session.ownerMiss.at < 5000)) return null;
     const { agent, captureTracker } = session;
     return scanSession(session, async (scan) => {
       const fresh = [];
