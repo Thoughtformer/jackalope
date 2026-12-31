@@ -95,6 +95,7 @@ $cscArgs += $hitTestSource
 $cscArgs += $themedIconSource
 $cscArgs += $nodeRuntimeSource
 $cscArgs += (Join-Path $PSScriptRoot 'UpdateApply.cs')
+$cscArgs += (Join-Path $PSScriptRoot 'ChatProcess.cs')
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile the JACKALOPE desktop host.' }
 

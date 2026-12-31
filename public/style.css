@@ -1174,11 +1174,12 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 @keyframes alert-pulse { 50% { opacity: .35; } }
 .alert-pulse { animation: alert-pulse .4s ease-in-out 3; }
 /* A frame of light that flows around whatever needs you, in shades of the theme's own accent, until you acknowledge it. */
-@property --flow-turn { syntax: '<angle>'; inherits: true; initial-value: 0deg; }
+/* The angle must not inherit: a pane holds thousands of terminal cells, and each would be restyled on every frame. */
+@property --flow-turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@keyframes attention-flow { to { --flow-turn: 360deg; } }
 @keyframes attention-glow {
-  0% { --flow-turn: 0deg; box-shadow: 0 0 10px 1px color-mix(in srgb, var(--phosphor) 70%, transparent); }
-  50% { --flow-turn: 180deg; box-shadow: 0 0 20px 3px color-mix(in srgb, var(--phosphor-bright) 80%, transparent); }
-  100% { --flow-turn: 360deg; box-shadow: 0 0 10px 1px color-mix(in srgb, var(--phosphor) 70%, transparent); }
+  0%, 100% { box-shadow: 0 0 10px 1px color-mix(in srgb, var(--phosphor) 70%, transparent); }
+  50% { box-shadow: 0 0 20px 3px color-mix(in srgb, var(--phosphor-bright) 80%, transparent); }
 }
 .workbench-pane[data-attention]:not([data-seen]),
 .pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen])),
@@ -1187,7 +1188,8 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
   position: relative;
   border-color: var(--phosphor);
   box-shadow: 0 0 12px 1px color-mix(in srgb, var(--phosphor) 70%, transparent);
-  animation: attention-glow 3s linear infinite;
+  /* 30 steps a second looks the same as every screen refresh and costs far less. */
+  animation: attention-glow 3s steps(45) infinite;
   --flow-depth: 26px;
 }
 .dogie-row[data-attention]:not([data-seen]),
@@ -1206,6 +1208,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
   z-index: 40;
   border-radius: inherit;
   pointer-events: none;
+  animation: attention-flow 3s steps(90) infinite;
 }
 /* The bright edge. */
 .workbench-pane[data-attention]:not([data-seen])::after,
@@ -1237,7 +1240,15 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
   .workbench-pane[data-attention]:not([data-seen]),
   .pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen])),
   .dogie-row[data-attention]:not([data-seen]),
-  .group-tab[data-attention]:not([data-seen]) > button:first-child {
+  .group-tab[data-attention]:not([data-seen]) > button:first-child,
+  .workbench-pane[data-attention]:not([data-seen])::before,
+  .pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen]))::before,
+  .dogie-row[data-attention]:not([data-seen])::before,
+  .group-tab[data-attention]:not([data-seen]) > button:first-child::before,
+  .workbench-pane[data-attention]:not([data-seen])::after,
+  .pane-group[data-multiple]:has(> .workbench-pane[data-attention]:not([hidden]):not([data-seen]))::after,
+  .dogie-row[data-attention]:not([data-seen])::after,
+  .group-tab[data-attention]:not([data-seen]) > button:first-child::after {
     animation: none;
   }
 }

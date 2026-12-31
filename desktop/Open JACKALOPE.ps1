@@ -10,7 +10,7 @@ $themedIconSource = Join-Path $PSScriptRoot 'ThemedIcon.cs'
 $nodeRuntimeSource = Join-Path $PSScriptRoot 'NodeRuntime.cs'
 $updateApplySource = Join-Path $PSScriptRoot 'UpdateApply.cs'
 $latestSourceUtc = (Get-Item -LiteralPath $hostSource).LastWriteTimeUtc
-foreach ($extra in @($hitTestSource, $themedIconSource, $nodeRuntimeSource, $updateApplySource)) {
+foreach ($extra in @($hitTestSource, $themedIconSource, $nodeRuntimeSource, $updateApplySource, (Join-Path $PSScriptRoot 'ChatProcess.cs'))) {
     if (Test-Path -LiteralPath $extra) {
         $u = (Get-Item -LiteralPath $extra).LastWriteTimeUtc
         if ($u -gt $latestSourceUtc) { $latestSourceUtc = $u }
