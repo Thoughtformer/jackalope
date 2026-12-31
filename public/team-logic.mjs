@@ -27,13 +27,16 @@ export const AGENT_ABOUT = Object.freeze({
 
 const FALLBACK_LINKS = Object.freeze({ grok: 'https://docs.x.ai/build/overview', muse: 'https://dev.meta.ai', 'muse-cli': 'https://muse.ai/' });
 
+/** The catalog's own names for some agents. @type {Record<string, string>} */
+const CATALOG_IDS = { 'claude-code': 'claude', antigravity: 'agy', 'gemini-cli': 'gemini' };
+
 /**
  * One agent as setup shows it. `installedNow` holds agents installed on this screen, which still need a
  * sign-in when their tool cannot say; `confirmed` holds agents the person already dealt with.
  * @param {any} entry @param {{ installedNow?: Set<string>, confirmed?: Set<string> }} [seen] @returns {TeamAgent | null}
  */
 export function describeAgent(entry, { installedNow = new Set(), confirmed = new Set() } = {}) {
-  const id = ({ 'claude-code': 'claude', antigravity: 'agy', 'gemini-cli': 'gemini' })[entry?.id] ?? String(entry?.id ?? '');
+  const id = CATALOG_IDS[entry?.id] ?? String(entry?.id ?? '');
   const state = String(entry?.state ?? '');
   if (!id || state === 'disabled') return null;
   if (id === 'gemini' && entry?.headless?.verified === false) return null;
