@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Runs every test on any branch: gh workflow run ci.yml --ref <branch>
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,13 +31,16 @@ jobs:
         id: classify
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           FILES=""
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            FILES=$(gh pr view "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --json files --jq '.files[].path' 2>/dev/null || true)
-          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            FILES=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" 2>/dev/null || true)
+          if [ "$EVENT" = "pull_request" ]; then
+            FILES=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json files --jq '.files[].path' 2>/dev/null || true)
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            FILES=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" 2>/dev/null || true)
           fi
           if [ -z "$FILES" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
@@ -48,6 +53,46 @@ jobs:
               process.stdout.write('code=' + code + '\n');
             " >> "$GITHUB_OUTPUT"
           fi
+
+  workflows:
+    name: Workflow files (actionlint, zizmor)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the checkers (fixed versions, checksums verified)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSL --retry 3 -o zizmor.tar.gz https://github.com/zizmorcore/zizmor/releases/download/v1.34.0/zizmor-x86_64-unknown-linux-gnu.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" | sha256sum -c -
+          echo "00033f081cb32597a3b65c1eb127d463fa2ea3a568ff3f0c0a0b7eeb4c0fed50  zizmor.tar.gz" | sha256sum -c -
+          mkdir checkers && tar -xzf actionlint.tar.gz -C checkers && tar -xzf zizmor.tar.gz -C checkers
+
+      - name: Mistakes in workflow files
+        run: '"$(find "$RUNNER_TEMP/checkers" -name actionlint -type f)" -color'
+
+      - name: Security problems in workflow files
+        if: always()
+        run: '"$(find "$RUNNER_TEMP/checkers" -name zizmor -type f)" --offline .github/workflows'
+
+  knip-trial:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: |
+          echo '{"entry":["src/server.mjs","bin/*.mjs","public/app.mjs","scripts/**/*.mjs","kit/**/*.mjs","test/**/*.mjs"],"project":["src/**/*.mjs","public/*.mjs"]}' > knip-all.json
+          echo '{"entry":["src/server.mjs","bin/*.mjs","public/app.mjs","scripts/**/*.mjs","kit/**/*.mjs"],"project":["src/**/*.mjs","public/*.mjs"]}' > knip-app.json
+          for f in all app; do echo "== $f"; npx -y --ignore-scripts -p knip@6.59.0 -p typescript@5 knip -c knip-$f.json --no-exit-code --include files,exports || true; done
 
   linux-core:
     runs-on: ubuntu-latest
@@ -153,13 +198,17 @@ jobs:
     needs: [changes, windows-build-ui, windows-tests]
     steps:
       - name: Check Windows CI status
+        env:
+          CODE: ${{ needs.changes.outputs.code }}
+          BUILD_UI: ${{ needs.windows-build-ui.result }}
+          TESTS: ${{ needs.windows-tests.result }}
         run: |
-          if [ "${{ needs.changes.outputs.code }}" != "true" ]; then
+          if [ "$CODE" != "true" ]; then
             echo "Docs-only change: skipped heavy Windows build and UI tests."
             exit 0
           fi
-          if [ "${{ needs.windows-build-ui.result }}" != "success" ] || [ "${{ needs.windows-tests.result }}" != "success" ]; then
-            echo "Windows CI failed (build-ui=${{ needs.windows-build-ui.result }}, tests=${{ needs.windows-tests.result }})."
+          if [ "$BUILD_UI" != "success" ] || [ "$TESTS" != "success" ]; then
+            echo "Windows CI failed (build-ui=$BUILD_UI, tests=$TESTS)."
             exit 1
           fi
           echo "All Windows CI jobs passed."

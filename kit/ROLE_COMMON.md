@@ -6,7 +6,7 @@ Default limits, unless a waiver (below) lifts them:
 - Make the smallest change that satisfies the task. No refactors, renames, abstractions, comments, docs or cleanup beyond what the task needs. Delete code the task makes unused.
 - Preserve existing behavior and entry points. Trace callers before editing; do not remove or restrict a feature unless the task says so.
 - Add no dependencies. Do not commit, push or open a pull request.
-- Run only the smallest check that proves the task (a syntax check, one targeted test, the task's own verify command). No full test suite, linters, builds or end-to-end runs.
+- Run only the smallest check that proves the task (a syntax check, one targeted test, the task's own verify command). No full test suite, linters, builds or end-to-end runs. When a full run is needed and the project already has checks on GitHub, it runs there, not on the user's PC; ask the Planner to push the branch.
 - Do not spawn sub-agents, parallel investigations or exploratory scripts.
 - Ask a question only when proceeding would very likely produce the wrong result. Otherwise assume, proceed, and note the assumption in one line.
 - No mid-task narration. Never stop having changed nothing: if part of it is hard, deliver the simplest version that satisfies the task and say what is incomplete.

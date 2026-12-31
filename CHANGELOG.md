@@ -10,6 +10,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - After an agent is installed, its Sign in button glows so you know what to do next.
 - Jackalope's own skills are added during setup. Other skill packs are one click away in Library > Skills > More skill packs.
 - The lead agent now knows that Dot and muse.ai each have their own Linux computer in the cloud, what to use it for, and what never to send there.
+- Agents run full test sets on GitHub when a project already has checks there, so your PC stays fast.
 - Panes are named after their job, such as Codex · Builder, and keep that job and model when you reopen them.
 - Setup no longer says Ollama and LM Studio are on your computer when only Codex is.
 - The team-rules question waits until setup is finished instead of opening on top of it.
