@@ -65,4 +65,7 @@ test('closing the last pane that shows a chat quits its browser, in any project'
   scope.closeUnusedChats();
   assert.deepEqual(sent, [{ action: 'chat.closeAccount', account: 'dot' }]);
   assert.equal(scope.openingChats.has('dot'), false);
+  scope.data.ranges = [here];
+  scope.closeUnusedChats();
+  assert.equal(sent.at(-1).account, 'claude', 'removing a project quits its chats too');
 });
