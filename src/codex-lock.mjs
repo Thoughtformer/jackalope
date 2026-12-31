@@ -49,7 +49,7 @@ export function windowsPowerShell() {
 
 function probe(args, options) {
   return new Promise((resolve, reject) => {
-    const child = execFile(windowsPowerShell(), args, options, (error, stdout) => error ? reject(error) : resolve(stdout));
+    const child = execFile(windowsPowerShell(), args, { ...options, windowsHide: true }, (error, stdout) => error ? reject(error) : resolve(stdout));
     child.unref();
     child.stdin?.end();
     child.stdout?.unref();
@@ -59,7 +59,7 @@ function probe(args, options) {
 
 export async function listRestartManagerHolders(lockPath, signal = AbortSignal.timeout(15000)) {
   const out = await probe(['-NoProfile', '-NonInteractive', '-Command', RM_HOLDERS_SCRIPT], {
-    encoding: 'utf8', signal, windowsHide: true, maxBuffer: 1024 * 1024,
+    encoding: 'utf8', signal, maxBuffer: 1024 * 1024,
     env: { ...process.env, JACKALOPE_LOCK_PATH: lockPath },
   });
   return String(out).trim().split(',').map((part) => Number(part.trim())).filter((pid) => Number.isSafeInteger(pid) && pid > 0);
@@ -68,7 +68,7 @@ export async function listRestartManagerHolders(lockPath, signal = AbortSignal.t
 export async function listProcessParents(signal = AbortSignal.timeout(15000)) {
   const table = await probe(
     ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'],
-    { encoding: 'utf8', signal, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+    { encoding: 'utf8', signal, maxBuffer: 4 * 1024 * 1024 });
   return new Map(table.split(/\r?\n/).map((line) => line.trim().split(/\s+/).map(Number)).filter((pair) => pair.length === 2));
 }
 
