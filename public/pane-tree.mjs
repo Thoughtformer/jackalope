@@ -444,6 +444,33 @@ export function createLayoutHistory(maxSteps = 20) {
       entry.index = nextIdx;
       return migrateLayout(JSON.parse(entry.stack[entry.index]));
     },
+    /**
+     * A conversation found only after its pane closed goes on that pane in every step, and in
+     * `live` when the close was already undone. A pane with a conversation keeps its own.
+     * @param {string | null | undefined} rangeId
+     * @param {string | undefined} paneId
+     * @param {NonNullable<PaneNode['conversation']>} conversation
+     * @param {PaneNode | null | undefined} live
+     */
+    attachConversation(rangeId, paneId, conversation, live) {
+      /** @param {PaneNode | null | undefined} root */
+      const attach = (root) => {
+        /** @type {PaneNode[]} */
+        const panes = [];
+        visitPanes(root, (pane) => panes.push(pane));
+        const target = panes.find((pane) => pane.id === paneId);
+        if (!target || target.conversation?.id || panes.some((pane) => pane.conversation?.id === conversation.id)) return;
+        target.conversation = { ...conversation };
+      };
+      attach(live);
+      const entry = stacks.get(rangeId ?? 'default');
+      if (!entry) return;
+      entry.stack = entry.stack.map((snap) => {
+        const layout = JSON.parse(snap);
+        attach(layout);
+        return serializeLayoutOnly(layout);
+      });
+    },
   };
 }
 

@@ -6,7 +6,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 - Switching projects while skills install no longer makes a successful installation look like a failure.
 - Summary finds live Muse, Gemini and Antigravity conversations in large histories and waits 30 seconds before retrying a failed check.
-- Closing a pane or Jackalope soon after starting Codex now gives the conversation time to save for resume.
+- Closing a pane soon after starting Codex keeps its conversation: undo the close (Ctrl+Z) and choose **Resume**. Closing Jackalope that soon keeps it too.
 
 ## [0.7.0] - 2026-12-31
 

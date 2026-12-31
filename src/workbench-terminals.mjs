@@ -455,7 +455,7 @@ export function createTerminalActions(context) {
           });
         } catch {}
       }
-      return { stopped: true };
+      return { stopped: true, ...(session?.conversation ? { conversation: session.conversation } : {}) };
     },
 
   };

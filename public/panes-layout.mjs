@@ -453,21 +453,33 @@ export function defineLayoutPanes(scope) {
 
   scope.disposePane = async function disposePane(pane, rangeId = scope.data.activeRange) {
     const session = scope.paneSession(pane);
+    const rangeLayout = () => rangeId === scope.data.activeRange ? scope.layout : scope.data.ranges.find((range) => range.id === rangeId)?.layout;
+    const onScreen = () => {
+      let found = false;
+      visitPanes(rangeLayout(), (entry) => { if (entry.id === pane.id) found = true; });
+      return found;
+    };
+    const closed = !onScreen();
     if (pane.kind === 'terminal' && session) {
       scope.terminalAgents.delete(session);
-      await scope.post('tool.terminalStop', { id: session, rangeId });
+      const { conversation } = await scope.post('tool.terminalStop', { id: session, rangeId });
+      if (conversation) scope.layoutHistory.attachConversation(rangeId, pane.id, conversation, rangeLayout());
       pane.session = null;
       const livePane = scope.leaves.get(pane.id)?.pane;
       if (livePane) livePane.session = null;
     }
+    // The close was undone while the terminal was still stopping, so the pane is drawn again, stopped.
+    const undone = closed && onScreen();
     const leaf = scope.leaves.get(pane.id);
     leaf?.dispose?.();
-    if (leaf && scope.parking.contains(leaf.section)) {
+    if (leaf && (undone || scope.parking.contains(leaf.section))) {
       const content = scope.contents[pane.kind];
       if (content?.parentNode === leaf.section) scope.moveElement(scope.parking, content);
       leaf.section.remove();
     }
     scope.leaves.delete(pane.id);
+    if (undone && rangeId === scope.data.activeRange) scope.update();
+    else if (undone) scope.saveLayout();
   };
 
   scope.addPane = function addPane(next, beside = scope.focused ?? scope.layout) {
