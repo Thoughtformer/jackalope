@@ -320,8 +320,8 @@ test('Finding 3: never attaches a conversation from another program — requires
           holder.stdout.on('data', (d) => { if (String(d).includes('LOCKED')) resolveReady(); });
           holder.once('error', rejectReady);
         });
-        assert.equal(verifyCodexLockOwner({ shellPid: process.pid, lockPath: realLock }), true, 'descendant lock holder verified');
-        assert.equal(verifyCodexLockOwner({ shellPid: 4, lockPath: realLock }), false, 'unrelated shellPid rejected');
+        assert.equal(await verifyCodexLockOwner({ shellPid: process.pid, lockPath: realLock }), true, 'descendant lock holder verified');
+        assert.equal(await verifyCodexLockOwner({ shellPid: 4, lockPath: realLock }), false, 'unrelated shellPid rejected');
       } finally {
         holder.kill();
       }

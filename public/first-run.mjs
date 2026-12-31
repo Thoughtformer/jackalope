@@ -48,7 +48,7 @@ export async function showSkippedNextStep(deps) {
   document.getElementById('view-workbench')?.before(bar);
   timer = window.setInterval(() => { if (deps.hasAgent()) close(); }, 3000);
   const byId = new Map();
-  for (const entry of await deps.loadHelpers()) byId.set(agentId(entry.id), { ...byId.get(agentId(entry.id)), ...entry, id: agentId(entry.id) });
+  for (const entry of await deps.loadHelpers().catch(() => [])) byId.set(agentId(entry.id), { ...byId.get(agentId(entry.id)), ...entry, id: agentId(entry.id) });
   const ready = AGENTS.flatMap((id) => (byId.has(id) ? normalizeHelperOption(byId.get(id)) : [])).find((helper) => helper.ready);
   if (ready) actions.prepend(button(`Open ${ready.label}`, async () => {
     close();

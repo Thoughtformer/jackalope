@@ -446,7 +446,7 @@ export async function startWorkspace({
   const cliAppRoot = existsSync(join(appRoot, 'bin', 'jackalope.mjs')) ? appRoot : root;
   const workbench = createWorkbench({ root: workspaceRoot, stateDirectory, appRoot: cliAppRoot, getJobs: () => control.snapshot().jobs, getUnavailable: unavailableAgents,
     // Discovery files Antigravity under its older provider name.
-    getModels: (agent) => control.snapshot().providers.find((provider) => provider.id === (agent === 'agy' ? 'gemini' : agent))?.modelDetails ?? [], seedLayouts: true, startTerminal });
+    getModels: (agent) => control.models(agent === 'agy' ? 'gemini' : agent), seedLayouts: true, startTerminal });
   const running = new Map();
   const openingProfiles = new Set();
   let closePromise;

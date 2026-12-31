@@ -1,3 +1,4 @@
+import { scanSession } from './codex-lock.mjs';
 import { randomUUID } from 'node:crypto';
 import { sessionFeed } from './session-feed.mjs';
 import { resolveAgyConversation, resolveClaudeConversation, resolveRecordConversation } from './session-conversation.mjs';
@@ -43,6 +44,7 @@ export function createTerminalActions(context) {
           writeContextSnapshot(session.contextFile, { context_window: { current_usage: null } });
           session.context = null;
         } else if (!grok && session.contextInput === '/new') {
+          session.scan?.controller.abort();
           session.conversation = null;
           session.captureTracker = { strategy: 'codex-jsonl', preExisting: new Set(listCapturedConversationIds('codex-jsonl', session.projectRoot, 0)) };
           session.ownerMiss = null;
@@ -57,8 +59,7 @@ export function createTerminalActions(context) {
       }
     }
   }
-  function readSession(session, { offset, tail }) {
-    const conversation = resolveSessionConversation(session, { throttled: true });
+  function readSession(session, { offset, tail }, conversation = session.conversation ?? null) {
     return {
       ...(tail ? { output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8') } : session.log.read(offset)),
       active: session.active,
@@ -284,37 +285,40 @@ export function createTerminalActions(context) {
       ({ id: session.id, path: session.path, shell: session.shell, active: session.active, transport: session.transport, format: session.format, state: terminalState(session),
         agent: session.agent ?? null, terminalName: session.terminalName ?? null,
         settingsStale: Boolean(session.active && session.agent && session.projectRoot && session.profileVersion !== undefined && session.profileVersion !== profileVersion(session.projectRoot)) })),
-    'tool.terminalRead': ({ id, offset, tail }) => {
+    'tool.terminalRead': async ({ id, offset, tail }) => {
       const session = item(sessions, id, 'Terminal');
-      return readSession(session, { offset, tail });
+      return readSession(session, { offset, tail }, await resolveSessionConversation(session, { throttled: true }));
     },
-    'tool.sessionFeed': ({ id, view }) => {
+    'tool.sessionFeed': async ({ id, view }) => {
       const session = item(sessions, id, 'Terminal');
       const agent = session.contextAgent ?? session.agent;
-      let conversation = resolveSessionConversation(session, { throttled: true });
-      if (['muse', 'gemini', 'gemini-cli'].includes(agent)) {
-        // The live-process check starts PowerShell and blocks the server, so reuse its answer for a while.
-        if (session.recordMatch?.agent !== agent || Date.now() - session.recordMatch.at > (session.recordMatch.value ? 60_000 : 30_000)) {
-          const value = resolveRecordConversation({ agent, projectRoot: session.projectRoot, shellPid: session.shellPid, ...(context.homeDir ? { home: context.homeDir } : {}) });
-          session.recordMatch = { agent, value, at: Date.now() };
+      if (session.stopping) return { bullets: [], reason: 'Terminal closing.' };
+      const startedAgent = session.agent;
+      let conversation = await resolveSessionConversation(session, { throttled: true });
+      const record = ['muse', 'gemini', 'gemini-cli'].includes(agent);
+      const claude = ['claude', 'claude-code'].includes(agent);
+      const agy = ['agy', 'antigravity'].includes(agent);
+      if (record || (!conversation?.id && (claude || agy))) {
+        const cached = session.recordMatch;
+        if (cached?.agent === agent && Date.now() - cached.at < (cached.value && !agy ? 60_000 : 30_000)) {
+          conversation = cached.value;
+        } else {
+          conversation = await scanSession(session, async (scan) => {
+            const options = { scan, agent, projectRoot: session.projectRoot, shellPid: session.shellPid, home: context.homeDir ?? undefined };
+            let value;
+            if (record) value = await resolveRecordConversation(options);
+            else {
+              const match = claude ? await resolveClaudeConversation(options)
+                : await resolveAgyConversation({ ...options, since: session.startedAt ?? Date.now() - 86_400_000 });
+              value = match ? { agentId: claude ? 'claude' : 'agy', id: match } : null;
+            }
+            if (scan.failed || scan.signal.aborted || !session.active || session.agent !== startedAgent) return null;
+            session.recordMatch = { agent, value, at: Date.now() };
+            return value;
+          });
         }
-        conversation = session.recordMatch.value;
       }
-      if (!conversation?.id && (agent === 'claude' || agent === 'claude-code')) {
-        // Matching the process starts PowerShell, so reuse the answer for a while.
-        if (session.claudeMatch === undefined || Date.now() - session.claudeMatch.at > (session.claudeMatch.id ? 60_000 : 30_000)) {
-          const id = resolveClaudeConversation({ projectRoot: session.projectRoot, shellPid: session.shellPid, ...(context.homeDir ? { home: context.homeDir } : {}) });
-          session.claudeMatch = { id, at: Date.now() };
-        }
-        if (session.claudeMatch.id) conversation = { agentId: 'claude', id: session.claudeMatch.id };
-      }
-      if (!conversation?.id && (agent === 'agy' || agent === 'antigravity')) {
-        if (session.agyMatch === undefined || Date.now() - session.agyMatch.at > 30_000) {
-          const id = resolveAgyConversation({ projectRoot: session.projectRoot, shellPid: session.shellPid, since: session.startedAt ?? Date.now() - 86_400_000, ...(context.homeDir ? { home: context.homeDir } : {}) });
-          session.agyMatch = { id, at: Date.now() };
-        }
-        if (session.agyMatch.id) conversation = { agentId: 'agy', id: session.agyMatch.id };
-      }
+      if (session.stopping || session.agent !== startedAgent || sessions.get(id) !== session) return { bullets: [], reason: 'Terminal changed.' };
       const bullets = sessionFeed(agent === 'claude-code' ? 'claude' : agent, conversation?.id, {
         ...(context.homeDir ? { home: context.homeDir } : {}),
         workspace: session.projectRoot,
@@ -345,7 +349,9 @@ export function createTerminalActions(context) {
           return { id, error: 'Terminal is not open in this workspace.' };
         }
         try {
-          return { id, ...readSession(sessions.get(id), { offset }) };
+          const session = sessions.get(id);
+          Promise.resolve(resolveSessionConversation(session, { throttled: true })).catch(() => {});
+          return { id, ...readSession(session, { offset }) };
         } catch (err) {
           return { id, error: err instanceof Error ? err.message : String(err) };
         }
@@ -426,7 +432,12 @@ export function createTerminalActions(context) {
       const session = sessions.get(id);
       if (session && rangeId !== undefined && session.rangeId !== undefined && rangeId !== session.rangeId) throw fault(404, 'Terminal is not in this Range.');
       if (session) {
-        resolveSessionConversation(session);
+        session.stopping = true;
+        const capture = resolveSessionConversation(session);
+        if (capture instanceof Promise) {
+          await Promise.race([capture.catch(() => null), new Promise((done) => setTimeout(done, 1500).unref())]);
+        }
+        session.scan?.controller.abort();
         if (session.conversation) persistConversationsToSavedLayout([session]);
         await session.stop();
         session.active = false;

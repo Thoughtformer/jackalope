@@ -30,7 +30,7 @@ test('reads Aider project history and refreshes after an append', () => {
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 });
 
-test('Muse attaches only the matching live workspace and reports run states', () => {
+test('Muse attaches only the matching live workspace and reports run states', async () => {
   const home = mkdtempSync(join(tmpdir(), 'muse-feed-'));
   try {
     const workspace = join(home, 'project');
@@ -44,9 +44,9 @@ test('Muse attaches only the matching live workspace and reports run states', ()
     const event = (event) => ({ payload_type: 'runtime.session', payload: { kind: 'run', event } });
     put(file, [event({ kind: 'started', prompt: 'Inspect the file' })]);
     const opts = { agent: 'muse', projectRoot: workspace, shellPid: 42, home };
-    assert.equal(resolveRecordConversation({ ...opts, verifyLiveProcess: () => false }), null);
-    assert.equal(resolveRecordConversation({ ...opts, projectRoot: join(home, 'other'), verifyLiveProcess: () => true }), null);
-    const match = resolveRecordConversation({ ...opts, verifyLiveProcess: ({ file: path }) => path === file });
+    assert.equal(await resolveRecordConversation({ ...opts, verifyLiveProcess: () => false }), null);
+    assert.equal(await resolveRecordConversation({ ...opts, projectRoot: join(home, 'other'), verifyLiveProcess: () => true }), null);
+    const match = await resolveRecordConversation({ ...opts, verifyLiveProcess: ({ file: path }) => path === file });
     assert.deepEqual(match, { id, file });
     assert.equal(sessionFeed('muse', id, { workspace, recordFile: file })[0].state, 'running');
     appendFileSync(file, JSON.stringify(event({ kind: 'assistant_message_committed', text: 'Inspected.' })) + '\n' + JSON.stringify(event({ kind: 'terminal', terminal: 'completed' })) + '\n');
@@ -58,7 +58,7 @@ test('Muse attaches only the matching live workspace and reports run states', ()
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test('Gemini reads project chat messages and tool outcomes', () => {
+test('Gemini reads project chat messages and tool outcomes', async () => {
   const home = mkdtempSync(join(tmpdir(), 'gemini-feed-'));
   try {
     const workspace = join(home, 'project');
@@ -70,8 +70,8 @@ test('Gemini reads project chat messages and tool outcomes', () => {
       { type: 'gemini', content: 'Done.', toolCalls: [{ name: 'read_file', args: { file_path: 'a.txt' }, status: 'success', result: 'ok' }] },
     ] }));
     const opts = { agent: 'gemini', projectRoot: workspace, shellPid: 42, home };
-    assert.equal(resolveRecordConversation({ ...opts, verifyLiveProcess: () => false }), null);
-    assert.deepEqual(resolveRecordConversation({ ...opts, verifyLiveProcess: () => true }), { id, file });
+    assert.equal(await resolveRecordConversation({ ...opts, verifyLiveProcess: () => false }), null);
+    assert.deepEqual(await resolveRecordConversation({ ...opts, verifyLiveProcess: () => true }), { id, file });
     const bullets = sessionFeed('gemini', id, { workspace, recordFile: file });
     assert.deepEqual(bullets.map((b) => b.state), ['done', 'done', 'done']);
     assert.equal(bullets[0].detail, 'Inspect the file');
@@ -407,15 +407,15 @@ test('review 1.4 & 1.5: decodes Agy quoted/escaped paths, relativizes to project
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test('terminal action resolves its own conversation and reports unavailable records', () => {
+test('terminal action resolves its own conversation and reports unavailable records', async () => {
   const session = { agent: 'muse-code' };
   const actions = createTerminalActions({ stateDirectory: '.', sessions: new Map([['term', session]]), item: (map, key) => map.get(key), resolveSessionConversation: () => null });
-  const result = actions['tool.sessionFeed']({ id: 'term' });
+  const result = await actions['tool.sessionFeed']({ id: 'term' });
   assert.deepEqual(result.bullets, []);
   assert.match(result.reason, /No session record/);
 });
 
-test('Antigravity conversation attaches only when workspace and live process both match', () => {
+test('Antigravity conversation attaches only when workspace and live process both match', async () => {
   const home = mkdtempSync(join(tmpdir(), 'agy-feed-'));
   const workspace = join(home, 'proj');
   mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
@@ -426,12 +426,12 @@ test('Antigravity conversation attaches only when workspace and live process bot
   db.prepare('INSERT INTO conversation_summaries VALUES (?, ?)').run(other, JSON.stringify([pathToFileURL(join(home, 'elsewhere')).href]));
   db.close();
   try {
-    assert.equal(resolveAgyConversation({ projectRoot: workspace, shellPid: 4242, home, verifyLiveProcess: () => false }), null);
-    assert.equal(resolveAgyConversation({
+    assert.equal(await resolveAgyConversation({ projectRoot: workspace, shellPid: 4242, home, verifyLiveProcess: () => false }), null);
+    assert.equal(await resolveAgyConversation({
       projectRoot: workspace, shellPid: 4242, home,
       verifyLiveProcess: ({ conversationId }) => conversationId === id,
     }), id);
-    assert.equal(resolveAgyConversation({
+    assert.equal(await resolveAgyConversation({
       projectRoot: workspace, shellPid: 4242, home,
       verifyLiveProcess: () => true,
     }), id);
@@ -439,7 +439,7 @@ test('Antigravity conversation attaches only when workspace and live process bot
     const again = new DatabaseSync(join(home, '.gemini', 'antigravity-cli', 'conversation_summaries.db'));
     again.prepare('INSERT INTO conversation_summaries VALUES (?, ?)').run(extra, JSON.stringify([pathToFileURL(workspace).href]));
     again.close();
-    assert.equal(resolveAgyConversation({
+    assert.equal(await resolveAgyConversation({
       projectRoot: workspace, shellPid: 4242, home,
       verifyLiveProcess: () => true,
     }), null);

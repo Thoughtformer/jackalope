@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { windows } from './workbench-common.mjs';
@@ -47,18 +47,28 @@ export function windowsPowerShell() {
   return join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
 
-export function listRestartManagerHolders(lockPath) {
-  const out = execFileSync(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', RM_HOLDERS_SCRIPT], {
-    encoding: 'utf8', timeout: 15000, windowsHide: true, maxBuffer: 1024 * 1024,
+function probe(args, options) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(windowsPowerShell(), args, options, (error, stdout) => error ? reject(error) : resolve(stdout));
+    child.unref();
+    child.stdin?.end();
+    child.stdout?.unref();
+    child.stderr?.unref();
+  });
+}
+
+export async function listRestartManagerHolders(lockPath, signal = AbortSignal.timeout(15000)) {
+  const out = await probe(['-NoProfile', '-NonInteractive', '-Command', RM_HOLDERS_SCRIPT], {
+    encoding: 'utf8', signal, windowsHide: true, maxBuffer: 1024 * 1024,
     env: { ...process.env, JACKALOPE_LOCK_PATH: lockPath },
   });
   return String(out).trim().split(',').map((part) => Number(part.trim())).filter((pid) => Number.isSafeInteger(pid) && pid > 0);
 }
 
-export function listProcessParents() {
-  const table = execFileSync(windowsPowerShell(),
+export async function listProcessParents(signal = AbortSignal.timeout(15000)) {
+  const table = await probe(
     ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'],
-    { encoding: 'utf8', timeout: 15000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+    { encoding: 'utf8', signal, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
   return new Map(table.split(/\r?\n/).map((line) => line.trim().split(/\s+/).map(Number)).filter((pair) => pair.length === 2));
 }
 
@@ -71,15 +81,31 @@ export function pidInTree(pid, rootPid, parents) {
   return false;
 }
 
-export function verifyCodexLockOwner({ shellPid, lockPath } = {}) {
+export function ownershipScan(signal = AbortSignal.timeout(15000)) {
+  let table;
+  return { signal, parents: () => table ??= listProcessParents(signal) };
+}
+
+export function scanSession(session, run) {
+  if (session.scan) return session.scan.result;
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+  const scan = ownershipScan(signal);
+  const result = run(scan).finally(() => { session.scan = null; });
+  session.scan = { controller, result };
+  return result;
+}
+
+export async function verifyCodexLockOwner({ shellPid, lockPath, scan = ownershipScan() } = {}) {
   if (!windows || !Number.isSafeInteger(shellPid) || shellPid <= 0) return false;
   if (typeof lockPath !== 'string' || !lockPath || !existsSync(lockPath)) return false;
   try {
-    const holders = listRestartManagerHolders(lockPath);
+    const holders = await listRestartManagerHolders(lockPath, scan.signal);
     if (!holders.length) return false;
-    const parents = listProcessParents();
+    const parents = await scan.parents();
     return holders.some((pid) => pidInTree(pid, shellPid, parents));
   } catch {
+    scan.failed = true;
     return false;
   }
 }

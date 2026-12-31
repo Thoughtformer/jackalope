@@ -1033,7 +1033,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     return selected ? { sessionId: selected.id, paneId: selected.entry.pane.id, rangeId: data.activeRange } : {};
   }, activeRangeId() { return ready ? data.activeRange : null; },
     /** Picks a folder and makes it the active Range. */
-    async openFolder(path) {
+    async openFolder(path, returnId = false) {
       const root = path ?? (await pickFolder())?.[0];
       if (!ready || !root) return false;
       let range = data.ranges.find((entry) => entry.root === root);
@@ -1043,7 +1043,7 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         data.ranges.push(range);
       }
       selectRange(range);
-      return true;
+      return returnId ? range.id : true;
     },
     /** The optional skill packs, asked for from the Library. */
     showSkillPacks() {
@@ -1052,13 +1052,13 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     },
     /** Creates a project folder, or opens it when an earlier setup already did. */
     async startProject({ parent, name, path, exists }) {
-      if (exists) return this.openFolder(path);
+      if (exists) return this.openFolder(path, true);
       if (!ready) return false;
       const range = await post('tool.projectCreate', { id: crypto.randomUUID(), name, parent });
       range.layout = null;
       data.ranges.push(range);
       selectRange(range);
-      return true;
+      return range.id;
     },
     /** Opens the New project dialog and reports whether a project came of it. */
     async newProject() {

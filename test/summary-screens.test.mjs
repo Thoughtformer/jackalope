@@ -40,8 +40,8 @@ test('summary: a Claude pane is matched to the session running under its shell',
   const id = crypto.randomUUID();
   await writeFile(join(home, '.claude', 'sessions', '30.json'), JSON.stringify({ pid: 30, sessionId: id, cwd: home }));
   const parents = new Map([[30, 20], [20, 10]]);
-  assert.equal(resolveClaudeConversation({ projectRoot: home, shellPid: 20, home, parents }), id);
-  assert.equal(resolveClaudeConversation({ projectRoot: home, shellPid: 99, home, parents }), null);
+  assert.equal(await resolveClaudeConversation({ projectRoot: home, shellPid: 20, home, parents }), id);
+  assert.equal(await resolveClaudeConversation({ projectRoot: home, shellPid: 99, home, parents }), null);
 });
 
 test('summary: an idle agent screen shows nothing rather than its banner and input box', () => {

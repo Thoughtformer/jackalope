@@ -31,7 +31,7 @@ import { createAlertSoundStore } from './alert-sounds.mjs';
 import './version.mjs';
 import { execute, windows, validId, wait, fault } from './workbench-common.mjs';
 import { validatePaneLayout, LAYOUT_SCHEMA_VERSION } from './pane-layout.mjs';
-import { verifyCodexLockOwner } from './codex-lock.mjs';
+import { scanSession, verifyCodexLockOwner } from './codex-lock.mjs';
 import { within, fileSegment, scoped } from './scoped-path.mjs';
 import { killOwnedPid, terminalState, herdrExecutable, sameFolder, stripTerminalEscapes } from './terminal-backends.mjs';
 import './preview-server.mjs';
@@ -286,9 +286,9 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
 
   const checkSessionProcess = typeof verifySessionProcess === 'function'
     ? verifySessionProcess
-    : ({ shellPid, conversationId }) => {
+    : ({ shellPid, conversationId, scan }) => {
       if (!isValidConversationId(conversationId)) return false;
-      return verifyCodexLockOwner({
+      return verifyCodexLockOwner({ scan,
         shellPid,
         lockPath: join(effectiveHome, '.codex', 'thread-writer-locks', `${conversationId}.lock`),
       });
@@ -359,7 +359,8 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
   function resolveSessionConversation(session, { throttled = false } = {}) {
     if (!session) return null;
     if (session.conversation) return session.conversation;
-    if (!session.captureTracker || !session.agent || !session.projectRoot) return null;
+    if (!session.captureTracker || session.agent !== 'codex' || !session.projectRoot) return null;
+    if (session.scan) return session.scan.result;
     const unresolvedPeers = [...sessions.values()].filter((other) =>
       other.active && !other.conversation && other.captureTracker
       && other.agent === session.agent && sameWorkspaceFolder(other.projectRoot, session.projectRoot),
@@ -384,23 +385,30 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     // The owner check starts PowerShell, so a failed one is not retried on every refresh.
     const key = candidates.map((record) => record.id).join();
     if (!key || (session.ownerMiss?.key === key && Date.now() - session.ownerMiss.at < 5000)) return null;
-    const fresh = candidates.filter((record) => checkSessionProcess({ shellPid, conversationId: record.id }) === true);
-    if (!fresh.length) session.ownerMiss = { key, at: Date.now() };
-    if (fresh.length !== 1) return null;
-    if (!tryClaimConversation(fresh[0].id)) return null;
-    session.conversation = { agentId: session.agent, id: fresh[0].id, approvalMode: session.approvalMode ?? 'ask' };
-    session.captureTracker = null;
-    persistConversationsToSavedLayout([session]);
-    return session.conversation;
+    const { agent, captureTracker } = session;
+    return scanSession(session, async (scan) => {
+      const fresh = [];
+      for (const record of candidates) {
+        const owned = await checkSessionProcess({ shellPid, conversationId: record.id, scan });
+        if (scan.failed || scan.signal.aborted || !session.active || session.agent !== agent || session.captureTracker !== captureTracker) return null;
+        if (owned === true) fresh.push(record);
+        if (fresh.length > 1) return null;
+      }
+      if (!fresh.length) {
+        session.ownerMiss = { key, at: Date.now() };
+        return null;
+      }
+      if ([...sessions.values()].some((other) => other !== session && other.active && !other.conversation && other.captureTracker
+        && other.agent === agent && sameWorkspaceFolder(other.projectRoot, session.projectRoot))) return null;
+      if (!tryClaimConversation(fresh[0].id)) return null;
+      session.conversation = { agentId: agent, id: fresh[0].id, approvalMode: session.approvalMode ?? 'ask' };
+      session.captureTracker = null;
+      persistConversationsToSavedLayout([session]);
+      return session.conversation;
+    });
   }
 
-  function flushCapturedConversations() {
-    const resolved = [];
-    for (const session of sessions.values()) {
-      if (resolveSessionConversation(session)) resolved.push(session);
-    }
-    if (resolved.length) persistConversationsToSavedLayout(resolved);
-  }
+
   const alertSoundStore = createAlertSoundStore(stateDirectory);
   const registeredRanges = new Map();
   const layoutRevisions = new Map();
@@ -597,8 +605,9 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
 
   async function stopTerminals() {
     await Promise.allSettled(pendingTerminals);
-    flushCapturedConversations();
     const terminals = [...sessions.values()];
+    const captures = terminals.map((session) => resolveSessionConversation(session));
+    if (captures.some((value) => value instanceof Promise)) await Promise.race([Promise.allSettled(captures), wait(1500)]);
     const agents = terminals.filter((session) => session.active && session.agent);
     if (agents.length) {
       for (const session of agents) {
@@ -613,7 +622,6 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       }
       await wait(2000);
     }
-    flushCapturedConversations();
     await Promise.allSettled(terminals.map(({ id }) => actions['tool.terminalStop']({ id })));
     await Promise.allSettled(terminals.map(async ({ identity }) => killOwnedPid(await identity)));
   }
@@ -906,7 +914,8 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
         throw fault(409, `Terminal session is already locked to agent "${session.agent}". Clear it first before switching.`);
       }
       // A different or relaunched agent has a new conversation, so forget any cached match.
-      session.claudeMatch = session.agyMatch = session.recordMatch = undefined;
+      session.scan?.controller.abort();
+      session.recordMatch = undefined;
       session.agent = agent ?? undefined;
       if (agent !== 'codex' || typeof dot === 'boolean') session.dot = agent === 'codex' && dot === true;
       return { detected: true };
@@ -1036,7 +1045,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       return { results: await installSkills({ homeDir, ...skillTools, ...(packs ? { packs } : {}) }) };
     },
     ...createTeamActions({ rangeRoot, teamSnapshot, sessions, homeDir, STAGE_SKILLS, getJobs, readyAgentIds, stateDirectory, prepareTeamFiles, syncOpenPanes, sendRoleToSession, sessionRoles, getModels }),
-    ...createTerminalActions({ validateTerminalSize, agentRegistry, rangeRoot, stateDirectory, getProjectSettings, sessions, listCapturedConversationIds, buildAgentLaunchLine, appRoot, cliNodePath, cliShimBaseDir, startTerminal, persistConversationsToSavedLayout, isClosing: () => closing, prepareTeamFiles, sendRoleToSession, pendingTerminals, item, resolveSessionConversation, redactExportedScrollback, keyBytes }),
+    ...createTerminalActions({ homeDir: effectiveHome, validateTerminalSize, agentRegistry, rangeRoot, stateDirectory, getProjectSettings, sessions, listCapturedConversationIds, buildAgentLaunchLine, appRoot, cliNodePath, cliShimBaseDir, startTerminal, persistConversationsToSavedLayout, isClosing: () => closing, prepareTeamFiles, sendRoleToSession, pendingTerminals, item, resolveSessionConversation, redactExportedScrollback, keyBytes }),
     ...createPreviewActions({ readSaved, savedLayoutsFile, paneShape, takeNotice, save, alertSoundStore, previews, rangeRoot, isClosing: () => closing, item, stateDirectory, workspace }),
   };
 
@@ -1062,7 +1071,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       } catch (error) {
         diff = error.message;
       }
-      return { range, output: actions['tool.terminalRead']({ id: sessionId, tail: true }).output, diff };
+      return { range, output: Buffer.from(session.log.tail(20 * 1024)).subarray(-20 * 1024).toString('utf8'), diff };
     },
     async handle(action, input = {}) {
       if (closing && action !== 'app.shutdown' && action !== 'state.save') throw fault(503, 'Workspace is closing.');
@@ -1076,6 +1085,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
         ...(keepTerminals ? [] : [shutdown ??= stopTerminals()]),
         ...[...previews.values()].map((preview) => preview.stop()),
       ]);
+      for (const session of sessions.values()) session.scan?.controller.abort();
       sessions.clear();
       previews.clear();
     },

@@ -218,3 +218,73 @@ test('tool.changes yields to the event loop while pending, preserves dirty-repo 
     }
   });
 });
+
+test('slow Summary ownership scan shares work and leaves another terminal responsive', async () => {
+  await withTempDir('jk-scan-', async (root) => {
+    const { startTerminal, created } = makeFakeTerminalFactory();
+    const gate = Promise.withResolvers();
+    let checks = 0;
+    const wb = createWorkbench({ root, homeDir: root, stateDirectory: join(root, 'state'), startTerminal,
+      verifySessionProcess: async () => { checks++; await gate.promise; return true; } });
+    try {
+      const { id } = await wb.handle('tool.terminalStart', { agent: 'codex' });
+      const other = await wb.handle('tool.terminalStart', {});
+      const conversationId = '12345678-1234-4123-8123-123456789abc';
+      writeCodexRollout(root, { id: conversationId, cwd: root });
+      const feed = wb.handle('tool.sessionFeed', { id });
+      const read = wb.handle('tool.terminalRead', { id });
+      await wb.handle('tool.terminalInput', { id: other.id, text: 'hello' });
+      assert.match(created[1].session.log.tail(100), /hello/);
+      gate.resolve();
+      await feed;
+      assert.equal(checks, 1);
+      assert.equal((await read).conversation?.id, conversationId);
+    } finally { gate.resolve(); await wb.close(); }
+  });
+});
+
+test('closing the workbench stops a running ownership scan', async () => {
+  await withTempDir('jk-scan-close-', async (root) => {
+    const { startTerminal } = makeFakeTerminalFactory();
+    const started = Promise.withResolvers();
+    const wb = createWorkbench({ root, homeDir: root, stateDirectory: join(root, 'state'), startTerminal,
+      verifySessionProcess: ({ scan }) => new Promise((done) => { started.resolve(scan.signal); scan.signal.addEventListener('abort', () => done(false)); }) });
+    const { id } = await wb.handle('tool.terminalStart', { agent: 'codex' });
+    writeCodexRollout(root, { id: '12345678-1234-4123-8123-123456789abc', cwd: root });
+    const feed = wb.handle('tool.sessionFeed', { id });
+    const signal = await started.promise;
+    assert.equal(signal.aborted, false);
+    await wb.close();
+    assert.equal(signal.aborted, true);
+    await feed;
+  });
+});
+
+test('a team recommendation looks up each agent\'s models once', async () => {
+  await withTempDir('jk-models-', async (root) => {
+    const asked = [];
+    let offered = 'gpt-6-luna';
+    const wb = createWorkbench({ root, homeDir: root, stateDirectory: join(root, 'state'), getModels: (id) => { asked.push(id); return [{ id: offered, label: offered }]; } });
+    try {
+      const first = await wb.handle('tool.teamRecommend', { agents: ['codex', 'agy'] });
+      assert.deepEqual(asked, ['codex', 'agy']);
+      assert.equal(first.models.codex.explorer.model, 'gpt-6-luna');
+      offered = 'gpt-6.3-astra';
+      const second = await wb.handle('tool.teamRecommend', { agents: ['codex'] });
+      assert.equal(second.models.codex.lead.model, 'gpt-6.3-astra');
+    } finally { await wb.close(); }
+  });
+});
+
+test('a pipe terminal whose input failed is still stopped, and an exited one is not signalled', async () => {
+  const { startPipeTerminal } = await import('../src/terminal-backends.mjs');
+  const log = { write() {}, append() {}, push() {}, notify() {} };
+  const script = 'setInterval(() => {}, 1000)';
+  const running = await startPipeTerminal(process.cwd(), process.execPath, ['-e', script, '--'], log);
+  running.active = false;
+  await running.stop();
+  assert.throws(() => process.kill(running.shellPid, 0), 'the program is gone');
+  const finished = await startPipeTerminal(process.cwd(), process.execPath, ['-e', '0', '--'], log);
+  while (finished.active) await new Promise((done) => setTimeout(done, 20));
+  await finished.stop();
+});

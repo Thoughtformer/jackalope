@@ -24,11 +24,18 @@ export const savedPicks = (rangeId) => read(PICKS)?.[rangeId] ?? {};
 /** @param {string} rangeId @param {Record<string, string>} picks */
 export const savePicks = (rangeId, picks) => write(PICKS, { ...(read(PICKS) ?? {}), [rangeId]: picks });
 
+/** @param {any} folder @param {any} current */
+export function teamProject(folder, current) {
+  if (!current.hasTeam || folder.suggested) return { ...folder, team: null };
+  const team = Object.fromEntries(Object.entries(current.roles).map(([role, value]) => [role, /** @type {any} */ (value).agent]));
+  return { ...folder, team, roles: current.roles };
+}
+
 /**
  * @param {{
  *   loadHelpers: () => Promise<any[]>,
  *   recommend: (agents: string[]) => Promise<any>,
- *   loadTeam: () => Promise<any>,
+ *   loadTeam: (rangeId: string) => Promise<any>,
  *   rangeId: () => string | null,
  *   setupOpen: () => boolean,
  *   startTeam: (plan: any, onStep: (text: string) => void) => Promise<void>,
@@ -40,6 +47,7 @@ export function createTeamWatch(deps) {
   let checking = false;
   let lastCheck = 0;
   let shownFor = '';
+  let projectId = deps.rangeId();
 
   const hide = () => { document.getElementById('team-suggestion')?.remove(); shownFor = ''; };
   const readyAgents = async () => (await deps.loadHelpers()).map((entry) => describeAgent(entry)).filter((a) => a?.state === 'ready');
@@ -48,13 +56,15 @@ export function createTeamWatch(deps) {
   async function suggest(agents, ids, added, lost) {
     const rangeId = deps.rangeId();
     if (!rangeId) return;
-    const current = await deps.loadTeam();
+    const current = await deps.loadTeam(rangeId);
+    if (rangeId !== deps.rangeId()) return;
     // A project with its team switched off has said it does not want one.
     if (current.enabled === false) return;
     const name = (/** @type {string} */ id) => agents.find((a) => a.id === id)?.label ?? ({ claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', grok: 'Grok Build', muse: 'Muse Code', 'muse-cli': 'muse.ai' })[id] ?? id;
     const candidates = teamCandidates(ids);
     const picks = savedPicks(rangeId);
     const team = buildTeam(ids, candidates.length ? await deps.recommend(candidates) : null, picks);
+    if (rangeId !== deps.rangeId()) return;
     const inTeam = Object.values(current.hasTeam ? current.roles : {}).map((/** @type {any} */ role) => role?.agent);
     const settle = () => { write(KNOWN, ids); hide(); };
     const gone = lost.filter((id) => inTeam.includes(id));
@@ -83,7 +93,10 @@ export function createTeamWatch(deps) {
       const update = button(current.hasTeam ? 'Update my team' : 'Use this team', async () => {
         for (const node of actions.querySelectorAll('button')) node.disabled = true;
         try {
-          await deps.startTeam({ team, picks, project: { root: current.root, suggested: null, team: null }, dot: false, tools: await deps.loadTools(), ready: ids }, () => {});
+          const tools = await deps.loadTools();
+          if (rangeId !== deps.rangeId() || !bar.isConnected) return;
+          await deps.startTeam({ team, picks, project: teamProject({ rangeId, root: current.root }, current), dot: false, tools, ready: ids }, () => {});
+          if (rangeId !== deps.rangeId()) return;
           settle();
           deps.tell('Your team is up to date.');
         } catch (error) {
@@ -101,15 +114,18 @@ export function createTeamWatch(deps) {
   async function check({ force = false } = {}) {
     if (checking || document.hidden || deps.setupOpen() || !deps.rangeId()) return;
     if (!force && Date.now() - lastCheck < FOCUS_GAP_MS) return;
+    const rangeId = deps.rangeId();
     checking = true;
     lastCheck = Date.now();
     try {
       let agents = await readyAgents();
+      if (rangeId !== deps.rangeId()) return;
       const known = read(KNOWN);
       // The first look only learns what is here; nobody asked for a suggestion yet.
       if (!Array.isArray(known)) { write(KNOWN, agents.map((a) => a?.id)); return; }
       // One slow status command can make an agent look signed out, so look twice before saying so.
       if (known.some((id) => !agents.some((a) => a?.id === id))) agents = await readyAgents();
+      if (rangeId !== deps.rangeId()) return;
       const ids = agents.map((a) => /** @type {any} */ (a).id).sort();
       const added = ids.filter((id) => !known.includes(id));
       const lost = known.filter((id) => !ids.includes(id));
@@ -124,6 +140,13 @@ export function createTeamWatch(deps) {
 
   return {
     check,
+    /** @param {string} id */
+    rangeChanged(id) {
+      if (projectId === id) return;
+      projectId = id;
+      hide();
+      lastCheck = 0;
+    },
     /** Setup just dealt with these agents. @param {string[]} [ids] */
     settle(ids) { if (ids) write(KNOWN, ids.filter((id) => id !== 'dot')); hide(); },
   };

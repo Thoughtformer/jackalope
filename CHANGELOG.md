@@ -3,7 +3,13 @@
 All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
-
+- Updating a suggested team keeps your workflow, other roles and backups unless a backup now holds that same job.
+- Switching projects clears the previous team suggestion and stops setup from saving it in the wrong folder.
+- Groups with many terminal tabs refresh more smoothly.
+- Summary checks no longer freeze typing in other terminals while matching a conversation.
+- If Jackalope cannot check your agents, setup says so and offers **Check again**, and no longer reports a working agent as gone.
+- Closing a basic terminal always stops its program, even when its input had already failed.
+- Setup suggests a team a little faster.
 - Setup is one screen instead of twelve steps. Jackalope finds your agents, suggests a team in one sentence, and **Start working** does the rest.
 - With one subscription, each job now runs on a model that suits it, in its own pane. For ChatGPT: Astra leads and reviews, Sol builds, Luna researches. With more subscriptions, the jobs are spread over them.
 - When another agent signs in, or one in your team stops being available, Jackalope suggests a new team. Nothing changes until you accept.
