@@ -279,14 +279,15 @@ test('Guided setup modal opens from Welcome, navigates Back/Next at 900px, traps
       await wait('document.getElementById("guided-setup-dialog")?.open === true', 'guided setup opened');
 
       const step1 = await evaluate('({ progress: document.querySelector(".guided-setup-progress-text")?.textContent, title: document.getElementById("guided-setup-title")?.textContent })');
-      assert.equal(step1.progress, 'Step 1 of 12');
+      // One step more when herdr-core is missing.
+      assert.match(step1.progress, /^Step 1 of 1[23]$/);
       assert.equal(step1.title, 'What are you working on?');
 
       // Next -> Step 2, Back -> Step 1
       await evaluate('document.querySelector(".guided-setup-foot .primary").click()');
-      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 2 of 12"', 'step 2');
+      await wait('document.querySelector(".guided-setup-progress-text")?.textContent.startsWith("Step 2 of ")', 'step 2');
       await evaluate('document.querySelector(".guided-setup-foot button:not(.primary)").click()');
-      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 1 of 12"', 'back to step 1');
+      await wait('document.querySelector(".guided-setup-progress-text")?.textContent.startsWith("Step 1 of ")', 'back to step 1');
 
       // Verify no horizontal overflow at 900px
       const fits = await evaluate('document.getElementById("guided-setup-dialog").getBoundingClientRect().width <= 900');

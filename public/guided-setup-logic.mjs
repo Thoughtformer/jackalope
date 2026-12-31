@@ -1289,8 +1289,9 @@ export async function applyWizardPlan(state, handlers) {
     }
   }
 
-  if (!signal?.aborted && state.selectedDot && typeof handlers.openAgents === 'function') {
-    await runTask('dot-pane', 'Open a Codex pane with Dot', () => handlers.openAgents([{ id: 'codex-dot', approvalMode: 'ask' }]), { initialPhase: 'Opening' });
+  const openAgents = handlers.openAgents;
+  if (!signal?.aborted && state.selectedDot && typeof openAgents === 'function') {
+    await runTask('dot-pane', 'Open a Codex pane with Dot', () => openAgents([{ id: 'codex-dot', approvalMode: 'ask' }]), { initialPhase: 'Opening' });
   }
 
   // 2. Browser chat profiles (default job: second opinion / reviewer for review & spec critique)

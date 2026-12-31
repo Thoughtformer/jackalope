@@ -4,6 +4,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+- Closing a chat pane now quits its browser. Before, each closed chat (such as muse.ai or Dot) kept about eight browser processes running unseen until Jackalope closed.
 - Tasks: a task that is reopened with new work shows as in progress again until a new result arrives, instead of staying done.
 - The glow around a pane that needs you now appears and clears almost at once, instead of a couple of seconds late.
 - First launch opens the full setup wizard again: pick a project folder, connect agents (Muse Code, muse.ai and Dot stay optional), then recommend roles, routing and workflow from helpers that are actually ready. If herdr-core is missing, setup says so and links to the download. Skipping still leaves a Finish setup bar that reopens the wizard.

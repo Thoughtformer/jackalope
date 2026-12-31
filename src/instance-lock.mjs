@@ -25,7 +25,7 @@ function pidReused(owner) {
       const output = execFileSync('powershell.exe', [
         '-NoProfile', '-NonInteractive', '-Command',
         `(Get-Process -Id ${owner.pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`,
-      ], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      ], { encoding: 'utf8', timeout: 20_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); // Windows PowerShell can take over 5 s to start on a busy PC.
       processStarted = Date.parse(output.trim());
     } else {
       const output = execFileSync('ps', ['-o', 'etimes=', '-p', String(owner.pid)], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });

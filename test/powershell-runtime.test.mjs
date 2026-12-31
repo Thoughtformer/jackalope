@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -36,7 +36,7 @@ test('PowerShell local archive passes its hash check and a changed archive fails
   const options = { encoding: 'utf8', windowsHide: true, env: { ...process.env,
     NODE_VERIFY: resolve('desktop/node-runtime-verify.ps1'), PWSH_VERIFY: resolve('desktop/powershell-runtime-verify.ps1'),
     FIXTURE_CONFIG: config, FIXTURE_ARCHIVE: archive } };
-  assert.equal(execFileSync('pwsh', ['-NoProfile', '-Command', script], options).trim(), archive);
+  assert.equal(execFileSync('pwsh', ['-NoProfile', '-Command', script], options).trim(), realpathSync.native(archive));
   writeFileSync(archive, 'tampered fixture');
   assert.throws(() => execFileSync('pwsh', ['-NoProfile', '-Command', script], options), /SHA-256 mismatch/);
 });
