@@ -20,12 +20,12 @@
 
 **[Download](https://github.com/Thoughtformer/jackalope/releases/latest) · [Install, update or reinstall](docs/INSTALL.md)**
 
-## What's new in 0.6.0
+## What's new in 0.6.1
 
-- **Summary Highlights.** An agent's pane can show just your requests, what changed, how the tests went and what came of it, with times. **Show all** lists every step.
-- **Muse and Dots.** muse.ai and your Codex Dot run beside your coding agents, with their web pages docked as chats.
-- **Chat tabs.** Drag one chat pane onto another, or onto a terminal, to tab them together.
-- **Lighter and steadier.** Docked chats no longer flash while you resize, and a minimized window stops drawing while your agents keep working.
+- **Full first-run setup.** Pick a project folder and connect your agents first, then get roles, routing and a workflow based on the agents that are ready. Muse Code, muse.ai and Dot are optional.
+- **Much lighter.** Panes waiting for you use about a quarter of the processor time they did.
+- **Nothing extra to install.** PowerShell 7 now comes inside the download, so shells just work.
+- **Chats really close.** Closing a chat pane or its project also closes the browser behind it.
 
 Everything else, release by release, is in the [changelog](CHANGELOG.md).
 
@@ -46,9 +46,9 @@ A **Range** is a project folder with its own layout. A **Dogie** is a running ag
 
 ## Install on Windows
 
-Node.js is inside the ZIP, and from the next release PowerShell 7 is too. For v0.6.0, install it first: `winget install Microsoft.PowerShell`.
+Node.js and PowerShell 7 are inside the ZIP.
 
-1. Download `jackalope-v0.6.0-win-x64.zip` from the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest).
+1. Download `jackalope-v0.6.1-win-x64.zip` from the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest).
 2. Extract it to a folder you will keep.
 3. Double-click `Jackalope.Desktop.exe`. The build is unsigned, so Windows may ask for **More info**, then **Run anyway**.
 4. Follow the first-run setup screens.
