@@ -14,7 +14,7 @@ For Windows. Pick the one line that describes you:
 3. Right-click the ZIP, choose **Properties**, tick **Unblock** if you see it, then **OK**.
 4. Right-click the ZIP and choose **Extract All**. Pick a folder you will keep, for example `C:\Jackalope`. Do not run it from inside the ZIP.
 5. Open that folder and double-click **`Jackalope.Desktop.exe`**.
-6. If Windows says it protected your PC, click **More info**, then **Run anyway**. The app is not code-signed yet.
+6. If Windows says it protected your PC, click **More info**, then **Run anyway**. The app is not code-signed yet. If nothing opens, or Windows blocks it without a **Run anyway** choice, **Smart App Control** is on (Windows Security → App & browser control). It refuses every unsigned app, so the desktop app cannot run on that PC until Jackalope is signed.
 7. Follow the first-run setup screens. Done.
 
 You do not need to install Node.js or PowerShell 7; both are inside the ZIP. To keep the app handy, right-click its taskbar button while it runs and choose **Pin to taskbar**.

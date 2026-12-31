@@ -102,7 +102,7 @@ export const WIZARD_COPY = Object.freeze({
     {
       id: 'chats',
       title: 'Do you also use AI chat websites?',
-      text: 'Like Claude, ChatGPT, Gemini or Grok in your browser. Jackalope can keep them right next to your helpers so you can pass work back and forth.',
+      text: 'Like Claude, ChatGPT, Gemini or Grok in your browser. The Windows app can keep them right next to your helpers so you can pass work back and forth. On Linux and macOS they open in your browser.',
       yesLabel: 'Yes',
       noLabel: 'No',
       tierLabel: 'Free or paid?',
@@ -146,7 +146,7 @@ export const WIZARD_COPY = Object.freeze({
     {
       id: 'shortcuts',
       title: 'Keyboard shortcuts',
-      text: 'You can change any of these in Settings > Shortcuts. The guide also lists them.',
+      text: 'You can change any of these in Settings > Keybindings. The guide also lists them.',
     },
     {
       id: 'theme',
@@ -1007,6 +1007,7 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false, includ
  *   openAgents?: (agents: Array<{ id: string, approvalMode?: string }>) => Promise<any>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<{ ok?: boolean, skipped?: boolean, unrecoverable?: boolean, chooseAgents?: boolean, message?: string, details?: string } | void>,
+ *   declineSkillPacks?: () => Promise<any>,
  *   installSkillPacks?: (packs: string[]) => Promise<{ ok?: boolean, unrecoverable?: boolean, message?: string, details?: string } | void>,
  *   saveTheme: (themeId: string) => Promise<void>,
  *   onStepUpdate?: (step: {
@@ -1322,6 +1323,9 @@ export async function applyWizardPlan(state, handlers) {
     const installPacks = handlers.installSkillPacks;
     await runTask('skill-packs', 'Install workflow skill packs', () => installPacks([...state.skillPacks]),
     { initialPhase: 'Installing', timeoutMs: null });
+  } else if (!signal?.aborted && canInstallSkillPacks(state)) {
+    // Leaving every pack unticked is an answer: do not ask again in the workbench.
+    await handlers.declineSkillPacks?.();
   }
   if (!signal?.aborted && state.useSkills && state.selectedSkills.length) {
     const hasCatalog = Array.isArray(state.skillsCatalog) && state.skillsCatalog.length > 0;

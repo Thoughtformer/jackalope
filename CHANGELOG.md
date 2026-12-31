@@ -4,6 +4,13 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+- Buttons in setup are no longer cut off along their left edge.
+- Setup no longer says Ollama and LM Studio are on your computer when only Codex is.
+- The team-rules question waits until setup is finished instead of opening on top of it.
+- Leaving every skill pack unticked in setup is remembered, so the workbench does not ask again.
+- When Jackalope cannot write to a folder, it now names the folder and the reason instead of "Workspace request failed".
+- The setup text says that chats beside your helpers are a Windows feature, and the Guide describes the current first run.
+
 ## [0.6.1] - 2026-12-31
 
 **Updating:** Settings → About & Updates → Update now. The download is bigger (about 160 MB) because PowerShell 7 is now inside. **New install or reinstall:** [step-by-step guide](https://github.com/Thoughtformer/jackalope/blob/main/docs/INSTALL.md).

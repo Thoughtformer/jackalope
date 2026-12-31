@@ -756,6 +756,12 @@ export function defineSessionPanes(scope) {
 
   scope.onboardRangeProject = async function onboardRangeProject(range) {
     if (!range) return;
+    // First-run setup adds the project partway through; its own questions come first.
+    const wizard = /** @type {HTMLDialogElement | null} */ (document.getElementById('guided-setup-dialog'));
+    if (wizard?.open) {
+      wizard.addEventListener('close', () => void scope.onboardRangeProject(range), { once: true });
+      return;
+    }
     try {
       const status = await scope.post('tool.projectSetupStatus', { rangeId: range.id });
       if (!status?.setUp || status?.needsInitialCommit || status?.needsStarterProfile) {

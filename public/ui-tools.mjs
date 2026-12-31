@@ -695,6 +695,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const skillBanner = element('div', '', 'workflow-upgrade-banner');
   scope.skillBanner = skillBanner;
 
+  skillBanner.id = 'skill-offer-banner';
+
   skillBanner.hidden = true;
 
   skillBanner.setAttribute('role', 'region');

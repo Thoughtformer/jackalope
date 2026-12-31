@@ -900,7 +900,10 @@ export async function startWorkspace({
     } catch (error) {
       if (!error.statusCode) console.error('Workspace request failed:', error);
       if (!response.headersSent) {
-        const body = { error: error.statusCode ? error.message : 'Workspace request failed' };
+        const blocked = error.path && (['EACCES', 'EPERM', 'EROFS', 'ENOSPC'].includes(error.code) || (error.code === 'ENOENT' && error.syscall === 'mkdir'));
+        const body = { error: error.statusCode ? error.message
+          : blocked ? `Jackalope could not write to ${error.path} (${error.code}). Check that the drive has space and that you can create files there, then try again.`
+            : 'Workspace request failed' };
         if (error.statusCode && typeof error.code === 'string') body.code = error.code;
         if (error.statusCode && error.activeRun && typeof error.activeRun === 'object') body.activeRun = error.activeRun;
         send(response, error.statusCode ?? 500, body);
