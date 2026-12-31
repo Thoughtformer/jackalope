@@ -109,9 +109,12 @@ function rowTime(/** @type {string} */ at, underDay) {
 }
 
 /** Which group a row belongs to, and its one line. */
-function rowState(/** @type {any} */ task, enabled) {
+export function rowState(/** @type {any} */ task, enabled) {
   const recent = Date.now() - (Date.parse(task.at) || 0) < RUNNING_WINDOW_MS;
   if (task.plain) {
+    // The task was changed well after its result, so there is new work. Old ones stay done.
+    const reopened = task.result && Date.parse(task.taskAt) - Date.parse(task.result.at) > 60_000;
+    if (reopened && recent) return { badge: 'in progress', tone: 'ready', kind: 'running', line: 'Reopened. Waiting for a new result.' };
     if (task.result) return { badge: 'done', tone: 'ok', kind: 'done', line: task.result.line || 'Result written.' };
     return recent
       ? { badge: 'in progress', tone: 'ready', kind: 'running', line: 'No result yet.' }

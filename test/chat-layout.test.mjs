@@ -45,3 +45,27 @@ test('a chat pane hidden behind a zoomed pane is not docked, and returns afterwa
   scope.syncNativeLayout();
   assert.deepEqual(sent.map((message) => message.slots.length), [0, 1]);
 });
+
+test('closing the last pane that shows a chat quits its browser, in any project', () => {
+  const sent = [];
+  const pane = (...accounts) => ({ id: accounts.join() || 'empty', kind: 'chat', accounts });
+  const here = { id: 'here', layout: { children: [pane('dot'), pane('muse')] } };
+  const other = { id: 'other', layout: pane('claude') };
+  const scope = {
+    native: { postMessage: (message) => sent.push(message) }, data: { ranges: [here, other, { id: 'new' }] },
+    openingChats: new Set(['dot']), leaves: new Map(),
+  };
+  defineChatPanes(scope);
+  scope.closeUnusedChats();
+  here.layout = { tabs: [pane('muse'), pane('dot')] };
+  scope.closeUnusedChats();
+  assert.deepEqual(sent, [], 'moving a chat keeps it open');
+  here.layout = pane('muse');
+  scope.closeUnusedChats();
+  scope.closeUnusedChats();
+  assert.deepEqual(sent, [{ action: 'chat.closeAccount', account: 'dot' }]);
+  assert.equal(scope.openingChats.has('dot'), false);
+  scope.data.ranges = [here];
+  scope.closeUnusedChats();
+  assert.equal(sent.at(-1).account, 'claude', 'removing a project quits its chats too');
+});

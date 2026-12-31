@@ -544,6 +544,11 @@ export function mountTerminalPane({
   }));
   staleBadge.hidden = true;
   section.append(limited, roleNotice, staleBadge, empty, stage, mediaStrip);
+  // The 2s poll is too slow for the glow: look again as soon as the screen or the host status changes.
+  let glowTimer;
+  function checkGlowSoon() {
+    glowTimer ??= setTimeout(() => { glowTimer = undefined; if (!disposed) leaf.detectAgent(true); }, 80);
+  }
   /** @param {any} result @param {string} id */
   function processResult(result, id) {
     if (disposed || pane.session !== id || !terminal) return;
@@ -555,6 +560,7 @@ export function mountTerminalPane({
         delete leaf.processingIndicator;
         if (!firstOutput && pane.session === id) { firstOutput = true; leaf.updateRole(); queueResize(); }
         summary.onOutput();
+        checkGlowSoon();
       });
     }
     staleBadge.hidden = !result.settingsStale;
@@ -595,7 +601,11 @@ export function mountTerminalPane({
       if (!result.active) end();
       return;
     }
-    if ('hostStatus' in result) state.hostStatus = result.hostStatus ?? null;
+    if ('hostStatus' in result) {
+      const changed = state.hostStatus?.state !== result.hostStatus?.state;
+      state.hostStatus = result.hostStatus ?? null;
+      if (changed) checkGlowSoon();
+    }
     const now = Date.now();
     const nudgeEcho = Boolean(nudgedAt && result.lastOutputAt && result.lastOutputAt - nudgedAt <= 500);
     if (result.lastOutputAt && result.lastOutputAt > lastSeenOutputAt && !nudgeEcho) {
@@ -936,11 +946,12 @@ export function mountTerminalPane({
       }
     }
   }
-  leaf.detectAgent = () => {
+  // A quick check only updates the glow; the 2s poll alone decides that an agent has exited.
+  leaf.detectAgent = (quick = false) => {
     if (!terminal || !pane.session) return;
     const rows = visibleRows();
     const state = terminalAgents.get(pane.session);
-    const resolved = resolvePaneAgent({
+    const resolved = quick ? /** @type {any} */ ({ consecutiveShellPrompts }) : resolvePaneAgent({
       currentAgent: state?.agent,
       startedAgent,
       agentHint,

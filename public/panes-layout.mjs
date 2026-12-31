@@ -297,6 +297,7 @@ export function defineLayoutPanes(scope) {
   scope.store = function store() {
     if (!scope.ready) return;
     scope.activeRange().layout = scope.layout;
+    scope.closeUnusedChats();
     scope.recordHistory();
     clearTimeout(scope.saveTimer);
     scope.saveTimer = setTimeout(() => scope.saveLayout(), 500);

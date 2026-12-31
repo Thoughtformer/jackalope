@@ -8,7 +8,17 @@
  * never use banned words: CLI, mux, manifest, probe, allocation, registry).
  */
 
-export const TOTAL_STEPS = 11;
+export const TOTAL_STEPS = 12;
+
+export const HC_DOWNLOAD_URL = 'https://github.com/herdrdev/herdr-core/releases/latest';
+
+/** Muse Code and muse.ai stay optional on first run and are never pre-ticked. */
+export const OPTIONAL_ONBOARD_HELPERS = Object.freeze(['muse', 'muse-cli']);
+
+/** @param {string} id */
+export function isOptionalOnboardHelper(id) {
+  return OPTIONAL_ONBOARD_HELPERS.includes(String(id || '').trim().toLowerCase());
+}
 
 export const BANNED_WIZARD_JARGON = Object.freeze([
   'cli',
@@ -57,7 +67,25 @@ export const WIZARD_COPY = Object.freeze({
     checkAgainButton: 'Check again',
     skipNote: 'Click Next to skip for now. Jackalope still works without Git.',
   }),
+  hcStep: Object.freeze({
+    id: 'hc',
+    title: 'Install herdr-core (optional, recommended)',
+    text: 'herdr-core (hc) lets your helpers send messages to each other. Without it, they cannot talk to each other and shells are limited. You can download it now or skip this step.',
+    installedText: 'herdr-core is installed',
+    downloadButton: 'Open download page',
+    checkAgainButton: 'Check again',
+    skipNote: 'Click Next to skip for now.',
+  }),
   steps: Object.freeze([
+    {
+      id: 'project',
+      title: 'What are you working on?',
+      text: 'Pick the folder for this project. You can open one you already have or start a new one.',
+      openFolder: 'Open a folder',
+      useFolder: 'Use this folder',
+      newProject: 'New project',
+      historyTick: 'Keep a history of changes, so helper work can be undone',
+    },
     {
       id: 'helpers',
       title: 'Which AI helpers will you use?',
@@ -67,6 +95,9 @@ export const WIZARD_COPY = Object.freeze({
       unlistedLabel: "A helper that isn't listed",
       unlistedInputLabel: 'What do you type to start it? (for example: my-agent)',
       unlistedNote: 'Jackalope will test it safely before using it.',
+      unofficialNote: 'Unofficial: you sign in at muse.ai in your own browser. Jackalope never types your password.',
+      dotLabel: 'OpenAI Dot',
+      dotDescription: 'Needs Codex installed and signed in. Opens a Codex pane with the Dot option.',
     },
     {
       id: 'chats',
@@ -179,7 +210,7 @@ export function normalizeHelperOption(entry) {
   const unsupported = Boolean(
     entry?.unsupported
     || state === 'unsupported'
-    || (id === 'gemini' && entry?.headless?.verified === false && /no longer sign in/i.test(String(entry?.headless?._note ?? entry?.note ?? '')))
+    || ((id === 'gemini' || id === 'gemini-cli') && entry?.headless?.verified === false && /no longer sign in/i.test(String(entry?.headless?._note ?? entry?.note ?? '')))
     || /no longer sign in/i.test(String(entry?.warning ?? entry?.note ?? '')),
   );
   const ready = !unsupported && (state === 'ready' || Boolean(entry?.available));
@@ -215,6 +246,12 @@ export function normalizeHelperOption(entry) {
   };
 }
 
+/** Found helpers first, unusable ones last. @param {any[]} entries */
+export function normalizeHelpers(entries) {
+  const rank = (/** @type {{ found: boolean, unsupported: boolean }} */ h) => (h.unsupported ? 2 : h.found ? 0 : 1);
+  return entries.map(normalizeHelperOption).sort((a, b) => rank(a) - rank(b));
+}
+
 /** @param {string} id */
 function defaultHelperDescription(id) {
   if (id === 'claude' || id === 'claude-code') return 'Great for planning, checking work, and writing.';
@@ -234,16 +271,21 @@ function defaultHelperDescription(id) {
  *   helpers?: any[],
  *   currentThemeId?: string,
  *   gitAvailable?: boolean,
+ *   hcAvailable?: boolean,
  * }} [opts]
  */
-export function createInitialWizardState({ helpers = [], currentThemeId = 'default-dark', gitAvailable = true } = {}) {
-  const normalizedHelpers = helpers.map(normalizeHelperOption);
-  const preTicked = normalizedHelpers.filter((h) => h.found && !h.unsupported).map((h) => h.id);
+export function createInitialWizardState({ helpers = [], currentThemeId = 'default-dark', gitAvailable = true, hcAvailable = true } = {}) {
+  const normalizedHelpers = normalizeHelpers(helpers);
+  const preTicked = normalizedHelpers.filter((h) => h.found && !h.unsupported && !isOptionalOnboardHelper(h.id)).map((h) => h.id);
   return {
     step: 0,
     gitAvailable: Boolean(gitAvailable),
     showGitStep: gitAvailable === false,
     gitSkipped: false,
+    hcAvailable: Boolean(hcAvailable),
+    showHcStep: hcAvailable === false,
+    hcSkipped: false,
+    keepHistory: true,
     helpers: normalizedHelpers,
     selectedHelpers: preTicked,
     customHelperEnabled: false,
@@ -255,8 +297,8 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'defau
     useWorkflow: /** @type {boolean | null} */ (null),
     useRoles: /** @type {boolean | null} */ (null),
     rolesSubScreen: false,
-    roleAssignments: suggestRoleAssignments(preTicked),
-    roleLists: suggestRoleLists(preTicked),
+    roleAssignments: suggestRoleAssignments(preTicked.filter((id) => normalizedHelpers.find((h) => h.id === id)?.ready)),
+    roleLists: suggestRoleLists(preTicked.filter((id) => normalizedHelpers.find((h) => h.id === id)?.ready)),
     useRouting: /** @type {boolean | null} */ (null),
     // Ticked by the app when it can install packs (see guided-setup.mjs).
     skillPacks: /** @type {string[]} */ ([]),
@@ -266,6 +308,7 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'defau
     detectedSkillAgents: /** @type {string[]} */ ([]),
     initialThemeId: currentThemeId,
     selectedThemeId: currentThemeId,
+    selectedDot: false,
   };
 }
 
@@ -273,6 +316,29 @@ export function createInitialWizardState({ helpers = [], currentThemeId = 'defau
 export function skipGitStep(state) {
   if (!state?.showGitStep || state.gitAvailable) return;
   state.gitSkipped = true;
+}
+
+/** Record that the user left the herdr-core step with Next while it is still missing. @param {any} state */
+export function skipHcStep(state) {
+  if (!state?.showHcStep || state.hcAvailable) return;
+  state.hcSkipped = true;
+}
+
+/**
+ * Helpers the user ticked that are actually ready (signed in / connected).
+ * @param {ReturnType<typeof createInitialWizardState>} state
+ * @returns {string[]}
+ */
+export function readySelectedHelpers(state) {
+  const ids = [];
+  for (const id of state?.selectedHelpers ?? []) {
+    const helper = (state.helpers ?? []).find((h) => h.id === id);
+    if (helper && !helper.unsupported && helper.ready) ids.push(id);
+  }
+  if (state?.customHelperEnabled && state.customHelperCommand.trim()) {
+    ids.push(state.customHelperCommand.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-'));
+  }
+  return ids;
 }
 
 /**
@@ -546,6 +612,12 @@ export function buildReviewChecklist(state, { themeNames = {} } = {}) {
   } else {
     items.push('No AI helpers selected yet (you can add them later in Accounts).');
   }
+  if (state.selectedDot) {
+    items.push('Open a Codex pane with the Dot option.');
+  }
+  if (state.showHcStep && !state.hcAvailable && !state.hcSkipped) {
+    items.push('Download herdr-core (hc) so helpers can message each other.');
+  }
 
   if (state.useChats === true && state.selectedChats.length) {
     const names = state.selectedChats.map((id) => {
@@ -566,8 +638,8 @@ export function buildReviewChecklist(state, { themeNames = {} } = {}) {
     items.push('Skipped: recommended workflow.');
   }
 
-  if (state.useRoles === true && state.selectedHelpers.length) {
-    const lists = state.roleLists ?? suggestRoleLists(state.selectedHelpers);
+  if (state.useRoles === true && readySelectedHelpers(state).length) {
+    const lists = state.roleLists ?? suggestRoleLists(readySelectedHelpers(state));
     /** @param {'planner' | 'explorer' | 'builder' | 'reviewer'} key */
     const formatJob = (key) => {
       const ids = lists[key]?.length ? lists[key] : (state.roleAssignments?.[key] ? [state.roleAssignments[key]] : []);
@@ -580,7 +652,7 @@ export function buildReviewChecklist(state, { themeNames = {} } = {}) {
     items.push('Skipped: helper jobs.');
   }
 
-  if (state.useRouting === true && state.selectedHelpers.length) {
+  if (state.useRouting === true && readySelectedHelpers(state).length) {
     items.push('Save suggested routing so each kind of task goes to the right helper.');
   } else if (state.useRouting === false) {
     items.push('Skipped: automatic job routing.');
@@ -601,6 +673,42 @@ export function buildReviewChecklist(state, { themeNames = {} } = {}) {
     items.push(`Switch the look to ${themeLabel}.`);
   }
 
+  return items;
+}
+
+/**
+ * Things the user still has to do after review or finish — apply will not finish these.
+ * @param {ReturnType<typeof createInitialWizardState>} state
+ * @returns {string[]}
+ */
+export function buildRemainingSetupItems(state) {
+  /** @type {string[]} */
+  const items = [];
+  /** @param {string} id */
+  const labelFor = (id) => state.helpers.find((h) => h.id === id)?.label || id;
+  if (state.showGitStep && !state.gitAvailable && state.gitSkipped) {
+    items.push('Install Git later in Settings if you want file history.');
+  }
+  if (state.showHcStep && !state.hcAvailable) {
+    items.push('Install herdr-core (hc) so helpers can message each other and shells are not limited.');
+  }
+  const notReady = (state.selectedHelpers ?? [])
+    .filter((id) => {
+      const helper = state.helpers.find((h) => h.id === id);
+      // Local models have no account.
+      return helper && !helper.unsupported && !helper.ready && id !== 'ollama' && id !== 'lmstudio';
+    })
+    .map(labelFor);
+  if (notReady.length) {
+    items.push(`Sign in to: ${notReady.join(', ')}.`);
+  }
+  if (state.selectedDot) {
+    const codex = state.helpers.find((h) => h.id === 'codex');
+    if (!codex?.ready) items.push('Install and sign in to Codex before Dot can open.');
+  }
+  if (!readySelectedHelpers(state).length) {
+    items.push('Connect at least one helper when you are ready (Accounts).');
+  }
   return items;
 }
 
@@ -860,8 +968,9 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false, includ
     else if (splitAgentSteps) count += 1;
   }
   if (state.customHelperEnabled && state.customHelperCommand.trim()) count += 1;
+  if (state.selectedDot) count += 1;
   if (state.useChats && state.selectedChats.length) count += state.selectedChats.length;
-  if ((state.useRouting || state.useRoles) && state.selectedHelpers.length) count += 1;
+  if ((state.useRouting || state.useRoles) && readySelectedHelpers(state).length) count += 1;
   if (canInstallSkillPacks(state) && state.skillPacks.length) count += 1;
   if (state.useSkills && state.selectedSkills.length) {
     if (Array.isArray(state.skillsCatalog) && state.skillsCatalog.length) {
@@ -895,6 +1004,7 @@ export function countPlannedWizardSteps(state, { splitAgentSteps = false, includ
  *   installHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, logFile?: string | null, logTail?: string, activeRun?: any }>,
  *   connectHelper?: (helper: { id: string, label: string, catalogId: string | null, customBinary?: string }, opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string, logFile?: string | null, logTail?: string, pending?: boolean, skipped?: boolean, activeRun?: any }>,
  *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
+ *   openAgents?: (agents: Array<{ id: string, approvalMode?: string }>) => Promise<any>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<{ ok?: boolean, skipped?: boolean, unrecoverable?: boolean, chooseAgents?: boolean, message?: string, details?: string } | void>,
  *   installSkillPacks?: (packs: string[]) => Promise<{ ok?: boolean, unrecoverable?: boolean, message?: string, details?: string } | void>,
@@ -1179,6 +1289,11 @@ export async function applyWizardPlan(state, handlers) {
     }
   }
 
+  const openAgents = handlers.openAgents;
+  if (!signal?.aborted && state.selectedDot && typeof openAgents === 'function') {
+    await runTask('dot-pane', 'Open a Codex pane with Dot', () => openAgents([{ id: 'codex-dot', approvalMode: 'ask' }]), { initialPhase: 'Opening' });
+  }
+
   // 2. Browser chat profiles (default job: second opinion / reviewer for review & spec critique)
   if (!signal?.aborted && state.useChats && state.selectedChats.length) {
     for (const chatId of state.selectedChats) {
@@ -1195,9 +1310,10 @@ export async function applyWizardPlan(state, handlers) {
   }
 
   // 3. Routing & jobs
-  if (!signal?.aborted && (state.useRouting || state.useRoles) && state.selectedHelpers.length) {
+  const readyIds = readySelectedHelpers(state);
+  if (!signal?.aborted && (state.useRouting || state.useRoles) && readyIds.length) {
     const sourceRoles = state.roleLists ?? state.roleAssignments;
-    const routes = suggestRoutingFromRoles(sourceRoles, state.selectedHelpers);
+    const routes = suggestRoutingFromRoles(sourceRoles, readyIds);
     await runTask('routing', 'Save helper jobs and routing', () => handlers.saveRouting(routes), { initialPhase: 'Saving' });
   }
 

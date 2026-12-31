@@ -281,7 +281,8 @@ test('Step 12: single heading, one row per agent, no Connect rows, no warnings f
       assert.ok(btn, `Expected button "${text}"`);
       btn.click();
     };
-    // Tick all 3 agents on Step 1
+    clickButton('Next'); // project -> helpers
+    // Tick all 3 agents on helpers step
     for (const box of dlg.querySelectorAll('input')) {
       if (box.type === 'checkbox' && !box.checked) {
         box.checked = true;
@@ -445,6 +446,7 @@ test('Antigravity root-cause regressions: stderr help text, terminal-pane agy lo
       assert.ok(btn, `Expected button "${text}"`);
       btn.click();
     };
+    clickButton('Next'); // project -> helpers
     const agyBox = dlg.querySelectorAll('input').find((i) => i.type === 'checkbox');
     agyBox.checked = true;
     for (const fn of agyBox._listeners.get('change') || []) fn({ target: agyBox });
@@ -538,6 +540,7 @@ test('Git/install auto-advance: detects within ~15s window without Check again, 
     });
     await wizard.open();
     const dlg = env.doc.getElementById('guided-setup-dialog');
+    dlg.querySelectorAll('button').find((b) => b.textContent === 'Next').click(); // project -> git
     assert.equal(dlg.querySelectorAll('button').some((b) => b.textContent === 'Check again'), false, 'Git step must not have Check again button');
     const installBtn = dlg.querySelectorAll('button').find((b) => b.textContent === 'Install Git');
     installBtn.click();
@@ -566,6 +569,7 @@ test('Git/install auto-advance: detects within ~15s window without Check again, 
     });
     await wizardFail.open();
     const dlg2 = env.doc.getElementById('guided-setup-dialog');
+    dlg2.querySelectorAll('button').find((b) => b.textContent === 'Next').click(); // project -> git
     assert.ok(!dlg2.textContent.includes(GIT_NOT_FOUND_FALLBACK_PREFIX), 'Fallback must not show before window expires');
     dlg2.querySelectorAll('button').find((b) => b.textContent === 'Install Git').click();
     await new Promise((r) => setTimeout(r, 90));

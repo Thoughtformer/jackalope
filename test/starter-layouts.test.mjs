@@ -204,9 +204,9 @@ test('all 7 starter layouts render without errors or horizontal overflow at 900p
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
-      await evaluate('document.getElementById("first-run-skip").click()');
-      await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
+      await wait('document.getElementById("guided-setup-dialog")?.open === true', 'welcome opened');
+      await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
+      await wait('!document.getElementById("guided-setup-dialog")?.open', 'welcome closed');
       await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'flow-state mounted');
 
       const openLoadSubmenu = async () => {

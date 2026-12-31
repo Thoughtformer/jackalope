@@ -185,10 +185,11 @@ test('Roles UI: separate Yes/No and suggestion screens, + Add a backup (max 3, n
       browser = await browserSession(path.join(dir, 'edge'));
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 960, height: 740, deviceScaleFactor: 1, mobile: false });
+      await cdp('Page.addScriptToEvaluateOnNewDocument', {
+        source: 'try { localStorage.setItem("jackalope-setup-choice","completed"); localStorage.setItem("jackalope-next-step-dismissed","1"); } catch {}',
+      });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
-      await evaluate('document.getElementById("first-run-skip").click()');
-      await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
+      await wait('document.readyState === "complete"', 'page loaded');
 
       const uiRes = await evaluate(`(async () => {
         const { createGuidedSetup } = await import('/guided-setup.mjs');
@@ -212,7 +213,8 @@ test('Roles UI: separate Yes/No and suggestion screens, + Add a backup (max 3, n
         });
 
         await wizard.open();
-        // Step 1 -> Step 2 (No) -> Step 3 (No) -> Step 4a (Roles Yes/No)
+        // Project -> helpers -> chats (No) -> workflows (No) -> roles Yes/No
+        document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
         document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
         document.querySelectorAll('#guided-setup-dialog .guided-setup-choice')[1].click();
         document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();

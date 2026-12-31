@@ -156,11 +156,11 @@ test('New user gets flow-state when skipping wizard, and wizard chat setup write
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1100, height: 780, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
+      await wait('document.getElementById("guided-setup-dialog")?.open === true', 'welcome opened');
 
       // 1. Skipping the wizard still gets flow-state layout with chat pane and zero errors
-      await evaluate('document.getElementById("first-run-skip").click()');
-      await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
+      await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
+      await wait('!document.getElementById("guided-setup-dialog")?.open', 'welcome closed');
       await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'flow-state chat pane rendered');
 
       const paneKinds = await evaluate(`Array.from(document.querySelectorAll('.workbench-pane')).map((p) => p.dataset.kind).sort()`);
@@ -175,13 +175,19 @@ test('New user gets flow-state when skipping wizard, and wizard chat setup write
       // 2. Run guided setup from Settings, untick any detected machine helpers on S1, pick Claude (Free) + ChatGPT (Paid) on S2
       await evaluate('document.getElementById("run-setup-again-btn").click()');
       await wait('document.getElementById("guided-setup-dialog")?.open === true', 'wizard opened');
+      for (let i = 0; i < 6; i += 1) {
+        const title = await evaluate('document.getElementById("guided-setup-title")?.textContent || ""');
+        if (title === 'Which AI helpers will you use?') break;
+        await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary")?.click()');
+      }
+      await wait('document.getElementById("guided-setup-title")?.textContent === "Which AI helpers will you use?"', 'helpers step');
       await evaluate(`(() => {
         for (const box of document.querySelectorAll('#guided-setup-dialog .guided-setup-option input[type=checkbox]')) {
           if (box.checked) box.click();
         }
       })()`);
-      await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary").click()'); // -> Step 2 (chats)
-      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 2 of 11"', 'step 2');
+      await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary").click()'); // chats
+      await wait('document.querySelector("#guided-setup-dialog .guided-setup-choice-row")', 'chats step');
 
       const s2Info = await evaluate(`(() => {
         const dlg = document.getElementById('guided-setup-dialog');
@@ -203,8 +209,8 @@ test('New user gets flow-state when skipping wizard, and wizard chat setup write
       assert.match(s2Info.otherNote, /ChatGPT/i, 'Chats screen explains Other uses ChatGPT profile');
 
       // Advance to Step 11 (review), picking a choice on each question screen — nothing written to accounts.toml yet!
-      for (let i = 0; i < 12; i++) {
-        const atLast = await evaluate(`document.querySelector("#guided-setup-dialog .guided-setup-progress-text")?.textContent === "Step 11 of 11"`);
+      for (let i = 0; i < 16; i++) {
+        const atLast = await evaluate(`document.querySelector("#guided-setup-dialog .guided-setup-foot .primary")?.textContent === "Set it up"`);
         if (atLast) break;
         await evaluate(`(() => {
           const dlg = document.getElementById('guided-setup-dialog');
@@ -213,7 +219,7 @@ test('New user gets flow-state when skipping wizard, and wizard chat setup write
           dlg.querySelector('.guided-setup-foot .primary').click();
         })()`);
       }
-      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 11 of 11"', 'step 11');
+      await wait('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary")?.textContent === "Set it up"', 'review step');
       const existsBeforeConfirm = await fs.access(accountsFile).then(() => true).catch(() => false);
       assert.equal(existsBeforeConfirm, false, 'Nothing written before final confirm');
 
@@ -256,7 +262,8 @@ test('New user gets flow-state when skipping wizard, and wizard chat setup write
           onOpenProject: () => {},
         });
         await wizard.open();
-        document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
+        document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click(); // project -> helpers
+        document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click(); // helpers -> chats
         Array.from(document.querySelectorAll('#guided-setup-dialog .guided-setup-choice-row button')).find((b) => b.textContent === 'Yes').click();
         document.querySelector('#guided-setup-dialog .guided-setup-option input[type=checkbox]').click();
         for (let i = 0; i < 12; i++) {

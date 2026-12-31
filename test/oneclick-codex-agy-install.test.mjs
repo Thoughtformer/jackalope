@@ -277,9 +277,9 @@ test('Wizard consent shows exact commands, nothing runs before confirm, and non-
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1024, height: 760, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
-      await evaluate('document.getElementById("first-run-skip").click()');
-      await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
+      await wait('document.getElementById("guided-setup-dialog")?.open === true', 'welcome opened');
+      await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
+      await wait('!document.getElementById("guided-setup-dialog")?.open', 'welcome closed');
 
       const result = await evaluate(`(async () => {
         const { createGuidedSetup } = await import('/guided-setup.mjs');
@@ -315,6 +315,7 @@ test('Wizard consent shows exact commands, nothing runs before confirm, and non-
         });
 
         await wizard.open();
+        document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
         const dlg1 = document.getElementById('guided-setup-dialog');
         const manualCard = dlg1.querySelector('[data-manual-helper="aider"]');
         const manualLinkEl = manualCard?.querySelector('a');
@@ -332,9 +333,9 @@ test('Wizard consent shows exact commands, nothing runs before confirm, and non-
         for (const box of document.querySelectorAll('#guided-setup-dialog .guided-setup-option:not(.guided-setup-custom) input[type=checkbox]')) {
           if (!box.checked) box.click();
         }
-        for (let i = 0; i < 12; i++) {
+        for (let i = 0; i < 14; i++) {
           const dlg = document.querySelector('#guided-setup-dialog');
-          if (dlg.querySelector('.guided-setup-progress-text')?.textContent === 'Step 11 of 11') break;
+          if (dlg.querySelector('.guided-setup-foot .primary')?.textContent === 'Set it up') break;
           const next = dlg.querySelector('.guided-setup-foot .primary');
           if (next?.disabled) dlg.querySelectorAll('.guided-setup-choice')[1]?.click();
           dlg.querySelector('.guided-setup-foot .primary').click();

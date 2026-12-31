@@ -15,9 +15,9 @@ For Windows. Pick the one line that describes you:
 4. Right-click the ZIP and choose **Extract All**. Pick a folder you will keep, for example `C:\Jackalope`. Do not run it from inside the ZIP.
 5. Open that folder and double-click **`Jackalope.Desktop.exe`**.
 6. If Windows says it protected your PC, click **More info**, then **Run anyway**. The app is not code-signed yet.
-7. Answer the four questions (project, agents, web chats, layout). Done.
+7. Follow the first-run setup screens. Done.
 
-You do not need to install Node.js; it is inside the ZIP. To keep the app handy, right-click its taskbar button while it runs and choose **Pin to taskbar**.
+You do not need to install Node.js; it is inside the ZIP. From the next release PowerShell 7 is too. For v0.6.0, install it first with `winget install Microsoft.PowerShell`. To keep the app handy, right-click its taskbar button while it runs and choose **Pin to taskbar**.
 
 ## Update
 
@@ -44,7 +44,7 @@ Use this if the app is broken. Your projects, layouts and chat sign-ins live in 
 
 ## Start over
 
-Follow [Reinstall](#reinstall) but skip step 4. You get the first-run questions again and sign in to web chats again. Your own project folders are not touched, and neither are your agents (Claude Code, Codex and so on) or their sign-ins.
+Follow [Reinstall](#reinstall) but skip step 4. You get first-run setup again and sign in to web chats again. Your own project folders are not touched, and neither are your agents (Claude Code, Codex and so on) or their sign-ins.
 
 ## Check your download (optional)
 

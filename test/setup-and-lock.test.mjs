@@ -23,7 +23,7 @@ test('setup reports route and team save failures instead of success', async () =
         return {};
       },
     });
-    const state = createInitialWizardState();
+    const state = createInitialWizardState({ helpers: [{ id: 'codex', state: 'ready' }, { id: 'claude', state: 'ready' }] });
     state.selectedHelpers = ['codex', 'claude'];
     state.roleAssignments = suggestRoleAssignments(state.selectedHelpers);
     state.roleLists = { planner: ['claude'], explorer: ['claude'], builder: ['codex'], reviewer: ['claude'] };

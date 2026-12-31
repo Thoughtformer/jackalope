@@ -7,7 +7,7 @@ import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
-test('live browser: four questions, then the chosen layout with no agent started unasked', { skip: process.platform !== 'win32' }, async (t) => {
+test('live browser: first launch opens the guided wizard with Connect and Dot on the helpers step', { skip: process.platform !== 'win32' }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'jackalope-first-run-'));
   await mkdir(join(directory, 'ws'));
   const runtime = await startWorkspace({
@@ -24,44 +24,47 @@ test('live browser: four questions, then the chosen layout with no agent started
   const shots = resolve('.agent/design/first-run-built');
   await mkdir(shots, { recursive: true });
   const shot = async (name) => writeFile(join(shots, `${name}.png`), Buffer.from((await cdp('Page.captureScreenshot', {})).data, 'base64'));
-  const click = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  const heading = (text) => wait(`document.querySelector('#first-run-dialog h2')?.textContent === ${JSON.stringify(text)}`, text);
 
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
   await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-  await wait('document.getElementById("first-run-dialog")?.open === true', 'first run opened');
-  await heading('What are you working on?');
-  await shot('1-project');
-  await click('#first-run-open');
-
-  await heading('Which agents?');
-  await wait('Boolean(document.querySelector("#first-run-next"))', 'agents listed');
-  await wait('!document.querySelector("#first-run-dialog").textContent.includes("Looking for agents")', 'agent check done');
-  await shot('2-agents');
-  // Leave every agent unticked so the test never launches a real one.
-  await evaluate('document.querySelectorAll("#first-run-dialog [data-agent][aria-pressed=true]").forEach((node) => document.querySelector(`#first-run-dialog [data-agent=${node.dataset.agent}]`).click())');
-  await click('#first-run-next');
-
-  await heading('Any web chats alongside?');
-  await shot('3-chats');
-  await click('#first-run-next');
-
-  await heading('How should it be laid out?');
-  assert.equal(await evaluate('document.querySelector("#first-run-dialog [data-layout=solo]").getAttribute("aria-pressed")'), 'true');
-  assert.equal(await evaluate('document.querySelectorAll("#first-run-dialog [data-layout=quad] .first-run-picture i").length'), 4);
-  await click('#first-run-dialog [data-layout=quad]');
-  assert.equal(await evaluate('document.querySelector("#first-run-dialog [data-layout=quad]").getAttribute("aria-pressed")'), 'true');
-  await shot('4-layout');
-  await click('#first-run-workflow');
-  await click('#first-run-start');
-
-  await wait('document.getElementById("first-run-dialog").open === false', 'setup finished');
-  await wait('document.querySelectorAll("#workbench-panes .workbench-pane[data-kind=terminal]:not([hidden])").length === 4', 'quad layout on screen');
-  assert.equal(await evaluate('localStorage.getItem("jackalope-setup-choice")'), 'completed');
+  await wait('document.getElementById("guided-setup-dialog")?.open === true', 'guided setup opened');
+  await wait('document.getElementById("guided-setup-title")?.textContent === "What are you working on?"', 'project step');
+  await wait('Boolean(document.getElementById("guided-setup-history"))', 'history tick');
+  await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary").click()');
+  for (let i = 0; i < 4; i += 1) {
+    const title = await evaluate('document.getElementById("guided-setup-title")?.textContent || ""');
+    if (title === 'Which AI helpers will you use?') break;
+    await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary")?.click()');
+  }
+  await wait('document.getElementById("guided-setup-title")?.textContent === "Which AI helpers will you use?"', 'helpers step');
+  await wait('Boolean(document.querySelector("#guided-setup-dialog .guided-setup-desc"))', 'helpers listed');
+  const flags = await evaluate(`(() => {
+    const dlg = document.getElementById('guided-setup-dialog');
+    const text = dlg?.textContent || '';
+    const buttons = Array.from(dlg?.querySelectorAll('button') || []).map((b) => b.textContent);
+    const museBox = Array.from(dlg?.querySelectorAll('.guided-setup-option') || []).find((r) => /Muse Code|Meta coding/i.test(r.textContent || ''))?.querySelector('input[type=checkbox]');
+    return {
+      muse: /Muse/i.test(text),
+      museCli: /muse\\.ai|Unofficial/i.test(text),
+      connect: buttons.includes('Connect'),
+      dot: Boolean(document.getElementById('guided-setup-dot')),
+      dotNeedsCodex: /Needs Codex installed and signed in/i.test(text),
+      musePreTicked: Boolean(museBox?.checked),
+      firstRun: Boolean(document.getElementById('first-run-dialog')),
+    };
+  })()`);
+  assert.equal(flags.firstRun, false);
+  assert.equal(flags.muse, true);
+  assert.equal(flags.museCli, true);
+  assert.equal(flags.connect, true);
+  assert.equal(flags.dot, true);
+  assert.equal(flags.dotNeedsCodex, true);
+  assert.equal(flags.musePreTicked, false);
+  await shot('1-helpers');
   assert.equal(errors.length, 0, JSON.stringify(errors));
 });
 
-test('live browser: skipping setup leaves a next step that reopens it', { skip: process.platform !== 'win32' }, async (t) => {
+test('live browser: skipping setup leaves a next step that reopens the wizard', { skip: process.platform !== 'win32' }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'jackalope-skip-'));
   await mkdir(join(directory, 'ws'));
   const runtime = await startWorkspace({
@@ -77,14 +80,25 @@ test('live browser: skipping setup leaves a next step that reopens it', { skip: 
   const { cdp, evaluate, wait, errors } = browser;
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
   await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-  await wait('document.getElementById("first-run-dialog")?.open === true', 'first run opened');
-  await evaluate('document.getElementById("first-run-skip").click()');
+  await wait('document.getElementById("guided-setup-dialog")?.open === true', 'setup opened');
+  await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip").click()');
   await wait('Boolean(document.getElementById("skipped-next-step"))', 'next step shown');
-  // The open button follows the agent check, which finds nothing on a machine without agents.
   await wait('Boolean(document.getElementById("skipped-open-agent"))', 'open button').catch(() => {});
   await mkdir(resolve('.agent/design/first-run-built'), { recursive: true });
   await writeFile(resolve('.agent/design/first-run-built/5-skipped.png'), Buffer.from((await cdp('Page.captureScreenshot', {})).data, 'base64'));
   await evaluate('document.getElementById("skipped-finish-setup").click()');
-  await wait('document.getElementById("first-run-dialog").open === true', 'setup reopened');
+  await wait('document.getElementById("guided-setup-dialog")?.open === true', 'setup reopened');
   assert.equal(errors.length, 0, JSON.stringify(errors));
+});
+
+test('setup lists agents only the registry knows, without listing one twice', async () => {
+  const { createAppSetup } = await import('../public/app-setup.mjs');
+  const { setupActions } = createAppSetup(/** @type {any} */ ({
+    $: () => null,
+    post: async (action) => (action === 'agents.list'
+      ? { agents: [{ id: 'grok', label: 'Grok Build', state: 'installed' }, { id: 'claude', label: 'Claude' }] }
+      : { entries: [{ id: 'claude-code', label: 'Claude Code', state: 'installed' }] }),
+  }));
+  const helpers = await setupActions.loadHelpers();
+  assert.deepEqual(helpers.map((entry) => entry.label), ['Grok Build', 'Claude Code']);
 });

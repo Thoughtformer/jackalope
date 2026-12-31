@@ -157,7 +157,7 @@ Jackalope runs on Linux and macOS in **browser workbench** mode (`npm start` or 
 
 ## 4. Guided first-run setup
 
-The first run asks four full-screen questions: project, agents, web chats, and layout. When you finish, the workbench is set up. The longer wizard described below is in **Settings → Run setup again**.
+The first run opens the setup wizard: choose a project folder, connect your agents (Muse Code, muse.ai and Dot are optional), then accept or change the recommended roles, routing and workflow. Run it again from **Settings → Run setup again**.
 
 In the longer wizard, clicking **Install Git** on the Git step can install Git before the review. Click **Next** to skip Git; skipping does not install Git. Other choices are applied when you click **Set it up** on the review step.
 

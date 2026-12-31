@@ -63,20 +63,24 @@ test('startup with installed agents has no uncaught errors, registers Alt+Space 
       });
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1200, height: 820, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
+      await wait('document.getElementById("guided-setup-dialog")?.open === true', 'welcome opened');
       await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'chat pane rendered');
 
       // 1. Add chat accounts via guided setup while modal is open (welcome -> guided setup)
-      await evaluate('document.getElementById("first-run-skip")?.click()');
-      await evaluate('document.getElementById("welcome-guided-setup").click()');
-      await wait('document.getElementById("guided-setup-dialog")?.open === true', 'wizard opened');
+            await wait('document.getElementById("guided-setup-dialog")?.open === true', 'wizard opened');
+      for (let i = 0; i < 6; i += 1) {
+        const title = await evaluate('document.getElementById("guided-setup-title")?.textContent || ""');
+        if (title === 'Which AI helpers will you use?') break;
+        await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary")?.click()');
+      }
+      await wait('document.getElementById("guided-setup-title")?.textContent === "Which AI helpers will you use?"', 'helpers step');
       await evaluate(`(() => {
         for (const box of document.querySelectorAll('#guided-setup-dialog .guided-setup-option input[type=checkbox]')) {
           if (box.checked) box.click();
         }
       })()`);
       await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary").click()');
-      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 2 of 11"', 'step 2');
+      await wait('document.querySelector("#guided-setup-dialog .guided-setup-choice-row")', 'chats step');
       await evaluate(`(() => {
         const dlg = document.getElementById('guided-setup-dialog');
         Array.from(dlg.querySelectorAll('.guided-setup-choice-row button')).find((b) => b.textContent === 'Yes').click();
@@ -85,8 +89,8 @@ test('startup with installed agents has no uncaught errors, registers Alt+Space 
           row.querySelector('input[type=checkbox]').click();
         }
       })()`);
-      for (let i = 0; i < 12; i += 1) {
-        const atLast = await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-progress-text")?.textContent === "Step 11 of 11"');
+      for (let i = 0; i < 16; i += 1) {
+        const atLast = await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary")?.textContent === "Set it up"');
         if (atLast) break;
         await evaluate(`(() => {
           const dlg = document.getElementById('guided-setup-dialog');
@@ -95,7 +99,7 @@ test('startup with installed agents has no uncaught errors, registers Alt+Space 
           dlg.querySelector('.guided-setup-foot .primary').click();
         })()`);
       }
-      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 11 of 11"', 'step 11');
+      await wait('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary")?.textContent === "Set it up"', 'review step');
       await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary").click()');
       await wait('Boolean(document.querySelector("#guided-setup-dialog .guided-setup-done"))', 'wizard done');
 

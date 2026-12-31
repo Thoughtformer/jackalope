@@ -48,6 +48,21 @@ export function defineChatPanes(scope) {
     }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'style'] });
   }
 
+  // A docked chat is a whole browser. Once no pane in any project shows it, that browser must quit, not just hide.
+  let shownChats = new Set();
+  scope.closeUnusedChats = function closeUnusedChats() {
+    if (!scope.native) return;
+    const shown = new Set();
+    for (const range of scope.data.ranges) visitPanes(range.layout, (pane) => { for (const id of pane.accounts ?? []) shown.add(id); });
+    for (const account of shownChats) {
+      if (shown.has(account)) continue;
+      scope.openingChats.delete(account);
+      scope.native.postMessage({ action: 'chat.closeAccount', account });
+      for (const leaf of scope.leaves.values()) leaf.forgetAccount?.(account);
+    }
+    shownChats = shown;
+  };
+
   scope.scheduleNativeLayout = function scheduleNativeLayout() {
     if (!scope.native) return;
     cancelAnimationFrame(scope.layoutFrame);

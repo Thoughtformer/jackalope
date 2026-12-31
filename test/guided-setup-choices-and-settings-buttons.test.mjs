@@ -122,9 +122,9 @@ test('Part 1 & Part 2 UI: wizard choices visibly select/confirm/highlight Next +
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 740, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
-      await evaluate('document.getElementById("first-run-skip").click()');
-      await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
+      await wait('document.getElementById("guided-setup-dialog")?.open === true', 'welcome opened');
+      await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
+      await wait('!document.getElementById("guided-setup-dialog")?.open', 'welcome closed');
 
       // PART 1 UI: test every question screen (chats, workflows, roles, routing, skills),
       // Back preserving selection, switching Yes -> No, routing preview, summary, and zero disk writes
@@ -150,7 +150,8 @@ test('Part 1 & Part 2 UI: wizard choices visibly select/confirm/highlight Next +
         });
 
         await wizard.open();
-        // Step 1 (helpers) -> click Next to Step 2 (chats)
+        // Project -> helpers -> chats
+        document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
         document.querySelector('#guided-setup-dialog .guided-setup-foot .primary').click();
 
         const stepReports = [];

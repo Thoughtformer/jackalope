@@ -25,9 +25,9 @@ test('live browser: Alt+Z fills the workbench with a tabbed terminal and survive
   await cdp('Page.navigate', { url: runtime.bootstrapUrl });
   await wait('Boolean(document.querySelector(".pane-group .workbench-pane[data-kind=terminal]"))', 'tabbed terminal pane');
   // The first-run screen can open after the panes do; skipping too early left it to swallow Alt+Z.
-  await wait('document.getElementById("first-run-dialog")?.open === true', 'first run opened');
-  await evaluate('document.getElementById("first-run-skip").click()');
-  await wait('document.getElementById("first-run-dialog").open === false', 'first run closed');
+  await wait('document.getElementById("guided-setup-dialog")?.open === true', 'first run opened');
+  await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
+  await wait('!document.getElementById("guided-setup-dialog")?.open', 'first run closed');
   await clickElement('.workbench-pane[data-kind=terminal]');
 
   // Undo and redo are ignored while a terminal has the keyboard, so they are sent to the page.

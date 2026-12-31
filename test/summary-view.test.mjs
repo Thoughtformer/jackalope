@@ -186,8 +186,8 @@ async function withSummaryHarness(fn) {
     await browser.evaluate(`(() => {
       const splash = document.querySelector('.splash');
       if (splash) splash.hidden = true;
-      const skip = document.getElementById('first-run-skip');
-      if (document.getElementById('first-run-dialog')?.open && skip) skip.click();
+      const skip = document.querySelector('.guided-setup-skip');
+      if (document.getElementById('guided-setup-dialog')?.open && skip) skip.click();
     })()`);
     await browser.evaluate(`(async () => {
       const { mountTerminalPane } = await import('/pane-terminal.mjs');

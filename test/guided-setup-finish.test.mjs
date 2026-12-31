@@ -57,7 +57,7 @@ test('applyWizardPlan enforces per-step timeout with a plain failure message and
   assert.equal(savedTheme, 'nord');
 });
 
-test('Guided setup walks all 11 steps to "You\'re all set!" in real app without errors and cleans up modal/backdrop/focus', { skip: process.platform !== 'win32' }, async () => {
+test('Guided setup walks all steps to "You\'re all set!" in real app without errors and cleans up modal/backdrop/focus', { skip: process.platform !== 'win32' }, async () => {
   await withTempDir('jk-wizard-finish-', async (dir) => {
     const workspaceRoot = path.join(dir, 'workspace');
     const stateDirectory = path.join(dir, 'state');
@@ -78,20 +78,21 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 1024, height: 760, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
-
-      // Path 1: Walk all 11 steps from Welcome, answer No everywhere, Back from S11 then Next, click "Set it up"
-      await evaluate('document.getElementById("first-run-skip")?.click()');
-      await evaluate('document.getElementById("welcome-guided-setup").click()');
       await wait('document.getElementById("guided-setup-dialog")?.open === true', 'wizard opened');
 
-      for (let step = 1; step <= 11; step++) {
+      // Path 1: Walk all steps, answer No everywhere, Back from last then Next, click "Set it up"
+
+      const firstProgress = await evaluate('document.querySelector(".guided-setup-progress-text")?.textContent || ""');
+      const totalMatch = firstProgress.match(/of (\d+)/);
+      const totalSteps = Number(totalMatch?.[1] || 12);
+
+      for (let step = 1; step <= totalSteps; step++) {
         const snap = await evaluate(`(() => {
           const dlg = document.getElementById('guided-setup-dialog');
           if (${step} === 1 || dlg?.querySelector('.guided-setup-desc')) {
             // Untick helpers and skill packs: this path declines everything.
             for (const box of dlg?.querySelectorAll('.guided-setup-option input[type=checkbox]') || []) {
-              if (box.checked) box.click();
+              if (box.checked && box.id !== 'guided-setup-history') box.click();
             }
           }
           const noBtn = Array.from(dlg?.querySelectorAll('.guided-setup-choice-row button') || []).find((b) => /^No/i.test(b.textContent || ''));
@@ -106,21 +107,21 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
           };
         })()`);
         assert.equal(snap.open, true, `Step ${step} should stay open`);
-        assert.equal(snap.progress, `Step ${step} of 11`);
+        assert.equal(snap.progress, `Step ${step} of ${totalSteps}`);
         assert.ok(snap.bodyHeight > 0, `Step ${step} body must have non-zero height`);
         assert.equal(snap.hasCloseX, true, `Step ${step} must show header Close (X) button`);
 
-        if (step < 11) {
+        if (step < totalSteps) {
           await evaluate('document.querySelector(".guided-setup-foot .primary").click()');
-          await wait(`document.querySelector(".guided-setup-progress-text")?.textContent === "Step ${step + 1} of 11"`, `step ${step + 1}`);
+          await wait(`document.querySelector(".guided-setup-progress-text")?.textContent === "Step ${step + 1} of ${totalSteps}"`, `step ${step + 1}`);
         }
       }
 
-      // Back from Step 11 -> Step 10, then Next back to Step 11, then click "Set it up"
+      // Back from last step, then Next, then click "Set it up"
       await evaluate('document.querySelector(".guided-setup-foot button:not(.primary)").click()');
-      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 10 of 11"', 'back to step 10');
+      await wait(`document.querySelector(".guided-setup-progress-text")?.textContent === "Step ${totalSteps - 1} of ${totalSteps}"`, 'back one step');
       await evaluate('document.querySelector(".guided-setup-foot .primary").click()');
-      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 11 of 11"', 'back to step 11');
+      await wait(`document.querySelector(".guided-setup-progress-text")?.textContent === "Step ${totalSteps} of ${totalSteps}"`, 'back to last');
       await evaluate('document.querySelector(".guided-setup-foot .primary").click()');
 
       await wait('Boolean(document.querySelector("#guided-setup-dialog .guided-setup-done"))', 'done screen rendered');
@@ -195,18 +196,18 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
             stepTimeoutMs: opts.stepTimeoutMs || 1500,
           });
           await wizard.open();
-          for (let step = 0; step < 11; step++) {
+          for (let step = 0; step < 12; step++) {
             const dlg = document.getElementById('guided-setup-dialog');
             if (opts.skipAtStep === step) {
               dlg.querySelector('.guided-setup-skip').click();
               return { name, removed: !document.getElementById('guided-setup-dialog'), writes };
             }
-            if (step === 0 && opts.tickAllHelpers) {
+            if (step === 1 && opts.tickAllHelpers) {
               for (const box of dlg.querySelectorAll('.guided-setup-option:not(.guided-setup-custom) input[type=checkbox]')) {
                 if (!box.checked) box.click();
               }
             }
-            if (step === 1) {
+            if (step === 2) {
               const btn = Array.from(dlg.querySelectorAll('.guided-setup-choice-row button')).find((b) => (opts.chats ? b.textContent === 'Yes' : b.textContent === 'No'));
               btn?.click();
               if (opts.chats) {
@@ -214,11 +215,11 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
                 if (chatBox && !chatBox.checked) chatBox.click();
               }
             }
-            if (step === 2) {
+            if (step === 3) {
               const btn = Array.from(dlg.querySelectorAll('.guided-setup-choice-row button')).find((b) => (opts.workflow ? /Yes/i.test(b.textContent) : /No/i.test(b.textContent)));
               btn?.click();
             }
-            if (step === 3) {
+            if (step === 4) {
               const btn = Array.from(dlg.querySelectorAll('.guided-setup-choice-row button')).find((b) => (opts.roles ? b.textContent === 'Yes' : b.textContent === 'No'));
               btn?.click();
               if (opts.roles) {
@@ -226,11 +227,11 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
                 dlg.querySelector('.guided-setup-foot .primary').click();
               }
             }
-            if (step === 4) {
+            if (step === 5) {
               const btn = Array.from(dlg.querySelectorAll('.guided-setup-choice-row button')).find((b) => (opts.routing ? /Yes/i.test(b.textContent) : /No/i.test(b.textContent)));
               btn?.click();
             }
-            if (step === 5) {
+            if (step === 6) {
               const btn = Array.from(dlg.querySelectorAll('.guided-setup-choice-row button')).find((b) => (opts.skills ? /Yes/i.test(b.textContent) : b.textContent === 'No'));
               btn?.click();
               if (opts.skills) {
@@ -238,11 +239,11 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
                 if (skillBox && !skillBox.checked) skillBox.click();
               }
             }
-            if (step === 8 && opts.pickTheme) {
+            if (step === 9 && opts.pickTheme) {
               const card = Array.from(dlg.querySelectorAll('.guided-setup-theme-card')).find((c) => /Nord/i.test(c.textContent));
               card?.click();
             }
-            if (step < 10) {
+            if (step < 11) {
               dlg.querySelector('.guided-setup-foot .primary').click();
             } else if (opts.closeWithoutApply) {
               dlg.querySelector('.guided-setup-close').click();
@@ -297,7 +298,7 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
           onOpenProject: () => {},
         });
         await errWizard.open();
-        for (let i = 0; i < 8; i++) {
+        for (let i = 0; i < 14; i++) {
           const dlg = document.querySelector('#guided-setup-dialog');
           if (dlg?.querySelector('.guided-setup-error')) break;
           const next = dlg.querySelector('.guided-setup-foot .primary');
@@ -343,11 +344,12 @@ test('Guided setup walks all 11 steps to "You\'re all set!" in real app without 
         applyErrWizard.close();
         await escWizard.open();
         const escDlg = document.getElementById('guided-setup-dialog');
-        const box = escDlg.querySelector('.guided-setup-option:not(.guided-setup-custom) input[type=checkbox]');
+        escDlg.querySelector('.guided-setup-foot .primary').click();
+        const box = document.querySelector('#guided-setup-dialog .guided-setup-option:not(.guided-setup-custom) input[type=checkbox]');
         if (box && !box.checked) box.click();
-        for (let i = 0; i < 12; i++) {
+        for (let i = 0; i < 14; i++) {
           const dlg = document.querySelector('#guided-setup-dialog');
-          if (dlg.querySelector('.guided-setup-progress-text')?.textContent === 'Step 11 of 11') break;
+          if (/Step \d+ of \d+/.test(dlg.querySelector('.guided-setup-progress-text')?.textContent || '') && dlg.querySelector('.guided-setup-foot .primary')?.textContent === 'Set it up') break;
           const next = dlg.querySelector('.guided-setup-foot .primary');
           if (next?.disabled) dlg.querySelector('.guided-setup-choice')?.click();
           dlg.querySelector('.guided-setup-foot .primary').click();

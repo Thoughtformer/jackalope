@@ -22,7 +22,7 @@ test('pane color: right-click, Pane options, pick a color', { skip: process.plat
   const { cdp, evaluate, wait } = browser;
   await cdp('Page.navigate', { url: runtime.bootstrapUrl });
   await wait('Boolean(document.querySelector(".workbench-pane[data-kind=files]"))', 'files pane');
-  await evaluate('document.getElementById("first-run-skip")?.click()');
+  await evaluate('document.querySelector(".guided-setup-skip")?.click()');
   const pane = 'document.querySelector(".workbench-pane[data-kind=files]")';
   const click = (label) => evaluate(`[...document.querySelectorAll(".pane-menu button")].find((b) => b.textContent.replace("›", "") === ${JSON.stringify(label)} && b.offsetParent).click()`);
   const choose = async (label) => {

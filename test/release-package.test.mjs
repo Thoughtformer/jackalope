@@ -29,15 +29,23 @@ test('release signing skips without a public key and requires a matching private
 test('packaged release manifest enumerates the ZIP contents', { skip: process.platform !== 'win32', timeout: 180000 }, () => {
   const root = mkdtempSync(join(tmpdir(), 'jackalope-package-'));
   const fixture = join(root, 'fixture', 'node-v24.24.0-win-x64'), archive = join(root, 'node.zip'), config = join(root, 'config.json'), out = join(root, 'out');
+  const pwshFixture = join(root, 'pwsh-fixture'), pwshArchive = join(root, 'pwsh.zip'), pwshConfig = join(root, 'pwsh.json');
   mkdirSync(fixture, { recursive: true });
+  mkdirSync(pwshFixture);
   for (const name of ['node.exe', 'npm.cmd', 'npx.cmd', 'LICENSE']) writeFileSync(join(fixture, name), 'fixture');
+  for (const name of ['pwsh.exe', 'LICENSE.txt', 'ThirdPartyNotices.txt']) writeFileSync(join(pwshFixture, name), 'fixture');
   const zipCommand = 'Compress-Archive -Path (Join-Path $env:TEST_FIXTURE "*") -DestinationPath $env:TEST_ARCHIVE';
   execFileSync('pwsh', ['-NoProfile', '-Command', zipCommand], { env: { ...process.env, TEST_FIXTURE: join(root, 'fixture'), TEST_ARCHIVE: archive } });
+  execFileSync('pwsh', ['-NoProfile', '-Command', zipCommand], { env: { ...process.env, TEST_FIXTURE: pwshFixture, TEST_ARCHIVE: pwshArchive } });
   writeFileSync(config, JSON.stringify({ version: '24.24.0', platform: 'win-x64', url: 'https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip', sha256: createHash('sha256').update(readFileSync(archive)).digest('hex') }));
-  execFileSync('pwsh', ['-NoProfile', '-File', resolve('desktop/package-release.ps1'), '-OutputDir', out, '-NodeRuntimeConfig', config, '-NodeArchivePath', archive], { timeout: 170000, stdio: 'pipe' });
+  writeFileSync(pwshConfig, JSON.stringify({ version: '7.6.11', sha256: createHash('sha256').update(readFileSync(pwshArchive)).digest('hex') }));
+  execFileSync('pwsh', ['-NoProfile', '-File', resolve('desktop/package-release.ps1'), '-OutputDir', out, '-NodeRuntimeConfig', config, '-NodeArchivePath', archive, '-PowerShellRuntimeConfig', pwshConfig, '-PowerShellArchivePath', pwshArchive], { timeout: 170000, stdio: 'pipe' });
   const stage = join(out, 'jackalope-win-x64');
   const manifest = JSON.parse(readFileSync(join(stage, 'release-manifest.json'), 'utf8'));
   const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((item) => item.isDirectory() ? walk(join(dir, item.name)) : [relative(stage, join(dir, item.name)).replaceAll('\\', '/')]);
   assert.deepEqual(manifest.files.slice().sort(), walk(stage).filter((name) => name !== 'release-manifest.json').sort());
+  assert.ok(manifest.files.includes('runtime/pwsh/pwsh.exe'));
+  assert.ok(manifest.files.includes('runtime/pwsh/LICENSE.txt'));
+  assert.ok(manifest.files.includes('runtime/pwsh/ThirdPartyNotices.txt'));
   assert.equal(manifest.version, JSON.parse(readFileSync('package.json', 'utf8')).version);
 });

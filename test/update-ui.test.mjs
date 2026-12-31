@@ -243,9 +243,9 @@ test('headless Edge: Update now -> progress -> Restart to update posts { action:
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
 
       await waitForDom(evaluate, 'Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench mounted');
-      await waitForDom(evaluate, 'document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
-      await evaluate('document.getElementById("first-run-skip").click()');
-      await waitForDom(evaluate, 'document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
+      await waitForDom(evaluate, 'document.getElementById("guided-setup-dialog")?.open === true', 'welcome opened');
+      await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
+      await waitForDom(evaluate, '!document.getElementById("guided-setup-dialog")?.open', 'welcome closed');
 
       // Wait for update notice pill to appear and open update dialog
       await waitForDom(evaluate, 'document.getElementById("jackalope-update-pill")?.hidden === false', 'update pill visible');

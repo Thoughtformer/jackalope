@@ -46,10 +46,12 @@ A **Range** is a project folder with its own layout. A **Dogie** is a running ag
 
 ## Install on Windows
 
+Node.js is inside the ZIP, and from the next release PowerShell 7 is too. For v0.6.0, install it first: `winget install Microsoft.PowerShell`.
+
 1. Download `jackalope-v0.6.0-win-x64.zip` from the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest).
 2. Extract it to a folder you will keep.
-3. Double-click `Jackalope.Desktop.exe`. Node.js is included. The build is unsigned, so Windows may ask for **More info**, then **Run anyway**.
-4. Answer the four questions: project, agents, web chats, layout.
+3. Double-click `Jackalope.Desktop.exe`. The build is unsigned, so Windows may ask for **More info**, then **Run anyway**.
+4. Follow the first-run setup screens.
 
 **Already have it?** Open **Settings → About & Updates → Update now**.
 

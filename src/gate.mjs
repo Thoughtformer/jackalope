@@ -1795,7 +1795,7 @@ export function listPlainTasks(root, checked = []) {
   }
   return [...ids].filter((id) => isValidTaskId(id) && !skip.has(id)).map((id) => {
     const summary = taskSummary(root, id);
-    return { id, plain: true, ...summary, at: summary.result?.at ?? summary.taskAt ?? cachedTaskMtimeIso(root, id) };
+    return { id, plain: true, ...summary, at: [summary.result?.at, summary.taskAt].filter(Boolean).sort().at(-1) ?? cachedTaskMtimeIso(root, id) };
   });
 }
 

@@ -301,7 +301,7 @@ test('Guided setup handbook panel and Settings Help entries work with stubs', as
       assert.ok(btn, `Expected button "${text}"`);
       btn.click();
     };
-    clickButton('Next'); clickButton('No'); clickButton('Next'); clickButton('No thanks');
+    clickButton('Next'); clickButton('Next'); clickButton('No'); clickButton('Next'); clickButton('No thanks');
     clickButton('Next'); clickButton('No'); clickButton('Next'); clickButton("No, I'll do it myself");
     clickButton('Next'); clickButton('Next'); clickButton('Next'); clickButton('Next');
     clickButton('Next'); clickButton('Next'); clickButton('Set it up');
