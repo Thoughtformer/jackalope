@@ -61,6 +61,7 @@ sealed class WorkbenchHost : Form
         public IntPtr Window;
         public string SkinPath;
         public string Browser;
+        public ChatProcess Process;
         public int OriginalStyle;
         public int RepaintGeneration;
         public Size DockedSize;
@@ -647,7 +648,12 @@ sealed class WorkbenchHost : Form
             if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
             if (dynamicIcon != null) { dynamicIcon.Dispose(); dynamicIcon = null; }
             if (dynamicIconHandle != IntPtr.Zero) { DestroyIcon(dynamicIconHandle); dynamicIconHandle = IntPtr.Zero; }
+            Hide();
             foreach (var chat in chats.Values) CloseChat(chat);
+            // Whatever is left when Jackalope ends is ended by Windows; first give the browsers time to save sign-ins.
+            var closing = Stopwatch.StartNew();
+            foreach (var chat in chats.Values)
+                if (chat.Process != null) chat.Process.WaitForExit(4000 - (int)closing.ElapsedMilliseconds);
         };
     }
 
@@ -1457,7 +1463,6 @@ sealed class WorkbenchHost : Form
 
     async Task<DockedChat> OpenChat(string id, Action<string> startStage, Func<bool> isCurrent, ChatOpenTrace trace)
     {
-        const int DiscoveryTimeoutMs = 30000;
         var existing = new HashSet<IntPtr>(TopLevelWindows(false));
         Dictionary<string, object> launch;
         using (var client = CreateApiClient(origin)) {
@@ -1496,6 +1501,26 @@ sealed class WorkbenchHost : Form
             trace.ProfileStore = profile;
             trace.LaunchedPid = launchedPid;
         }
+        // Without its own profile this can be the person's everyday browser, which must never be ended.
+        var process = String.IsNullOrEmpty(profile) ? null : new ChatProcess((int)launchedPid);
+        DockedChat chat = null;
+        try {
+            chat = await FindChatWindow(existing, launchedPid, profile, expectedExeName, titleHints, startStage, isCurrent, trace);
+            if (chat == null) return null;
+            chat.SkinPath = TextValue(launch, "skinPath");
+            chat.Browser = browser;
+            chat.Process = process;
+            return chat;
+        } finally {
+            // Closed while opening, or never opened: nothing would show this browser again.
+            if (chat == null && process != null) process.Kill();
+        }
+    }
+
+    async Task<DockedChat> FindChatWindow(HashSet<IntPtr> existing, uint launchedPid, string profile, string expectedExeName,
+        string[] titleHints, Action<string> startStage, Func<bool> isCurrent, ChatOpenTrace trace)
+    {
+        const int DiscoveryTimeoutMs = 30000;
         startStage("discovery");
         var elapsed = Stopwatch.StartNew();
         var nextProgressMs = 0L;
@@ -1578,10 +1603,7 @@ sealed class WorkbenchHost : Form
                 }
                 startStage("dock");
                 if (IsIconic(bestWindow)) ShowWindow(bestWindow, 9); // SW_RESTORE
-                var chat = DockWindow(bestWindow);
-                chat.SkinPath = TextValue(launch, "skinPath");
-                chat.Browser = browser;
-                return chat;
+                return DockWindow(bestWindow);
             }
             var remaining = DiscoveryTimeoutMs - (int)elapsed.ElapsedMilliseconds;
             if (remaining > 0) await Task.Delay(Math.Min(100, remaining));
@@ -1766,6 +1788,17 @@ sealed class WorkbenchHost : Form
             PostMessage(chat.Window, 0x0010, IntPtr.Zero, IntPtr.Zero);
         }
         chat.Panel.Dispose();
+        if (chat.Process != null) chat.Process.KillWhenDone(HasVisibleWindow);
+    }
+
+    static bool HasVisibleWindow(int process)
+    {
+        foreach (var window in BrowserWindows(true)) {
+            uint pid;
+            GetWindowThreadProcessId(window, out pid);
+            if (pid == process && WindowTitle(window).Length > 0) return true;
+        }
+        return false;
     }
 
     static List<IntPtr> BrowserWindows(bool visibleOnly)

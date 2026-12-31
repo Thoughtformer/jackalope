@@ -4,6 +4,8 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+- Jackalope is much lighter while panes are waiting for you: the glow looks the same but uses about a quarter of the processor time it did.
+- A chat's browser can no longer be left running. Windows now ends it if the chat is closed while opening, fails to open, or Jackalope itself stops unexpectedly.
 - Closing a chat pane, or removing its project, now quits the chat's browser. Before, each closed chat (such as muse.ai or Dot) kept about eight browser processes running unseen until Jackalope closed.
 - Tasks: a task that is reopened with new work shows as in progress again until a new result arrives, instead of staying done.
 - The glow around a pane that needs you now appears and clears almost at once, instead of a couple of seconds late.
