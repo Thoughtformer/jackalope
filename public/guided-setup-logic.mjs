@@ -148,6 +148,8 @@ export const CHAT_CHOICES = Object.freeze([
   { id: 'chatgpt', label: 'ChatGPT' },
   { id: 'gemini', label: 'Gemini' },
   { id: 'grok', label: 'Grok' },
+  { id: 'muse-cli', label: 'Meta Muse' },
+  { id: 'dot', label: 'OpenAI Dot' },
   { id: 'other', label: 'Other' },
 ]);
 

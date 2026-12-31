@@ -1,6 +1,6 @@
 import { paintContextMeter, showContextDialog } from './context-meter.mjs';
 import { recentKey, shownAgentName } from './agent-name.mjs';
-import { alertAgentId } from './alerts.mjs';
+import './alerts.mjs';
 import { activePane, addAgentTabsToLayout, assignAgentTerminalsToPlaceholders, groupFor as groupForIn, paneGroup, replace, visitPanes } from './pane-tree.mjs';
 import { confirmProjectSetupDialog, openAgentTerminalsDialog, workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { SKILL_PACK_OPTIONS } from './guided-setup-logic.mjs';
@@ -55,7 +55,7 @@ export function defineSessionPanes(scope) {
       else if (leaf && plannedAgent) entries.push({ pane, agent: plannedAgent, name: shownAgentName(undefined, scope.agentLabels, plannedAgent, pane) ?? pane.label ?? plannedAgent,
         model: '', attention: false, working: false, risky: false, approvalMode: 'ask', startedAt: 0, activity: 0 });
       for (const account of leaf?.accounts?.() ?? []) {
-        entries.push({ pane, account: account.id, accountProvider: account.provider, agent: account.provider === 'chatgpt' ? 'codex' : account.provider, name: account.label, model: account.model, activity: scope.chatActivity.get(account.id) });
+        entries.push({ pane, account: account.id, accountProvider: account.provider, agent: ['chatgpt', 'dot'].includes(account.provider) ? 'codex' : account.provider, name: account.label, model: account.model, activity: scope.chatActivity.get(account.id) });
       }
     });
     return entries;
@@ -106,8 +106,35 @@ export function defineSessionPanes(scope) {
     return found;
   };
 
-  scope.syncResumeAllButton = function syncResumeAllButton() {
-    scope.resumeAllBtn.hidden = scope.resumableLeaves().length === 0;
+  /** Agents this Range had open that are not running now. */
+  scope.missingRecent = async function missingRecent(range) {
+    const running = new Set();
+    let dot = 'Codex dot';
+    visitPanes(range.id === scope.data.activeRange ? scope.layout : range.layout, (pane) => {
+      const agent = scope.terminalAgents.get(scope.paneSession(pane))?.agent;
+      if (agent) running.add(recentKey(agent, pane));
+      if (pane.dot) dot = pane.dot;
+    });
+    return [...await scope.recentFor(range)].filter((id) => !running.has(id))
+      .map((id) => ({ id, label: id === 'codex-dot' ? dot : scope.agentLabels[id] ?? id, approvalMode: 'ask' }));
+  };
+
+  scope.syncResumeAllButton = async function syncResumeAllButton() {
+    if (scope.resumableLeaves().length) { scope.resumeAllBtn.hidden = false; return; }
+    const range = scope.ready ? scope.activeRange() : null;
+    const missing = range ? await scope.missingRecent(range) : [];
+    if (!range || range.id === scope.data.activeRange) scope.resumeAllBtn.hidden = !missing.length && !scope.resumableLeaves().length;
+  };
+
+  scope.resumeAll = async function resumeAll() {
+    const range = scope.activeRange();
+    for (const leaf of scope.resumableLeaves()) {
+      // One agent that will not start must not leave the rest stopped.
+      try { if (leaf.canResume?.()) await leaf.resume(); } catch (error) { scope.tell(error.message, true); }
+    }
+    if (range.id !== scope.data.activeRange) return;
+    const missing = await scope.missingRecent(range);
+    if (missing.length) await scope.openAgentTabs(missing, { waitReady: false });
   };
 
   scope.syncWorkflowUpgrade = async function syncWorkflowUpgrade(rangeId) {

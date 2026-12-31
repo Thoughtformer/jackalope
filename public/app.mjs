@@ -1,18 +1,18 @@
 import { setupLaunchSplash, createUsageHelpers, createWorkflowUi, createUsageUi, createUsageAlertQueue } from './app-helpers.mjs';
-import { $, list, item, button, setContent, alertAttention, silencedNotices, currentFeedbackMessage, tell, when } from './app-dom.mjs';
+import { $, list, item, button, setContent, alertAttention, dismissNotice, tell, when } from './app-dom.mjs';
 import { createAgentOnboardingUi } from './app-onboarding-ui.mjs';
 import { createAppSetup } from './app-setup.mjs';
 import { createAppAbout } from './app-about.mjs';
 import { createWorkbenchUi } from './pane-files.mjs';
 import { startMuseThemeSync } from './muse-theme.mjs';
-import { createWorkbenchPanes, defaultLogoChroma, logoChromaValue, setLogoChroma, startVersionHistory, syncTerminalTheme, versionHistoryMessage } from './ui-tools.mjs';
+import { createWorkbenchPanes, defaultLogoChroma, setLogoChroma, startVersionHistory, syncTerminalTheme, versionHistoryMessage } from './ui-tools.mjs';
 import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController, providerAlertAgentId } from './alerts.mjs';
 import { createInfoPopover, workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { createFirstRun, showSkippedNextStep } from './first-run.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
-import { NO_AGENT_DETECTED_NOTE, hasDetectedAgent } from './guided-setup-logic.mjs';
+import { NO_AGENT_DETECTED_NOTE } from './guided-setup-logic.mjs';
 import { measureChromeRects } from './window-chrome.mjs';
 
 const state = { providers: [], workflows: [], jobs: [], skills: [], usage: [], preferences: {}, tasks: {}, chatBrowsers: [], showcase: false };
@@ -138,10 +138,10 @@ function renderSelections() {
 }
 
 async function muxChatAction(action, fields) {
-  const { autoCreatePane, ...payload } = fields ?? {};
+  const { autoCreatePane, dock = true, ...payload } = fields ?? {};
   const result = await send('/api/mux-chat', { action, ...payload });
   if (['add', 'rename', 'set', 'cap', 'remove'].includes(action)) await refreshMuxChat();
-  if (action === 'add' && result?.id) {
+  if (action === 'add' && result?.id && dock) {
     const docked = workbenchPanes.attachChatAccountToExistingPane?.(result.id, { autoCreate: autoCreatePane === true }) ?? false;
     return { ...result, docked };
   }
@@ -923,7 +923,7 @@ function pick(kind, options = {}) {
     native.postMessage({ type: `dialog.${kind}`, id, ...options });
   });
 }
-const { workflowSelect, workflowStart, syncWorkflowStart, renderJobs, startWorkflow } = createWorkflowUi({ $, button, item, setContent, list, state, getProviders, workbenchPanes, post, workflowRequirementsDialog, showView, tell, perform });
+const { workflowSelect, syncWorkflowStart, renderJobs, startWorkflow } = createWorkflowUi({ $, button, item, setContent, list, state, getProviders, workbenchPanes, post, workflowRequirementsDialog, showView, tell, perform });
 $('workflow-folder-choose').addEventListener('click', async () => {
   const paths = await pick('pickFolder', { description: 'Choose the workflows folder' });
   if (paths.length) { $('workflow-folder-form').elements.namedItem('folder').value = paths[0]; workflowFolderDirty = true; }
@@ -1010,11 +1010,7 @@ $('open-changes').addEventListener('click', () => workbenchPanes.add('changes'))
 
 document.querySelectorAll('[data-view]').forEach((control) => control.addEventListener('click', () => showView(selectedView === control.dataset.view ? 'workbench' : control.dataset.view)));
 $('dismiss-feedback').addEventListener('click', () => {
-  if ($('feedback-dont-show')?.checked && currentFeedbackMessage) {
-    silencedNotices.add(currentFeedbackMessage);
-    try { localStorage.setItem('jackalope-silenced-notices', JSON.stringify([...silencedNotices].slice(-100))); } catch {}
-  }
-  tell('');
+  dismissNotice($('feedback-dont-show')?.checked);
 });
 $('refresh-providers').addEventListener('click', () => perform('provider.refresh', {}, { success: 'Provider discovery completed.' }));
 $('toggle-providers').addEventListener('click', (event) => {
@@ -1659,6 +1655,10 @@ if (window.chrome?.webview) {
     }
     if (data?.type === 'window.maxHover' && winMax) {
       winMax.classList.toggle('is-hovered', Boolean(data.hovered));
+      return;
+    }
+    if (data?.type === 'window.sizing') {
+      document.body.toggleAttribute('data-window-sizing', Boolean(data.sizing));
       return;
     }
     if (data?.type !== 'window.state') return;

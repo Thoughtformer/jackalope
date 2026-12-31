@@ -14,11 +14,8 @@ export function defineChatPanes(scope) {
       for (const surface of surfaces) {
         const rect = surface.getBoundingClientRect();
         if (!surface.dataset.account || scope.externalChats.has(surface.dataset.account) || !rect.width || !rect.height) continue;
-        if (!scope.menu.hidden && [scope.menu, ...scope.openFlyouts].some((shown) => {
-          const overlay = shown.getBoundingClientRect();
-          return rect.left < overlay.right && rect.right > overlay.left &&
-            rect.top < overlay.bottom && rect.bottom > overlay.top;
-        })) continue;
+        // Zoom leaves the other panes in place but invisible; their chat windows must go too.
+        if (surface.checkVisibility?.({ visibilityProperty: true }) === false) continue;
         const scale = window.devicePixelRatio;
         slots.push({
           pane: surface.dataset.nativeChat, account: surface.dataset.account,
@@ -32,13 +29,24 @@ export function defineChatPanes(scope) {
       left: Math.round(overlay.left * scale), top: Math.round(overlay.top * scale),
       right: Math.round(overlay.right * scale), bottom: Math.round(overlay.bottom * scale),
     };
-    const message = { action: 'chat.layout', slots, updatePill };
+    // A docked chat is its own window above this page, so a hole is cut in it wherever a menu is.
+    const menus = [...document.querySelectorAll('.pane-menu')].map((menu) => menu.getBoundingClientRect())
+      .filter((rect) => rect.width && rect.height)
+      .map((rect) => ({ left: Math.floor(rect.left * scale), top: Math.floor(rect.top * scale), right: Math.ceil(rect.right * scale), bottom: Math.ceil(rect.bottom * scale) }));
+    const message = { action: 'chat.layout', slots, updatePill, menus, dragging: Boolean(scope.resizingDivider) };
     const signature = JSON.stringify(message);
     if (signature !== scope.lastNativeLayout) {
       scope.lastNativeLayout = signature;
       scope.native.postMessage(message);
     }
   };
+
+  // Every menu, wherever it is opened from, moves the chats out of its way and gives the space back.
+  if (scope.native && globalThis.MutationObserver) {
+    new MutationObserver((changes) => {
+      if (changes.some((change) => [change.target, ...change.addedNodes, ...change.removedNodes].some((node) => /** @type {Element} */ (node).classList?.contains('pane-menu')))) scope.scheduleNativeLayout();
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'style'] });
+  }
 
   scope.scheduleNativeLayout = function scheduleNativeLayout() {
     if (!scope.native) return;
@@ -89,10 +97,13 @@ export function defineChatPanes(scope) {
   scope.addChatAccount = function addChatAccount(event, onSelect, existingAccounts = []) {
     scope.beginMenu(event);
     const provider = scope.accountSelect('Provider', [
-      ['claude', 'Claude'], ['chatgpt', 'ChatGPT'], ['gemini', 'Gemini'], ['grok', 'Grok'],
+      ['claude', 'Claude'], ['chatgpt', 'ChatGPT'], ['gemini', 'Gemini'], ['grok', 'Grok'], ['muse-cli', 'Meta Muse (muse.ai)'], ['dot', 'OpenAI Dot'],
     ]);
     const plan = scope.accountSelect('Plan', [['free', 'Free'], ['paid', 'Paid']]);
     const controls = [provider, plan];
+    const shown = new Set();
+    visitPanes(scope.layout, (pane) => { for (const id of pane.accounts ?? []) shown.add(id); });
+    existingAccounts = existingAccounts.filter(({ id }) => !shown.has(id));
     if (existingAccounts.length) {
       const existing = scope.accountSelect('Existing account', [
         ['', 'Open existing account'], ...existingAccounts.map(({ id, label }) => [id, label]),
@@ -105,7 +116,8 @@ export function defineChatPanes(scope) {
       controls.unshift(existing);
     }
     scope.accountForm(event, controls, 'Add', async () => {
-      const { id } = await scope.chatAction('add', { provider: provider.value, tier: plan.value });
+      // A pane's own + places the tab itself; docking it too would give one account two tabs.
+      const { id } = await scope.chatAction('add', { provider: provider.value, tier: plan.value, dock: !onSelect });
       onSelect?.(id);
     });
   };
@@ -172,7 +184,12 @@ export function defineChatPanes(scope) {
       addChatAccount: scope.addChatAccount,
       scheduleNativeLayout: scope.scheduleNativeLayout,
       syncNativeLayout: scope.syncNativeLayout,
-      store: scope.store,
+      // A grouped chat pane's tab is named after the account it is showing.
+      store: () => {
+        const group = scope.groupFor(pane);
+        if (group) scope.updateTabLabels(group);
+        scope.store();
+      },
       renderDogies: scope.renderDogies,
     });
   };

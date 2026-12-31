@@ -412,6 +412,15 @@ test('Live | Summary toggle, bullets, live terminal typing, find/jump, themes an
       `document.querySelectorAll('[data-pane="p-claude"] .summary-item').length === 3`,
       'sessionFeed bullets refreshed while open',
     );
+
+    // Records open in Highlights, with times; one click switches to every step and back.
+    const scope = `document.querySelector('[data-pane="p-claude"] .summary-scope')`;
+    assert.equal(await evaluate(`${scope}.textContent`), 'Show all');
+    assert.equal(await evaluate(`document.querySelectorAll('[data-pane="p-claude"] .summary-time').length`), 2, 'entries with a time show it');
+    await evaluate(`${scope}.click()`);
+    assert.equal(await evaluate(`${scope}.textContent + '|' + localStorage.getItem('jackalope.summaryScope')`), 'Highlights|all');
+    await evaluate(`${scope}.click()`);
+    if (process.env.JK_SHOT) (await import('node:fs')).writeFileSync(process.env.JK_SHOT, Buffer.from((await browser.cdp('Page.captureScreenshot', {})).data, 'base64'));
     const claudeStyle = await evaluate(`(() => {
       const summary = document.querySelector('[data-pane="p-claude"] .pane-summary');
       const cs = getComputedStyle(summary);

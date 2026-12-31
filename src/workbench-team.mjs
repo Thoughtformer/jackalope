@@ -5,18 +5,18 @@ import { loadTrustedRegistry } from './agent-registry.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { appSigner } from './app-seal.mjs';
 import { approveGateConfirmed, archiveOldGateRecord, autoArchiveOldGateRecords, listGateTasks, listPlainTasks, taskSummary, settleGate, vouchGate, approveRules, receiptView, confirmMoved, withGateCache } from './gate.mjs';
-import { detectMattPocockSkillVersions } from './skill-status.mjs';
+import './skill-status.mjs';
 import { SKILL_ALIASES } from './skill-install.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
 import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, backupRolesForAgent, buildRolePreamble, buildStandbyPreamble, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, rolesForAgent, saveProjectProfile } from './project-team.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { redactSecrets } from './guards.mjs';
-import { wait, fault } from './workbench-common.mjs';
+import {  fault } from './workbench-common.mjs';
 import { terminalState } from './terminal-backends.mjs';
 
 export function createTeamActions(context) {
-  const { rangeRoot, teamSnapshot, sessions, homeDir, STAGE_SKILLS, getJobs, readyAgentIds, stateDirectory, prepareTeamFiles, syncOpenPanes, sendRoleToSession } = context;
+  const { rangeRoot, teamSnapshot, sessions, STAGE_SKILLS, getJobs, readyAgentIds, stateDirectory, prepareTeamFiles, syncOpenPanes, sendRoleToSession } = context;
   return {
     'tool.stageViewGet': ({ rangeId, archiveOld = false, now } = {}) => {
       const root = rangeRoot(rangeId);

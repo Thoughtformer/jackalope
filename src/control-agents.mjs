@@ -1,5 +1,5 @@
 import { launch, resolveProviderCommand } from './providers.mjs';
-import { canWrite, updateAgentAllocation } from './allocation-config.mjs';
+import {  updateAgentAllocation } from './allocation-config.mjs';
 import { disableAgent, isPrerequisiteAvailable, loadAgentCatalog, probeAgentSignInStatus } from './onboard.mjs';
 
 export async function handleAgents(action, input, context) {
@@ -132,7 +132,7 @@ export async function handleAgents(action, input, context) {
           : [];
         // The login arguments are typed into a terminal as one command line, so they must be plain
         // words: no separators, quotes, redirects or line breaks that a shell could act on.
-        if (loginArgs.length > 6 || loginArgs.some((arg) => typeof arg !== 'string' || !/^[A-Za-z0-9._:=\/-]{1,64}$/.test(arg))) {
+        if (loginArgs.length > 6 || loginArgs.some((arg) => typeof arg !== 'string' || !/^[A-Za-z0-9._:=/-]{1,64}$/.test(arg))) {
           throw makeError(400, 'This agent declares sign-in arguments Jackalope will not run.');
         }
         const lastSignIn = signInStarted.get(id);

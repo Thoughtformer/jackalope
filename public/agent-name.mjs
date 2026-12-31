@@ -7,12 +7,12 @@
  * @param {string[]} rows
  */
 export function dotName(rows) {
-  const footer = rows.findLastIndex((row) => row.includes('← for agents'));
+  const footer = rows.map((row) => row.includes('← for agents')).lastIndexOf(true);
   if (footer < 0) return undefined;
   // A narrow pane drops the word "Dot" from the footer, so the dot's own hints and message rows count too.
   const isDot = /·\s*Dot\s*(·|$)|react to latest/.test(rows[footer]) || rows.some((row) => /^\s*\d\d:\d\d (dot|you)\s+│/.test(row));
   if (!isDot) return null;
-  const above = rows.slice(0, footer).findLast((row) => row.trim());
+  const above = rows.slice(0, footer).filter((row) => row.trim()).pop();
   const name = above?.trim().split('·')[0].trim();
   return name && name.length <= 40 && !name.startsWith('›') ? name : undefined;
 }
@@ -41,5 +41,5 @@ export function resumeOptions(pane) {
 export function shownAgentName(state, labels, agent = state?.agent, pane = undefined) {
   if (agent === 'codex' && (state?.dotName || pane?.dot)) return state?.dotName || pane.dot;
   const label = agent ? labels[agent] : undefined;
-  return agent === 'muse-cli' && label && state?.museName ? `${label} (${state.museName})` : label;
+  return (agent === 'muse-cli' && (state?.museName || pane?.muse)) || label;
 }

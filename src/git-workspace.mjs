@@ -216,7 +216,7 @@ function withConfig(env, settings) {
 }
 
 // The config git would read in this repository and in every checked-out submodule below it.
-function listConfig(executable, prefix, options, inSubmodule = false) {
+function listConfig(executable, prefix, options) {
   const read = (args) => spawnSync(executable, [...prefix, ...args], { ...options, windowsHide: true, maxBuffer: 50 * 1024 * 1024 });
   const listed = read(['config', '--list', '--show-scope', '--includes', '-z']);
   if (listed.error || listed.status !== 0) return { failed: listed };
@@ -460,7 +460,7 @@ export function initVersionHistory(root) {
     }
     if (unsafe) {
       run('Could not unstage a potentially sensitive file', ['rm', '--cached', '--', `:(literal)${path}`]);
-      const escaped = path.replace(/([\\*?\[\] ])/g, '\\$1');
+      const escaped = path.replace(/([\\*?[\] ])/g, '\\$1');
       appendFileSync(excludeFile, `/${escaped}\n`);
       if (!excluded.includes(path)) excluded.push(path);
     }

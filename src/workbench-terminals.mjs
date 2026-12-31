@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { sessionFeed } from './session-feed.mjs';
-import { resolveAgyConversation, resolveRecordConversation } from './session-conversation.mjs';
+import { resolveAgyConversation, resolveClaudeConversation, resolveRecordConversation } from './session-conversation.mjs';
 import { existsSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { CONTEXT_AGENTS, CONTEXT_FILE_ENV, contextLaunchArgs, inspectGrokStatusLine, readCodexContext, readContextSnapshot, setGrokStatusLine, writeContextSnapshot } from './context-usage.mjs';
@@ -282,7 +282,7 @@ export function createTerminalActions(context) {
       const session = item(sessions, id, 'Terminal');
       return readSession(session, { offset, tail });
     },
-    'tool.sessionFeed': ({ id }) => {
+    'tool.sessionFeed': ({ id, view }) => {
       const session = item(sessions, id, 'Terminal');
       const agent = session.contextAgent ?? session.agent;
       let conversation = resolveSessionConversation(session, { throttled: true });
@@ -294,6 +294,14 @@ export function createTerminalActions(context) {
         }
         conversation = session.recordMatch.value;
       }
+      if (!conversation?.id && (agent === 'claude' || agent === 'claude-code')) {
+        // Matching the process starts PowerShell, so reuse the answer for a while.
+        if (session.claudeMatch === undefined || Date.now() - session.claudeMatch.at > (session.claudeMatch.id ? 60_000 : 30_000)) {
+          const id = resolveClaudeConversation({ projectRoot: session.projectRoot, shellPid: session.shellPid, ...(context.homeDir ? { home: context.homeDir } : {}) });
+          session.claudeMatch = { id, at: Date.now() };
+        }
+        if (session.claudeMatch.id) conversation = { agentId: 'claude', id: session.claudeMatch.id };
+      }
       if (!conversation?.id && (agent === 'agy' || agent === 'antigravity')) {
         if (session.agyMatch === undefined || Date.now() - session.agyMatch.at > 30_000) {
           const id = resolveAgyConversation({ projectRoot: session.projectRoot, shellPid: session.shellPid, since: session.startedAt ?? Date.now() - 86_400_000, ...(context.homeDir ? { home: context.homeDir } : {}) });
@@ -301,10 +309,11 @@ export function createTerminalActions(context) {
         }
         if (session.agyMatch.id) conversation = { agentId: 'agy', id: session.agyMatch.id };
       }
-      const bullets = sessionFeed(agent, conversation?.id, {
+      const bullets = sessionFeed(agent === 'claude-code' ? 'claude' : agent, conversation?.id, {
         ...(context.homeDir ? { home: context.homeDir } : {}),
         workspace: session.projectRoot,
         recordFile: conversation?.file,
+        view,
       });
       const reason = bullets.length ? null
         : agent === 'aider' ? 'Aider chat history is unavailable or could not be read.'

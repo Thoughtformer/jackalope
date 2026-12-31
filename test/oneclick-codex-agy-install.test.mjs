@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { isPrerequisiteAvailable, loadAgentCatalog, onboardAgent } from '../src/onboard.mjs';
-import { findProviderBinary, resolveProviderCommand } from '../src/providers.mjs';
+import { findProviderBinary } from '../src/providers.mjs';
 import { applyWizardPlan, createInitialWizardState } from '../public/guided-setup-logic.mjs';
 import { startWorkspace } from '../src/server.mjs';
 import { browserSession } from '../src/test-browser.mjs';

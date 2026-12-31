@@ -28,10 +28,6 @@ document.addEventListener('pointerout', (event) => {
 });
 import {
   activePane,
-  addAgentTabsToLayout,
-  assignAgentTerminalsToPlaceholders,
-  cloneCleanLayout,
-  collapse,
   createLayoutHistory,
   findNode as findNodeIn,
   groupFor as groupForIn,
@@ -40,36 +36,29 @@ import {
   linkedSplit as linkedSplitIn,
   migrateLayout,
   newPane,
-  paneGroup,
   parentSplit as parentSplitIn,
-  replace,
-  tabKinds,
   unlinkPane as unlinkPaneIn,
   visitPanes,
 } from './pane-tree.mjs';
 import {
-  confirmAutoApproveDialog,
-  confirmProjectSetupDialog,
-  openAgentTerminalsDialog,
-  showActivityDialog,
-  workflowRequirementsDialog,
+
 } from './agent-dialogs.mjs';
-import { showProjectTeamDialog } from './project-team-dialog.mjs';
-import { showStageViewDialog, mountTasksPane } from './stage-view.mjs';
-import { SKILL_PACK_OPTIONS } from './guided-setup-logic.mjs';
+import './project-team-dialog.mjs';
+import { showStageViewDialog } from './stage-view.mjs';
+import './guided-setup-logic.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
-import { showPermissionBypassBadge } from './paste-guard.mjs';
+import './paste-guard.mjs';
 import { createAwayDigestController } from './away-digest.mjs';
-import { accumulateAgentTime, formatDuration, readAgentHours, showAgentHoursCounter, showDogieRunTime, summarizeLast7Days, writeAgentHours } from './run-time.mjs';
-import { findTextOffsets, selectTextareaMatch } from './terminal-media.mjs';
+import { accumulateAgentTime, formatDuration, readAgentHours, showDogieRunTime, summarizeLast7Days, writeAgentHours } from './run-time.mjs';
+import './terminal-media.mjs';
 export { syncTerminalTheme };
 import { createPaneFinder } from './pane-finder.mjs';
-import { mountChangesPane, mountLogEditorPane } from './pane-changes.mjs';
+import './pane-changes.mjs';
 import { commitIcon } from './pane-files.mjs';
-import { mountTerminalPane } from './pane-terminal.mjs';
-import { mountChatPane } from './pane-chat.mjs';
-import { mountRacePane } from './pane-race.mjs';
-import { mountLedgerPane } from './pane-ledger.mjs';
+import './pane-terminal.mjs';
+import './pane-chat.mjs';
+import './pane-race.mjs';
+import './pane-ledger.mjs';
 import { defineLayoutPanes } from './panes-layout.mjs';
 import { defineSessionPanes } from './panes-session.mjs';
 import { defineChatPanes } from './panes-chat.mjs';
@@ -273,103 +262,48 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   defineSessionPanes(scope);
   defineChatPanes(scope);
   const closeFlyouts = (...args) => scope.closeFlyouts(...args);
-  const menuGroup = (...args) => scope.menuGroup(...args);
   const refreshSavedLayouts = (...args) => scope.refreshSavedLayouts(...args);
-  const confirmDeleteLayout = (...args) => scope.confirmDeleteLayout(...args);
-  const applyLoadedLayout = (...args) => scope.applyLoadedLayout(...args);
-  const hideLayoutTooltip = (...args) => scope.hideLayoutTooltip(...args);
-  const scheduleLayoutTooltip = (...args) => scope.scheduleLayoutTooltip(...args);
-  const openLayoutSubmenu = (...args) => scope.openLayoutSubmenu(...args);
-  const resetToFlowState = (...args) => scope.resetToFlowState(...args);
   const safe = (...args) => scope.safe(...args);
   const button = (...args) => scope.button(...args);
-  const recordHistory = (...args) => scope.recordHistory(...args);
-  const reconcileLivePanes = (...args) => scope.reconcileLivePanes(...args);
   const applyHistoryStep = (...args) => scope.applyHistoryStep(...args);
   const store = (...args) => scope.store(...args);
   const saveLayout = (...args) => scope.saveLayout(...args);
   const focusTab = (...args) => scope.focusTab(...args);
   const selectRange = (...args) => scope.selectRange(...args);
-  const renderRanges = (...args) => scope.renderRanges(...args);
   const toggleRangeForm = (...args) => scope.toggleRangeForm(...args);
   const showNewProjectError = (...args) => scope.showNewProjectError(...args);
   const openNewProjectDialog = (...args) => scope.openNewProjectDialog(...args);
-  const disposePane = (...args) => scope.disposePane(...args);
   const addPane = (...args) => scope.addPane(...args);
   const showEditor = (...args) => scope.showEditor(...args);
-  const openLogEditor = (...args) => scope.openLogEditor(...args);
-  const splitDirection = (...args) => scope.splitDirection(...args);
-  const removeTab = (...args) => scope.removeTab(...args);
-  const closePane = (...args) => scope.closePane(...args);
   const beginMenu = (...args) => scope.beginMenu(...args);
   const presentMenu = (...args) => scope.presentMenu(...args);
-  const setPane = (...args) => scope.setPane(...args);
-  const showMenu = (...args) => scope.showMenu(...args);
-  const appendLayoutGroup = (...args) => scope.appendLayoutGroup(...args);
-  const appendApprovalGroup = (...args) => scope.appendApprovalGroup(...args);
-  const linkButton = (...args) => scope.linkButton(...args);
-  const refreshLinkControls = (...args) => scope.refreshLinkControls(...args);
   const clearLinkPreview = (...args) => scope.clearLinkPreview(...args);
   const selectLinkOrigin = (...args) => scope.selectLinkOrigin(...args);
   const dismissMenu = (...args) => scope.dismissMenu(...args);
   const linkCandidate = (...args) => scope.linkCandidate(...args);
-  const applyPaneDrop = (...args) => scope.applyPaneDrop(...args);
-  const edgeDistances = (...args) => scope.edgeDistances(...args);
-  const nearestSide = (...args) => scope.nearestSide(...args);
-  const distanceToRect = (...args) => scope.distanceToRect(...args);
-  const horizontalSide = (...args) => scope.horizontalSide(...args);
-  const findDropTargetAt = (...args) => scope.findDropTargetAt(...args);
   const updateDropPreview = (...args) => scope.updateDropPreview(...args);
   const positionDropOverlay = (...args) => scope.positionDropOverlay(...args);
-  const isPaneDragHeader = (...args) => scope.isPaneDragHeader(...args);
-  const startPaneDrag = (...args) => scope.startPaneDrag(...args);
   const endPaneDrag = (...args) => scope.endPaneDrag(...args);
   const tabTitle = (...args) => scope.tabTitle(...args);
-  const showTabMenu = (...args) => scope.showTabMenu(...args);
-  const changesPane = (...args) => scope.changesPane(...args);
-  const logEditorPane = (...args) => scope.logEditorPane(...args);
-  const minimum = (...args) => scope.minimum(...args);
   const resizeTerminals = (...args) => scope.resizeTerminals(...args);
-  const moveElement = (...args) => scope.moveElement(...args);
-  const updateTabLabels = (...args) => scope.updateTabLabels(...args);
-  const renderGroup = (...args) => scope.renderGroup(...args);
-  const render = (...args) => scope.render(...args);
   const renderPane = (...args) => scope.renderPane(...args);
   const update = (...args) => scope.update(...args);
-  const styleToggle = (...args) => scope.styleToggle(...args);
-  const togglePane = (...args) => scope.togglePane(...args);
-  const setCollapsed = (...args) => scope.setCollapsed(...args);
   const applyZoom = (...args) => scope.applyZoom(...args);
-  const age = (...args) => scope.age(...args);
   const terminalTarget = (...args) => scope.terminalTarget(...args);
-  const paneRoleAssignments = (...args) => scope.paneRoleAssignments(...args);
   const roleButton = (...args) => scope.roleButton(...args);
   const dogieEntries = (...args) => scope.dogieEntries(...args);
   const availableTargets = (...args) => scope.availableTargets(...args);
   const focusDogie = (...args) => scope.focusDogie(...args);
-  const resumableLeaves = (...args) => scope.resumableLeaves(...args);
   const syncResumeAllButton = (...args) => scope.syncResumeAllButton(...args);
-  const syncWorkflowUpgrade = (...args) => scope.syncWorkflowUpgrade(...args);
-  const showNextStepRecommendation = (...args) => scope.showNextStepRecommendation(...args);
-  const syncSkillOffer = (...args) => scope.syncSkillOffer(...args);
   const syncOrchestration = (...args) => scope.syncOrchestration(...args);
-  const recentFor = (...args) => scope.recentFor(...args);
-  const changeRecent = (...args) => scope.changeRecent(...args);
   const renderDogies = (...args) => scope.renderDogies(...args);
-  const createRunTrack = (...args) => scope.createRunTrack(...args);
-  const renderAgent = (...args) => scope.renderAgent(...args);
   const renderAgentActivity = (...args) => scope.renderAgentActivity(...args);
   const detectAgents = (...args) => scope.detectAgents(...args);
   const syncAgentHoursDisplay = (...args) => scope.syncAgentHoursDisplay(...args);
   const loadAgentHours = (...args) => scope.loadAgentHours(...args);
   const paneMark = (...args) => scope.paneMark(...args);
-  const startShell = (...args) => scope.startShell(...args);
-  const shellPlaceholder = (...args) => scope.shellPlaceholder(...args);
-  const notifyDesktop = (...args) => scope.notifyDesktop(...args);
-  const terminalPane = (...args) => scope.terminalPane(...args);
   const loadAgentManifests = (...args) => scope.loadAgentManifests(...args);
   const getOpenAgentTerminals = (...args) => scope.getOpenAgentTerminals(...args);
-  const waitForTerminalReady = (...args) => scope.waitForTerminalReady(...args);
   const openAgentTabs = (...args) => scope.openAgentTabs(...args);
   const promptOpenAgentTerminals = (...args) => scope.promptOpenAgentTerminals(...args);
   const onboardRangeProject = (...args) => scope.onboardRangeProject(...args);
@@ -378,11 +312,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   const scheduleNativeLayout = (...args) => scope.scheduleNativeLayout(...args);
   const scheduleNativeLayoutAndActivate = (...args) => scope.scheduleNativeLayoutAndActivate(...args);
   const accountTarget = (...args) => scope.accountTarget(...args);
-  const accountSelect = (...args) => scope.accountSelect(...args);
-  const accountForm = (...args) => scope.accountForm(...args);
   const addChatAccount = (...args) => scope.addChatAccount(...args);
   const accountMenu = (...args) => scope.accountMenu(...args);
-  const chatPane = (...args) => scope.chatPane(...args);
   const activateChats = (...args) => scope.activateChats(...args);
 
   const firstRange = { id: crypto.randomUUID(), root: '', layout: null };
@@ -724,13 +655,9 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
   dogies.before?.(orchestrationBar);
 
   const resumeAllBtn = button('Resume all', async () => {
-    const targets = resumableLeaves();
-    if (!targets.length) return;
     resumeAllBtn.disabled = true;
     try {
-      for (const leaf of targets) {
-        if (leaf.canResume?.()) await leaf.resume();
-      }
+      await scope.resumeAll();
     } finally {
       resumeAllBtn.disabled = false;
       syncResumeAllButton();
@@ -870,8 +797,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
 
   setInterval(() => {
     const now = Date.now();
-    if (document.hidden) { lastRuntimeTick = now; return; }
-    if (showDogieRunTime()) {
+    // Agent hours still count while the window is minimized; only the labels wait.
+    if (!document.hidden && showDogieRunTime()) {
       for (const el of dogies.querySelectorAll('.dogie-runtime[data-started-at]')) {
         const started = Number(el.dataset.startedAt);
         if (started > 0) el.textContent = `running ${formatDuration(now - started)}`;

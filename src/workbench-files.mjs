@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { GIT_MISSING_MESSAGE, getGitCapability, git, gitAsync, hasOwnRepositoryAsync, initVersionHistory, isPrivateSegment, requireGitAvailable } from './git-workspace.mjs';
 import { scanSecrets } from './guards.mjs';
 import { resolveAgentHandbookPath, userDataDir } from './version.mjs';
-import { windows, fileLimit, fault } from './workbench-common.mjs';
+import { windows, fileLimit, uploadLimit, fault } from './workbench-common.mjs';
 import { within, fileSegment, scoped } from './scoped-path.mjs';
 import { sanitizedEnv } from './terminal-backends.mjs';
 
@@ -125,10 +125,10 @@ export function createFileActions(context) {
       if (typeof name !== 'string' || !name || name !== basename(name) || /[\\/]/.test(name) || !fileSegment(name)) {
         throw fault(400, 'Choose a valid upload filename.');
       }
-      if (typeof data !== 'string' || data.length > Math.ceil(fileLimit / 3) * 4) throw fault(413, 'Uploads are limited to 1 MiB.');
+      if (typeof data !== 'string' || data.length > Math.ceil(uploadLimit / 3) * 4) throw fault(413, 'Uploads are limited to 5 MiB.');
       const bytes = Buffer.from(data, 'base64');
       if (bytes.toString('base64') !== data) throw fault(400, 'Invalid base64 upload data.');
-      if (bytes.length > fileLimit) throw fault(413, 'Uploads are limited to 1 MiB.');
+      if (bytes.length > uploadLimit) throw fault(413, 'Uploads are limited to 5 MiB.');
       const folder = scoped(rangeRoot(rangeId), path);
       if (!folder.stat.isDirectory()) throw fault(400, 'Choose an upload folder.');
       return writeWorkspaceFile(rangeRoot(rangeId), [folder.display, name].filter(Boolean).join('/'), bytes);
@@ -314,7 +314,7 @@ export function createFileActions(context) {
             if (existing.stat.isFile()) { pasted.push(existing.display); continue; }
           } catch {}
         }
-        if (stat.size > fileLimit) throw fault(413, 'Uploads are limited to 1 MiB.');
+        if (stat.size > uploadLimit) throw fault(413, 'Uploads are limited to 5 MiB.');
         const baseName = basename(abs);
         if (!baseName || !fileSegment(baseName)) throw fault(400, 'Choose a valid upload filename.');
         const bytes = await readFile(abs);

@@ -33,10 +33,12 @@ const checkFile = fileURLToPath(new URL('./check-baseline.mjs', import.meta.url)
 const chatUrls = new Map([
   ['claude', 'https://claude.ai/new'], ['grok', 'https://grok.com/'],
   ['gemini', 'https://gemini.google.com/app'], ['chatgpt', 'https://chatgpt.com/'],
+  ['muse-cli', 'https://muse.ai/'], ['dot', 'https://chatgpt.com/'],
 ]);
 const extensionPages = { chrome: 'chrome://extensions', edge: 'edge://extensions' };
 const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
-const providerRoles = new Map([['claude', 'reviewer'], ['grok', 'scout'], ['gemini', 'researcher'], ['chatgpt', 'reviewer']]);
+const providerRoles = new Map([['claude', 'reviewer'], ['grok', 'scout'], ['gemini', 'researcher'], ['chatgpt', 'reviewer'], ['muse-cli', 'reviewer'], ['dot', 'reviewer']]);
+const chatNames = new Map([['muse-cli', 'muse.ai'], ['dot', 'Dot']]);
 const execFileAsync = promisify(execFile);
 const capHours = new Map([['1h', 1], ['5h', 5], ['tomorrow', 24]]);
 const assets = new Map([
@@ -57,6 +59,7 @@ const assets = new Map([
   ['/pane-tree.mjs', ['pane-tree.mjs', 'text/javascript; charset=utf-8']],
   ['/context-meter.mjs', ['context-meter.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-theme.mjs', ['terminal-theme.mjs', 'text/javascript; charset=utf-8']],
+  ['/terminal-roles.mjs', ['terminal-roles.mjs', 'text/javascript; charset=utf-8']],
   ['/agent-name.mjs', ['agent-name.mjs', 'text/javascript; charset=utf-8']],
   ['/muse-theme.mjs', ['muse-theme.mjs', 'text/javascript; charset=utf-8']],
   ['/pane-color.mjs', ['pane-color.mjs', 'text/javascript; charset=utf-8']],
@@ -469,7 +472,7 @@ export async function startWorkspace({
       const url = new URL(request.url, origin);
       const { pathname } = url;
       // Requests that arrive while shutting down would hit closed databases.
-      if (closePromise && pathname.startsWith('/api/')) return send(response, 503, { error: 'Workspace is closing' });
+      if (closePromise && pathname.startsWith('/api/')) return send(response, 503, { error: 'Workspace is closing.' });
       if (request.method === 'GET' && pathname === '/auth') {
         const nonce = url.searchParams.get('n');
         if (!bootstrapNonce || !nonce || nonce !== bootstrapNonce) {
@@ -594,12 +597,12 @@ export async function startWorkspace({
         return send(response, 200, { accounts, packets: await chatPackets(workspaceRoot) });
       }
       if (request.method === 'POST') {
-        if (closePromise) return send(response, 503, { error: 'Workspace is closing' });
+        if (closePromise) return send(response, 503, { error: 'Workspace is closing.' });
         if (request.headers.origin !== origin || request.headers['content-type'] !== 'application/json') {
           return send(response, 403, { error: 'Use the workspace to submit changes' });
         }
         const input = await readInput(request, pathname === '/api/control' ? 7_000_000 : 30_000);
-        if (closePromise) return send(response, 503, { error: 'Workspace is closing' });
+        if (closePromise) return send(response, 503, { error: 'Workspace is closing.' });
         if (pathname === '/api/mux-chat') {
           if (input.action === 'add') {
             if (!chatUrls.has(input.provider)) throw chatError('Select a supported chat provider.');
@@ -610,11 +613,12 @@ export async function startWorkspace({
             }
             const accounts = await listAccounts(muxAccountsFile);
             let number = accounts.filter((account) => account.provider === input.provider && account.surface === 'chat-manual').length + 1;
-            while (accounts.some((account) => account.label === `${input.provider} ${number}`)) number += 1;
+            const name = chatNames.get(input.provider) ?? input.provider;
+            while (accounts.some((account) => account.label === `${name} ${number}`)) number += 1;
             const customLabel = typeof input.label === 'string' ? input.label.trim() : '';
             const label = customLabel && customLabel.length <= 80 && !/[\x00-\x1f]/.test(customLabel)
               ? customLabel
-              : `${input.provider} ${number}`;
+              : `${name} ${number}`;
             const id = `${input.provider}-${randomUUID()}`;
             await addAccount(muxAccountsFile, {
               id, provider: input.provider, role: requestedRole ?? providerRoles.get(input.provider), label,

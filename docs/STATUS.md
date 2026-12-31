@@ -1,6 +1,6 @@
 # J.A.C.K.A.L.O.P.E. — Product Status
 
-Snapshot: 2026-12-26 (released ZIP: `v0.4.0`). For chronological change history, see `CHANGELOG.md` and `git log --oneline`.
+Snapshot: 2026-12-30 (released ZIP: `v0.6.0`). For chronological change history, see `CHANGELOG.md` and `git log --oneline`.
 
 J.A.C.K.A.L.O.P.E. is a local **meta-harness** (control room) that runs, coordinates, and checks AI coding agent harnesses (Claude Code, Codex, Antigravity, Gemini CLI, Grok, and local models via Codex).
 
@@ -54,3 +54,11 @@ J.A.C.K.A.L.O.P.E. is a local **meta-harness** (control room) that runs, coordin
 
 ## 6. Roadmap (Planned, Not Yet Built)
 - Native desktop apps for Linux and macOS with a native window, docked chat panes, notifications and installers. The Windows-only native shell will be rebuilt in a cross-platform language; there is no committed date.
+
+## Since `v0.4.0`
+
+Released in `v0.5.0` and `v0.5.1`: signed one-click update. See `CHANGELOG.md`.
+
+Released in `v0.6.0`: four-question first run, Quad layout, Tasks screen rework, context window meter, Live | Summary view with Highlights, chat tabs, steadier chat resizing and no drawing while minimized, Muse Code and muse.ai agents, Codex Dot panes, Meta Muse and OpenAI Dot web chats, pane pictures and background colors, attention glow, Resume all and Reopen recent.
+
+Not yet tried by hand in the running app: the Meta Muse and OpenAI Dot web chats, Resume all with recent agents, and dismissing the closing notice during a shutdown.

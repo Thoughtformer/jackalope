@@ -333,7 +333,7 @@ export function nextAttentionState({
 
 /**
  * Moving glow follows needs-you only; a red context meter must not set it.
- * @param {{ agent?: string | null, attention?: boolean } | null | undefined} state
+ * @param {{ agent?: string | null, attention?: boolean, hostStatus?: { state?: string } } | null | undefined} state
  */
 export function paneNeedsAttentionGlow(state) {
   // Only agents report "blocked", so it counts even when the pane's agent was not recognized (started by a script, say).

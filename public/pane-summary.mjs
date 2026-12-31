@@ -15,19 +15,28 @@ const PROMPT_ONLY_LINE = /^(?:[❯›>$%]+|>>>|\.\.\.|[a-z0-9_.-]{1,28}>|You:|Us
 const ACTIVE_INPUT_PROMPT_LINE = /^(?:[❯›>$%]|>>>|[a-z0-9_.-]{1,28}>|You:|User:|Human:)\s+/i;
 const SUBMITTED_USER_PROMPT_LINE = /^(?:[❯›]|>>>|You:|User:|Human:|Prompt:)\s+(.+)$/i;
 const SHELL_PROMPT_LINE = /^(?:PS\s+[A-Za-z]:\\[^>]*>|[A-Za-z]:\\[^>]*>)\s*.*$/;
-const LEADING_SPINNER_RE = /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒◴◷◶◵⣾⣽⣻⢿⡿⣟⣯⣷✻✶✸✹✺✢✳∗⏳🔄]+\s*/;
+const LEADING_SPINNER_RE = /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒◴◷◶◵⣾⣽⣻⢿⡿⣟⣯⣷✻✶✸✹✺✢✳∗⏳🔄]+\s*/u;
 const TRANSIENT_SPINNER_TEXT_RE = /^(?:thinking|working|generating|processing|loading(?:\s+model)?|connecting|please\s+wait|waiting\s+for\s+response)(?:\.{0,3}|…)?(?:\s*\([^)]*\))?$/i;
 const PROGRESS_BAR_LINE_RE = /^(?:\[[=#>-]+\s*\]\s*\d{1,3}%.*|\d{1,3}%\s*\|[█▉▊▋▌▍▎▏░▒▓\s]+\|.*|[█▓▒░]{4,}\s*\d{1,3}%.*)$/;
 const TUI_CHROME_FOOTER_RE = /^(?:\?\s+for\s+shortcuts\b.*|.*?\bctrl\+[a-z]\s+to\s+(?:exit|quit|cancel|interrupt|close)\b.*|^(?:esc|q)\s+to\s+(?:cancel|quit|exit|interrupt)\b.*|shift\+tab\s+to\b.*)$/i;
 const LEADING_BULLET = /^[●•▪◦◆▸▹►]\s+/;
 const UNREADABLE_REASON_RE = /unreadable|could not (?:be )?(?:read|decoded?|parsed?|opened?)|cannot (?:be )?(?:read|decoded?|parsed?|opened?)|unable to (?:read|decode|parse|open)|corrupt(?:ed)?|damaged|malformed|invalid .*record|failed to (?:read|decode|parse|open)|permission denied|access is denied/i;
-const MUSE_THINKING_RE = /^(?:[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒◴◷◶◵⣾⣽⣻⢿⡿⣟⣯⣷✻✶✸✹✺✢✳∗⏳🔄*·•]\s*)?(?:Muse\s+is\s+thinking|Thinking)(?:\.{0,3}|…)?(?:\s*\([^)]*\))?\s*$/i;
+const MUSE_THINKING_RE = /^(?:[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◐◓◑◒◴◷◶◵⣾⣽⣻⢿⡿⣟⣯⣷✻✶✸✹✺✢✳∗⏳🔄*·•]\s*)?(?:Muse\s+is\s+thinking|Thinking)(?:\.{0,3}|…)?(?:\s*\([^)]*\))?\s*$/iu;
 const MUSE_REPLY_RE = /^(?:[●•]\s*)?(?:Muse(?:\s+AI)?|MUSE-AI-REPLY)\s*:\s*(.*)$/i;
 const MUSE_CHROME_RE = /^(?:muse-cli(?:\.(?:exe|cmd))?\b.*|&\s+['"]?.*muse-cli.*|muse\.ai\s*\(.*\)|welcome\s+to\s+muse\b.*|type\s+(?:\/exit|'exit'|"exit"|quit|ctrl\+c)\b.*|connected\s+(?:to|as)\b.*)$/i;
 const MUSE_NON_SPEAKER_RE = /^(?:Muse(?:\s+AI)?|MUSE-AI-REPLY|https?|ftp|file|mailto|Error|Exception|Warning|Info|Note|Tip|Hint|Summary|Result|Output|Usage|Example|Todo|Context|Source|Sources|Ref|References|Step\s+\d+|Phase\s+\d+)$/i;
 const MUSE_ERROR_LINE_RE = /^(?:Error|Exception|Authentication\s+(?:error|failed)|Session\s+expired|Connection\s+(?:error|failed)|Failed\s+to\b)\s*:?\s*(.*)$/i;
 const POLL_MS = 1000;
 const MAX_FALLBACK_LINES = 60;
+// Status lines that agent apps keep under their input box.
+const STATUS_BAR_RE = /^(?:\[[^\]]+\]\s*\|.*\bused\s+\d+%.*|[▸▶⏵]{1,2}.*\bon\b.*|.*\bfor shortcuts\b.*|.*↓ to manage.*)$/i;
+// Welcome art, empty input boxes, notices and footers that an idle agent app leaves on screen.
+const IDLE_SCREEN_RE = /[▀▄]{2,}|^┃|^>_ |^[›❯>]\s*(?:Ask \w+ to do anything|Accept-edits mode)|\besc to dismiss\b|^Local\s+ctrl\+|\s·\s[A-Za-z]:\\|^ctx \d+%|Shift\+Tab:|^╰|^╭/;
+// Codex dot: `22:36 dot │ text`, continued on `│ text` rows.
+const DOT_TURN_RE = /^\s*(\d{1,2}:\d{2})\s+(\S+)\s+│\s?(.*)$/;
+const DOT_MORE_RE = /^\s*│\s?(.*)$/;
+// muse.ai full screen: `You  ·  11:12 PM` above each message.
+const MUSE_HEAD_RE = /^(?:◆\s*)?([^·│]{1,30}?)\s+·\s+(\d{1,2}:\d{2}(?:\s*[AP]M)?)$/;
 const MAX_SCAN_PHYSICAL_ROWS = 240;
 
 /**
@@ -619,6 +628,73 @@ function extractMuseCliBullets(logicalLines, cursorRow) {
   return bullets.slice(-MAX_FALLBACK_LINES);
 }
 
+/** @param {Array<{ who: string, time: string, lines: string[], row: number }>} turns */
+function turnBullets(turns) {
+  const seen = new Map();
+  return turns.map((turn) => {
+    const text = unwrapHcText(turn.lines.join(' ').replace(/\s+/g, ' ').trim());
+    const key = `turn-${turn.who}-${turn.time}-${text.slice(0, 40)}`;
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+    return {
+      id: `${key}#${seen.get(key)}`,
+      kind: /^you$/i.test(turn.who) ? 'prompt' : 'terminal',
+      title: `${turn.time} ${turn.who}: ${text}`.slice(0, 160),
+      detail: text.slice(0, 600),
+      anchor: (turn.lines[0] ?? '').trim().slice(0, 120),
+      state: null,
+    };
+  }).filter((bullet) => bullet.detail).slice(-MAX_FALLBACK_LINES);
+}
+
+/** @param {Array<{ startRow: number, text: string }>} logicalLines */
+function extractDotBullets(logicalLines) {
+  const turns = [];
+  let open = null;
+  for (const { startRow, text } of logicalLines) {
+    const head = DOT_TURN_RE.exec(text);
+    if (head) {
+      open = { time: head[1], who: head[2], lines: [head[3]], row: startRow };
+      turns.push(open);
+      continue;
+    }
+    const more = open && DOT_MORE_RE.exec(text);
+    if (!more) open = null;
+    else if (!/^Read \d{1,2}:\d{2}$/.test(more[1].trim())) open.lines.push(more[1]);
+  }
+  return turnBullets(turns);
+}
+
+/**
+ * A full-screen app's side menu sits left of a divider; drop it so only the conversation is read.
+ * @param {Array<{ startRow: number, endRow: number, text: string }>} logicalLines
+ */
+function stripSidebar(logicalLines) {
+  const columns = new Map();
+  for (const { text } of logicalLines) {
+    const at = text.indexOf('│');
+    if (at > 0) columns.set(at, (columns.get(at) ?? 0) + 1);
+  }
+  const [divider, rows] = [...columns].sort((a, b) => b[1] - a[1])[0] ?? [-1, 0];
+  if (divider < 16 || divider > 60 || rows <= logicalLines.length / 2) return logicalLines;
+  return logicalLines.map((line) => (/[│┃]/.test(line.text[divider] ?? '') ? { ...line, text: line.text.slice(divider + 1) } : line));
+}
+
+/** @param {Array<{ startRow: number, endRow: number, text: string }>} logicalLines */
+function extractMuseScreenBullets(logicalLines) {
+  const turns = [];
+  let open = null;
+  for (const { startRow, text } of stripSidebar(logicalLines)) {
+    const line = text.replace(/[▄▀█▐▌\s]+$/, '').trim();
+    const head = MUSE_HEAD_RE.exec(line);
+    if (head) {
+      open = { who: head[1].trim(), time: head[2], lines: [], row: startRow };
+      turns.push(open);
+    } else if (line.startsWith('┃') || /^\/ Commands\b|Ctrl\+K\s+Command palette|^Message your\b/.test(line)) open = null;
+    else if (open && line && !RULE_ONLY_LINE.test(line)) open.lines.push(line.replace(/^│\s*/, ''));
+  }
+  return turnBullets(turns);
+}
+
 /**
  * Cleaned-up terminal summary for custom CLI agents or any agent without a session record:
  * drops prompts, borders, spinners, progress bars, and shortcut footers without guessing step state.
@@ -628,9 +704,11 @@ function extractMuseCliBullets(logicalLines, cursorRow) {
 function extractCleanedTerminalBullets(logicalLines, cursorRow) {
   /** @type {Array<any>} */
   const collected = [];
-  for (const { startRow, endRow, text: rawRow } of logicalLines) {
+  // The row the last bullet ended on, so an app's own word wrapping does not split a sentence.
+  let lastRow = -2;
+  for (const { startRow, endRow, text: rawRow } of stripSidebar(logicalLines)) {
     const unboxed = unboxLine(rawRow);
-    if (!unboxed || RULE_ONLY_LINE.test(unboxed)) continue;
+    if (!unboxed || RULE_ONLY_LINE.test(unboxed) || STATUS_BAR_RE.test(unboxed) || IDLE_SCREEN_RE.test(unboxed)) continue;
     if (SHELL_PROMPT_LINE.test(unboxed) || PROMPT_ONLY_LINE.test(unboxed)) continue;
     if (TUI_CHROME_FOOTER_RE.test(unboxed) || PROGRESS_BAR_LINE_RE.test(unboxed)) continue;
 
@@ -661,8 +739,16 @@ function extractCleanedTerminalBullets(logicalLines, cursorRow) {
 
     const cleaned = withoutSpinner.replace(LEADING_BULLET, '').replace(/\s+/g, ' ').trim();
     if (!cleaned || PROMPT_ONLY_LINE.test(cleaned) || TUI_CHROME_FOOTER_RE.test(cleaned)) continue;
+    const previous = collected[collected.length - 1];
+    if (previous && startRow === lastRow + 1 && /^\s{2,}/.test(rawRow) && !/^\s*[●•▪◦◆◈▸▹►⎿└❯›※-]/.test(rawRow)) {
+      previous.detail = `${previous.detail} ${cleaned}`.slice(0, 600);
+      previous.title = `${previous.title} ${cleaned}`.slice(0, 160);
+      lastRow = endRow;
+      continue;
+    }
+    lastRow = endRow;
     const title = cleaned.slice(0, 160);
-    if (collected.length > 0 && collected[collected.length - 1].title === title) continue;
+    if (previous?.title === title) continue;
     collected.push({
       id: `term-${startRow}`,
       kind: 'terminal',
@@ -687,7 +773,12 @@ export function extractTerminalBullets(terminal, options = {}) {
   if (!lines.length) return [];
   const agentId = String(options?.agent ?? '').trim().toLowerCase();
   if (agentId === 'muse-cli') {
-    return extractMuseCliBullets(lines, cursorRow);
+    const turns = extractMuseScreenBullets(lines);
+    return turns.length ? turns : extractMuseCliBullets(lines, cursorRow);
+  }
+  if (agentId === 'codex') {
+    const turns = extractDotBullets(lines);
+    if (turns.length) return turns;
   }
   return extractCleanedTerminalBullets(lines, cursorRow);
 }
@@ -786,7 +877,6 @@ export function mountPaneSummary({
   let highlightedRow = null;
   let lastSignature = '';
   /** @type {Array<any>} */
-  let currentItems = [];
   /** @type {Map<string, any>} */
   const itemById = new Map();
   /** @type {ReturnType<typeof setInterval> | undefined} */
@@ -802,7 +892,23 @@ export function mountPaneSummary({
   listEl.setAttribute('role', 'list');
   const emptyEl = element('p', '', 'summary-empty');
   emptyEl.hidden = true;
-  summaryEl.append(listEl, emptyEl);
+  const scopeBtn = /** @type {HTMLButtonElement} */ (element('button', '', 'summary-scope'));
+  scopeBtn.type = 'button';
+  let highlights = globalThis.localStorage?.getItem('jackalope.summaryScope') !== 'all';
+  const paintScope = () => {
+    scopeBtn.textContent = highlights ? 'Show all' : 'Highlights';
+    scopeBtn.title = highlights ? 'Show every step' : 'Show only requests, changes, tests and results';
+  };
+  paintScope();
+  scopeBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    highlights = !highlights;
+    globalThis.localStorage?.setItem('jackalope.summaryScope', highlights ? 'highlights' : 'all');
+    paintScope();
+    justOpened = true;
+    void refresh();
+  });
+  summaryEl.append(scopeBtn, listEl, emptyEl);
   stage.prepend(summaryEl);
 
   /** @param {boolean} floating */
@@ -1044,7 +1150,9 @@ export function mountPaneSummary({
       lineEl = element('span', '', 'summary-line');
       stateEl = element('span', '', 'summary-state');
       stateEl.hidden = true;
-      btn.append(dot, lineEl, stateEl);
+      btn.append(dot);
+      if (bullet.at) btn.append(element('span', new Date(bullet.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), 'summary-time'));
+      btn.append(lineEl, stateEl);
       detailEl = element('pre', '', 'summary-detail');
       detailEl.hidden = true;
       const id = bullet.id;
@@ -1106,7 +1214,6 @@ export function mountPaneSummary({
     const wasNearBottom = justOpened || distanceFromBottom < 36;
 
     lastSignature = signature;
-    currentItems = items;
     itemById.clear();
     summaryEl.dataset.reason = reason;
     syncThemeTokens();
@@ -1179,7 +1286,7 @@ export function mountPaneSummary({
       let reason = '';
       const currentAgent = getAgent();
       try {
-        const res = await post('tool.sessionFeed', { id: sessionId });
+        const res = await post('tool.sessionFeed', { id: sessionId, view: highlights ? 'highlights' : undefined });
         if (Array.isArray(res?.bullets)) feedBullets = res.bullets;
         if (typeof res?.reason === 'string') reason = res.reason;
       } catch {}
@@ -1187,6 +1294,7 @@ export function mountPaneSummary({
       const items = feedBullets.length > 0
         ? feedBullets
         : (isUnreadableReason(reason) ? [] : extractTerminalBullets(getTerminal(), { agent: currentAgent }));
+      scopeBtn.hidden = !feedBullets.length;
       renderItems(foldReads(items), reason);
       syncStageLayout();
     } finally {
@@ -1259,7 +1367,6 @@ export function mountPaneSummary({
     expandedId = null;
     highlightedRow = null;
     lastSignature = '';
-    currentItems = [];
     itemById.clear();
     listEl.replaceChildren();
     emptyEl.hidden = true;

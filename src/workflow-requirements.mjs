@@ -1,4 +1,4 @@
-import { basename } from 'node:path';
+import 'node:path';
 import { isAutoApproveAvailable } from './agent-registry.mjs';
 import { resolveTaskRoute, taskRoutes } from './workflows.mjs';
 

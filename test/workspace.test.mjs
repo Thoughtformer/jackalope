@@ -59,7 +59,7 @@ test('a project note can become a job with real CLI evidence and survive a resta
   }
   assert.equal(snapshot.jobs[0].status, 'verified');
   assert.equal(snapshot.jobs[0].exitCode, 0);
-  assert.match(snapshot.jobs[0].output, /PASS  Core runtime integrity verified/);
+  assert.match(snapshot.jobs[0].output, /PASS {2}Core runtime integrity verified/);
   assert.equal((await post(origin, checkRoute, {}, token)).status, 409);
 
   await workspace.close();

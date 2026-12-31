@@ -148,7 +148,7 @@ test('WorkbenchHost.IsAltSpaceSysCommand matches WM_SYSCOMMAND SC_KEYMENU+Space 
 
   // Compile and run the exact IsAltSpaceSysCommand logic via csc.exe
   const csc = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-  const match = src.match(/static bool IsAltSpaceSysCommand[\s\S]*?\n    \}/);
+  const match = src.match(/static bool IsAltSpaceSysCommand[\s\S]*?\n {4}\}/);
   assert.ok(match, 'Could not extract IsAltSpaceSysCommand method');
   await withTempDir('jk-altspace-cs-', async (dir) => {
     const csFile = path.join(dir, 'Check.cs');

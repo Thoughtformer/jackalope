@@ -34,7 +34,7 @@ test('urgent work keeps the premium model when headroom is healthy', () => {
   assert.equal(routeJob({ ...job, priority: 'urgent' }, providers, {}, initialPreferences, now).model, 'gpt-astra');
 });
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';

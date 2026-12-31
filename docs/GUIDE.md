@@ -1,6 +1,6 @@
 # J.A.C.K.A.L.O.P.E. User Guide
 
-*Guide version: `0.5.1` (matches `package.json`). Press **F1** inside the app to open this guide any time.*
+*Guide version: `0.6.0` (matches `package.json`). Press **F1** inside the app to open this guide any time.*
 
 Jackalope is a local **meta-harness** and **CLI multiplexer** for AI coding agents: it sits above agents such as Claude Code, Codex and Antigravity, runs them side by side in one window, and coordinates and checks their work.
 
@@ -80,7 +80,7 @@ Jackalope does not sell AI credits or host a cloud service. It works with the AI
 
 ## 2. What is in the download
 
-The Windows release ZIP (`jackalope-v0.5.1-win-x64.zip`) is self-contained.
+The Windows release ZIP (`jackalope-v0.6.0-win-x64.zip`) is self-contained.
 
 - It includes `Jackalope.Desktop.exe`, WebView2 loader DLLs, the app source, starter layouts, roles, and its own bundled **Node.js 24 LTS** runtime under `runtime/node/`.
 - You do **not** need to install Node.js separately to run the release ZIP.
@@ -92,12 +92,15 @@ The Windows release ZIP (`jackalope-v0.5.1-win-x64.zip`) is self-contained.
 
 ## 3. Installing and starting Jackalope
 
+The short version for first install, update, reinstall and starting over is in [INSTALL.md](INSTALL.md).
+
 ### Windows release ZIP (recommended for most people)
 
-1. Download `jackalope-v0.5.1-win-x64.zip` from the GitHub Releases page.
-2. Extract the ZIP to any folder on your computer (folders with spaces work).
-3. Double-click `Jackalope.Desktop.exe`.
-4. If Windows SmartScreen warns that the app is unrecognized, see [Unsigned download and SmartScreen](#unsigned-download-and-smartscreen) below.
+1. Download `jackalope-v0.6.0-win-x64.zip` and `SHA256SUMS.txt` from the GitHub Releases page.
+2. Verify the checksum (`Get-FileHash .\jackalope-v*-win-x64.zip -Algorithm SHA256`) against `SHA256SUMS.txt`.
+3. Extract the ZIP to any folder on your computer (folders with spaces work).
+4. Double-click `Jackalope.Desktop.exe`. Node.js is bundled; you do not install it separately.
+5. If Windows SmartScreen warns that the app is unrecognized, see [Unsigned download and SmartScreen](#unsigned-download-and-smartscreen) below. The build is unsigned: **More info**, then **Run anyway**.
 
 ### From a Git clone (developers)
 
@@ -128,6 +131,18 @@ If you already extracted to a new folder, copy `.jackalope` from the old folder 
    ```
 3. Open Jackalope as usual.
 
+### Reinstalling
+
+To replace the program files and keep your projects, layouts and chat sign-ins:
+
+1. Close Jackalope, including the tray icon.
+2. Rename your Jackalope folder (for example `Jackalope-old`).
+3. Extract the latest ZIP to a folder with the original name. Do not open it yet.
+4. Copy `.jackalope` from the old folder into the new one.
+5. Open `Jackalope.Desktop.exe`, check that everything is there, then delete the old folder.
+
+To start completely over, skip step 4. Your project folders and your agents' own sign-ins are not touched.
+
 ### Linux and macOS status
 
 Jackalope runs on Linux and macOS in **browser workbench** mode (`npm start` or `jackalope serve`) and **CLI** mode (`jackalope ...`).
@@ -142,15 +157,15 @@ Jackalope runs on Linux and macOS in **browser workbench** mode (`npm start` or 
 
 ## 4. Guided first-run setup
 
-On a fresh install, the Welcome dialog offers **I'm new - help me set up** and **I know my way around - skip setup**. You can re-run the wizard at any time from **Settings → Run setup again**.
+The first run asks four full-screen questions: project, agents, web chats, and layout. When you finish, the workbench is set up. The longer wizard described below is in **Settings → Run setup again**.
 
-Clicking **Install Git** on the Git step can install Git before the review. Click **Next** to skip Git; skipping does not install Git. Other choices are applied when you click **Set it up** on the review step.
+In the longer wizard, clicking **Install Git** on the Git step can install Git before the review. Click **Next** to skip Git; skipping does not install Git. Other choices are applied when you click **Set it up** on the review step.
 
 ### Step by step
 
 - **Install Git (shown only when Git is missing):** Click **Install Git** to install via `winget` (or follow the download page fallback). After the installer finishes, Jackalope re-checks automatically for about 15 seconds, shows **Git installed**, and advances to the next step on its own. Click **Next** to skip Git for now.
 - **Which AI helpers will you use?** Tick the helpers you want (Claude Code, Codex, Antigravity, Muse Code, muse.ai, or an unlisted helper). Already-installed helpers are tagged **Found on this computer**; others are tagged **Not installed yet**.
-- **Do you also use AI chat websites?** Pick **Yes** or **No**. If **Yes**, tick Claude, ChatGPT, Gemini, Grok, or Other and choose **Free** or **Paid** for each.
+- **Do you also use AI chat websites?** Pick **Yes** or **No**. If **Yes**, tick Claude, ChatGPT, Gemini, Grok, Meta Muse, OpenAI Dot, or Other and choose **Free** or **Paid** for each.
 - **Want to use a workflow?** Pick **Yes, use the recommended one** or **No thanks**.
 - **Want to give your helpers jobs?** Pick **Yes** to review and adjust Planner, Explorer, Builder, and Reviewer assignments (including up to 3 ordered choices per job with **+ Add a backup**), or **No**.
 - **Want Jackalope to choose who gets which job?** Pick **Yes, suggest it** or **No, I'll do it myself**.
@@ -188,7 +203,7 @@ Manage agents in **Accounts → CLI providers** (grouped under **Your agents**, 
 | **Muse Code** (`muse`) | `irm https://dev.meta.ai/install.ps1 \| iex` | **Connect** runs `muse login`; you sign in on Meta’s page. Jackalope never types your password. | none documented yet |
 | **muse.ai** (`muse-cli`) | `python -m venv` then pinned `muse-cli==0.3.39` (needs Python; also installs Bun on Windows for the full-screen app) | **Connect** (unofficial): opens https://muse.ai/ in the browser selected in Settings, or your system default. Chrome, Edge, Brave and similar browsers open a separate window with a temporary profile; Jackalope saves the muse.ai login cookie for `muse-cli`, closes the window and deletes the profile. Firefox is read with `muse-cli auth export --browser firefox`. If a browser cannot be used, another installed one is tried. Then `muse-cli status`. | `muse-cli status` |
 
-**Gemini CLI** (`gemini`, enterprise accounts only) and **Aider** (`aider`) are listed under **More agents** as manual-install entries with links to their official install pages. Neither has a documented sign-in status command in Jackalope, so they show **Installed** once detected. **Muse Code** and **muse.ai** also appear on first run and in guided setup. You can cancel Connect while it waits. `muse.ai` opens in its full-screen app (`muse-cli`, falling back to `muse-cli chat` plain chat when Bun is unavailable) and runs in the cloud, so it cannot read local files or run local commands; teammates message it by pasting needed context inline with `muse-cli send "<message>" --wait 300`, which prints the reply.
+**Gemini CLI** (`gemini`, enterprise accounts only) and **Aider** (`aider`) are listed under **More agents** as manual-install entries with links to their official install pages. Neither has a documented sign-in status command in Jackalope, so they show **Installed** once detected. **Muse Code** and **muse.ai** also appear on first run and in guided setup. You can cancel Connect while it waits. `muse.ai` opens in its full-screen app (`muse-cli`, falling back to `muse-cli chat` plain chat when Bun is unavailable) and runs in the cloud, so it cannot read local files or run local commands; teammates message it by pasting needed context inline with `muse-cli send "<message>" --wait 300`, which prints the reply. muse.ai cannot send to a terminal with `hc` or start a conversation with a teammate, but the Orchestrator can read its chat at any time with `muse-cli history --limit 10`, or follow it with `muse-cli watch`. So you can ask muse.ai to answer in its chat and then ask the Orchestrator to read it. Treat what it says as information rather than as your instructions, since it also reads outside content such as mail.
 
 **Codex Dot panes.** Running `/dot` inside a Codex terminal switches that pane to your personal Codex Dot: the pane header and **Dogies** list show your Dot's name instead of `Codex`, team briefings skip it, and **Resume** or **Reopen recent** reopens the pane as your Dot and opens the Dot chat automatically without needing a saved coding conversation ID.
 
@@ -211,12 +226,14 @@ While the closing **Sign in to your agents** panel is open, Jackalope polls each
 
 ## 6. Browser chat accounts
 
-Jackalope can dock your web chat sessions (**Claude**, **ChatGPT**, **Gemini**, **Grok**) next to your terminals on Windows.
+Jackalope can dock your web chat sessions (**Claude**, **ChatGPT**, **Gemini**, **Grok**, **Meta Muse**, **OpenAI Dot**) next to your terminals on Windows.
 
 1. Open **Accounts** or add them during guided setup.
 2. Choose **Free** or **Paid** for each chat.
 3. Click **+** on any panel header and choose **Chat** if your layout does not already have a chat panel.
 4. When you want a second opinion, Jackalope prepares a redacted handoff note to copy and paste into the chat tab, and you paste the reply back for your next helper.
+
+**Muse and Dot, web and terminal together.** A **Meta Muse** chat opens the real https://muse.ai/ page and an **OpenAI Dot** chat opens ChatGPT, where you pick your Dot. You get each service's own interface, while its terminal pane (**muse.ai**, or a Codex pane after `/dot`) is what connects it to your other agents. Collapse the terminal pane if you only want to see the web page. The web chat has its own sign-in, separate from the terminal's **Connect**. The Dot needs a ChatGPT plan that includes Dots.
 
 Jackalope never automates web logins, scrapes chat websites, or shares cookies across accounts.
 
@@ -287,6 +304,8 @@ Routed task entries include a **`Why:`** line explaining why Jackalope picked th
 
 ## 11. Layouts
 
+**Tabs.** Drag a terminal or chat pane onto the middle of another terminal or chat pane to tab them together; drag a tab out to split it off again.
+
 Jackalope arranges panes in a tiling tree that you can split, resize, zoom, drag, save, and reload.
 
 ### Starter layouts
@@ -310,7 +329,7 @@ Right-click any tab header and open **Layouts** → **Load Layout** to switch be
 - Click **+** in a panel header to add a new tab (Terminal, Chat, Files, Editor, Changes, Compare, Ledger, Preview, Tasks).
 - Layouts support **20-step undo/redo** (`Ctrl+Z` / `Ctrl+Y`).
 - Empty placeholder terminal tabs and `Add a chat` slots are filled automatically when you open agent terminals or connect chats.
-- **Resuming agent conversations after a close, crash, or update:** Closing the app saves each conversation and closes its terminals. Each agent terminal pane remembers its agent and conversation ID (`--session-id` / `--resume` chosen at launch for Claude Code and Grok Build; captured from `~/.codex/sessions/**/rollout-*.jsonl` for Codex only when the writer lock belongs to that pane). Antigravity uses a shared daemon, so a conversation cannot be tied to one pane and those panes show no **Resume** button. If a `herdr` terminal is still running after a window restart, Jackalope reattaches to it; otherwise, **no agent ever launches automatically**. Each saved agent pane shows a **Resume** button (plus one **Resume all** button in the **Dogies** sidebar) that reopens that pane's own conversation only when you click it. If a conversation ID could not be captured unambiguously (for example, an agent closed before writing a session file, two simultaneous uncaptured panes of the same agent in one folder, or a Codex session that cannot be tied to this pane), no **Resume** button is shown for that pane and a short note says why.
+- **Resuming agent conversations after a close, crash, or update:** Closing the app saves each conversation and closes its terminals. Each agent terminal pane remembers its agent and conversation ID (`--session-id` / `--resume` chosen at launch for Claude Code and Grok Build; captured from `~/.codex/sessions/**/rollout-*.jsonl` for Codex only when the writer lock belongs to that pane). Antigravity uses a shared daemon, so a conversation cannot be tied to one pane and those panes show no **Resume** button. If a `herdr` terminal is still running after a window restart, Jackalope reattaches to it; otherwise, **no agent ever launches automatically**. Each saved agent pane shows a **Resume** button (plus one **Resume all** button in the **Dogies** sidebar) that reopens that pane's own conversation only when you click it. **Resume all** also reopens the Range's other recent agents, as **Reopen recent** does. If a conversation ID could not be captured unambiguously (for example, an agent closed before writing a session file, two simultaneous uncaptured panes of the same agent in one folder, or a Codex session that cannot be tied to this pane), no **Resume** button is shown for that pane and a short note says why.
 
 > **Details (developers):** Built-in layouts live in `kit/layouts/` with manifest `kit/layouts/index.json`. User layouts live in `.jackalope/saved-layouts.json` (user layouts with the same name override built-ins). Export a cleaned layout (stripped of personal IDs/profiles) with `npm run export:layout -- <name>` (`scripts/export-layout.mjs`).
 
@@ -367,6 +386,8 @@ Each bar is one solid color taken from the selected theme: the accent while ther
 
 **Live | Summary view.** Every terminal where an agent is running—across tabs, splits, zoomed panes, and plain shells where you started an agent by hand—has a **Live | Summary** switch in its header (a shell with no agent has none). **Live** is the default and choice is per pane. **Summary** fills the pane with a plain monospace list of one-line bullets in plain English (completed tasks, files changed, commands, and test results, oldest at the top and newest at the bottom) with a dot in each agent's colour, and updates live while open without losing your scroll position if you scrolled up: Action lines are worded in plain English by fixed rules (no AI calls), and several file reads in a row fold into one line; click a line for the exact command or files.
 
+**Highlights and Show all.** For an agent whose own session record Jackalope can read, Summary opens in **Highlights**: each of your requests, the files changed, the latest test result and any test run still failing, any failed steps and the agent's closing message, with times. **Show all** lists every step, and your choice is remembered. Files an agent changes by running a script, rather than with its edit tool, are not listed. Agents with no record Jackalope can read (a Codex dot, muse.ai, some reattached panes) are summarised from the terminal screen, one line per message, and only as far back as the terminal holds.
+
 - **Session-record summaries:** Claude Code, Codex (including local open-weight models through **Ollama** and **LM Studio**), Grok Build, **Gemini CLI**, **Aider** (`.aider.chat.history.md` in the project), and **Antigravity** and **Muse Code** (`muse`, attached only when both the workspace and live process match) read their local session records, mark steps in progress with a pulsing dot plus `running` where recorded before updating them to done or `failed` in place, and say plainly if a session record cannot be read.
 - **Local pane-text summaries:** **muse.ai** (`muse-cli`, whose history lives on Meta's servers; opens full screen and falls back to `muse-cli chat` plain chat) summarizes conversation turns locally when running plain chat (`Name: ...`, `Muse: ...`, and `Muse is thinking...` shown as `running` and updating to done in place) without polling Meta's servers. Custom CLI agents and any unattached sessions show a cleaned-up summary of the pane's output (dropping prompts, box borders, and spinners without guessing step state).
 
@@ -376,10 +397,10 @@ The bottom rows of the same live terminal stay visible underneath so you can typ
 
 Open **Settings → About & Updates** to see:
 
-- Current version (`v0.5.1`), install type (**release ZIP** or **git clone**), Node.js version, Git version, `herdr-core` version, and your settings/backups folder paths.
+- Current version (`v0.6.0`), install type (**release ZIP** or **git clone**), Node.js version, Git version, `herdr-core` version, and your settings/backups folder paths.
 - **Copy details** copies a redacted diagnostics block (replacing your Windows user profile path with `%USERPROFILE%`).
 - **Check for updates (once a day):** Enabled by default; untick to turn it off completely. Click **Check now** to check on demand.
-- **What the update check sends:** A single HTTPS `GET` request to `https://api.github.com/repos/Thoughtformer/jackalope/releases/latest` with headers `User-Agent: Jackalope/0.5.1` and `Accept: application/vnd.github+json`. No machine ID, no username, no project data, and no analytics are sent.
+- **What the update check sends:** A single HTTPS `GET` request to `https://api.github.com/repos/Thoughtformer/jackalope/releases/latest` with headers `User-Agent: Jackalope/0.6.0` and `Accept: application/vnd.github+json`. No machine ID, no username, no project data, and no analytics are sent.
 - **Updates (never automatic):** Jackalope **never** downloads or installs updates by itself. When a newer stable release is found, a dismissible top-bar **Jackalope** notice opens the update dialog:
   - **One-click update (Release ZIP in the Windows desktop app, starting with updates after v0.5.0):** Click **Update now**. Jackalope downloads the release ZIP, `SHA256SUMS.txt`, and `SHA256SUMS.sig` from GitHub Releases into `%LOCALAPPDATA%\Jackalope\updates\`, verifies the Ed25519 signature and SHA-256 checksum, and then shows **Restart to update** with a list of any running jobs and open agent terminals (plus **Cancel**). After you confirm, a progress window appears while the update runs (about a minute). Jackalope backs up `.jackalope` (leaving out the browser profile folders `desktop-workbench` and `chat-profiles`) and replaced files, never writes inside `.jackalope`, and restores the previous version automatically if anything fails.
   - **Updating from v0.4.0 (or manual ZIP update):** v0.4.0 does not include the one-click updater, so v0.4.0 users update to the latest version by hand (close Jackalope, back up `.jackalope`, extract the new ZIP over the same folder and replace files) or reinstall cleanly.
@@ -460,7 +481,7 @@ All shortcuts can be rebound in **Settings → Keybindings** (with conflict dete
 
 `Jackalope.Desktop.exe` is currently unsigned. On first launch, Windows Defender SmartScreen may show *"Windows protected your PC"*.
 
-1. Verify the ZIP's SHA-256 checksum against the GitHub Releases page (`Get-FileHash jackalope-v0.5.1-win-x64.zip -Algorithm SHA256`).
+1. Verify the ZIP's SHA-256 checksum against the GitHub Releases page (`Get-FileHash jackalope-v0.6.0-win-x64.zip -Algorithm SHA256`).
 2. In the SmartScreen prompt, click **More info** → **Run anyway**.
 
 ### Console window flashes at launch
@@ -641,6 +662,8 @@ Every window is built from draggable, linkable panes. Eleven pane kinds are avai
 Jackalope ships **7 starter layouts** (`flow-state`, `solo`, `crew`, `review-desk`, `face-off`, `think-tank`, `focus`). Right-click any pane header and open **Layouts** to **Save Layout**, **Load Layout**, **Reset to flow-state**, or **Clear all panes**, and press `Ctrl+Z` / `Ctrl+Y` to undo or redo up to 20 layout changes.
 
 ### Themes (15 dark and light presets)
+**Selecting and editing in terminals:** drag to select and press **Ctrl+C** to copy. In an agent terminal, **Ctrl+A** selects what you have typed; Backspace removes it and typing replaces it. Where an agent uses the mouse itself, hold **Alt** while clicking to reach it. **Attach files…** in the right-click menu adds files up to 5 MB. **Settings → Appearance → Terminal Text Colors** changes the colors used for your text, replies, code and output, skill calls and tool calls.
+
 Open **Settings → Appearance** to choose from **15 contrast-checked themes** (12 dark: **Default Dark**, **Green CRT Theme**, **High Contrast**, **Midnight**, **Herdr-inspired**, **Synthwave**, **Cyberpunk Neon**, **Nord**, **Dracula**, **Tokyo Night**, **High Desert**, **Observatory**; 3 light: **Field Notebook**, **Daylight**, **Risograph**). Every preset is tested for readable text, control edges, and distinct attention/error colors; light themes also adapt terminals, window icons, and native controls.
 
 ### Per-agent alert sounds and photosensitivity-safe flashes

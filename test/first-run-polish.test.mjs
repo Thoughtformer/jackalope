@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
-import { loadAgentCatalog, onboardAgent, probeAgentSignInStatus } from '../src/onboard.mjs';
+import { loadAgentCatalog, probeAgentSignInStatus } from '../src/onboard.mjs';
 import {
   DEFAULT_CHROMA,
   DEFAULT_THEME,

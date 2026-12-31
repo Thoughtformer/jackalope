@@ -40,5 +40,15 @@ test('live browser: a terminal pane draws a picture sent to it', { skip: process
     for (let at = 0; at < pixels.length; at += 4) if (pixels[at + 1] > 200 && pixels[at] < 40 && pixels[at + 3] > 200) return true;
     return false;
   })`, 'picture drawn', 30000);
+  // 24-bit color reaches the screen, and dragging selects even while a program is using the mouse.
+  await type('cls; Write-Host "$([char]27)[?1000h$([char]27)[?1006h$([char]27)[38;2;255;100;0mTRUECOLOR$([char]27)[0m"');
+  await key('Enter');
+  const span = '[...document.querySelectorAll(".xterm-rows span")].find((s) => s.textContent.startsWith("TRUECOLOR") && getComputedStyle(s).color === "rgb(255, 100, 0)")';
+  await wait(`Boolean(${span})`, '24-bit color', 30000);
+  const [x, y] = await evaluate(`(() => { const box = ${span}.getBoundingClientRect(); return [box.left + 2, box.top + box.height / 2]; })()`);
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 60, y, button: 'left', buttons: 1 });
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 60, y, button: 'left', clickCount: 1 });
+  await wait('[...document.querySelectorAll(".xterm-selection div")].some((part) => part.getBoundingClientRect().width > 20)', 'selection drawn');
   assert.deepEqual(browser.errors, []);
 });

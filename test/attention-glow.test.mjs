@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { paneNeedsAttentionGlow } from '../public/pane-terminal-detect.mjs';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';

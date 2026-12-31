@@ -7,6 +7,8 @@ import { join, sep } from 'node:path';
 const COMPONENT = `function InlineImage({ file }: { file: FileRef }) {
   const { ctl } = useApp()
   const [source, setSource] = useState<string>()
+  const [size, setSize] = useState({ width: 56, height: 18 })
+  const picture = useRef<any>(null)
   useEffect(() => {
     let live = true
     // Opening a chat must not pull large files; those wait for the Download line.
@@ -19,7 +21,10 @@ const COMPONENT = `function InlineImage({ file }: { file: FileRef }) {
     return () => { live = false }
   }, [file.path])
   // A picture that cannot be read leaves no empty space.
-  return source ? <image source={source} fit="fit" width={56} height={18} onError={() => setSource(undefined)} /> : null
+  return source ? <image ref={picture} source={source} fit="fit" width={size.width} height={size.height}
+    // The space shrinks to the picture's own shape, so none is left empty beside or below it.
+    onLoad={(image) => setSize(picture.current.getFittedSize(56, 18, undefined, image.width, image.height))}
+    onError={() => setSource(undefined)} /> : null
 }
 
 `;
@@ -44,7 +49,9 @@ export function patchTranscript(source) {
   const end = text.indexOf(CHIP_END, start);
   if (end < 0) return null;
   const chip = text.slice(start + CHIP_START.length, end);
-  return `${text.slice(0, start)}          <box key={f.path} flexDirection="column">
+  // A picture gets a framed section of its own, apart from the text. Other files look as before.
+  return `${text.slice(0, start)}          <box key={f.path} flexDirection="column" alignSelf="flex-start"
+            {...(kind === "image" ? { border: true, borderStyle: "rounded" as const, borderColor: theme.divider, paddingX: 1, marginBottom: 1 } : {})}>
           {kind === "image" ? <InlineImage file={f} /> : null}
           <box flexDirection="row" gap={1} onMouseDown={() => ctl.download(f.path, f.byte_len)}>
 ${chip}          </box>

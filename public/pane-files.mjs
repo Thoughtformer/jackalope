@@ -263,7 +263,7 @@ export function createWorkbenchUi({ $, button, item, post, tell, showEditor }) {
     const id = rangeId;
     const destination = target === 'terminal' ? '' : folder;
     for (const f of [...selected]) {
-      if (f.size > 1024 * 1024) throw new Error('Uploads are limited to 1 MiB per file');
+      if (f.size > 5 * 1024 * 1024) throw new Error('Uploads are limited to 5 MiB per file');
       const baseName = f.name || `paste-${Date.now()}-clipboard.bin`;
       const data = await fileBytes(f);
       let saved;

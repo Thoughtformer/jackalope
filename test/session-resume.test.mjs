@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, openSync, closeSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, openSync, closeSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -173,7 +173,7 @@ test('Finding 6 + claude/grok assign & resume: conversationId without resumeConv
     try {
       const claude1 = await wb.handle('tool.terminalStart', { agent: 'claude' });
       const claude2 = await wb.handle('tool.terminalStart', { agent: 'claude' });
-      const grok1 = await wb.handle('tool.terminalStart', { agent: 'grok' });
+      await wb.handle('tool.terminalStart', { agent: 'grok' });
       assert.notEqual(claude1.conversation.id, claude2.conversation.id);
 
       await wb.handle('tool.terminalStop', { id: claude1.id });
@@ -823,6 +823,17 @@ test('headless Edge UI: 1 stopped terminal + 1 empty pane + 3 agents replaces em
         tabs: document.querySelectorAll('#workbench-panes .group-tab').length,
       })`);
       assert.deepEqual(shape, { empty: 0, splits: 1, groups: 2, terminals: 3, tabs: 2 });
+
+      // Closing an agent's pane leaves it on offer, without a restart.
+      await evaluate(`document.querySelector('#workbench-panes .workbench-pane[data-kind=terminal]:not([hidden])').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 200 }))`);
+      await evaluate(`Array.from(document.querySelectorAll('.pane-menu button')).find((b) => b.textContent === 'Close pane').click()`);
+      await wait('document.querySelectorAll("#workbench-panes .workbench-pane[data-kind=terminal]").length === 2', 'one pane closed');
+      await evaluate(`document.querySelector('.sidebar-row[aria-current=true]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:100,clientY:200}))`);
+      await wait(`[...document.querySelectorAll('button')].some(b=>/^Reopen (?!recent)/.test(b.textContent)&&!b.hidden)`, 'closed agent offered again');
+      await evaluate(`document.body.click()`);
+      await wait('document.getElementById("resume-all-agents")?.hidden === false', 'Resume all offers the closed agent');
+      await evaluate(`document.getElementById('resume-all-agents').click()`);
+      await wait('document.querySelectorAll("#workbench-panes .workbench-pane[data-kind=terminal]").length === 3', 'Resume all reopened the closed agent');
       assert.deepEqual(browser.errors, []);
       for (const t of list) await post('tool.terminalStop', { id: t.id, rangeId });
     } finally {

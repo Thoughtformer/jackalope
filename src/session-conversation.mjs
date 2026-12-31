@@ -5,7 +5,8 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { isValidConversationId } from './agent-registry.mjs';
-import { verifyCodexLockOwner } from './codex-lock.mjs';
+import { listProcessParents, pidInTree, verifyCodexLockOwner } from './codex-lock.mjs';
+import { windows } from './workbench-common.mjs';
 import { pidAlive } from './pid-alive.mjs';
 
 function workspaceMatches(workspaceUris, projectRoot) {
@@ -99,4 +100,27 @@ export function resolveRecordConversation({ agent, projectRoot, shellPid, home =
     }
   } catch { return null; } finally { try { db?.close(); } catch {} }
   return matches.length === 1 ? matches[0] : null;
+}
+
+// Claude Code notes each running session in ~/.claude/sessions/<pid>.json. A pane whose conversation
+// Jackalope did not choose itself (a reattached terminal, or `claude` typed by hand) is matched to it.
+export function resolveClaudeConversation({ projectRoot, shellPid, home = homedir(), parents } = {}) {
+  if (!projectRoot || !Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
+  const directory = join(home, '.claude', 'sessions');
+  const here = resolve(projectRoot).toLowerCase();
+  const candidates = [];
+  try {
+    for (const name of readdirSync(directory)) {
+      if (!name.endsWith('.json')) continue;
+      try {
+        const record = JSON.parse(readFileSync(join(directory, name), 'utf8'));
+        if (isValidConversationId(record.sessionId) && typeof record.cwd === 'string' && resolve(record.cwd).toLowerCase() === here) candidates.push(record);
+      } catch {}
+    }
+    if (!candidates.length) return null;
+    const table = parents ?? (windows ? listProcessParents() : null);
+    if (!table) return null;
+    const matches = candidates.filter((record) => table.has(record.pid) && pidInTree(record.pid, shellPid, table));
+    return matches.length === 1 ? matches[0].sessionId : null;
+  } catch { return null; }
 }

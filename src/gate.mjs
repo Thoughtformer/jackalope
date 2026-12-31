@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -1238,29 +1238,6 @@ function canonicalReviewAgent(raw) {
   if (!key) return '';
   if (Object.hasOwn(TERMINAL_AGENT_ALIASES, key)) return TERMINAL_AGENT_ALIASES[key];
   return normalizeAgentId(key);
-}
-
-function hcExecutable(env = process.env) {
-  if (process.platform === 'win32' && env?.LOCALAPPDATA) {
-    const installed = join(env.LOCALAPPDATA, 'Programs', 'herdr-core', 'hc.exe');
-    if (existsSync(installed)) return installed;
-  }
-  return process.platform === 'win32' ? 'hc.exe' : 'hc';
-}
-
-function defaultRunHcSync(argv, env = process.env) {
-  const childEnv = { ...env };
-  delete childEnv.HC_TERMINAL_ID;
-  delete childEnv.JACKALOPE_API_TOKEN;
-  const res = spawnSync(hcExecutable(env), argv, {
-    encoding: 'utf8',
-    timeout: 5000,
-    maxBuffer: 512000,
-    windowsHide: true,
-    env: childEnv,
-  });
-  if (res.error || res.status !== 0) return null;
-  return res.stdout ?? '';
 }
 
 function resolveTerminalAgent(terminal) {

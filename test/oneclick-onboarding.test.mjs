@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
 import { loadAllocation } from '../src/allocation-config.mjs';
-import { loadAgentCatalog } from '../src/onboard.mjs';
+import '../src/onboard.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
 const CLAUDE_HELP = `

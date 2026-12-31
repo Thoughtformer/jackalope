@@ -120,12 +120,6 @@ function createAgentOnboardingUi({ post, tell, showView, onAgentsChanged, onOpen
     }
   }
 
-  function rulesSentence(delivery) {
-    if (delivery === 'file') return 'Reads your project rules from its own managed rules file.';
-    if (delivery === 'prompt') return 'Jackalope reminds this agent to follow your project rules on every task.';
-    return 'Reads your project rules automatically.';
-  }
-
   function phaseStatusLabel(status) {
     switch (status) {
       case 'running': return 'In progress';

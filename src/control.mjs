@@ -1,46 +1,44 @@
 import { createControlRuntime } from "./control-runtime.mjs";
 import { createOnboardRun } from "./control-onboard-run.mjs";
-import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { constants, existsSync, mkdirSync, realpathSync, statSync, writeFileSync, readdirSync, readFileSync, rmSync, lstatSync, cpSync, copyFileSync, openSync, fstatSync, closeSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import 'node:child_process';
+import 'node:crypto';
+import 'node:fs';
+import 'node:os';
+import {  join } from 'node:path';
+import 'node:url';
+import 'node:util';
 import { DatabaseSync } from 'node:sqlite';
-import { checkWorktreeOwnership, snapshotWorktree, commitWorkspaceFiles, createJobWorktree, getGitCapability, hasOwnRepository, normalizeAllowedPaths, recheckGitCapability, requireGitAvailable } from './git-workspace.mjs';
-import { getGitInstallPlan, installGitWithWinget } from './git-install.mjs';
+import {  getGitCapability } from './git-workspace.mjs';
+import './git-install.mjs';
 import { isHeadlessActive, loadTrustedRegistry } from './agent-registry.mjs';
-import { launch, resolveProviderCommand } from './providers.mjs';
+import './providers.mjs';
 import { createRaceManager } from './race.mjs';
-import { isOrchestrationEnabled, loadProjectProfile } from './project-profile.mjs';
-import { pidAlive } from './pid-alive.mjs';
-import { AGENT_SKILL_DIRS, detectedSkillAgents, normalizeSkillAgent } from './skill-detect.mjs';
+import './project-profile.mjs';
+import './pid-alive.mjs';
+import './skill-detect.mjs';
 export { detectedSkillAgents } from './skill-detect.mjs';
-import { redactSecrets } from './guards.mjs';
-import { buildTimeline, summarizeTimeline } from './ledger-timeline.mjs';
-import { learnStats } from './learning.mjs';
-import { assertThemeFile } from './theme-file.mjs';
+import './guards.mjs';
+import './ledger-timeline.mjs';
+import './learning.mjs';
+import './theme-file.mjs';
 import { adviseModel, estimateBurnRatePctPerHour } from './model-advice.mjs';
-import { dispatchBlock, mergeGuard, readGuard, startsInLastHour } from './run-guard.mjs';
-import { runVerifyCommand } from './verify.mjs';
-import { prelaunchCheck } from './mux/kit.mjs';
-import { canWrite, listConfigBackups, loadAllocation, restoreConfigBackup, saveAllocationRoutes, updateAgentAllocation } from './allocation-config.mjs';
-import { disableAgent, isPrerequisiteAvailable, loadAgentCatalog, onboardAgent, probeAgentSignInStatus, redactAndCap } from './onboard.mjs';
-import { writeInstallLog } from './install-log.mjs';
-import { parseRoutingToml } from './mux/router.mjs';
-import { buildRoutingExplanation, usageHeadroom, currentUsage, explainRouteChoice, initialPreferences, providerUsageBlocked, resolveTaskRoute, routeJob, isKnownTask, taskLabelFor, taskLabels, taskRoutes, ROUTING_MODES, usageBlocked, workflows } from './workflows.mjs';
+import './run-guard.mjs';
+import './verify.mjs';
+import './mux/kit.mjs';
+import {  loadAllocation } from './allocation-config.mjs';
+import './onboard.mjs';
+import './install-log.mjs';
+import './mux/router.mjs';
+import {  usageHeadroom, currentUsage, providerUsageBlocked, taskLabels, taskRoutes } from './workflows.mjs';
 import { seedStarterTemplates } from './starter-templates.mjs';
-import { computeWorkflowRequirements, formatRequirementsPrompt } from './workflow-requirements.mjs';
-import { appendActivity } from './activity-record.mjs';
-import { writeThemedIcon } from './themed-icon.mjs';
+import './workflow-requirements.mjs';
+import './activity-record.mjs';
+import './themed-icon.mjs';
 import {
   CLAUDE_FOREIGN_STATUSLINE_MSG,
   CLAUDE_LOCAL_USAGE_NOTE,
   CLAUDE_MANUAL_USAGE_HINT,
   CLAUDE_STATUSLINE_WAITING_HINT,
-  disableClaudeStatusLine,
-  enableClaudeStatusLine,
   inspectClaudeStatusLine,
   isClaudeProviderId,
   readClaudeLocalUsage,
@@ -51,7 +49,7 @@ import { handleSkills } from './control-skills.mjs';
 import { handleMisc } from "./control-misc.mjs";
 import { handleAgents } from './control-agents.mjs';
 
-import { settled, terminal, timestamp, makeError, execute, baselineScript, isBuiltInNativeManifest, isManifestVerified, matchCatalogManifest, hasDisabledManifest, text, redact, localPath, initialState, usageView, CATALOG, CONTROL_SCHEMA_VERSION } from "./control-helpers.mjs";
+import {  terminal, timestamp, makeError, execute, baselineScript, isBuiltInNativeManifest, isManifestVerified, matchCatalogManifest, hasDisabledManifest, text, redact, localPath, initialState, usageView, CATALOG, CONTROL_SCHEMA_VERSION } from "./control-helpers.mjs";
 export { CONTROL_SCHEMA_VERSION } from "./control-helpers.mjs";
 
 const SIGN_IN_DEBOUNCE_MS = 15_000;
@@ -84,7 +82,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
     detectedLabels = agentRegistry.labels;
   }
 
-  const { onboardingRuns, getActiveInstallLock, getActiveConnectLock, listActiveOnboardingLocks, detectBinaryVersion, startOnboardingRun, agentCapabilities } = createOnboardRun({ browserPreference: () => state().preferences.chatBrowser, adapters, clock, stateDirectory, openSignInTerminal, reloadAgentsAndAllocation, refresh, get closing() { return closing; }, get discoveredProviders() { return discoveredProviders; }, get agentRegistry() { return agentRegistry; } });
+  const { onboardingRuns, listActiveOnboardingLocks, detectBinaryVersion, startOnboardingRun, agentCapabilities } = createOnboardRun({ browserPreference: () => state().preferences.chatBrowser, adapters, clock, stateDirectory, openSignInTerminal, reloadAgentsAndAllocation, refresh, get closing() { return closing; }, get discoveredProviders() { return discoveredProviders; }, get agentRegistry() { return agentRegistry; } });
 
   const raceManager = createRaceManager({
     root,
@@ -170,7 +168,7 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
   const workflowsFolder = (current = state()) => current.preferences.workflowsFolder || join(stateDirectory, 'workflows');
   seedStarterTemplates({ stateDirectory, rolesFolder, workflowsFolder: workflowsFolder() });
 
-  const { markdownFiles, readMarkdown, skillDescription, skillDetails, slug, oneLine, saveMarkdown, roleTarget, mutate, findJob, findNote, record, transition, addNote, newJob, checkpoint, addAttempt, observe, ready, swarmDirective, promptFor, dispatch, pump, recover, slash, skillLibrary, validateSkill, copySkill } = createControlRuntime({ db, write, state, root, stateDirectory, base, adapters, clock, prelaunch, jobLimitMs, active, rolesFolder, localSkillsFolder, workflowsFolder, raceManager, agentCapabilities, handle: (...args) => handle(...args), get allocation() { return allocation; }, get providers() { return providers; }, get closing() { return closing; } });
+  const { markdownFiles, readMarkdown, skillDetails, slug, oneLine, saveMarkdown, roleTarget, mutate, findJob, findNote, record, transition, addNote, newJob, checkpoint, addAttempt, observe, dispatch, pump, recover, slash, skillLibrary, validateSkill, copySkill } = createControlRuntime({ db, write, state, root, stateDirectory, base, adapters, clock, prelaunch, jobLimitMs, active, rolesFolder, localSkillsFolder, workflowsFolder, raceManager, agentCapabilities, handle: (...args) => handle(...args), get allocation() { return allocation; }, get providers() { return providers; }, get closing() { return closing; } });
 
   mutate((current) => {
     for (const skill of current.skills) {

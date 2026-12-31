@@ -24,13 +24,11 @@ import {
   measureGitDiff,
   parseBenchmarkArgs,
   runBenchmark,
-  runPreflight,
   spawnWithTimeout,
   writeBenchmarkTaskFile,
 } from '../scripts/benchmark/run.mjs';
 import {
   anonymizeOutputText,
-  buildJudgePrompt,
   parseJudgeResponse,
   parseScoreArgs,
   prepareBlindScoringPacket,
@@ -38,7 +36,6 @@ import {
 } from '../scripts/benchmark/score.mjs';
 import {
   aggregateBenchmarkResults,
-  applyRatingsInPlace,
   buildProposedAllocationToml,
   computeRating,
   generateBenchmarkReport,

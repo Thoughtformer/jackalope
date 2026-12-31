@@ -22,5 +22,7 @@ test('a dot pane and muse.ai are listed under their own names', () => {
   const labels = { codex: 'Codex', 'muse-cli': 'muse.ai' };
   assert.equal(shownAgentName({ agent: 'codex', dotName: 'Clever' }, labels), 'Clever');
   assert.equal(shownAgentName({ agent: 'codex', dotName: null }, labels), 'Codex');
-  assert.equal(shownAgentName({ agent: 'muse-cli', museName: 'Wren' }, labels), 'muse.ai (Wren)');
+  assert.equal(shownAgentName({ agent: 'muse-cli', museName: 'Wren' }, labels), 'Wren');
+  assert.equal(shownAgentName({ agent: 'muse-cli' }, labels, 'muse-cli', { muse: 'Wren' }), 'Wren');
+  assert.equal(shownAgentName({ agent: 'muse-cli' }, labels), 'muse.ai');
 });

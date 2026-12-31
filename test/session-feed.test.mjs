@@ -222,9 +222,9 @@ test('review 1.1: caches by size and mtime (including sqlite -wal), caps to newe
     assert.equal(first[199].title, 'Completed step 259');
     assert.equal(first, second, 'unchanged file returns cached bullets without re-parsing');
     for (const b of first) {
-      assert.equal('at' in b, false, 'unused timestamp field is not sent');
+      assert.equal(b.at, '2026-12-29T10:00:00Z', 'the record time is sent for the summary to show');
       assert.equal('output' in b, false, 'unused duplicate output field is not sent');
-      assert.deepEqual(Object.keys(b).sort(), ['anchor', 'detail', 'id', 'kind', 'state', 'title']);
+      assert.deepEqual(Object.keys(b).sort(), ['anchor', 'at', 'detail', 'id', 'kind', 'state', 'title']);
     }
 
     appendFileSync(claudeFile, JSON.stringify({

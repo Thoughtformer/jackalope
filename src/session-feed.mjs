@@ -658,9 +658,55 @@ function grokBelongsToWorkspace(db, workspace) {
   return paths.some((file) => pathInside(file, workspace));
 }
 
-function makeFeedBuilder(workspace) {
+const TEST_OUTCOME_RE = /(\d+ (?:passed|failed)(?:, \d+ (?:passed|failed))?)$/;
+const SHIPPED_RE = /\bgit (?:commit|push|tag|merge)\b|\bgh (?:pr|release) (?:create|merge)\b/;
+
+// One request at a time: what was asked, what changed, how the tests went, what failed, what came of it.
+function highlightTurn(turn) {
+  const steps = turn.filter((e) => e.kind !== 'prompt' && e.kind !== 'message');
+  const files = (e) => e._baseDetail.split('\n').map((f) => f.split(/[\\/]/).pop());
+  const edits = steps.filter((e) => e.kind === 'edit' && e.state !== 'failed' && e.state !== 'running');
+  const tests = steps.filter((e) => TEST_OUTCOME_RE.test(e.title));
+  const shipped = steps.filter((e) => e.kind === 'command' && SHIPPED_RE.test(e._baseDetail ?? ''));
+  const failed = steps.filter((e) => e.state === 'failed' && e.kind !== 'read' && !tests.includes(e));
+  const line = (from, id, title, detail, state) => ({ id: `${id}-${from.id}`, kind: 'terminal', title: title.slice(0, 140), detail: detail.slice(0, 500), anchor: from.anchor, state, at: from.at });
+  const out = turn.filter((e) => e.kind === 'prompt');
+  if (edits.length) {
+    const names = [...new Set(edits.flatMap(files))];
+    out.push(line(edits.at(-1), 'changed', `Changed: ${names.slice(0, 4).join(', ')}${names.length > 4 ? ` (+${names.length - 4} more)` : ''}`, names.join('\n'), 'done'));
+  }
+  // The latest run of each test command: every one still failing, and always the last one.
+  const latest = [...new Map(tests.map((e) => [e._baseDetail, e])).values()];
+  const broken = (e) => e.state === 'failed' || /\b[1-9]\d* failed/.test(e.title);
+  for (const test of latest.filter((e) => broken(e) || e === tests.at(-1))) {
+    const count = TEST_OUTCOME_RE.exec(test.title)[1];
+    const note = test.state === 'failed' && !/\b[1-9]\d* failed/.test(count) ? ' (command failed)' : '';
+    out.push(line(test, 'tests', `Tests: ${count}${note}`, test.detail, broken(test) ? 'failed' : 'done'));
+  }
+  out.push(...shipped);
+  if (failed.length) out.push(line(failed.at(-1), 'failed', `${failed.length} step${failed.length > 1 ? 's' : ''} failed`, failed.map((e) => e.title).join('\n'), 'failed'));
+  const result = turn.findLast((e) => e.kind === 'message');
+  if (result) out.push(result);
+  const running = turn.findLast((e) => e.state === 'running' && e.kind !== 'prompt');
+  if (running && !out.includes(running)) out.push(running);
+  return out;
+}
+
+function highlightEntries(entries) {
+  const turns = [[]];
+  for (const entry of entries) {
+    if (entry.kind === 'prompt') turns.push([]);
+    turns.at(-1).push(entry);
+  }
+  return turns.flatMap(highlightTurn);
+}
+
+function makeFeedBuilder(workspace, view) {
   /** @type {Array<any>} */
   const entries = [];
+  // Time of the record being read; each entry it adds is stamped with it.
+  let at;
+  const push = (item) => entries.push(at ? Object.assign(item, { at }) : item);
 
   function addPrompt(text, id, state) {
     const cleaned = cleanUserPrompt(text);
@@ -675,7 +721,7 @@ function makeFeedBuilder(workspace) {
       anchor: line.slice(0, 120),
       state: state ?? null,
     };
-    entries.push(item);
+    push(item);
     return item;
   }
 
@@ -692,7 +738,7 @@ function makeFeedBuilder(workspace) {
       anchor: line.slice(0, 120),
       state,
     };
-    entries.push(item);
+    push(item);
     return item;
   }
 
@@ -714,7 +760,7 @@ function makeFeedBuilder(workspace) {
       _rawArgs: rawArgs,
       _baseDetail: desc.baseDetail,
     };
-    entries.push(item);
+    push(item);
     return item;
   }
 
@@ -760,7 +806,7 @@ function makeFeedBuilder(workspace) {
       anchor: singleLineText(trimmed).slice(0, 120),
       state,
     };
-    entries.push(item);
+    push(item);
     return item;
   }
 
@@ -771,7 +817,7 @@ function makeFeedBuilder(workspace) {
         item.title = desc.title;
       }
     }
-    return entries.slice(-MAX_BULLETS).map((item) => {
+    return (view === 'highlights' ? highlightEntries(entries) : entries).slice(-MAX_BULLETS).map((item) => {
       /** @type {Record<string, any>} */
       const out = {
         id: item.id,
@@ -781,11 +827,12 @@ function makeFeedBuilder(workspace) {
         anchor: item.anchor,
       };
       if (item.state) out.state = item.state;
+      if (item.at) out.at = item.at;
       return out;
     });
   }
 
-  return { entries, addPrompt, addMessage, addToolCall, completeStep, addOrphanResult, finalize };
+  return { entries, addPrompt, addMessage, addToolCall, completeStep, addOrphanResult, finalize, stamp: (time) => { at = time; } };
 }
 
 function grokSessionFeed(file, { conversationId, workspace, builder }) {
@@ -900,7 +947,7 @@ function grokSessionFeed(file, { conversationId, workspace, builder }) {
 /**
  * Read a bounded, cached tail (newest 200 bullets) of the specified agent's own session record.
  */
-export function sessionFeed(agent, conversationId, { home = homedir(), workspace, recordFile } = {}) {
+export function sessionFeed(agent, conversationId, { home = homedir(), workspace, recordFile, view } = {}) {
   if (agent === 'aider') {
     if (!workspace) return [];
     const file = join(workspace, '.aider.chat.history.md');
@@ -909,7 +956,7 @@ export function sessionFeed(agent, conversationId, { home = homedir(), workspace
     const key = `aider\0${file}`;
     const hit = feedResultCache.get(key);
     if (hit?.sig === sig) return hit.bullets;
-    const builder = makeFeedBuilder(workspace);
+    const builder = makeFeedBuilder(workspace, view);
     const sections = readTail(file).split(/^#### /m);
     for (const [i, section] of sections.entries()) {
       if (!i) continue;
@@ -934,13 +981,13 @@ export function sessionFeed(agent, conversationId, { home = homedir(), workspace
   if (!sig) return [];
 
   const workspaceKey = workspace ? resolve(workspace) : '';
-  const cacheKey = `${agent}\0${file}\0${workspaceKey}`;
+  const cacheKey = `${agent}\0${file}\0${workspaceKey}\0${view ?? ''}`;
   const hit = feedResultCache.get(cacheKey);
   if (hit && hit.sig === sig) {
     return hit.bullets;
   }
 
-  const builder = makeFeedBuilder(workspace);
+  const builder = makeFeedBuilder(workspace, view);
   if (agent === 'muse' || agent === 'gemini' || agent === 'gemini-cli') {
     if (agent === 'muse') {
       let prompt;
@@ -987,12 +1034,17 @@ export function sessionFeed(agent, conversationId, { home = homedir(), workspace
   let openPrompt = null;
 
   for (const [index, record] of records.entries()) {
+    builder.stamp(record.timestamp ?? record.created_at);
     const isLastRecord = index === records.length - 1;
     const id = record.uuid ?? record.id ?? index;
     if (agent === 'claude') {
       if (record.isMeta === true) continue;
       const msg = record.message ?? {};
-      if (record.type === 'user') {
+      const queued = record.type === 'attachment' && record.attachment?.type === 'queued_command' && record.attachment.commandMode === 'prompt';
+      if (queued) {
+        // Sent while the agent was busy; still one of the person's requests.
+        builder.addPrompt(textOf(record.attachment.prompt), id, 'done');
+      } else if (record.type === 'user') {
         const blocks = Array.isArray(msg.content) ? msg.content : null;
         const toolResults = blocks ? blocks.filter((x) => x?.type === 'tool_result') : [];
         for (const tr of toolResults) {

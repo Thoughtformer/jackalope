@@ -4,27 +4,23 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
-### Fixed
-- A display error in one terminal no longer stops updates in every pane.
-- Terminal pictures now come from the selected project, skip protected and linked files, and download with their original international filenames.
-- Reopening a Dot now works without a saved coding session. Team briefings skip Dots and terminals waiting for an answer.
-- Projects using the same pane layout now keep their own conversations when saved or closed.
-- Scrolling back no longer makes old prompts look current. Idle panes do less work, and percent signs in picture names no longer interrupt terminal updates.
-- muse.ai now shows how much of its weekly limit is used and when it resets, the same figure as its Settings page.
-- Muse Code now has its current and weekly usage read from `muse usage` once you have signed in with `muse login`.
-- **New session** on a Grok pane now clears the context meter right away, instead of showing the old percentage until Grok's next reply.
-- Installing muse.ai on Windows now also installs Bun, which its full-screen app needs. Installers also no longer fail with "Expand-Archive ... could not be loaded" when Jackalope was started from PowerShell 7.
-- The Grok Build context meter can now start on Windows. Grok could not run the old command and showed "ctx not reported".
-- The app no longer freezes while **Summary** is open on an Antigravity pane. It was re-checking every saved Antigravity conversation for the project each second.
-- muse.ai **Connect** no longer requires Firefox. It uses the browser selected in Settings, or your system default. Chrome, Edge, Brave and similar browsers open a separate sign-in window that Jackalope closes once your login is copied.
-- Muse Connect now retries the browser login, lets you cancel setup, and keeps Firefox open while you sign in.
-- Installing Muse Code or muse.ai no longer fails with “agent already exists.” Setup also no longer treats Muse Code as signed in when it is not.
-- Terminal glow now follows the host when an agent is waiting for you, stays through redraws until you click or type or the agent works again, and no longer lights up for a red context meter or a stray "(y/n)". After you answer, that same question stays quiet until a new one appears; wrapped MODEL CHANGE prompts still light up.
-- **Needs you** now shows only while an agent is really waiting for your answer. It used to stay lit after you had answered, until that agent started working again.
-- **Reopen recent agents** now fills the panes you already have instead of adding more. Each agent goes back to its own pane and picks up its saved conversation; new tabs are added only when there are not enough panes.
+## [0.6.0] - 2026-12-30
+
+**Updating:** Settings → About & Updates → Update now. **New install or reinstall:** [step-by-step guide](https://github.com/Thoughtformer/jackalope/blob/main/docs/INSTALL.md).
+
+Highlights: a **Summary** view for every agent that shows what was asked, changed and tested, Muse and Dot support, a simpler first run, a context window meter, and a clearer Tasks screen.
 
 ### Added
-- The agent list and pane headers show your dot's name instead of "Codex" in a Codex dot pane, and muse.ai shows your agent's name, for example "muse.ai (Wren)".
+
+- A one-page install guide (`docs/INSTALL.md`) for first install, update, reinstall and starting over.
+- **Ctrl+A** in an agent terminal selects what you have typed. Press Backspace or Delete to remove it, or type to replace it.
+- Terminal text is colored by who wrote it: your text, agent replies, code and command output, skill calls and tool calls. The colors follow your theme, and **Settings → Appearance → Terminal Text Colors** changes any of them.
+- **Attach files…** in a terminal's right-click menu adds pictures, sounds or other files and types their names into the input box. The size limit rose from 1 MB to 5 MB.
+- Dragging the mouse selects text in every terminal, including agents that use the mouse, and **Ctrl+C** copies the selection. To click something inside an agent's own screen, hold **Alt**. The mouse wheel works as before.
+- **Summary** now opens in **Highlights**: your requests, the files changed, test results, failures and what came of it, with times. **Show all** lists every step.
+- **Meta Muse** (muse.ai) and **OpenAI Dot** can be added as web chats, so you use their own pages inside Jackalope while their terminal panes connect them to your other agents.
+- Team instructions and the guide now say how an Orchestrator talks with muse.ai and reads its chat. Muster the team again to add this to an existing project.
+- The agent list and pane headers show your dot's name instead of "Codex" in a Codex dot pane, and a muse.ai pane shows your agent's name too, for example "Wren".
 - muse.ai's full-screen app now takes its colors from your Jackalope theme. A theme change applies the next time you start it.
 - **Reopen recent** and the Resume button bring a Codex dot pane back as your dot, and open the dot chat for you.
 - muse.ai now opens in its full-screen app when Jackalope launches it, instead of the plain line-by-line chat.
@@ -37,8 +33,8 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - **Live | Summary** now covers open-weight models and every supported harness: **Ollama** and **LM Studio** local models (through Codex), **Muse Code** (attached when both workspace and live process match), **Gemini CLI**, and **Aider** summarize their local session records (saying plainly if a record is unreadable); **muse.ai** (`muse-cli chat`) summarizes conversation turns locally from the pane (`Name: ...`, `Muse: ...`, and `Muse is thinking...` as `running`) without polling Meta's servers; and custom CLI agents show a cleaned-up pane summary that drops prompts, borders, and spinners.
 - **Live | Summary** toggle on every running agent terminal (including agents started by hand in a plain shell, tabs, splits, and zoomed panes): **Summary** shows a live-updating plain list of one-line bullets in plain English with a dot in each agent's colour, marks in-progress steps as `running` and updates them to done or `failed` in place when session logs report it, preserves scroll position while scrolled up, keeps the bottom rows of the same live terminal open underneath for typing and prompts, expands detail and highlights matching terminal text on click, and jumps to that spot in **Live** via right-click **Go to in session**.
 - Terminal sessions can provide a summary of prompts, actions, and messages from supported agent records, including Grok Build. An Antigravity pane is tied to a conversation only when both the workspace and a live process match.
-- **Connect** for Muse Code and muse.ai (first run and add-agent): one click installs if needed, walks you through sign-in, and opens the pane. muse.ai is unofficial and copies the Firefox login from https://muse.ai/; Muse Code uses `muse login`. Jackalope never types or stores your password.
-- **Muse Code** (`muse`) and **muse.ai** (`muse-cli chat`) can now run in terminal panes, join a project team, and receive messages from other agents through `hc`. You can add both on first run and in setup: Muse Code uses Meta’s installer; muse.ai installs pinned PyPI `muse-cli` 0.3.39 (needs Python) and copies an unofficial Firefox login from muse.ai.
+- **Connect** for Muse Code and muse.ai (first run and add-agent): one click installs if needed, walks you through sign-in, and opens the pane. muse.ai is unofficial: you sign in at https://muse.ai/ in your own browser (Chrome, Edge, Brave, Firefox and similar) and Jackalope copies that login for `muse-cli`; if one browser cannot be used it tries another, and you can cancel setup. Muse Code uses `muse login`. Jackalope never types or stores your password.
+- **Muse Code** (`muse`) and **muse.ai** (`muse-cli chat`) can now run in terminal panes, join a project team, and receive messages from other agents through `hc`. You can add both on first run and in setup: Muse Code uses Meta’s installer; muse.ai installs pinned PyPI `muse-cli` 0.3.39 (needs Python) and copies your muse.ai login as above.
 - A **Quad** starter layout: four panes in a two-by-two grid, for watching four agents at once. You can pick it on first run or from Load Layout.
 - First run is now four full-screen questions (project, agents, web chats, layout). When you finish, the workbench is already set up. The longer wizard is still in Settings.
 - If you skip setup, a one-line card offers the next step: open an agent, or finish setup. Nothing runs by itself.
@@ -55,6 +51,9 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - Extra workflow skills: scout, toe-the-line (resume every connected agent), and a short memory of what helped or hurt orchestration.
 
 ### Changed
+
+- Pictures in Muse now sit in their own framed section, sized to the picture, with the file name and Download line underneath.
+- **Reopen recent** now offers an agent after you close its pane, not only after a restart. A closed Codex Dot can be brought back the same way.
 - The Tasks screen lists every task and result, grouped by what needs you, what is in progress, and the day it finished. It updates when a result arrives. Audits and reviews show their report there. The old Skills section on that screen is gone.
 - Tasks that are accepted or ready but rest on thin proof say so in the row, for example **Accepted, 2 weak points**, and list those points when you open the task. Acceptance rules are unchanged.
 - Old task records from before sealing are labelled **made before sealing**, not tampered. You can **Archive old record** by hand. Records older than a week are archived automatically, at most once a day per project, and the screen says how many. A record whose seal does not check out is never archived.
@@ -66,6 +65,38 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 - If files change while tests are running, Tasks says the files changed, not that the tests failed.
 
 ### Fixed
+
+- Terminals now show full color, so agent logos, highlighted selections and bold or faded text appear as intended.
+- Right-click menus and their submenus now open in front of web chats instead of sliding behind them.
+- Clicking a web link that an agent shows in its terminal now opens it in your default browser. Before, nothing happened.
+- A link opened from a web chat (**Ctrl+click**) now comes up on screen as a full browser window, instead of staying minimized out of sight. It opens in that chat’s own browser profile.
+- Zooming a pane (**Alt+Z**) now hides the web chats in the other panes instead of leaving their windows on top. They return when you unzoom.
+- **Summary** for a Claude pane that was reattached or started by hand now reads Claude's own record instead of copying the screen.
+- **Summary** for a Codex dot and for muse.ai shows one line per message with its time. Other screen-based summaries keep wrapped sentences together and leave out status bars.
+- Resizing the app or dragging a divider beside web chats no longer makes them flash or stutter. The chat page takes its new size when you let go.
+- Resizing the window by dragging its edges is much smoother.
+- While Jackalope is minimized it stops drawing itself and its web chats, which saves processing power. Agents, terminals and messages keep running.
+- Chat panes can be tabbed: drag one onto the middle of another chat or terminal pane.
+- **Resume all** now brings back every recent agent in the Range, the same ones **Reopen recent** offers, not only those with a saved conversation. One agent that fails to start no longer stops the rest.
+- Adding a chat from a pane's **+** no longer also puts a second copy of its tab in your first chat pane. Copies already there are cleared when the window reloads.
+- Dismissing the "Workspace is closing" notice now keeps it away while the app closes.
+- Claude Code panes no longer fill with stray picture pieces and rows of boxes. Restart the agent in an open pane to pick this up.
+- Pictures in Muse now stay inside their frame and no longer leave stripes behind when you scroll.
+- A display error in one terminal no longer stops updates in every pane.
+- Terminal pictures now come from the selected project, skip protected and linked files, and download with their original international filenames.
+- Reopening a Dot now works without a saved coding session. Team briefings skip Dots and terminals waiting for an answer.
+- Projects using the same pane layout now keep their own conversations when saved or closed.
+- Scrolling back no longer makes old prompts look current. Idle panes do less work, and percent signs in picture names no longer interrupt terminal updates.
+- muse.ai now shows how much of its weekly limit is used and when it resets, the same figure as its Settings page.
+- Muse Code now has its current and weekly usage read from `muse usage` once you have signed in with `muse login`.
+- **New session** on a Grok pane now clears the context meter right away, instead of showing the old percentage until Grok's next reply.
+- Installing muse.ai on Windows now also installs Bun, which its full-screen app needs. Installers also no longer fail with "Expand-Archive ... could not be loaded" when Jackalope was started from PowerShell 7.
+- The Grok Build context meter can now start on Windows. Grok could not run the old command and showed "ctx not reported".
+- The app no longer freezes while **Summary** is open on an Antigravity pane. It was re-checking every saved Antigravity conversation for the project each second.
+- Installing Muse Code or muse.ai no longer fails with “agent already exists.” Setup also no longer treats Muse Code as signed in when it is not.
+- Terminal glow now follows the host when an agent is waiting for you, stays through redraws until you click or type or the agent works again, and no longer lights up for a red context meter or a stray "(y/n)". After you answer, that same question stays quiet until a new one appears; wrapped MODEL CHANGE prompts still light up.
+- **Needs you** now shows only while an agent is really waiting for your answer. It used to stay lit after you had answered, until that agent started working again.
+- **Reopen recent agents** now fills the panes you already have instead of adding more. Each agent goes back to its own pane and picks up its saved conversation; new tabs are added only when there are not enough panes.
 - After you compact or clear a window, the context meter drops the old number and shows **ctx reset** until the next reply.
 - After Codex **New session** (`/new`), the context meter and Resume follow the new conversation, not the old one.
 - Alt+Z zooms a terminal instead of blanking the workbench, and the zoom stays when the layout redraws.

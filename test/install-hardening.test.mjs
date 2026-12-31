@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -71,7 +71,7 @@ test('every npm install in the shipped agent catalog is pinned to an exact versi
 });
 
 test('sign-in refuses unsafe login arguments from a custom agent and ignores a repeat click', async () => {
-  const { readFileSync, mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { readFileSync, mkdtempSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { createControl } = await import('../src/control.mjs');

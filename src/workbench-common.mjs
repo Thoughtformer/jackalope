@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { resolve } from 'node:path';
+import 'node:path';
 import { promisify } from 'node:util';
 
 export const execute = promisify(execFile);
@@ -18,6 +18,8 @@ export const validId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const fileLimit = 1024 * 1024;
+// Attachments such as pictures and sounds. Sent as base64, so this must stay under the request limit.
+export const uploadLimit = 5 * 1024 * 1024;
 
 export const outputLimit = 320000;
 

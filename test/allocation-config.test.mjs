@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,7 @@ import { generateRoutes, loadAllocation } from '../src/allocation-config.mjs';
 import { initialPreferences, routeJob, taskRoutes } from '../src/workflows.mjs';
 import { createControl } from '../src/control.mjs';
 import { openStore } from '../src/store.mjs';
-import { rm } from 'node:fs/promises';
+import 'node:fs/promises';
 import { taskLabelFor } from '../src/workflows.mjs';
 import { canWrite } from '../src/allocation-config.mjs';
 import { readFileSync } from 'node:fs';
