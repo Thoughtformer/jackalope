@@ -89,7 +89,7 @@ test('server starts with empty PATH (missing git, gh, hc, npm), serves Welcome, 
         const indexRes = await fetch(`${runtime.origin}/`);
         assert.equal(indexRes.status, 200);
         const indexHtml = await indexRes.text();
-        assert.ok(indexHtml.includes('first-run-dialog'));
+        assert.ok(indexHtml.includes('welcome-dialog'));
 
         const welcomeRes = await fetch(`${runtime.origin}/api/docs/welcome`, {
           headers: { 'x-jackalope-token': runtime.token },

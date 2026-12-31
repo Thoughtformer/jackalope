@@ -14,7 +14,7 @@ import { profileVersion } from './project-team.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
 import { windows, validId, fault } from './workbench-common.mjs';
 import { scoped } from './scoped-path.mjs';
-import { sessionLog, terminalState, refreshHostStatus, findAdoptableTerminal, startHerdrTerminal, adoptHerdrTerminal, sanitizedEnv, startPipeTerminal } from './terminal-backends.mjs';
+import { sessionLog, terminalState, refreshHostStatus, findAdoptableTerminal, startHerdrTerminal, adoptHerdrTerminal, sanitizedEnv, startPipeTerminal, powerShellExecutable } from './terminal-backends.mjs';
 
 export function createTerminalActions(context) {
   const { validateTerminalSize, agentRegistry, rangeRoot, stateDirectory, getProjectSettings, sessions, listCapturedConversationIds, buildAgentLaunchLine, appRoot, cliNodePath, cliShimBaseDir, startTerminal, persistConversationsToSavedLayout, isClosing, prepareTeamFiles, sendRoleToSession, pendingTerminals, item, resolveSessionConversation, redactExportedScrollback, keyBytes } = context;
@@ -158,7 +158,7 @@ export function createTerminalActions(context) {
       delete terminalEnv.NoDefaultCurrentDirectoryInExePath; // protects the app itself, not the user's own shell
       const currentPath = baseEnv[Object.keys(baseEnv).find((k) => k.toLowerCase() === 'path') ?? 'PATH'] ?? '';
       const posixShell = process.env.SHELL && isAbsolute(process.env.SHELL) && existsSync(process.env.SHELL) ? process.env.SHELL : '/bin/sh';
-      const shell = windows ? 'pwsh.exe' : posixShell;
+      const shell = windows ? powerShellExecutable({ appRoot }) : posixShell;
       const args = windows ? ['-NoLogo', '-NoProfile'] : [];
       const interactiveArgs = windows
         ? [...args, '-NoExit', '-Command', powershellTerminalBootstrap(shim.shimDir, { basePath: currentPath, disablePredictions: predictions === false, museTuiDir: museImageTui() })]
@@ -172,7 +172,10 @@ export function createTerminalActions(context) {
         const session = startTerminal
           ? await startTerminal({ cwd: folder.path, shell, args: interactiveArgs, env: terminalEnv, shimDir: shim.shimDir, log, cols, rows, terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode })
           : await startHerdrTerminal(folder.path, herdrShell, herdrArgs, log, cols, rows, { terminalName: resolvedName, agentId: manifest?.id, approvalMode: effectiveMode, dot: isDot }).catch(() =>
-            startPipeTerminal(folder.path, shell, args, log, terminalEnv));
+            startPipeTerminal(folder.path, shell, args, log, terminalEnv).catch((error) => {
+            if (windows && error.code === 'ENOENT') throw fault(409, 'PowerShell 7 is needed to start a shell. Install it with: winget install Microsoft.PowerShell, then restart Jackalope.');
+            throw error;
+          }));
         if (resolvedName && session.transport === 'herdr') resolvedName = session.name;
         const id = randomUUID();
         sessions.set(id, Object.assign(session, {
@@ -253,7 +256,7 @@ export function createTerminalActions(context) {
         const approvalMode = session.labels?.jk_mode === 'auto' ? 'auto' : 'ask';
         const id = randomUUID();
         sessions.set(id, Object.assign(session, {
-          id, rangeId, projectRoot: root, path: '', shell: record.argv?.[0] ?? (windows ? 'pwsh.exe' : '/bin/sh'),
+          id, rangeId, projectRoot: root, path: '', shell: record.argv?.[0] ?? (windows ? powerShellExecutable({ appRoot }) : '/bin/sh'),
           dot: session.labels?.jk_dot === '1' || dot === true,
           agent, terminalName: undefined, approvalMode, contextAgent: CONTEXT_AGENTS.has(manifest?.binary) && agent ? manifest.binary : undefined, lastInputAt: 0, profileVersion: profileVersion(root),
         }));

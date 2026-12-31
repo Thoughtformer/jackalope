@@ -2,7 +2,10 @@ param(
     [string]$OutputDir = '',
     [string]$NodeRuntimeConfig = '',
     [string]$NodeArchivePath = '',
-    [string]$NodeCacheDir = ''
+    [string]$NodeCacheDir = '',
+    [string]$PowerShellRuntimeConfig = '',
+    [string]$PowerShellArchivePath = '',
+    [string]$PowerShellCacheDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -88,6 +91,12 @@ if ($tempBuildDir -and (Test-Path -LiteralPath $tempBuildDir)) {
 $resolvedNodeConfig = if ($NodeRuntimeConfig) { $NodeRuntimeConfig } else { Join-Path $PSScriptRoot 'node-runtime.json' }
 $nodeArchive = Get-NodeRuntimeArchive -ConfigPath $resolvedNodeConfig -CacheDir $NodeCacheDir -LocalArchivePath $NodeArchivePath
 Expand-NodeRuntime -ArchivePath $nodeArchive -DestinationDir (Join-Path $stage 'runtime\node')
+
+# Bundle Microsoft's pinned portable PowerShell and its notices.
+. (Join-Path $PSScriptRoot 'powershell-runtime-verify.ps1')
+$resolvedPowerShellConfig = if ($PowerShellRuntimeConfig) { $PowerShellRuntimeConfig } else { Join-Path $PSScriptRoot 'powershell-runtime.json' }
+$powerShellArchive = Get-PowerShellRuntimeArchive -ConfigPath $resolvedPowerShellConfig -CacheDir $PowerShellCacheDir -LocalArchivePath $PowerShellArchivePath
+Expand-PowerShellRuntime -ArchivePath $powerShellArchive -DestinationDir (Join-Path $stage 'runtime\pwsh')
 
 $stagePrefix = [IO.Path]::GetFullPath($stage).TrimEnd('\') + '\'
 $files = @(Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object {

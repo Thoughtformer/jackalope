@@ -194,7 +194,7 @@ test('live browser: range sliders, usage bars, and <meter> bars update across pr
     await cdp('Page.navigate', { url: runtime.bootstrapUrl });
 
     await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench mounted');
-    await evaluate('if (document.getElementById("first-run-dialog")?.open) document.getElementById("first-run-skip")?.click()');
+    await evaluate('if (document.getElementById("guided-setup-dialog")?.open) document.querySelector(".guided-setup-skip")?.click()');
 
     // Mount a <meter> diagnostic row inside the Usage panel so <meter> full/mid/low states are also rendered & pixel-verified live.
     await evaluate(`(() => {

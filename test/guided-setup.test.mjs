@@ -8,10 +8,12 @@ import {
   TOTAL_STEPS,
   WIZARD_COPY,
   applyWizardPlan,
+  buildRemainingSetupItems,
   buildReviewChecklist,
   createInitialWizardState,
   findBannedJargon,
   normalizeHelperOption,
+  readySelectedHelpers,
   suggestRoleAssignments,
   suggestRoutingFromRoles,
 } from '../public/guided-setup-logic.mjs';
@@ -63,6 +65,44 @@ test('static check: zero banned jargon words appear in wizard copy and checklist
     assert.deepEqual(hits, [], `Banned jargon [${hits.join(', ')}] found in: "${text}"`);
   }
   assert.deepEqual(BANNED_WIZARD_JARGON, ['cli', 'mux', 'manifest', 'probe', 'allocation', 'registry']);
+});
+
+test('ticking Dot on the helpers plan opens a Codex pane with the Dot option', async () => {
+  const state = createInitialWizardState({ helpers: [{ id: 'codex', label: 'Codex', state: 'ready' }] });
+  state.selectedDot = true;
+  const review = buildReviewChecklist(state);
+  assert.ok(review.some((line) => /Codex pane with the Dot option/i.test(line)));
+  const opened = [];
+  await applyWizardPlan(state, {
+    async openAgents(agents) { opened.push(...agents); },
+    async addChatProfile() {},
+    async saveRouting() {},
+    async saveTheme() {},
+    async installSkill() {},
+  });
+  assert.deepEqual(opened, [{ id: 'codex-dot', approvalMode: 'ask' }]);
+});
+
+test('Muse and muse.ai are never pre-ticked; roles use ready helpers; remaining lists sign-in', () => {
+  const state = createInitialWizardState({
+    helpers: [
+      { id: 'claude', label: 'Claude Code', state: 'ready' },
+      { id: 'codex', label: 'Codex', state: 'installed' },
+      { id: 'muse', label: 'Muse Code', state: 'ready', shipped: true },
+      { id: 'muse-cli', label: 'muse.ai', state: 'ready', shipped: true },
+    ],
+  });
+  assert.deepEqual(state.selectedHelpers.sort(), ['claude', 'codex']);
+  assert.equal(state.selectedHelpers.includes('muse'), false);
+  assert.equal(state.selectedDot, false);
+  state.selectedHelpers = ['claude', 'codex'];
+  assert.deepEqual(readySelectedHelpers(state), ['claude']);
+  const remaining = buildRemainingSetupItems(state);
+  assert.ok(remaining.some((line) => /Sign in to: Codex/.test(line)));
+  state.showHcStep = true;
+  state.hcAvailable = false;
+  const withHc = buildRemainingSetupItems(state);
+  assert.ok(withHc.some((line) => /herdr-core/.test(line)));
 });
 
 test('Welcome dialog HTML has both buttons and Settings has Run setup again', async () => {
@@ -236,22 +276,17 @@ test('Guided setup modal opens from Welcome, navigates Back/Next at 900px, traps
       const { cdp, evaluate, wait } = browser;
       await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 760, deviceScaleFactor: 1, mobile: false });
       await cdp('Page.navigate', { url: runtime.bootstrapUrl });
-      await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome opened');
-
-      // Click "I'm new - help me set up"
-      await evaluate('document.getElementById("first-run-skip")?.click()');
-      await evaluate('document.getElementById("welcome-guided-setup").click()');
       await wait('document.getElementById("guided-setup-dialog")?.open === true', 'guided setup opened');
 
       const step1 = await evaluate('({ progress: document.querySelector(".guided-setup-progress-text")?.textContent, title: document.getElementById("guided-setup-title")?.textContent })');
-      assert.equal(step1.progress, 'Step 1 of 11');
-      assert.equal(step1.title, 'Which AI helpers will you use?');
+      assert.equal(step1.progress, 'Step 1 of 12');
+      assert.equal(step1.title, 'What are you working on?');
 
       // Next -> Step 2, Back -> Step 1
       await evaluate('document.querySelector(".guided-setup-foot .primary").click()');
-      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 2 of 11"', 'step 2');
+      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 2 of 12"', 'step 2');
       await evaluate('document.querySelector(".guided-setup-foot button:not(.primary)").click()');
-      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 1 of 11"', 'back to step 1');
+      await wait('document.querySelector(".guided-setup-progress-text")?.textContent === "Step 1 of 12"', 'back to step 1');
 
       // Verify no horizontal overflow at 900px
       const fits = await evaluate('document.getElementById("guided-setup-dialog").getBoundingClientRect().width <= 900');

@@ -81,12 +81,14 @@ export function createAppSetup({
     async loadHelpers() {
       const [catalogRes, listRes] = await Promise.all([
         post('agents.catalog').catch(() => ({ entries: [] })),
-        post('agents.list').catch(() => ({ entries: [] })),
+        post('agents.list').catch(() => ({ agents: [] })),
       ]);
+      // The install catalog and the agent registry name some agents differently; the catalog wins.
       const byId = new Map();
-      for (const entry of [...(listRes?.entries ?? []), ...(catalogRes?.entries ?? [])]) {
+      for (const entry of [...(listRes?.agents ?? []), ...(catalogRes?.entries ?? [])]) {
         if (!entry?.id) continue;
-        byId.set(entry.id, { ...(byId.get(entry.id) ?? {}), ...entry });
+        const key = { 'claude-code': 'claude', antigravity: 'agy', 'gemini-cli': 'gemini' }[entry.id] ?? entry.id;
+        byId.set(key, { ...(byId.get(key) ?? {}), ...entry });
       }
       return [...byId.values()];
     },

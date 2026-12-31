@@ -31,9 +31,9 @@ async function withApp(fn) {
     await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url: runtime.bootstrapUrl });
     await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
-    await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome');
-    await evaluate('document.getElementById("first-run-skip").click()');
-    await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
+    await wait('document.getElementById("guided-setup-dialog")?.open === true', 'welcome');
+    await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
+    await wait('!document.getElementById("guided-setup-dialog")?.open', 'welcome closed');
     return await fn({ browser, cdp, evaluate, wait });
   } finally {
     if (browser) await browser.close();
@@ -98,9 +98,9 @@ test('Activity dialog info button toggles popover, shows exact text, closes on E
     await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url: runtime.bootstrapUrl });
     await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
-    await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome');
-    await evaluate('document.getElementById("first-run-skip").click()');
-    await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
+    await wait('document.getElementById("guided-setup-dialog")?.open === true', 'welcome');
+    await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
+    await wait('!document.getElementById("guided-setup-dialog")?.open', 'welcome closed');
 
     await wait('Boolean(document.querySelector("#range-list .sidebar-row"))', 'range row');
     await evaluate(`(() => {

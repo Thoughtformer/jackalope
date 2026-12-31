@@ -26,8 +26,8 @@ test('live browser: a terminal pane draws a picture sent to it', { skip: (proces
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false });
   await cdp('Page.navigate', { url: runtime.bootstrapUrl });
   await wait('Boolean(document.querySelector(".workbench-pane[data-kind=terminal] .xterm"))', 'terminal', 30000);
-  await wait('document.getElementById("first-run-dialog")?.open === true', 'first run opened');
-  await evaluate('document.getElementById("first-run-skip").click()');
+  await wait('document.getElementById("guided-setup-dialog")?.open === true', 'first run opened');
+  await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
   await wait('/PS [A-Z]:/.test(document.querySelector(".workbench-pane[data-kind=terminal] .xterm-rows")?.textContent ?? "")', 'shell prompt', 30000);
   await clickElement('.workbench-pane[data-kind=terminal] .xterm');
   // The shell takes a moment to accept input after its prompt shows.

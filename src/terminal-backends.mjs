@@ -2,11 +2,38 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { fileURLToPath } from 'node:url';
 import { CoreStream, kind } from './core-stream.mjs';
 import { pidAlive } from './pid-alive.mjs';
 import { execute, windows, TERMINAL_NAME, outputLimit, fault } from './workbench-common.mjs';
+
+const appDirectory = fileURLToPath(new URL('../', import.meta.url));
+const bundledPowerShellDir = join(appDirectory, 'runtime', 'pwsh');
+
+// Other server actions also start pwsh by name. Append the portable runtime so an
+// installed PowerShell remains first and the server's children inherit the fallback.
+if (windows && existsSync(join(bundledPowerShellDir, 'pwsh.exe'))) {
+  const key = Object.keys(process.env).find((name) => name.toLowerCase() === 'path') ?? 'PATH';
+  const entries = String(process.env[key] ?? '').split(';').filter(Boolean);
+  if (!entries.some((entry) => entry.replace(/^"|"$/g, '').toLowerCase() === bundledPowerShellDir.toLowerCase())) {
+    process.env[key] = [...entries, bundledPowerShellDir].join(';');
+  }
+}
+
+// Herdr's daemon may have a different PATH, so pass it a resolved executable.
+export function powerShellExecutable({ env = process.env, appRoot = appDirectory } = {}) {
+  const key = Object.keys(env).find((name) => name.toLowerCase() === 'path') ?? 'PATH';
+  for (const entry of String(env[key] ?? '').split(';')) {
+    const directory = entry.trim().replace(/^"|"$/g, '');
+    if (!directory || !isAbsolute(directory)) continue;
+    const candidate = join(directory, 'pwsh.exe');
+    if (existsSync(candidate)) return candidate;
+  }
+  const bundled = join(appRoot, 'runtime', 'pwsh', 'pwsh.exe');
+  return existsSync(bundled) ? bundled : 'pwsh.exe';
+}
 
 export const TERMINAL_ESCAPE_SEQ = /(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c|(?=\x1b)|$)|(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[\s\S]*?(?:\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[\s\S]?|[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f]/g;
 
@@ -17,7 +44,7 @@ export function stripTerminalEscapes(text) {
 
 export function shellIdentity(pid) {
   if (!windows || !Number.isSafeInteger(pid) || pid <= 0) return Promise.resolve(null);
-  return execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+  return execute(powerShellExecutable(), ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
     "(Get-Process -Id " + pid + " -ErrorAction Stop).StartTime.ToUniversalTime().Ticks.ToString()"],
     { timeout: 1500, windowsHide: true })
     .then(({ stdout }) => /^\d+$/.test(stdout.trim()) ? { pid, ticks: stdout.trim() } : null)
@@ -27,7 +54,7 @@ export function shellIdentity(pid) {
 export async function killOwnedPid(identity) {
   if (!identity) return;
   const { pid, ticks } = identity;
-  await execute('pwsh.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+  await execute(powerShellExecutable(), ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
     "$shellProcess = Get-Process -Id " + pid + " -ErrorAction SilentlyContinue; " +
     "if ($shellProcess -and $shellProcess.StartTime.ToUniversalTime().Ticks -eq " + ticks + ") { Stop-Process -Id " + pid + " -Force -ErrorAction SilentlyContinue }"],
     { timeout: 1500, windowsHide: true });
@@ -92,7 +119,7 @@ export function parseHostStatus(record) {
   return { state, kind: typeof raw.kind === 'string' ? raw.kind : null };
 }
 
-const HOST_STATUS_TTL_MS = 1000;
+const HOST_STATUS_TTL_MS = 500;
 
 /** Cached `hc get` status.state for herdr sessions. Refresh is throttled. */
 export function refreshHostStatus(session, { call = callHerdr, now = Date.now() } = {}) {

@@ -308,6 +308,7 @@ test('Skills step: 0 agents shows plain note and no Yes/No, 1 agent shows list, 
       assert.ok(btn, `Expected button "${text}"`);
       btn.click();
     };
+    clickButton('Next'); // project -> helpers
     clickButton('Next'); // -> chats
     clickButton('No');
     clickButton('Next'); // -> workflows
@@ -562,6 +563,7 @@ test('Antigravity connect step: never renders browser-wait, uses terminal-pane c
       btn.click();
     };
     // Step through to Review & click "Set it up"
+    clickButton('Next'); // project -> helpers
     clickButton('Next'); // chats
     clickButton('No');
     clickButton('Next'); // workflows
@@ -619,4 +621,88 @@ test('Progress bar height fits sprite and CSS defines stepped mascot animation +
   assert.equal(at0.leftPx, 0);
   assert.equal(at100.leftPx, 240 - PROGRESS_MASCOT_SIZE_PX);
   assert.equal(indet.mode, 'indeterminate');
+});
+
+test('Helpers step: muse.ai Connect is shown without starting, and cancel aborts', async () => {
+  const env = installStubDom();
+  try {
+    let connects = 0;
+    let signal;
+    const wizard = createGuidedSetup({
+      loadHelpers: async () => [{ id: 'muse-cli', label: 'muse.ai', state: 'installed', autoInstall: true }],
+      loadSkills: async () => [],
+      getKeybindings: () => ({}),
+      getCurrentThemeId: () => DEFAULT_THEME_ID,
+      previewTheme: () => {},
+      saveTheme: async () => {},
+      addChatProfile: async () => {},
+      saveRouting: async () => {},
+      installSkill: async () => {},
+      onOpenProject: () => {},
+      connectHelper: (_helper, opts) => {
+        connects += 1;
+        signal = opts.signal;
+        return new Promise((resolve) => {
+          signal.addEventListener('abort', () => resolve({ ok: false }), { once: true });
+        });
+      },
+    });
+    await wizard.open();
+    const dlg = env.doc.getElementById('guided-setup-dialog');
+    const findBtn = (text) => dlg.querySelectorAll('button').find((b) => b.textContent === text);
+    findBtn('Next').click();
+    assert.ok(findBtn('Connect'));
+    assert.ok(env.doc.getElementById('guided-setup-dot'));
+    assert.equal(connects, 0);
+    findBtn('Connect').click();
+    await flushMicrotasks();
+    assert.equal(connects, 1);
+    findBtn('Cancel connection').click();
+    assert.equal(signal.aborted, true);
+    wizard.close();
+  } finally {
+    env.restore();
+  }
+});
+
+test('herdr-core step is skippable and offers download plus Check again', async () => {
+  const env = installStubDom();
+  try {
+    let opened = 0;
+    let checks = 0;
+    const wizard = createGuidedSetup({
+      loadHelpers: async () => [],
+      loadSkills: async () => [],
+      loadHcStatus: async () => ({ available: false }),
+      recheckHc: async () => {
+        checks += 1;
+        return { available: false };
+      },
+      openHcUpdates: () => { opened += 1; },
+      getKeybindings: () => ({}),
+      getCurrentThemeId: () => DEFAULT_THEME_ID,
+      previewTheme: () => {},
+      saveTheme: async () => {},
+      addChatProfile: async () => {},
+      saveRouting: async () => {},
+      installSkill: async () => {},
+      onOpenProject: () => {},
+    });
+    await wizard.open();
+    const dlg = env.doc.getElementById('guided-setup-dialog');
+    const findBtn = (text) => dlg.querySelectorAll('button').find((b) => b.textContent === text);
+    findBtn('Next').click();
+    assert.ok(dlg.textContent.includes('cannot talk to each other'));
+    assert.ok(dlg.textContent.includes('shells are limited'));
+    findBtn('Open download page').click();
+    assert.equal(opened, 1);
+    findBtn('Check again').click();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(checks, 1);
+    findBtn('Next').click();
+    assert.ok(dlg.textContent.includes('Which AI helpers will you use?'));
+    wizard.close();
+  } finally {
+    env.restore();
+  }
 });

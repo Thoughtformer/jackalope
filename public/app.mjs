@@ -10,7 +10,7 @@ import { createKeybindingsController } from './keybindings.mjs';
 import { createThemeEditor } from './theme-editor.mjs';
 import { createAlertController, providerAlertAgentId } from './alerts.mjs';
 import { createInfoPopover, workflowRequirementsDialog } from './agent-dialogs.mjs';
-import { createFirstRun, showSkippedNextStep } from './first-run.mjs';
+import { showSkippedNextStep } from './first-run.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
 import { NO_AGENT_DETECTED_NOTE } from './guided-setup-logic.mjs';
 import { measureChromeRects } from './window-chrome.mjs';
@@ -960,7 +960,7 @@ const {
   state,
   workbenchPanes,
   native,
-  firstRun: { open: () => firstRun.open() },
+  firstRun: { open: () => guidedSetup.open() },
   offerNextStep: () => offerNextStep(),
 });
 
@@ -1592,6 +1592,49 @@ document.body.append(agentOnboarding.consentDialog);
 $('view-library')?.prepend(agentOnboarding.firstRunBanner);
 document.body.append(alertBanner);
 showView('workbench');
+
+const { rememberWelcomeChoice, dismissWelcome, setupActions } = createAppSetup({
+  post,
+  tell,
+  $,
+  workbenchPanes,
+  getSkillLibrary: () => skillLibrary,
+  refreshSkillLibrary,
+  showView,
+  keybindingsController,
+  themeEditor,
+  muxChatAction,
+  getAboutInfo,
+  loadAboutInfo,
+  openDocDialog,
+  copyPlainText,
+  getDocVersion,
+});
+const offerNextStep = () => showSkippedNextStep({
+  loadHelpers: setupActions.loadHelpers,
+  hasAgent: () => workbenchPanes.getOpenAgentTerminals().length > 0,
+  openAgents: (agents) => workbenchPanes.openAgentTabs(agents, { waitReady: false }),
+  reopen: () => guidedSetup.open(),
+});
+const guidedSetup = createGuidedSetup({
+  ...setupActions,
+  canPickFolder: Boolean(native),
+  openFolder: () => workbenchPanes.openFolder(),
+  newProject: () => workbenchPanes.newProject(),
+  startHistory: () => post('tool.initVersionHistory', { rangeId: workbenchPanes.activeRangeId() }),
+  loadHcStatus: () => post('tool.herdrVersion', {}).then((res) => ({ available: Boolean(res?.version) })).catch(() => ({ available: false })),
+  recheckHc: () => post('tool.herdrVersion', {}).then((res) => ({ available: Boolean(res?.version) })).catch(() => ({ available: false })),
+  openHcUpdates: () => {
+    if (native) native.postMessage({ action: 'core.openUpdates' });
+    else window.open('https://github.com/herdrdev/herdr-core/releases/latest', '_blank', 'noopener,noreferrer');
+  },
+  openAgents: (agents) => workbenchPanes.openAgentTabs(agents, { waitReady: false }),
+  onComplete: (status) => {
+    setupActions.onComplete(status);
+    if (status === 'skipped') void offerNextStep();
+  },
+});
+
 refresh();
 agentOnboarding.refresh();
 post('provider.refresh').then(() => refresh()).catch((error) => tell(error.message, true));
@@ -1678,55 +1721,6 @@ if (window.chrome?.webview) {
     scheduleChromeSync();
   });
 }
-
-const { rememberWelcomeChoice, dismissWelcome, setupActions } = createAppSetup({
-  post,
-  tell,
-  $,
-  workbenchPanes,
-  getSkillLibrary: () => skillLibrary,
-  refreshSkillLibrary,
-  showView,
-  keybindingsController,
-  themeEditor,
-  muxChatAction,
-  getAboutInfo,
-  loadAboutInfo,
-  openDocDialog,
-  copyPlainText,
-  getDocVersion,
-});
-const guidedSetup = createGuidedSetup(setupActions);
-async function agentChoices() {
-  const [listRes, catalogRes] = await Promise.all([
-    post('agents.list').catch(() => ({ agents: [] })),
-    post('agents.catalog').catch(() => ({ entries: [] })),
-  ]);
-  return [...(listRes?.agents ?? []), ...(catalogRes?.entries ?? [])];
-}
-const offerNextStep = () => showSkippedNextStep({
-  loadHelpers: agentChoices,
-  hasAgent: () => workbenchPanes.getOpenAgentTerminals().length > 0,
-  openAgents: (agents) => workbenchPanes.openAgentTabs(agents, { waitReady: false }),
-  reopen: () => firstRun.open(),
-});
-const firstRun = createFirstRun({
-  ...setupActions,
-  loadHelpers: agentChoices,
-  onComplete: (status) => {
-    setupActions.onComplete(status);
-    if (status === 'skipped') void offerNextStep();
-  },
-  canPickFolder: Boolean(native),
-  openFolder: () => workbenchPanes.openFolder(),
-  newProject: () => workbenchPanes.newProject(),
-  startHistory: () => post('tool.initVersionHistory', { rangeId: workbenchPanes.activeRangeId() }),
-  useLayout: (name) => { showView('workbench'); return workbenchPanes.useStarterLayout(name); },
-  addWorkflow: (readyAgents) => post('tool.projectSetupRun', {
-    rangeId: workbenchPanes.activeRangeId(), consent: true, createStarterProfile: true, readyAgents,
-  }),
-  openAgents: (agents) => workbenchPanes.openAgentTabs(agents, { waitReady: false }),
-});
 
 $('welcome-start')?.addEventListener('click', () => dismissWelcome('skipped'));
 $('welcome-guided-setup')?.addEventListener('click', () => {

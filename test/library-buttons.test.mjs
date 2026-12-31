@@ -61,9 +61,9 @@ test('Library buttons and inline inputs/selects have equal computed 28px heights
     await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
     await cdp('Page.navigate', { url: runtime.bootstrapUrl });
     await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
-    await wait('document.getElementById("first-run-dialog")?.open === true', 'welcome');
-    await evaluate('document.getElementById("first-run-skip").click()');
-    await wait('document.getElementById("first-run-dialog")?.open === false', 'welcome closed');
+    await wait('document.getElementById("guided-setup-dialog")?.open === true', 'welcome');
+    await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip")?.click()');
+    await wait('!document.getElementById("guided-setup-dialog")?.open', 'welcome closed');
     await evaluate('document.querySelector("button[data-view=library]").click()');
     await wait('!document.getElementById("view-library").hidden', 'library visible');
 

@@ -17,7 +17,6 @@ import { buildAgentLaunchLine, createWorkbench } from '../src/workbench.mjs';
 import { detectCommandAgentHint, resolvePaneAgent } from '../public/pane-terminal-detect.mjs';
 import { hasPermissionBypassFlag } from '../public/paste-guard.mjs';
 import { normalizeHelperOption } from '../public/guided-setup-logic.mjs';
-import { createFirstRun } from '../public/first-run.mjs';
 
 async function withTempDir(prefix, fn) {
   const dir = mkdtempSync(join(resolve(tmpdir()), prefix));
@@ -143,6 +142,8 @@ test('shipped catalog: Muse Code official installer, pinned PyPI muse-cli, unoff
 
   const firstRun = readFileSync(new URL('../public/first-run.mjs', import.meta.url), 'utf8');
   assert.match(firstRun, /const AGENTS = \['claude', 'codex', 'agy', 'grok', 'muse', 'muse-cli'\]/);
+  const wizard = readFileSync(new URL('../public/guided-setup.mjs', import.meta.url), 'utf8');
+  assert.match(wizard, /helper\.id === 'muse' \|\| helper\.id === 'muse-cli'/);
   assert.equal(normalizeHelperOption({ id: 'muse-cli', label: 'muse.ai', shipped: true, autoInstall: true }).catalogId, 'muse-cli');
   assert.equal(normalizeHelperOption({ id: 'muse-cli', label: 'muse.ai' }).description.includes('Unofficial'), true);
 });
@@ -408,35 +409,6 @@ test('command/banner detection, permission-bypass flags, project team, and cloud
   });
 });
 
-function fakeFirstRun(overrides = {}) {
-  class Node {
-    constructor(tag) { this.tagName = tag; this.children = []; this.handlers = {}; this.dataset = {}; this.textContent = ''; this.open = false; }
-    append(...nodes) { this.children.push(...nodes); }
-    replaceChildren(...nodes) { this.children = nodes; }
-    setAttribute() {}
-    addEventListener(type, fn) { this.handlers[type] = fn; }
-    click() { this.handlers.click?.(); }
-    showModal() { this.open = true; }
-    close() { this.open = false; }
-    focus() {}
-  }
-  const dialog = new Node('dialog');
-  const original = globalThis.document;
-  globalThis.document = { getElementById: () => dialog, createElement: tag => new Node(tag) };
-  const deps = { loadHelpers: async () => [{ id: 'muse-cli', label: 'muse.ai', state: 'installed', autoInstall: false }],
-    startHistory: async () => {}, onComplete() {}, openAgents: async () => {}, ...overrides };
-  const ui = createFirstRun(deps);
-  const find = (text, node = dialog) => node.textContent === text ? node : node.children.map(child => find(text, child)).find(Boolean);
-  return { ui, dialog, find, restore() { globalThis.document = original; } };
-}
-
-async function firstRunAgentStep(fixture) {
-  fixture.ui.open();
-  await new Promise(resolve => setImmediate(resolve));
-  fixture.find('Use this folder').click();
-  await new Promise(resolve => setImmediate(resolve));
-}
-
 test('fake Connect: browser opener is separate from the timed CLI launcher', async () => {
   await withTempDir('jk-muse-open-', async dir => {
     const old = process.env.MUX_HOME; process.env.MUX_HOME = dir;
@@ -484,26 +456,6 @@ test('fake Connect: confirmation cannot approve a failed Muse Code login', async
   });
   assert.equal(result.ok, false);
   assert.equal(result.phase, 'sign-in');
-});
-
-test('fake first run: installed muse.ai still exposes Connect without starting it', async () => {
-  let connects = 0;
-  const fixture = fakeFirstRun({ connectHelper: async () => { connects++; return { ok: false }; } });
-  try { await firstRunAgentStep(fixture); assert.ok(fixture.find('Connect')); assert.equal(connects, 0); }
-  finally { fixture.restore(); }
-});
-
-test('fake first run: cancel aborts an active Connect', async () => {
-  let signal;
-  const fixture = fakeFirstRun({ connectHelper: (_helper, opts) => { signal = opts.signal; return new Promise(resolve => signal.addEventListener('abort', () => resolve({ ok: false }), { once: true })); } });
-  try {
-    await firstRunAgentStep(fixture);
-    fixture.find('Connect').click();
-    await new Promise(resolve => setImmediate(resolve));
-    fixture.find('Cancel connection').click();
-    assert.equal(signal.aborted, true);
-    await new Promise(resolve => setImmediate(resolve));
-  } finally { fixture.restore(); }
 });
 
 test('fake Connect: a Chromium browser signs in through its own window, which is then closed', async () => {

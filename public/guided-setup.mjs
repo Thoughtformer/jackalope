@@ -13,7 +13,9 @@ import {
   applyWizardPlan,
   buildByHelperSummary,
   buildChoiceConfirmation,
+  buildRemainingSetupItems,
   buildReviewChecklist,
+  HC_DOWNLOAD_URL,
   SKILL_PACK_OPTIONS,
   canInstallSkillPacks,
   canShowSkillsChoice,
@@ -22,10 +24,14 @@ import {
   createInitialWizardState,
   formatFinishTitle,
   getJobSuggestionReason,
+  isOptionalOnboardHelper,
   normalizeHelperOption,
+  normalizeHelpers,
   partitionWizardSkills,
   pollUntilDetected,
+  readySelectedHelpers,
   skipGitStep,
+  skipHcStep,
   suggestRoleAssignments,
   suggestRoleLists,
 } from './guided-setup-logic.mjs';
@@ -77,6 +83,9 @@ function trapFocus(dialog, event) {
  *   installGit?: () => Promise<{ available: boolean, version?: string | null }>,
  *   installGitAuto?: (opts?: { signal?: AbortSignal, onPhase?: (phase: string) => void }) => Promise<{ ok: boolean, message?: string, details?: string }>,
  *   recheckGit?: () => Promise<{ available: boolean, version?: string | null }>,
+ *   loadHcStatus?: () => Promise<{ available: boolean, version?: string | null }>,
+ *   recheckHc?: () => Promise<{ available: boolean, version?: string | null }>,
+ *   openHcUpdates?: () => void,
  *   signInAgent?: (agent: { id: string, label: string }) => Promise<{ ok?: boolean, mode?: 'browser' | 'terminal', commandText?: string } | void>,
  *   pollAgentSignInStatuses?: () => Promise<Array<{ id: string, label?: string, installed?: boolean, found?: boolean, ready?: boolean, unsupported?: boolean, signInState?: string, signIn?: any }>>,
  *   signInPollMs?: number,
@@ -108,9 +117,14 @@ function trapFocus(dialog, event) {
  *   openGuide?: () => void,
  *   copyDetails?: (text: string) => Promise<boolean> | boolean,
  *   addChatProfile: (chat: { provider: string, label: string, tier: 'free' | 'paid', role: string }) => Promise<{ docked?: boolean } | void>,
+ *   openAgents?: (agents: Array<{ id: string, approvalMode?: string }>) => Promise<any>,
  *   saveRouting: (routes: Record<string, string[]>) => Promise<void>,
  *   installSkillPacks?: (packs: string[]) => Promise<{ ok?: boolean, unrecoverable?: boolean, message?: string, details?: string } | void>,
  *   installSkill: (skillName: string, helpers: string[]) => Promise<{ ok?: boolean, skipped?: boolean, unrecoverable?: boolean, chooseAgents?: boolean, message?: string, details?: string } | void>,
+ *   canPickFolder?: boolean,
+ *   openFolder?: () => Promise<boolean>,
+ *   newProject?: () => Promise<boolean>,
+ *   startHistory?: () => Promise<any>,
  *   onOpenProject: () => void,
  *   onComplete?: (status: 'completed' | 'skipped') => void,
  *   stepTimeoutMs?: number,
@@ -141,6 +155,9 @@ export function createGuidedSetup(deps) {
   let recheckAbort = null;
   /** @type {((event: Event) => void) | null} */
   let agentsChangedListener = null;
+  /** @type {AbortController | null} */
+  let helperActionAbort = null;
+  let helperActionNote = '';
 
   function stopSignInPollTimer() {
     if (signInPollTimer) {
@@ -181,9 +198,9 @@ export function createGuidedSetup(deps) {
       ]).then(([refreshedHelpers, refreshedSkills]) => {
         if (!state || !dialog?.isConnected || !dialog.open) return;
         if (Array.isArray(refreshedHelpers)) {
-          state.helpers = refreshedHelpers.map(normalizeHelperOption);
+          state.helpers = normalizeHelpers(refreshedHelpers);
           for (const h of state.helpers) {
-            if (h.found && !h.unsupported && !state.selectedHelpers.includes(h.id)) {
+            if (h.found && !h.unsupported && !isOptionalOnboardHelper(h.id) && !state.selectedHelpers.includes(h.id)) {
               state.selectedHelpers.push(h.id);
             }
           }
@@ -296,6 +313,11 @@ export function createGuidedSetup(deps) {
       applyAbort.abort();
       applyAbort = null;
     }
+    if (helperActionAbort) {
+      helperActionAbort.abort();
+      helperActionAbort = null;
+    }
+    helperActionNote = '';
     applying = false;
     if (status !== 'completed') revertThemePreviewIfNeeded();
     const dlg = dialog || /** @type {HTMLDialogElement | null} */ (document.getElementById('guided-setup-dialog'));
@@ -361,14 +383,66 @@ export function createGuidedSetup(deps) {
 
   function syncRoleSuggestions() {
     if (!state) return;
-    const picked = [
-      ...state.selectedHelpers,
-      ...(state.customHelperEnabled && state.customHelperCommand.trim()
-        ? [state.customHelperCommand.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-')]
-        : []),
-    ];
+    const picked = readySelectedHelpers(state);
     state.roleAssignments = suggestRoleAssignments(picked);
     state.roleLists = suggestRoleLists(picked);
+  }
+
+  /**
+   * Connect or install a helper on the first wizard step so later steps can recommend from what is actually ready.
+   * @param {ReturnType<typeof normalizeHelperOption>} helper
+   * @param {'connect' | 'install'} mode
+   */
+  async function runHelperAction(helper, mode) {
+    if (!state || helperActionAbort) return;
+    const action = mode === 'connect' ? deps.connectHelper : deps.installHelper;
+    if (typeof action !== 'function') return;
+    const controller = new AbortController();
+    helperActionAbort = controller;
+    helperActionNote = mode === 'connect'
+      ? (helper.id === 'muse-cli'
+        ? 'Connecting muse.ai (unofficial). Sign in at muse.ai in the browser window that opens; Jackalope copies that login and never types your password.'
+        : helper.id === 'muse'
+          ? `Connecting ${helper.label}… Sign in on Meta’s page. Jackalope never types your password.`
+          : `Connecting ${helper.label}…`)
+      : `Installing ${helper.label}…`;
+    render();
+    try {
+      const result = await action(helper, {
+        signal: controller.signal,
+        onNeedsUser: (message) => {
+          if (controller.signal.aborted) return;
+          helperActionNote = message;
+          render();
+        },
+      });
+      if (helperActionAbort !== controller) return;
+      helperActionAbort = null;
+      if (controller.signal.aborted) return;
+      if (result?.ok === false) {
+        helperActionNote = result.message || `Could not ${mode} ${helper.label}.`;
+        render();
+        return;
+      }
+      const refreshed = await deps.loadHelpers().catch(() => null);
+      if (Array.isArray(refreshed) && state) {
+        state.helpers = normalizeHelpers(refreshed);
+        const match = state.helpers.find((h) => h.id === helper.id);
+        if (match) {
+          match.found = true;
+          match.ready = true;
+        }
+        if (!state.selectedHelpers.includes(helper.id)) state.selectedHelpers.push(helper.id);
+        syncRoleSuggestions();
+      }
+      helperActionNote = '';
+      render();
+    } catch (error) {
+      if (helperActionAbort !== controller) return;
+      helperActionAbort = null;
+      helperActionNote = error instanceof Error ? error.message : String(error);
+      render();
+    }
   }
 
   /**
@@ -407,7 +481,7 @@ export function createGuidedSetup(deps) {
       const found = await pollUntilDetected(async () => {
         const refreshed = await deps.loadHelpers().catch(() => []);
         if (!Array.isArray(refreshed)) return false;
-        const normalized = refreshed.map(normalizeHelperOption);
+        const normalized = normalizeHelpers(refreshed);
         const match = normalized.find((h) => h.id === helper.id && h.found && !h.unsupported);
         return match ? { found: true, helpers: normalized } : false;
       }, {
@@ -419,7 +493,7 @@ export function createGuidedSetup(deps) {
       if (found.detected && Array.isArray(found.result?.helpers)) {
         state.helpers = found.result.helpers;
         for (const h of state.helpers) {
-          if (h.found && !h.unsupported && !state.selectedHelpers.includes(h.id)) {
+          if (h.found && !h.unsupported && !isOptionalOnboardHelper(h.id) && !state.selectedHelpers.includes(h.id)) {
             state.selectedHelpers.push(h.id);
           }
         }
@@ -446,10 +520,12 @@ export function createGuidedSetup(deps) {
 
   /** @returns {Array<any>} */
   function activeSteps() {
-    if (state?.showGitStep) {
-      return [WIZARD_COPY.gitStep, ...WIZARD_COPY.steps];
-    }
-    return [...WIZARD_COPY.steps];
+    const steps = [...WIZARD_COPY.steps];
+    const extras = [];
+    if (state?.showGitStep) extras.push(WIZARD_COPY.gitStep);
+    if (state?.showHcStep) extras.push(WIZARD_COPY.hcStep);
+    const project = steps[0];
+    return project?.id === 'project' ? [project, ...extras, ...steps.slice(1)] : [...extras, ...steps];
   }
 
   /** @param {HTMLElement} body */
@@ -487,6 +563,81 @@ export function createGuidedSetup(deps) {
       return;
     }
     body.append(el('p', stepDef.text, 'guided-setup-text'));
+
+    if (stepDef.id === 'project') {
+      const row = el('div', '', 'guided-setup-choice-row');
+      const pickLabel = deps.canPickFolder ? (stepDef.openFolder || 'Open a folder') : (stepDef.useFolder || 'Use this folder');
+      const openBtn = /** @type {HTMLButtonElement} */ (el('button', pickLabel, 'btn primary'));
+      openBtn.type = 'button';
+      openBtn.id = 'guided-setup-open-folder';
+      openBtn.addEventListener('click', async () => {
+        if (!state) return;
+        const ok = deps.canPickFolder
+          ? await deps.openFolder?.().catch(() => false)
+          : true;
+        if (!ok) return;
+        if (state.keepHistory) await deps.startHistory?.().catch(() => {});
+        state.step += 1;
+        render();
+      });
+      const newBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.newProject || 'New project', 'btn'));
+      newBtn.type = 'button';
+      newBtn.id = 'guided-setup-new-project';
+      newBtn.addEventListener('click', async () => {
+        if (!state) return;
+        const ok = await deps.newProject?.().catch(() => false);
+        if (!ok) return;
+        if (state.keepHistory) await deps.startHistory?.().catch(() => {});
+        state.step += 1;
+        render();
+      });
+      row.append(openBtn, newBtn);
+      const history = el('label', '', 'check guided-setup-check');
+      const historyBox = /** @type {HTMLInputElement} */ (document.createElement('input'));
+      historyBox.type = 'checkbox';
+      historyBox.id = 'guided-setup-history';
+      historyBox.checked = state.keepHistory !== false;
+      historyBox.addEventListener('change', () => { if (state) state.keepHistory = historyBox.checked; });
+      history.append(historyBox, el('span', stepDef.historyTick || ''));
+      body.append(row, history);
+      return;
+    }
+
+    if (stepDef.id === 'hc') {
+      if (state.hcAvailable) {
+        body.append(el('p', stepDef.installedText, 'guided-setup-confirm'));
+        return;
+      }
+      const actionsRow = el('div', '', 'guided-setup-manual-actions');
+      const downloadBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.downloadButton, 'btn btn-compact primary'));
+      downloadBtn.type = 'button';
+      downloadBtn.addEventListener('click', () => {
+        if (typeof deps.openHcUpdates === 'function') deps.openHcUpdates();
+        else window.open(HC_DOWNLOAD_URL, '_blank', 'noopener,noreferrer');
+      });
+      const checkBtn = /** @type {HTMLButtonElement} */ (el('button', stepDef.checkAgainButton, 'btn btn-compact'));
+      checkBtn.type = 'button';
+      const statusNote = el('p', '', 'guided-setup-note');
+      statusNote.setAttribute('aria-live', 'polite');
+      checkBtn.addEventListener('click', async () => {
+        checkBtn.disabled = true;
+        statusNote.textContent = 'Checking for herdr-core…';
+        try {
+          const next = await (deps.recheckHc || deps.loadHcStatus)?.();
+          if (state && next?.available) {
+            state.hcAvailable = true;
+            render();
+            return;
+          }
+          statusNote.textContent = 'herdr-core is still not installed.';
+        } finally {
+          checkBtn.disabled = false;
+        }
+      });
+      actionsRow.append(downloadBtn, checkBtn);
+      body.append(actionsRow, statusNote, el('p', stepDef.skipNote, 'guided-setup-note'));
+      return;
+    }
 
     if (stepDef.id === 'git') {
       if (state.gitAvailable) {
@@ -596,6 +747,9 @@ export function createGuidedSetup(deps) {
         if (helper.unsupported && helper.warning) {
           info.append(el('span', helper.warning, 'guided-setup-warning'));
         }
+        if (helper.id === 'muse-cli') {
+          info.append(el('span', helper.planNote || stepDef.unofficialNote, 'guided-setup-note'));
+        }
         const tag = el(
           'span',
           helper.unsupported ? 'Not supported' : (helper.found ? stepDef.foundTag : stepDef.notInstalledTag),
@@ -603,6 +757,17 @@ export function createGuidedSetup(deps) {
         );
         label.append(box, info);
         row.append(label, tag);
+        const museConnect = helper.id === 'muse' || helper.id === 'muse-cli';
+        const canConnect = museConnect && (helper.found || helper.autoInstall) && typeof deps.connectHelper === 'function';
+        const canInstall = !museConnect && !helper.found && helper.autoInstall && typeof deps.installHelper === 'function';
+        if (!helper.unsupported && (canConnect || canInstall)) {
+          const actionLabel = museConnect ? 'Connect' : 'Install';
+          const actionBtn = /** @type {HTMLButtonElement} */ (el('button', actionLabel, 'btn btn-compact'));
+          actionBtn.type = 'button';
+          actionBtn.disabled = Boolean(helperActionAbort);
+          actionBtn.addEventListener('click', () => { void runHelperAction(helper, museConnect ? 'connect' : 'install'); });
+          row.append(actionBtn);
+        }
         list.append(row);
         if (!helper.unsupported && !helper.found && !helper.autoInstall) {
           list.append(buildManualInstallCard(helper));
@@ -642,7 +807,38 @@ export function createGuidedSetup(deps) {
 
       customRow.append(customLabel, customFieldWrap);
       list.append(customRow);
-      body.append(list);
+
+      const dotRow = el('div', '', 'guided-setup-option');
+      const dotLabel = el('label', '', 'check guided-setup-check');
+      const dotBox = /** @type {HTMLInputElement} */ (document.createElement('input'));
+      dotBox.type = 'checkbox';
+      dotBox.id = 'guided-setup-dot';
+      dotBox.checked = Boolean(state.selectedDot);
+      dotBox.addEventListener('change', () => { if (state) state.selectedDot = dotBox.checked; });
+      const dotInfo = el('span', '', 'guided-setup-option-info');
+      dotInfo.append(el('strong', stepDef.dotLabel || 'OpenAI Dot'), el('span', stepDef.dotDescription || 'Needs Codex installed and signed in. Opens a Codex pane with the Dot option.', 'guided-setup-desc'));
+      dotLabel.append(dotBox, dotInfo);
+      dotRow.append(dotLabel);
+      list.append(dotRow);
+
+      if (helperActionNote) {
+        const note = el('p', helperActionNote, 'guided-setup-note');
+        note.setAttribute('role', 'status');
+        body.append(list, note);
+      } else {
+        body.append(list);
+      }
+      if (helperActionAbort) {
+        const cancelBtn = /** @type {HTMLButtonElement} */ (el('button', 'Cancel connection', 'btn btn-compact'));
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => {
+          helperActionAbort?.abort();
+          helperActionAbort = null;
+          helperActionNote = 'Connection canceled.';
+          render();
+        });
+        body.append(cancelBtn);
+      }
       return;
     }
 
@@ -1026,6 +1222,13 @@ export function createGuidedSetup(deps) {
       }
       for (const line of items) ul.append(el('li', line));
       body.append(ul);
+      const remaining = buildRemainingSetupItems(state);
+      if (remaining.length) {
+        body.append(el('p', 'Still left for you:', 'guided-setup-subheading'));
+        const left = el('ul', '', 'guided-setup-checklist');
+        for (const line of remaining) left.append(el('li', line));
+        body.append(left);
+      }
       for (const card of manualCards) body.append(card);
     }
   }
@@ -1391,6 +1594,7 @@ export function createGuidedSetup(deps) {
                 onboardHelper: wrapWithSignIn(/** @type {NonNullable<typeof deps.onboardHelper>} */ (deps.onboardHelper)),
               }),
         addChatProfile: deps.addChatProfile,
+        openAgents: deps.openAgents,
         saveRouting: deps.saveRouting,
         installSkill: deps.installSkill,
         installSkillPacks: deps.installSkillPacks,
@@ -1530,6 +1734,16 @@ export function createGuidedSetup(deps) {
         list.append(li);
       }
       doneWrap.append(list);
+    }
+
+    if (state) {
+      const remaining = buildRemainingSetupItems(state);
+      if (remaining.length) {
+        doneWrap.append(el('p', 'Still left for you:', 'guided-setup-subheading'));
+        const left = el('ul', '', 'guided-setup-checklist');
+        for (const line of remaining) left.append(el('li', line));
+        doneWrap.append(left);
+      }
     }
 
     if (opts.showSignInPanel) {
@@ -1824,9 +2038,18 @@ export function createGuidedSetup(deps) {
         }
         if (!isLast) {
           if (stepDef.id === 'git' && !state.gitAvailable) skipGitStep(state);
-          state.rolesSubScreen = false;
-          state.step += 1;
-          render();
+          if (stepDef.id === 'hc' && !state.hcAvailable) skipHcStep(state);
+          const advance = () => {
+            if (!state) return;
+            state.rolesSubScreen = false;
+            state.step += 1;
+            render();
+          };
+          if (stepDef.id === 'project' && state.keepHistory && typeof deps.startHistory === 'function') {
+            void deps.startHistory().catch(() => {}).then(advance);
+            return;
+          }
+          advance();
         } else {
           footer.hidden = true;
           skipLink.hidden = true;
@@ -1861,16 +2084,18 @@ export function createGuidedSetup(deps) {
       finished = false;
       themePreviewActive = false;
       previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const [helpers, skills, gitStatus] = await Promise.all([
+      const [helpers, skills, gitStatus, hcStatus] = await Promise.all([
         deps.loadHelpers().catch(() => []),
         deps.loadSkills().catch(() => []),
         deps.loadGitStatus ? deps.loadGitStatus().catch(() => ({ available: true })) : Promise.resolve({ available: true }),
+        deps.loadHcStatus ? deps.loadHcStatus().catch(() => ({ available: true })) : Promise.resolve({ available: true }),
       ]);
       availableSkills = Array.isArray(skills) ? skills : [];
       state = createInitialWizardState({
         helpers,
         currentThemeId: deps.getCurrentThemeId(),
         gitAvailable: gitStatus?.available !== false,
+        hcAvailable: hcStatus?.available !== false,
       });
       if (deps.installSkillPacks) state.skillPacks = SKILL_PACK_OPTIONS.map((pack) => pack.id);
       state.skillsCatalog = availableSkills;

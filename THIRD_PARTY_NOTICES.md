@@ -20,6 +20,11 @@ J.A.C.K.A.L.O.P.E. is licensed under the MIT License (`LICENSE`, Copyright (c) 2
 - **Files (in compiled Windows release ZIP only; not committed to Git)**: `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll`
 - **License**: Microsoft Edge WebView2 SDK License (downloaded during `desktop/build.ps1` from NuGet).
 
+### PowerShell
+- **Files (in the Windows release ZIP only; not committed to Git)**: `runtime/pwsh/`, including `pwsh.exe` and supporting runtime files.
+- **License**: MIT — the PowerShell license and third-party notices are included at `runtime/pwsh/LICENSE.txt` and `runtime/pwsh/ThirdPartyNotices.txt`.
+- **Source**: https://github.com/PowerShell/PowerShell/releases/tag/v7.6.11. The official archive is SHA-256 verified during packaging.
+
 ## Optional External Tools (Not Bundled)
 
 ### herdr-core (`hc.exe`)

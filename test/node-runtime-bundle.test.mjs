@@ -231,12 +231,21 @@ test('package-release.ps1 bundles verified local Node fixture into runtime\\node
     const fixtureCfg = path.join(tmpDir, 'node-runtime.json');
     const outDir = path.join(tmpDir, 'out');
     const extractDir = path.join(tmpDir, 'extracted');
+    const pwshFixture = path.join(tmpDir, 'pwsh-fixture');
+    const pwshZip = path.join(tmpDir, 'pwsh.zip');
+    const pwshCfg = path.join(tmpDir, 'pwsh-runtime.json');
 
     await fs.mkdir(fixtureRoot, { recursive: true });
     await fs.writeFile(path.join(fixtureRoot, 'node.exe'), 'tiny-standin-node', 'utf8');
     await fs.writeFile(path.join(fixtureRoot, 'npm.cmd'), '@echo off\r\n', 'utf8');
     await fs.writeFile(path.join(fixtureRoot, 'npx.cmd'), '@echo off\r\n', 'utf8');
     await fs.writeFile(path.join(fixtureRoot, 'LICENSE'), 'Node.js is licensed for use as follows: MIT', 'utf8');
+    await fs.mkdir(pwshFixture, { recursive: true });
+    for (const name of ['pwsh.exe', 'LICENSE.txt', 'ThirdPartyNotices.txt']) await fs.writeFile(path.join(pwshFixture, name), 'fixture');
+    execFileSync('pwsh', ['-NoProfile', '-Command',
+      `Compress-Archive -Path '${path.join(pwshFixture, '*').replace(/'/g, "''")}' -DestinationPath '${pwshZip.replace(/'/g, "''")}' -Force`,
+    ], { stdio: 'pipe', windowsHide: true });
+    await fs.writeFile(pwshCfg, JSON.stringify({ version: '7.6.11', sha256: crypto.createHash('sha256').update(await fs.readFile(pwshZip)).digest('hex') }));
 
     execFileSync(
       'pwsh',
@@ -274,6 +283,10 @@ test('package-release.ps1 bundles verified local Node fixture into runtime\\node
         fixtureCfg,
         '-NodeArchivePath',
         fixtureZip,
+        '-PowerShellRuntimeConfig',
+        pwshCfg,
+        '-PowerShellArchivePath',
+        pwshZip,
       ],
       { stdio: 'pipe', windowsHide: true }
     );

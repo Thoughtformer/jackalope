@@ -422,9 +422,9 @@ body[data-native-frame="true"] .window-controls { display: none; }
 .new-project-parent-row input { flex: 1 1 180px; min-width: 0; }
 .new-project-error { margin: 4px 0; color: var(--problem); font-size: 0.9em; }
 .new-project-error[hidden] { display: none; }
-#workspace:has(> .workflow-upgrade-banner:not([hidden])) { display: flex; flex-direction: column; overflow: hidden; }
-#workspace:has(> .workflow-upgrade-banner:not([hidden])) > .workflow-upgrade-banner { flex: none; }
-#workspace:has(> .workflow-upgrade-banner:not([hidden])) > #view-workbench { flex: 1 1 0; min-height: 0; height: auto; }
+#workspace:has(> .workflow-upgrade-banner:not([hidden])):has(> #view-workbench:not([hidden])) { display: flex; flex-direction: column; overflow: hidden; }
+#workspace:has(> .workflow-upgrade-banner:not([hidden])):has(> #view-workbench:not([hidden])) > .workflow-upgrade-banner { flex: none; }
+#workspace:has(> .workflow-upgrade-banner:not([hidden])):has(> #view-workbench:not([hidden])) > #view-workbench { flex: 1 1 0; min-height: 0; height: auto; }
 .away-digest-text { background: transparent; border: 0; color: inherit; font: inherit; padding: 2px 4px; cursor: pointer; text-align: left; }
 .away-digest-text:hover { text-decoration: underline; }
 .away-digest-close { width: 22px; height: 22px; }
@@ -2002,7 +2002,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .guided-setup-shell {
   display: flex;
   flex-direction: column;
-  max-height: 86vh;
+  max-height: calc(86vh - 2px);
   padding: 18px 20px;
   gap: 12px;
 }
