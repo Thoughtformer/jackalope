@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { startWorkspace } from '../src/server.mjs';
+import { herdrExecutable } from '../src/terminal-backends.mjs';
 import { browserSession } from '../src/test-browser.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
-test('live browser: a terminal pane draws a picture sent to it', { skip: process.platform !== 'win32' }, async (t) => {
+test('live browser: a terminal pane draws a picture sent to it', { skip: (process.platform !== 'win32' || spawnSync(herdrExecutable(), ['ls', '--json'], { windowsHide: true }).status !== 0) && 'needs Windows and herdr-core' }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'jackalope-picture-'));
   await mkdir(join(directory, 'ws'));
   const runtime = await startWorkspace({

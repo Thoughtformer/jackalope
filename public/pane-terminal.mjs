@@ -45,6 +45,7 @@ function isLostContactError(error) {
 
 // The Windows pseudo-terminal tells programs a cell is 10 by 20 pixels, so they size sixel pictures
 // for that. Drawn at full size they spill past the cells set aside and leave strips behind on scroll.
+/** @param {any} images */
 function fitSixel(images) {
   const storage = /** @type {any} */ (images)._handlers.get('sixel')._storage;
   const scale = () => {
@@ -52,24 +53,25 @@ function fitSixel(images) {
     return width > 0 && height > 0 ? { x: width / 10, y: height / 20 } : { x: 1, y: 1 };
   };
   const addImage = storage.addImage.bind(storage);
-  storage.addImage = (picture) => {
+  storage.addImage = (/** @type {any} */ picture) => {
     const { x, y } = scale();
     const fitted = document.createElement('canvas');
     fitted.width = Math.max(1, Math.floor(picture.width * x));
     fitted.height = Math.max(1, Math.floor(picture.height * y));
-    fitted.getContext('2d').drawImage(picture, 0, 0, fitted.width, fitted.height);
+    /** @type {CanvasRenderingContext2D} */ (fitted.getContext('2d')).drawImage(picture, 0, 0, fitted.width, fitted.height);
     addImage(fitted);
   };
   const advanceCursor = storage.advanceCursor.bind(storage);
-  storage.advanceCursor = (height) => advanceCursor(Math.floor(height * scale().y));
+  storage.advanceCursor = (/** @type {number} */ height) => advanceCursor(Math.floor(height * scale().y));
 }
 
 // Codex takes a picture off the screen and puts it back on every redraw, sending its data only once.
 // Kitty's lowercase "d=i" keeps that data, but the add-on throws it away, so the picture never returns.
+/** @param {any} images */
 export function keepKittyData(images) {
   const handler = /** @type {any} */ (images)._handlers.get('kitty');
   const remove = handler._handleDelete.bind(handler);
-  handler._handleDelete = (command) => {
+  handler._handleDelete = (/** @type {any} */ command) => {
     const stored = handler._kittyStorage.images;
     const data = command.deleteSelector === 'i' ? stored.get(command.id) : undefined;
     const result = remove(command);
@@ -743,11 +745,11 @@ export function mountTerminalPane({
       // The default opens a blank window first, which the desktop app drops, so nothing happened.
       // The address under the pointer is kept for the right-click menu: agents wrap long ones over several rows.
       linkHandler: {
-        activate: (_event, uri) => {
+        activate: (/** @type {MouseEvent} */ _event, /** @type {string} */ uri) => {
           const url = normalizeTerminalUrl(uri);
           if (url) void safe(() => post('tool.openExternal', { url }))();
         },
-        hover: (_event, uri) => { hoveredLink = uri; },
+        hover: (/** @type {MouseEvent} */ _event, /** @type {string} */ uri) => { hoveredLink = uri; },
         leave: () => { hoveredLink = ''; },
       },
     });

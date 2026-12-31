@@ -648,7 +648,9 @@ function turnBullets(turns) {
 
 /** @param {Array<{ startRow: number, text: string }>} logicalLines */
 function extractDotBullets(logicalLines) {
+  /** @type {Array<{ time: string, who: string, lines: string[], row: number }>} */
   const turns = [];
+  /** @type {{ time: string, who: string, lines: string[], row: number } | null} */
   let open = null;
   for (const { startRow, text } of logicalLines) {
     const head = DOT_TURN_RE.exec(text);
@@ -659,7 +661,7 @@ function extractDotBullets(logicalLines) {
     }
     const more = open && DOT_MORE_RE.exec(text);
     if (!more) open = null;
-    else if (!/^Read \d{1,2}:\d{2}$/.test(more[1].trim())) open.lines.push(more[1]);
+    else if (!/^Read \d{1,2}:\d{2}$/.test(more[1].trim())) open?.lines.push(more[1]);
   }
   return turnBullets(turns);
 }
@@ -681,7 +683,9 @@ function stripSidebar(logicalLines) {
 
 /** @param {Array<{ startRow: number, endRow: number, text: string }>} logicalLines */
 function extractMuseScreenBullets(logicalLines) {
+  /** @type {Array<{ time: string, who: string, lines: string[], row: number }>} */
   const turns = [];
+  /** @type {{ time: string, who: string, lines: string[], row: number } | null} */
   let open = null;
   for (const { startRow, text } of stripSidebar(logicalLines)) {
     const line = text.replace(/[▄▀█▐▌\s]+$/, '').trim();

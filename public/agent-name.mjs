@@ -37,9 +37,10 @@ export function resumeOptions(pane) {
  * @param {{ agent?: string, dotName?: string | null, museName?: string | null } | undefined} state
  * @param {Record<string, string>} labels
  * @param {string | undefined} agent
+ * @param {{ dot?: string | null, muse?: string | null } | undefined} [pane]
  */
 export function shownAgentName(state, labels, agent = state?.agent, pane = undefined) {
-  if (agent === 'codex' && (state?.dotName || pane?.dot)) return state?.dotName || pane.dot;
+  if (agent === 'codex' && (state?.dotName || pane?.dot)) return state?.dotName || pane?.dot;
   const label = agent ? labels[agent] : undefined;
   return (agent === 'muse-cli' && (state?.museName || pane?.muse)) || label;
 }

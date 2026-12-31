@@ -166,7 +166,7 @@ function oneTabPerChat(root) {
     const keeper = holders.find((pane) => pane.account === id) ?? holders[0];
     for (const pane of holders) {
       if (pane === keeper) continue;
-      pane.accounts = pane.accounts.filter((other) => other !== id);
+      pane.accounts = (pane.accounts ?? []).filter((other) => other !== id);
       if (pane.account === id) pane.account = pane.accounts[0];
     }
   }
