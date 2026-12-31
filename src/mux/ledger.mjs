@@ -119,19 +119,6 @@ export async function readFailureReport(projectDir, taskId) {
   }
 }
 
-export async function requireFailureReport(projectDir, taskId) {
-  const report = await readFailureReport(projectDir, taskId);
-  if (!report.exists) {
-    throw new Error(`Missing failure report: ${report.path} (cold retry is forbidden)`);
-  }
-  if (!report.valid) {
-    throw new Error(
-      `Incomplete failure report ${report.path}: missing section(s) ${report.missing.join(', ')}`,
-    );
-  }
-  return report;
-}
-
 export function median(values) {
   const nums = values.filter((v) => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b);
   if (nums.length === 0) return null;
@@ -540,17 +527,3 @@ export function matchesReviewRequired(changedFiles, routingConfig) {
   return matched;
 }
 
-export async function checkReviewRequired(changedFiles, routingConfig, { ask = null } = {}) {
-  const matchedFiles = matchesReviewRequired(changedFiles, routingConfig);
-  if (matchedFiles.length === 0) {
-    return { required: false, matchedFiles: [], prompt: null, createPacket: false };
-  }
-  const prompt = 'create review packet?';
-  const createPacket = typeof ask === 'function' ? Boolean(await ask(prompt, matchedFiles)) : false;
-  return {
-    required: true,
-    matchedFiles,
-    prompt,
-    createPacket,
-  };
-}

@@ -79,21 +79,6 @@ jobs:
         if: always()
         run: '"$(find "$RUNNER_TEMP/checkers" -name zizmor -type f)" --offline .github/workflows'
 
-  knip-trial:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-      - run: |
-          echo '{"entry":["src/server.mjs","bin/*.mjs","public/app.mjs","scripts/**/*.mjs","kit/**/*.mjs","test/**/*.mjs"],"project":["src/**/*.mjs","public/*.mjs"]}' > knip-all.json
-          echo '{"entry":["src/server.mjs","bin/*.mjs","public/app.mjs","scripts/**/*.mjs","kit/**/*.mjs"],"project":["src/**/*.mjs","public/*.mjs"]}' > knip-app.json
-          for f in all app; do echo "== $f"; npx -y --ignore-scripts -p knip@6.59.0 -p typescript@5 knip -c knip-$f.json --no-exit-code --include files,exports || true; done
-
   linux-core:
     runs-on: ubuntu-latest
     steps:

@@ -134,13 +134,6 @@ function dayName(/** @type {string} */ at) {
   return new Date(time).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
 }
 
-/** @param {string} agent @param {string} skill */
-export function commandForStageSkill(agent, skill) {
-  if (agent === 'claude') return `/mattpocock-skills:${skill}`;
-  if (['codex', 'ollama', 'lmstudio'].includes(agent)) return `$${skill}`;
-  return `/${skill}`;
-}
-
 /**
  * @param {{ folderName: string, rangeId: string, post: (a: string, p?: any) => Promise<any>,
  *   tell: (m: string, e?: boolean) => void, confirmFn?: (msg: string) => boolean,
