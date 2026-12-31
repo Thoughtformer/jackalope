@@ -112,13 +112,13 @@ export function refreshHostStatus(session, { call = callHerdr, now = Date.now() 
 
 export function terminalState(session) {
   if (!session.active) return 'done';
-  if (!session.lastInputAt) return 'idle';
   const clean = session.log.tail(512).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '');
   const trimmed = clean.trimEnd();
   const lastLine = trimmed.split('\n').at(-1)?.trim() ?? '';
   if (/(?:(?:enter|input|password|continue|proceed|confirm|approve|prompt)[^:\n]*:|\[(?:y\/n|yes\/no)\]\s*:?)$/i.test(lastLine)) {
     return 'blocked';
   }
+  if (!session.lastInputAt) return 'idle';
   if (/^(?:PS\s+[^>]*>|[^>\n]*[$#>])$/.test(lastLine)) return 'idle';
   return 'working';
 }
@@ -171,11 +171,12 @@ export async function freeTerminalName(wanted, { call = callHerdr } = {}) {
   return name;
 }
 
-export async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminalName, agentId, approvalMode } = {}) {
+export async function startHerdrTerminal(root, shell, args, log, cols, rows, { terminalName, agentId, approvalMode, dot } = {}) {
   const name = typeof terminalName === 'string' && TERMINAL_NAME.test(terminalName)
     ? await freeTerminalName(terminalName)
     : `jk-${randomUUID().slice(0, 12)}`;
   const labels = ['--label', `jk_owner=${process.pid}`, ...(agentId ? ['--label', `jk_agent=${agentId}`, '--label', `jk_mode=${approvalMode === 'auto' ? 'auto' : 'ask'}`] : [])];
+  if (dot) labels.push('--label', 'jk_dot=1');
   const target = await callHerdr(['run', '--bg', '--json', '--no-parent', '--no-notify', '--name', name, ...labels, '--cwd', root, '--', shell, ...args]);
   const address = target.address;
   if (typeof address !== 'string' || !/^t[a-z0-9]+$/i.test(address)) throw new Error('Herdr did not return an owned local terminal.');

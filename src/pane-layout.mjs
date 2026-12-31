@@ -17,7 +17,7 @@ export function validatePaneLayout(pane, { matchesResume = () => false, depth = 
   }
   if (pane.tabs !== undefined) {
     if (!validId(pane.id) || !Array.isArray(pane.tabs) || pane.tabs.length < 1 || pane.tabs.length > 101 ||
-        pane.tabs.some((tab) => !tab || !['terminal', 'files', 'editor', 'preview'].includes(tab.kind) || tab.children || tab.tabs) ||
+        pane.tabs.some((tab) => !tab || !['terminal', 'chat', 'files', 'editor', 'preview'].includes(tab.kind) || tab.children || tab.tabs) ||
         new Set(pane.tabs.map((tab) => tab.id)).size !== pane.tabs.length ||
         !pane.tabs.some((tab) => tab.id === pane.active)) throw fault(400, 'Invalid pane group.');
     const shape = {
@@ -34,6 +34,7 @@ export function validatePaneLayout(pane, { matchesResume = () => false, depth = 
   if (!validId(pane.id) || !paneKinds.has(pane.kind)) throw fault(400, 'Invalid pane.');
   const shape = { id: pane.id, kind: pane.kind };
   if (validId(pane.linkGroup)) shape.linkGroup = pane.linkGroup;
+  if (typeof pane.bg === 'string' && /^#[0-9a-f]{6}$/i.test(pane.bg)) shape.bg = pane.bg;
   if (pane.collapsed === true) {
     shape.collapsed = true;
     if (Number.isFinite(pane.previousRatio)) shape.previousRatio = pane.previousRatio;
@@ -49,6 +50,8 @@ export function validatePaneLayout(pane, { matchesResume = () => false, depth = 
     if (typeof pane.resume === 'string' && pane.resume.length <= 4096 && matchesResume(pane.resume)) shape.resume = pane.resume;
     if (typeof pane.startedAgent === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(pane.startedAgent)) shape.startedAgent = pane.startedAgent;
     if (pane.autoStart === true) shape.autoStart = true;
+    if (typeof pane.dot === 'string' && pane.dot.trim() && pane.dot.length <= 40) shape.dot = pane.dot.trim();
+    if (typeof pane.muse === 'string' && pane.muse.trim() && pane.muse.length <= 40) shape.muse = pane.muse.trim();
     if (typeof pane.terminalRef === 'string' && TERMINAL_NAME.test(pane.terminalRef)) shape.terminalRef = pane.terminalRef;
     if (pane.conversation && typeof pane.conversation === 'object' && !Array.isArray(pane.conversation)
         && typeof pane.conversation.agentId === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(pane.conversation.agentId)

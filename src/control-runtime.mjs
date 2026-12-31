@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { constants, mkdirSync, statSync, writeFileSync, readdirSync, readFileSync, lstatSync, cpSync, copyFileSync } from 'node:fs';
-import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, extname, isAbsolute, join } from 'node:path';
 import { checkWorktreeOwnership, snapshotWorktree, createJobWorktree, hasOwnRepository, normalizeAllowedPaths, requireGitAvailable } from './git-workspace.mjs';
-import { launch } from './providers.mjs';
+import './providers.mjs';
 import { isOrchestrationEnabled, loadProjectProfile } from './project-profile.mjs';
 import { AGENT_SKILL_DIRS, detectedSkillAgents, normalizeSkillAgent } from './skill-detect.mjs';
 import { learnStats } from './learning.mjs';
@@ -14,7 +14,7 @@ import { appendActivity } from './activity-record.mjs';
 import { settled, terminal, timestamp, makeError, text, redact, localPath, usageView } from "./control-helpers.mjs";
 
 export function createControlRuntime(ctx) {
-  const { db, write, state, root, stateDirectory, base, adapters, clock, prelaunch, jobLimitMs, active, rolesFolder, localSkillsFolder, workflowsFolder, raceManager, agentCapabilities } = ctx;
+  const { db, write, state, root, stateDirectory, base, adapters, clock, prelaunch, jobLimitMs, active, raceManager } = ctx;
   const handle = (...args) => ctx.handle(...args);
   function markdownFiles(folder) {
     try {

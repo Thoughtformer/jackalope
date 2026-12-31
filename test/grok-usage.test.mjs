@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { decodeCodexQuota, decodeGrokQuota, findProviderBinary, readProviderQuota } from '../src/providers.mjs';
+import { decodeCodexQuota, decodeGrokQuota, decodeMuseAiQuota, decodeMuseQuota, findProviderBinary, readProviderQuota } from '../src/providers.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
 const now = new Date('2026-12-26T12:00:00Z');
@@ -119,4 +119,18 @@ test('non-Grok providers keep expired windows in quotaSummary while computing re
   assert.equal(summary.windows.length, 2);
   assert.equal(summary.windows[0].id, 'codex-primary');
   assert.equal(summary.windows[1].id, 'codex-secondary');
+});
+
+test('decodeMuseQuota maps the current and weekly windows, and reports nothing without them', () => {
+  const later = Date.parse('2099-01-01T00:00:00Z');
+  const summary = decodeMuseQuota('muse', { tier: 't', window: { usedPercent: 130, resetsAtMs: later, windowDurationMins: 300 }, weekly: { usedPercent: 25, resetsAtMs: later } }, now);
+  assert.deepEqual(summary.windows.map((w) => [w.label, w.durationMinutes, w.remainingPercent]), [['Current', 300, 0], ['Weekly', 10080, 75]]);
+  assert.equal(summary.limitReached, true);
+  unavailable(decodeMuseQuota('muse', {}, now));
+});
+
+test('decodeMuseAiQuota maps the muse.ai usage bar', () => {
+  const summary = decodeMuseAiQuota('muse-cli', { plan: 'Muse Free', percentUsed: 9, resetsAt: 4070908800, note: 'Weekly limit resets on Jan 5' }, now);
+  assert.deepEqual(summary.windows.map((w) => [w.label, w.durationMinutes, w.remainingPercent]), [['Muse Free', 10080, 91]]);
+  unavailable(decodeMuseAiQuota('muse-cli', { percentUsed: null }, now));
 });

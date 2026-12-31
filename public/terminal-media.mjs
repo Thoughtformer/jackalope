@@ -112,12 +112,12 @@ export function extractImagePaths(text) {
   const patterns = [
     /file:\/\/\/[^\s"'<>|)\]]+\.(?:png|jpe?g|gif|webp|svg|bmp|ico)\b/gi,
     /[A-Za-z]:[\\/][^\r\n"'<>|*?\t()[\]]+?\.(?:png|jpe?g|gif|webp|svg|bmp|ico)\b/gi,
-    /(?:^|[\s"'(\[])((?:[\w.-]+[\\/])+[\w .()-]+\.(?:png|jpe?g|gif|webp|svg|bmp|ico))\b/gi,
+    /(?:^|[\s"'([])((?:[\w.-]+[\\/])+[\w .()-]+\.(?:png|jpe?g|gif|webp|svg|bmp|ico))\b/gi,
   ];
   for (const pattern of patterns) {
     for (const match of clean.matchAll(pattern)) {
       const candidate = (match[1] ?? match[0]).trim();
-      if (candidate) found.push(candidate);
+      if (candidate && !/\p{Surrogate}/u.test(candidate)) found.push(candidate);
     }
   }
   return found;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -258,7 +258,7 @@ test('the orchestration switch is per project, defaults to on, survives saves, a
 });
 
 test('an orchestrator is briefed automatically: charters and roster are on disk before launch, and the typed message carries its standing orders', async () => {
-  const { prepareProjectTeam, buildMusterRoster } = await import('../src/project-team.mjs');
+  const { prepareProjectTeam } = await import('../src/project-team.mjs');
   const { loadProjectProfile } = await import('../src/project-profile.mjs');
   const root = temp();
   try {

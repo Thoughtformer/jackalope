@@ -45,6 +45,12 @@ export function createTerminalFeed({
   let backoffTimer = null;
   let backoffMs = 0;
 
+  /** @param {() => void} notify */
+  function notifyPane(notify) {
+    try { notify(); }
+    catch (error) { console.error('Terminal pane update failed', error); }
+  }
+
   function clearBackoff() {
     if (backoffTimer !== null) {
       clearTimeout(backoffTimer);
@@ -97,7 +103,7 @@ export function createTerminalFeed({
           continue;
         }
         for (const entry of [...entries.values()]) {
-          entry.onContact?.(false, error);
+          notifyPane(() => entry.onContact?.(false, error));
         }
         backoffMs = backoffMs ? Math.min(maxBackoffMs, backoffMs * 2) : minBackoffMs;
         running = false;
@@ -112,7 +118,7 @@ export function createTerminalFeed({
       if (controller === ac) controller = null;
       backoffMs = 0;
       for (const entry of [...entries.values()]) {
-        entry.onContact?.(true);
+        notifyPane(() => entry.onContact?.(true));
       }
       const results = Array.isArray(payload?.results) ? payload.results : [];
       const byId = new Map();
@@ -127,7 +133,7 @@ export function createTerminalFeed({
         if (typeof result.nextOffset === 'number') {
           current.offset = result.nextOffset;
         }
-        current.onResult(result);
+        notifyPane(() => current.onResult(result));
       }
     }
     running = false;

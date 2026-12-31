@@ -149,7 +149,15 @@ export function setGrokStatusLine(on, { env = process.env, nodePath, cliPath } =
   const file = grokConfigPath(env);
   const state = inspectGrokStatusLine({ env });
   if (state === 'foreign') return { ok: false, state, reason: 'Your Grok config already has a status line, so it was left alone.' };
-  if (on === (state === 'ours')) return { ok: true, state };
+  // Grok on Windows reads a command holding quotes or arguments as a file name and cannot start it.
+  const wrapper = process.platform === 'win32' ? join(dirname(file), 'jackalope-context.cmd') : null;
+  const command = wrapper ? wrapper.replace(/\\/g, '/') : buildContextStatusCommand({ nodePath, cliPath });
+  if (on && wrapper) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(wrapper, `@"${nodePath ?? process.execPath}" "${cliPath ?? DEFAULT_CLI_PATH}" context-status\r\n`, 'utf8');
+  }
+  const current = state === 'ours' && readFileSync(file, 'utf8').includes(`command = '${command}'`);
+  if (on ? current : state === 'off') return { ok: true, state };
   let text = '';
   try {
     text = readFileSync(file, 'utf8');
@@ -157,10 +165,11 @@ export function setGrokStatusLine(on, { env = process.env, nodePath, cliPath } =
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  const block = `${GROK_MARK}\n[ui.status_line]\ntype = "command"\ncommand = '${buildContextStatusCommand({ nodePath, cliPath })}'\n`;
+  const block = `${GROK_MARK}\n[ui.status_line]\ntype = "command"\ncommand = '${command}'\n`;
+  const without = text.replace(new RegExp(`\\n?${GROK_MARK}\\r?\\n\\[ui\\.status_line\\]\\r?\\ntype = "command"\\r?\\ncommand = .*\\r?\\n?`), '');
   const next = on
-    ? `${text}${text && !text.endsWith('\n') ? '\n' : ''}${text ? '\n' : ''}${block}`
-    : text.replace(new RegExp(`\\n?${GROK_MARK}\\r?\\n\\[ui\\.status_line\\]\\r?\\ntype = "command"\\r?\\ncommand = .*\\r?\\n?`), '');
+    ? `${without}${without && !without.endsWith('\n') ? '\n' : ''}${without ? '\n' : ''}${block}`
+    : without;
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, next, 'utf8');
   return { ok: true, state: on ? 'ours' : 'off' };

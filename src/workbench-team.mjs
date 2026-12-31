@@ -5,18 +5,18 @@ import { loadTrustedRegistry } from './agent-registry.mjs';
 import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
 import { appSigner } from './app-seal.mjs';
 import { approveGateConfirmed, archiveOldGateRecord, autoArchiveOldGateRecords, listGateTasks, listPlainTasks, taskSummary, settleGate, vouchGate, approveRules, receiptView, confirmMoved, withGateCache } from './gate.mjs';
-import { detectMattPocockSkillVersions } from './skill-status.mjs';
+import './skill-status.mjs';
 import { SKILL_ALIASES } from './skill-install.mjs';
 import { TEAM_ROLES, loadProjectProfile } from './project-profile.mjs';
 import { roleModelPolicy } from './role-policy.mjs';
 import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, backupRolesForAgent, buildRolePreamble, buildStandbyPreamble, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, rolesForAgent, saveProjectProfile } from './project-team.mjs';
 import { runVerifyCommand } from './verify.mjs';
 import { redactSecrets } from './guards.mjs';
-import { wait, fault } from './workbench-common.mjs';
+import {  fault } from './workbench-common.mjs';
 import { terminalState } from './terminal-backends.mjs';
 
 export function createTeamActions(context) {
-  const { rangeRoot, teamSnapshot, sessions, homeDir, STAGE_SKILLS, getJobs, readyAgentIds, stateDirectory, prepareTeamFiles, syncOpenPanes, sendRoleToSession } = context;
+  const { rangeRoot, teamSnapshot, sessions, STAGE_SKILLS, getJobs, readyAgentIds, stateDirectory, prepareTeamFiles, syncOpenPanes, sendRoleToSession } = context;
   return {
     'tool.stageViewGet': ({ rangeId, archiveOld = false, now } = {}) => {
       const root = rangeRoot(rangeId);
@@ -28,7 +28,7 @@ export function createTeamActions(context) {
       const workflow = snap.profile.team?.workflow ?? null;
       const plannerAgent = snap.roles.planner?.agent ?? null;
       const plannerPane = plannerAgent
-        ? [...sessions.values()].find((s) => s.active && s.projectRoot === root && s.agent === plannerAgent) ?? null
+        ? [...sessions.values()].find((s) => s.active && !s.dot && s.projectRoot === root && s.agent === plannerAgent) ?? null
         : null;
       const plannerState = plannerPane ? terminalState(plannerPane) : null;
       return {
@@ -143,7 +143,7 @@ export function createTeamActions(context) {
       const { registry, profile, roles, error, unavailable } = teamSnapshot(root, paneAssignments && typeof paneAssignments === 'object' ? paneAssignments : {});
       const paths = [...new Set([...profile.ownedPaths, ...profile.protectedPaths])];
       const counts = matchCounts(root, paths);
-      const open = [...sessions.values()].filter((x) => x.active && x.projectRoot === root && x.agent);
+      const open = [...sessions.values()].filter((x) => x.active && !x.dot && x.projectRoot === root && x.agent);
       const recentJobs = getJobs();
       for (const role of Object.values(roles)) {
         const pane = open.find((x) => x.agent === role.agent);
@@ -183,16 +183,15 @@ export function createTeamActions(context) {
       const assigned = TEAM_ROLES.filter((r) => snap.roles[r]?.agent);
       ensureRoleFiles(root, assigned, { libraryDir: join(stateDirectory, 'roles') });
       const roster = writeRoster(root, snap);
-      const open = [...sessions.values()].filter((s) => s.active && s.projectRoot === root && s.agent);
+      const open = [...sessions.values()].filter((s) => s.active && !s.dot && s.projectRoot === root && s.agent);
       const briefed = [];
       for (const session of open) {
-        if (briefed.some((b) => b.agent === session.agent)) continue;
+        if (briefed.some((b) => b.agent === session.agent) || terminalState(session) === 'blocked') continue;
         const roles = rolesForAgent(snap.roles, session.agent);
         if (roles.length) {
           if (sendRoleToSession(session, { update: false, wait: false })) briefed.push({ agent: session.agent, roles: roles.map((r) => ROLE_LABELS[r]) });
           continue;
         }
-        if (terminalState(session) === 'blocked') continue;
         const backupRoles = backupRolesForAgent(snap.roles, session.agent);
         const text = buildStandbyPreamble({ backupRoles, project: basename(root), profile: snap.profile, agentId: session.agent });
         session.profileVersion = profileVersion(root);
@@ -220,6 +219,8 @@ export function createTeamActions(context) {
       if (!roleKey) return { sent: false, reason: 'This role has no built-in charter to deliver.' };
       const root = rangeRoot(rangeId);
       if (session.projectRoot !== root) throw fault(409, 'That agent belongs to a different project.');
+      if (session.dot) throw fault(409, 'Choose a coding terminal instead of a Dot.');
+      if (terminalState(session) === 'blocked') throw fault(409, 'Answer the terminal prompt before assigning a role.');
       const profile = loadProjectProfile(root);
       if (profile.team?.enabled === false) throw fault(409, 'Orchestration is off for this project. Turn it on at the top of Project team.');
       ensureRoleFiles(root, [roleKey], { libraryDir: join(stateDirectory, 'roles') });
@@ -248,7 +249,7 @@ export function createTeamActions(context) {
     'tool.teamDoctor': async ({ rangeId, runVerify = false }) => {
       const root = rangeRoot(rangeId);
       const registry = loadTrustedRegistry({ stateDir: stateDirectory });
-      const openAgents = [...sessions.values()].filter((x) => x.active && x.projectRoot === root && x.agent).map((x) => x.agent);
+      const openAgents = [...sessions.values()].filter((x) => x.active && !x.dot && x.projectRoot === root && x.agent).map((x) => x.agent);
       return doctorProfile(root, { registry, openAgents, runVerify: runVerify === true });
     },
     'tool.activityList': ({ rangeId, agentId = '', limit = 200 }) => {

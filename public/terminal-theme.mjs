@@ -1,5 +1,7 @@
 // @ts-check
 
+import { classifyRows } from './terminal-roles.mjs';
+
 const ansiPalette = [
   '#2e3436', '#cc0000', '#4e9a06', '#c4a000', '#3465a4', '#75507b', '#06989a', '#d3d7cf',
   '#555753', '#ef2929', '#8ae234', '#fce94f', '#729fcf', '#ad7fa8', '#34e2e2', '#eeeeec',
@@ -71,11 +73,11 @@ export function buildTerminalThemeFromTokens(tokens, themeId = '') {
       background: well, foreground: ink, cursor: phosphor, cursorAccent: well, selectionBackground: dim,
       black: ink, brightBlack: muted,
       red: problem, brightRed: problem,
-      green: olive, brightGreen: olive,
+      green: '#116329', brightGreen: '#1a7f37',
       yellow: attention, brightYellow: attention,
-      blue: phosphor, brightBlue: bright,
-      magenta: problem, brightMagenta: bright,
-      cyan: olive, brightCyan: phosphor,
+      blue: '#0550ae', brightBlue: '#0969da',
+      magenta: '#8250df', brightMagenta: '#a040a0',
+      cyan: '#0a6b7c', brightCyan: '#0e7a8a',
       white: lineStrong, brightWhite: ink,
     };
   }
@@ -83,17 +85,18 @@ export function buildTerminalThemeFromTokens(tokens, themeId = '') {
     background: well, foreground: ink, cursor: bright, cursorAccent: well, selectionBackground: dim,
     black: lineStrong, brightBlack: muted,
     red: problem, brightRed: problem,
-    green: olive, brightGreen: phosphor,
+    green: '#5fd38a', brightGreen: '#8ae6ad',
     yellow: attention, brightYellow: attention,
-    blue: olive, brightBlue: phosphor,
-    magenta: bright, brightMagenta: bright,
-    cyan: phosphor, brightCyan: bright,
+    blue: '#6ea8ff', brightBlue: '#9cc5ff',
+    magenta: '#c99bff', brightMagenta: '#e0c2ff',
+    cyan: '#56d4dd', brightCyan: '#8ce8ee',
     white: ink, brightWhite: ink,
   };
 }
 
-export function buildTerminalTheme() {
-  const css = getComputedStyle(document.documentElement);
+export function buildTerminalTheme(element = document.documentElement) {
+  // Read from the pane, so its own background color applies on top of the theme.
+  const css = getComputedStyle(element);
   /**
    * @param {string} name
    * @param {string} fallback
@@ -114,9 +117,8 @@ export function buildTerminalTheme() {
 }
 
 export function syncTerminalTheme() {
-  const theme = buildTerminalTheme();
   for (const entry of activeTerminals) {
-    entry.terminal.options.theme = theme;
+    entry.terminal.options.theme = buildTerminalTheme(entry.output);
     entry.applyAnsi();
   }
 }
@@ -124,16 +126,41 @@ export function syncTerminalTheme() {
 /**
  * @param {any} terminal
  * @param {HTMLElement} output
+ * @param {() => string | undefined} [getAgent]
  */
-export function openTerminal(terminal, output) {
+export function openTerminal(terminal, output, getAgent = () => undefined) {
   terminal.open(output);
   const selector = '.xterm-rows span[class*="xterm-fg-"], .xterm-rows span[class*="xterm-bg-"]';
+  // xterm writes 24-bit color as a style attribute, which the page's security policy refuses,
+  // and its next style change then wipes it. The same text through the style object is allowed.
+  const factory = terminal._core?._renderService?._renderer?.value?._rowFactory;
+  if (factory) {
+    factory._addStyle = (/** @type {HTMLElement} */ span, /** @type {string} */ style) => {
+      span.style.cssText += style + ';';
+      if (style.startsWith('color:')) span.dataset.ownColor = '';
+    };
+  }
+  // Each row is marked with who wrote it, so the style sheet can color it.
+  const applyRoles = () => {
+    const rows = output.querySelector('.xterm-rows')?.children;
+    if (!rows) return;
+    const buffer = terminal.buffer.active;
+    const first = Math.max(0, buffer.viewportY - 200);
+    const roles = getAgent() ? classifyRows(Array.from({ length: buffer.viewportY + rows.length - first },
+      (_, i) => buffer.getLine(first + i)?.translateToString(true) ?? '')) : [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = /** @type {HTMLElement} */ (rows[i]);
+      const role = roles[buffer.viewportY - first + i];
+      if (role) row.dataset.role = role; else delete row.dataset.role;
+    }
+  };
   /** @type {Array<[string, RegExp]>} */
   const channels = [
     ['fg', /(?:^| )xterm-fg-(\d+)(?: |$)/],
     ['bg', /(?:^| )xterm-bg-(\d+)(?: |$)/],
   ];
   const applyAnsi = () => {
+    applyRoles();
     for (const cell of output.querySelectorAll(selector)) {
       for (const [kind, indexed] of channels) {
         const index = indexed.exec(cell.className)?.[1];

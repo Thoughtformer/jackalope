@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createWorkbench, redactExportedScrollback, stripTerminalEscapes, validateExternalUrl } from '../src/workbench.mjs';
-import { extractTerminalFileCandidate, extractTerminalUrlCandidate, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl } from '../public/terminal-media.mjs';
+import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl } from '../public/terminal-media.mjs';
+
 import { removeTemp } from './remove-temp.mjs';
 
+test('terminal image paths preserve literal percent signs and handle malformed URI text', () => {
+  const paths = extractImagePaths('C:\\photos\\100%.png\nfile:///C:/bad%xx.png\nC:\\broken\ud800.png');
+  assert.ok(paths.includes('C:\\photos\\100%.png'));
+  assert.ok(paths.includes('file:///C:/bad%xx.png'));
+  assert.ok(paths.every(path => encodeURIComponent(path)));
+  assert.equal(normalizeTerminalCandidate('C:\\photos\\100%.png'), 'C:\\photos\\100%.png');
+  assert.equal(normalizeTerminalCandidate('file:///C:/bad%xx.png'), null);
+  assert.equal(normalizeTerminalCandidate('file:///C:/my%20photo.png'), 'C:/my photo.png');
+});
 async function fixture(t) {
   const temp = resolve(tmpdir());
   const directory = await mkdtemp(join(temp, 'jackalope-workbench-'));

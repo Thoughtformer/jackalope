@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, normalize } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, normalize } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { loadTrustedRegistry, isHeadlessActive } from './agent-registry.mjs';
@@ -466,6 +466,7 @@ async function discoverTerminalCli(manifest, registry) {
     url: manifest.url ?? null,
     mode: 'manual',
     terminalCli: true,
+    usagePoll: true,
     installed: true,
     available: true,
     availability: 'terminal',
@@ -573,6 +574,30 @@ export function decodeGrokQuota(providerId, payload, now = new Date()) {
   return quotaSummary(providerId, windows, now, providerId);
 }
 
+/** `muse usage --json`: the published SubscriptionUsage shape, a short window and a weekly one, in percent used. */
+export function decodeMuseQuota(providerId, payload, now = new Date()) {
+  const usage = payload?.usage ?? payload?.allowance ?? payload;
+  const windows = [['window', 'Current', usage?.window?.windowDurationMins ?? null], ['weekly', 'Weekly', 10080]].flatMap(([id, label, durationMinutes]) => {
+    const used = usage?.[id]?.usedPercent;
+    if (!Number.isFinite(used) || used < 0) return [];
+    const resetAt = Number.isFinite(usage[id].resetsAtMs) ? new Date(usage[id].resetsAtMs).toISOString() : null;
+    return resetAt && Date.parse(resetAt) <= +now ? [] : [{ id, group: providerId, label, durationMinutes, remainingPercent: Math.max(0, 100 - used), resetAt }];
+  });
+  return quotaSummary(providerId, windows, now, providerId);
+}
+
+/** muse.ai's own usage bar, as src/muse-usage.py prints it. */
+export function decodeMuseAiQuota(providerId, payload, now = new Date()) {
+  const used = payload?.percentUsed;
+  if (!validPercentage(used)) return quotaSummary(providerId, [], now, providerId);
+  const resetAt = isoReset(payload.resetsAt);
+  const windows = resetAt && Date.parse(resetAt) <= +now ? [] : [{
+    id: 'plan', group: providerId, label: payload.plan || 'muse.ai',
+    durationMinutes: /weekly/i.test(payload.note ?? '') ? 10080 : null, remainingPercent: 100 - used, resetAt,
+  }];
+  return quotaSummary(providerId, windows, now, providerId);
+}
+
 function quotaSummary(providerId, windows, now, selectedGroup, details = {}) {
   const relevant = windows.filter(({ group, resetAt }) => group === selectedGroup && (!resetAt || Date.parse(resetAt) > +now));
   const remainingPercent = relevant.length ? Math.min(...relevant.map((window) => window.remainingPercent)) : null;
@@ -601,6 +626,20 @@ export async function readProviderQuota(providerId, { refresh = false, model = '
           ['account/rateLimits/read', {}], ['account/usage/read', {}],
         ]);
         return decodeCodexQuota(providerId, data['account/rateLimits/read'], data['account/usage/read'], now);
+      }
+    } else if (providerId === 'muse-cli') {
+      const resolved = resolveProviderCommand(providerId, candidateRegistry ?? loadTrustedRegistry());
+      if (resolved.command) {
+        const python = join(dirname(resolved.command), process.platform === 'win32' ? 'python.exe' : 'python');
+        const script = fileURLToPath(new URL('./muse-usage.py', import.meta.url));
+        const result = await launcher(python, ['-I', script], { timeout: 90000 });
+        if (result?.code === 0) return decodeMuseAiQuota(providerId, parseJson(result.stdout), now);
+      }
+    } else if (providerId === 'muse') {
+      const resolved = resolveProviderCommand(providerId, candidateRegistry ?? loadTrustedRegistry());
+      if (resolved.command) {
+        const result = await launcher(resolved.command, [...resolved.prefixArgs, 'usage', '--json'], { timeout: 15000 });
+        if (result?.code === 0) return decodeMuseQuota(providerId, parseJson(result.stdout), now);
       }
     } else if (providerId === 'grok') {
       const command = findProviderBinary(providerId);

@@ -102,9 +102,9 @@
     "vendor": "nikships",
     "binary": "muse-cli",
     "providerId": "muse-cli",
-    "planNote": "Unofficial CLI. It copies the muse.ai login from your browser (on Windows: Firefox).",
+    "planNote": "Unofficial CLI. It copies the muse.ai login from the browser you sign in with.",
     "install": {
-      "win32": "python -m venv \"$env:LOCALAPPDATA\\Programs\\muse-cli\"; & \"$env:LOCALAPPDATA\\Programs\\muse-cli\\Scripts\\python.exe\" -m pip install muse-cli==0.3.39",
+      "win32": "python -m venv \"$env:LOCALAPPDATA\\Programs\\muse-cli\"; & \"$env:LOCALAPPDATA\\Programs\\muse-cli\\Scripts\\python.exe\" -m pip install muse-cli==0.3.39; if (-not (Get-Command bun -ErrorAction SilentlyContinue) -and -not (Test-Path \"$HOME\\.bun\\bin\\bun.exe\")) { irm https://bun.sh/install.ps1 | iex }",
       "darwin": "python3 -m venv ~/.local/share/muse-cli && ~/.local/share/muse-cli/bin/pip install muse-cli==0.3.39",
       "linux": "python3 -m venv ~/.local/share/muse-cli && ~/.local/share/muse-cli/bin/pip install muse-cli==0.3.39"
     },
@@ -116,11 +116,11 @@
       "darwin": ["~/.local/share/muse-cli/bin", "~/.local/bin"],
       "linux": ["~/.local/share/muse-cli/bin", "~/.local/bin"]
     },
-    "signIn": { "login": ["auth", "export", "--browser", "firefox"], "status": ["status"], "openUrl": "https://muse.ai/", "browser": "firefox" },
+    "signIn": { "login": ["auth", "export"], "status": ["status"], "openUrl": "https://muse.ai/", "browser": "any" },
     "personalAccounts": true,
     "recipe": null,
     "defaults": { "preset": "everything", "placement": "secondary", "subscriptionLabel": "muse.ai", "tier": "free" },
-    "caveats": ["Not made by Meta. Needs Python 3.10+. Sign-in copies the muse.ai login from Firefox on Windows. Cannot run local commands."],
+    "caveats": ["Not made by Meta. Needs Python 3.10+. Sign-in copies the muse.ai login cookie from your browser. Cannot run local commands."],
     "status": "supported"
   }
 ]

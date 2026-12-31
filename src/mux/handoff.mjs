@@ -86,7 +86,7 @@ export async function importReply(project, packetPath, reply) {
 
   let offer = null;
   if (packet.includes('\n\nRole: reviewer.')) {
-    const files = [...new Set([...reply.matchAll(/(?:`([^\n`]+)`|(?:^|[\s(])((?:[\w.\-]+[\\/])*[\w.\-]+\.[\w]+))(?::\d+(?:-\d+)?)?/gm)]
+    const files = [...new Set([...reply.matchAll(/(?:`([^\n`]+)`|(?:^|[\s(])((?:[\w.-]+[\\/])*[\w.-]+\.[\w]+))(?::\d+(?:-\d+)?)?/gm)]
       .map((match) => (match[1] ?? match[2]).replace(/:\d+(?:-\d+)?$/, '').replaceAll('\\', '/'))
       .filter((file) => /^(?:[\w.-]+\/)*[\w.-]+\.[\w]+$/.test(file) && !file.split('/').includes('..')))];
     if (files.length) offer = {

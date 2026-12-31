@@ -78,7 +78,6 @@ export function createAppSetup({
   }
 
   const setupActions = {
-    openFirefoxInstall: () => post('tool.openExternal', { url: 'https://www.mozilla.org/firefox/new/' }),
     async loadHelpers() {
       const [catalogRes, listRes] = await Promise.all([
         post('agents.catalog').catch(() => ({ entries: [] })),

@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import 'node:path';
 import { isHeadlessActive } from './agent-registry.mjs';
 import { launch, resolveProviderCommand } from './providers.mjs';
 import { pidAlive } from './pid-alive.mjs';
 import { onboardAgent, redactAndCap } from './onboard.mjs';
 import { writeInstallLog } from './install-log.mjs';
-import { terminal, timestamp } from "./control-helpers.mjs";
+import {  timestamp } from "./control-helpers.mjs";
 
 export function createOnboardRun(ctx) {
-  const { adapters, clock, stateDirectory, openSignInTerminal, reloadAgentsAndAllocation, refresh } = ctx;
+  const { adapters, clock, openSignInTerminal, reloadAgentsAndAllocation, refresh } = ctx;
   const onboardingRuns = new Map();
   /** @type {Map<string, { runId: string, agentId: string, label: string, pid: number, startedAt: number, lastHeartbeatAt: number }>} */
   const activeInstallLocks = new Map();
@@ -259,6 +259,8 @@ export function createOnboardRun(ctx) {
       mode,
       signal: controller.signal,
       onRegisterReopenSignIn: (fn) => { reopenSignInFn = fn; },
+      browserPreference: ctx.browserPreference(),
+      browserFinder: adapters?.findSignInBrowsers,
       onProgress: (event) => {
         const currentLock = lockMap.get(agentKey);
         if (currentLock?.runId === runId) {

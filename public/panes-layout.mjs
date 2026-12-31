@@ -1,3 +1,4 @@
+import {  shownAgentName } from './agent-name.mjs';
 import { activePane, cloneCleanLayout, collapse, hasPane, keepTerminals, linkedMembers, migrateLayout, newPane, paneGroup, replace, tabKinds, visitPanes } from './pane-tree.mjs';
 import { confirmAutoApproveDialog, showActivityDialog } from './agent-dialogs.mjs';
 import { showProjectTeamDialog } from './project-team-dialog.mjs';
@@ -5,10 +6,11 @@ import { mountTasksPane } from './stage-view.mjs';
 import { showPermissionBypassBadge } from './paste-guard.mjs';
 import { findTextOffsets, selectTextareaMatch } from './terminal-media.mjs';
 import { mountChangesPane, mountLogEditorPane } from './pane-changes.mjs';
-import { commitIcon } from './pane-files.mjs';
+import './pane-files.mjs';
 import { mountRacePane } from './pane-race.mjs';
 import { mountLedgerPane } from './pane-ledger.mjs';
 import { paneNeedsAttentionGlow } from './pane-terminal-detect.mjs';
+import { paintPaneColor, paneOptionsGroup } from './pane-color.mjs';
 
 export function defineLayoutPanes(scope) {
   scope.closeFlyouts = function closeFlyouts() {
@@ -65,7 +67,7 @@ export function defineLayoutPanes(scope) {
     return scope.savedLayoutsCache;
   };
 
-  scope.confirmDeleteLayout = function confirmDeleteLayout(name) {
+  scope.confirmDeleteLayout = function confirmDeleteLayout(_name) {
     return new Promise((resolve) => {
       if (!scope.layoutConfirmDialog) {
         scope.layoutConfirmDialog = document.createElement('dialog');
@@ -268,6 +270,7 @@ export function defineLayoutPanes(scope) {
     if (node.collapsed) live.collapsed = true; else delete live.collapsed;
     if (node.previousRatio !== undefined) live.previousRatio = node.previousRatio; else delete live.previousRatio;
     if (node.linkGroup) live.linkGroup = node.linkGroup; else delete live.linkGroup;
+    if (node.bg) live.bg = node.bg; else delete live.bg;
     if (node.account !== undefined) live.account = node.account; else delete live.account;
     if (Array.isArray(node.accounts)) live.accounts = node.accounts; else delete live.accounts;
     return live;
@@ -379,20 +382,15 @@ export function defineLayoutPanes(scope) {
         reopenBtn.hidden = true;
         scope.menu.append(reopenBtn);
         scope.safe(async () => {
-          const running = new Set();
-          visitPanes(range.id === scope.data.activeRange ? scope.layout : range.layout, (pane) => {
-            const agent = scope.terminalAgents.get(scope.paneSession(pane))?.agent;
-            if (agent) running.add(agent);
-          });
-          const missing = [...await scope.recentFor(range)].filter((id) => !running.has(id));
+          const missing = await scope.missingRecent(range);
           if (!missing.length) return;
-          const names = missing.map((id) => scope.agentLabels[id] ?? id);
+          const names = missing.map((item) => item.label);
           reopenBtn.textContent = names.length > 1 ? `Reopen ${names.length} recent agents` : `Reopen ${names[0]}`;
           reopenBtn.title = names.join(', ');
           reopenBtn.onclick = scope.safe(async () => {
             scope.menu.hidden = true;
             scope.selectRange(range);
-            await scope.openAgentTabs(missing.map((id) => ({ id, approvalMode: 'ask' })), { waitReady: false });
+            await scope.openAgentTabs(missing, { waitReady: false });
           });
           reopenBtn.hidden = false;
         })();
@@ -525,18 +523,12 @@ export function defineLayoutPanes(scope) {
   };
 
   scope.closePane = function closePane(pane) {
-    const closing = scope.terminalAgents.get(scope.paneSession(pane))?.agent ?? pane.startedAgent;
     scope.unlinkPane(pane);
     const group = scope.groupFor(pane);
     if (group) scope.removeTab(group, pane);
     else scope.layout = collapse(scope.layout, pane) ?? newPane('empty');
     if (scope.zoomed === pane.id) scope.zoomed = null;
     if (scope.focused === pane) scope.focused = group?.tabs.length ? activePane(group) : null;
-    if (closing) {
-      let stillOpen = false;
-      visitPanes(scope.layout, (other) => { if ((scope.terminalAgents.get(scope.paneSession(other))?.agent ?? other.startedAgent) === closing) stillOpen = true; });
-      if (!stillOpen) void scope.changeRecent(scope.activeRange(), [], [closing]);
-    }
     void scope.safe(scope.disposePane)(pane);
     scope.update();
   };
@@ -642,6 +634,7 @@ export function defineLayoutPanes(scope) {
       move.disabled = groups.length === 0;
       scope.menu.append(move);
     }
+    scope.menu.append(...paneOptionsGroup(scope, pane));
     scope.appendApprovalGroup(pane);
     scope.appendLayoutGroup();
     scope.menu.append(scope.menuDivider(), scope.button('Close pane', () => scope.closePane(pane)));
@@ -1002,8 +995,12 @@ export function defineLayoutPanes(scope) {
   };
 
   scope.tabTitle = function tabTitle(pane) {
-    const agent = scope.terminalAgents.get(scope.paneSession(pane))?.agent ?? pane.startedAgent;
-    return scope.agentLabels[agent]
+    const state = scope.terminalAgents.get(scope.paneSession(pane));
+    if (pane.kind === 'chat') {
+      const account = scope.chatAccounts?.find((entry) => entry.id === pane.account);
+      if (account) return account.label;
+    }
+    return shownAgentName(state, scope.agentLabels, state?.agent ?? pane.startedAgent, pane)
       ?? (typeof pane.label === 'string' && pane.label.trim() ? pane.label.trim() : (pane.kind[0].toUpperCase() + pane.kind.slice(1)));
   };
 
@@ -1063,6 +1060,7 @@ export function defineLayoutPanes(scope) {
       scope.zoomed = null;
       scope.focusTab(pane);
     }));
+    scope.menu.append(...paneOptionsGroup(scope, pane));
     scope.appendApprovalGroup(pane);
     scope.appendLayoutGroup();
     scope.menu.append(scope.menuDivider(), scope.button('Close pane', () => scope.closePane(pane)));
@@ -1253,6 +1251,7 @@ export function defineLayoutPanes(scope) {
     const selected = activePane(group);
     for (const pane of group.tabs) {
       const section = scope.renderPane(pane);
+      paintPaneColor(section, pane.bg);
       mounts.push(() => {
         const content = scope.contents[pane.kind];
         scope.moveElement(box, section);
@@ -1331,7 +1330,7 @@ export function defineLayoutPanes(scope) {
         split.style.setProperty('--pane-ratio', `${node.ratio}fr`);
         split.style.setProperty('--pane-rest', `${100 - node.ratio}fr`);
       }
-      divider.addEventListener('lostpointercapture', () => { scope.resizingDivider = false; scope.store(); scope.resizeTerminals(); });
+      divider.addEventListener('lostpointercapture', () => { scope.resizingDivider = false; scope.store(); scope.resizeTerminals(); scope.scheduleNativeLayout(); });
       let grabOffset;
       divider.addEventListener('pointerdown', (event) => {
         if (locked || event.button !== 0) return;
@@ -1371,6 +1370,7 @@ export function defineLayoutPanes(scope) {
       return split;
     }
     const section = scope.renderPane(node);
+    paintPaneColor(section, node.bg);
     const anchor = scope.element('div');
     anchor.dataset.kind = node.kind;
     mounts.push(() => {

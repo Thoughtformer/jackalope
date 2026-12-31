@@ -1,39 +1,39 @@
-import { spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import 'node:child_process';
+import {  randomUUID } from 'node:crypto';
+import 'node:events';
 import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import {  rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
-import { ensureCliShim, powershellTerminalBootstrap, prependPathEnv } from './cli-shim.mjs';
-import { browserSession } from './test-browser.mjs';
-import { GIT_MISSING_MESSAGE, getGitCapability, git, hasOwnRepository, initVersionHistory, isPrivateSegment, requireGitAvailable } from './git-workspace.mjs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import './cli-shim.mjs';
+import './test-browser.mjs';
+import {  getGitCapability, git, hasOwnRepository, initVersionHistory } from './git-workspace.mjs';
 import { isAutoApproveAvailable, isValidConversationId, loadTrustedRegistry } from './agent-registry.mjs';
-import { listShippedStarterLayouts, loadShippedStarterLayout, seedStarterLayouts } from './starter-templates.mjs';
-import { ACTIVITY_RECORD_NOTE, appendActivity, readActivity, scanAgentCommits } from './activity-record.mjs';
+import {  seedStarterLayouts } from './starter-templates.mjs';
+import {  appendActivity } from './activity-record.mjs';
 import { applyWorkflowUpgrade, inspectProjectSetup, inspectWorkflowUpgrade, runProjectSetup } from './project-setup.mjs';
 import { recommendNextStep, validateProjectName } from './project-recommend.mjs';
-import { appSigner } from './app-seal.mjs';
-import { approveGateConfirmed, listGateTasks, settleGate, vouchGate, approveRules, receiptView, confirmMoved } from './gate.mjs';
-import { detectMattPocockSkillVersions } from './skill-status.mjs';
-import { SKILL_ALIASES, SKILL_OFFER_VERSION, SKILL_PACKS, installSkills, isSkillOfferDismissed, skillStatus } from './skill-install.mjs';
+import './app-seal.mjs';
+import './gate.mjs';
+import './skill-status.mjs';
+import {  SKILL_OFFER_VERSION, SKILL_PACKS, installSkills, isSkillOfferDismissed, skillStatus } from './skill-install.mjs';
 import { resolveAgentCommand } from './providers.mjs';
-import { TEAM_ROLES, isOrchestrationEnabled, loadProjectProfile } from './project-profile.mjs';
-import { roleModelPolicy } from './role-policy.mjs';
-import { RESOLUTION_ORDER, ROLE_LABELS, WORKFLOWS, ROLE_FILES, backupRolesForAgent, buildRolePreamble, buildStandbyPreamble, prepareProjectTeam, writeRoster, doctorProfile, ensureRoleFiles, recommendTeam, matchCounts, profileVersion, resolveTeam, rolesForAgent, saveProjectProfile } from './project-team.mjs';
-import { runVerifyCommand } from './verify.mjs';
+import {  isOrchestrationEnabled, loadProjectProfile } from './project-profile.mjs';
+import './role-policy.mjs';
+import {  ROLE_LABELS, buildRolePreamble, prepareProjectTeam, profileVersion, resolveTeam, rolesForAgent } from './project-team.mjs';
+import './verify.mjs';
 import { loadAllocation } from './allocation-config.mjs';
-import { predictableTerminalName } from './workflow-requirements.mjs';
+import './workflow-requirements.mjs';
 import { detectedSkillAgents } from './skill-detect.mjs';
 import { redactSecrets, scanSecrets } from './guards.mjs';
 import { createAlertSoundStore } from './alert-sounds.mjs';
-import { resolveAgentHandbookPath, userDataDir } from './version.mjs';
-import { execute, windows, validId, wait, fileLimit, fault } from './workbench-common.mjs';
+import './version.mjs';
+import { execute, windows, validId, wait, fault } from './workbench-common.mjs';
 import { validatePaneLayout, LAYOUT_SCHEMA_VERSION } from './pane-layout.mjs';
 import { verifyCodexLockOwner } from './codex-lock.mjs';
 import { within, fileSegment, scoped } from './scoped-path.mjs';
-import { killOwnedPid, sessionLog, terminalState, herdrExecutable, sameFolder, findAdoptableTerminal, startHerdrTerminal, adoptHerdrTerminal, sanitizedEnv, startPipeTerminal, stripTerminalEscapes } from './terminal-backends.mjs';
-import { previewTypes, createPreview } from './preview-server.mjs';
+import { killOwnedPid, terminalState, herdrExecutable, sameFolder, stripTerminalEscapes } from './terminal-backends.mjs';
+import './preview-server.mjs';
 import { createFileActions } from './workbench-files.mjs';
 import { createTeamActions } from './workbench-team.mjs';
 import { createTerminalActions } from './workbench-terminals.mjs';
@@ -336,12 +336,12 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     let state;
     try { state = readSaved(layoutFile, null); } catch { return; }
     if (!state || !Array.isArray(state.ranges)) return;
-    const byPane = new Map(list.map((s) => [s.paneId, s]));
+    const byPane = new Map(list.map((s) => [`${s.rangeId}:${s.paneId}`, s]));
     let changed = false;
     for (const range of state.ranges) {
       visitLayoutPanes(range.layout, (pane) => {
-        if (pane.kind !== 'terminal' || !byPane.has(pane.id)) return;
-        const s = byPane.get(pane.id);
+        const s = byPane.get(`${range.id}:${pane.id}`);
+        if (pane.kind !== 'terminal' || !s) return;
         if (pane.conversation?.id !== s.conversation.id || pane.conversation?.agentId !== s.conversation.agentId) {
           pane.conversation = { ...s.conversation };
           if (s.agent) pane.startedAgent = s.agent;
@@ -512,7 +512,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     const pollMs = opts.pollMs ?? roleDelivery?.pollMs ?? 500;
     const started = Date.now();
     const tick = () => {
-      if (closing || !session.active) return;
+      if (closing || !session.active || session.dot) return;
       if ((session.projectRoot && !isOrchestrationEnabled(session.projectRoot)) || terminalState(session) === 'blocked') {
         session.profileVersion = null;
         return;
@@ -551,7 +551,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     const version = profileVersion(root);
     let sent = 0;
     for (const session of sessions.values()) {
-      if (!session.active || session.projectRoot !== root || !session.agent) continue;
+      if (!session.active || session.projectRoot !== root || !session.agent || session.dot) continue;
       if (session.profileVersion === version) continue;
       if (isOrchestrationEnabled(root) && terminalState(session) === 'blocked') continue;
       if (sendRoleToSession(session, { update: true, wait: false })) sent += 1;
@@ -754,15 +754,15 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       const activeByPane = new Map(
         [...sessions.values()]
           .filter((s) => s.active && s.paneId && s.conversation?.id)
-          .map((s) => [s.paneId, s]),
+          .map((s) => [`${s.rangeId}:${s.paneId}`, s]),
       );
       const ranges = state.ranges.map(({ id, layout }) => {
         const range = registeredRanges.get(id);
         if (!range) throw fault(404, 'Unknown Range.');
         const shaped = paneShape(layout);
         visitLayoutPanes(shaped, (pane) => {
-          if (pane.kind === 'terminal' && !pane.conversation && activeByPane.has(pane.id)) {
-            const live = activeByPane.get(pane.id);
+          const live = activeByPane.get(`${id}:${pane.id}`);
+          if (pane.kind === 'terminal' && !pane.conversation && live) {
             pane.conversation = { ...live.conversation };
             if (live.agent && !pane.startedAgent) pane.startedAgent = live.agent;
           }
@@ -878,13 +878,16 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       registeredRanges.delete(id);
       return { removed: true };
     },
-    'tool.terminalAgent': ({ id, agent }) => {
+    'tool.terminalAgent': ({ id, agent, dot }) => {
       if (agent !== null && !Object.hasOwn(agentExit, agent)) throw fault(400, 'Unknown agent.');
       const session = item(sessions, id, 'Terminal');
       if (session.active && session.agent && agent !== null && session.agent !== agent) {
         throw fault(409, `Terminal session is already locked to agent "${session.agent}". Clear it first before switching.`);
       }
+      // A different or relaunched agent has a new conversation, so forget any cached match.
+      session.claudeMatch = session.agyMatch = session.recordMatch = undefined;
       session.agent = agent ?? undefined;
+      if (agent !== 'codex' || typeof dot === 'boolean') session.dot = agent === 'codex' && dot === true;
       return { detected: true };
     },
     'tool.terminalAgents': ({ rangeId }) => {
@@ -1017,6 +1020,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
   };
 
   return {
+    rangeRoot,
     terminalHandoff({ sessionId, rangeId, providerId, skipVersionHistory }) {
       const session = item(sessions, sessionId, 'Terminal');
       const provider = session.agent === 'agy' ? 'gemini' : session.agent === 'gemini' ? 'gemini-cli' : session.agent;

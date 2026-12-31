@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -25,15 +25,6 @@ function repo(dir) {
   writeFileSync(join(dir, 'a.txt'), 'one\n');
   run(['add', 'a.txt']);
   run(['commit', '-q', '-m', 'init']);
-}
-
-async function api(origin, token, action, input = {}) {
-  const response = await fetch(`${origin}/api/control`, {
-    method: 'POST',
-    headers: { origin, 'content-type': 'application/json', 'x-jackalope-token': token },
-    body: JSON.stringify({ action, ...input }),
-  });
-  return { status: response.status, body: await response.json() };
 }
 
 function cookiePair(setCookie) {

@@ -13,6 +13,14 @@ export function isShellPromptLine(line) {
   return /^PS .*?>\s*$/i.test(line) || /^[A-Z]:\\.*>\s*$/i.test(line);
 }
 
+/** @param {{rows:number, buffer:{active:{baseY:number, getLine:(index:number)=>{translateToString:(trim:boolean)=>string}|undefined}}}} terminal */
+export function liveRows(terminal) {
+  const buffer = terminal.buffer.active;
+  const count = Math.min(40, terminal.rows);
+  return Array.from({ length: count }, (_, row) =>
+    buffer.getLine(buffer.baseY + terminal.rows - count + row)?.translateToString(true) ?? '');
+}
+
 const COMMAND_AGENT_RE = /^(codex|claude|gemini|agy|grok|muse-cli|muse)(?:\.exe|\.cmd)?(?=\s|$)/i;
 
 /**
@@ -282,7 +290,7 @@ export function attentionPromptKey({ hostState = null, fallbackNeedsYou = false,
 /**
  * Host `hc get` status.state is the main glow signal.
  * Regex is only used when the host reports no status, or for MODEL CHANGE when done.
- * Once on, attention stays until the user has seen it and the agent is working again, or a redraw would otherwise drop it.
+ * Attention is on only while a prompt is pending; it clears as soon as the host or the screen stops showing one.
  * A new promptKey after acknowledge starts a fresh glow even if host stayed blocked.
  * @param {{
  *   hostState?: string | null,
@@ -320,16 +328,16 @@ export function nextAttentionState({
     }
     return { attention: true, seen: false, acknowledgedKey: prev.acknowledgedKey };
   }
-  if (prev.attention) return { attention: true, seen: prev.seen, acknowledgedKey: prev.acknowledgedKey };
   return { attention: false, seen: prev.seen, acknowledgedKey: prev.acknowledgedKey };
 }
 
 /**
  * Moving glow follows needs-you only; a red context meter must not set it.
- * @param {{ agent?: string | null, attention?: boolean } | null | undefined} state
+ * @param {{ agent?: string | null, attention?: boolean, hostStatus?: { state?: string } } | null | undefined} state
  */
 export function paneNeedsAttentionGlow(state) {
-  return Boolean(state?.agent && state.attention);
+  // Only agents report "blocked", so it counts even when the pane's agent was not recognized (started by a script, say).
+  return Boolean(state?.attention && (state.agent || state.hostStatus?.state === 'blocked'));
 }
 
 export const DEFAULT_STALL_THRESHOLD_MS = 90_000;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createControl } from '../src/control.mjs';
@@ -26,7 +26,7 @@ async function withSkill(fn) {
 }
 
 for (const [label, parts] of [['the skill file', ['.agents', 'skills', 'copy', 'SKILL.md']], ['the skill folder', ['.agents', 'skills', 'copy']]]) {
-  test(`install refuses a link to a missing target in place of ${label}`, (t) => withSkill(async ({ dir, root, control, skill }) => {
+  test(`install refuses a link to a missing target in place of ${label}`, () => withSkill(async ({ dir, root, control, skill }) => {
     const outside = join(dir, 'outside');
     const link = join(root, ...parts);
     await mkdir(join(link, '..'), { recursive: true });

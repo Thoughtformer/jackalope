@@ -49,10 +49,22 @@ function alertAttention(element) {
 const silencedNotices = new Set((() => {
   try { return JSON.parse(localStorage.getItem('jackalope-silenced-notices') || '[]'); } catch { return []; }
 })());
+const dismissedUntilRestart = new Set();
 let currentFeedbackMessage = '';
 
+// Every request fails while the app closes, so one dismissal has to cover the rest of this run.
+function dismissNotice(forever) {
+  const message = currentFeedbackMessage;
+  if (message === 'Workspace is closing.') dismissedUntilRestart.add(message);
+  if (forever && message) {
+    silencedNotices.add(message);
+    try { localStorage.setItem('jackalope-silenced-notices', JSON.stringify([...silencedNotices].slice(-100))); } catch {}
+  }
+  tell('');
+}
+
 function tell(message, error = false) {
-  if (message && silencedNotices.has(message)) return;
+  if (message && (silencedNotices.has(message) || dismissedUntilRestart.has(message))) return;
   currentFeedbackMessage = message || '';
   $('feedback-text').textContent = message;
   $('feedback').dataset.error = error;
@@ -92,8 +104,7 @@ export {
   button,
   setContent,
   alertAttention,
-  silencedNotices,
-  currentFeedbackMessage,
+  dismissNotice,
   tell,
   when,
   allowedUrl,

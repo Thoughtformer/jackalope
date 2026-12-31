@@ -193,7 +193,7 @@ export function mountTasksPane({ section, ...opts }) {
  *   copyFn?: (text: string) => Promise<void>, close?: () => void, openPane?: () => void, feed?: boolean }} opts
  */
 function tasksView(root, {
-  folderName,
+
   rangeId,
   post,
   tell,

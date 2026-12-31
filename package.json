@@ -1,6 +1,6 @@
 {
   "name": "jackalope",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Local, Windows-first, zero-dependency meta-harness and CLI multiplexer for AI coding agents and docked web chats.",
   "author": "Thoughtformer Studio Commons",
   "license": "MIT",
@@ -21,7 +21,7 @@
     "check:baseline": "node src/check-baseline.mjs",
     "check:hygiene": "node scripts/check-repo-hygiene.mjs",
     "export:layout": "node scripts/export-layout.mjs",
-    "test": "node --test --test-concurrency=2 test/*.test.mjs",
+    "test": "node --test --test-concurrency=2 --test-global-setup=./test/global-setup.mjs test/*.test.mjs",
     "test:ui": "node test/ui-features-proof.mjs",
     "sandcastle": "node .sandcastle/main.ts"
   },

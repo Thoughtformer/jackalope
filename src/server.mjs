@@ -1,10 +1,11 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
+import { scoped, within } from './scoped-path.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { BROWSER_LABELS as browserLabels, BROWSER_PATHS as browserPaths, findBrowserExecutable } from './browser-path.mjs';
@@ -32,10 +33,12 @@ const checkFile = fileURLToPath(new URL('./check-baseline.mjs', import.meta.url)
 const chatUrls = new Map([
   ['claude', 'https://claude.ai/new'], ['grok', 'https://grok.com/'],
   ['gemini', 'https://gemini.google.com/app'], ['chatgpt', 'https://chatgpt.com/'],
+  ['muse-cli', 'https://muse.ai/'], ['dot', 'https://chatgpt.com/'],
 ]);
 const extensionPages = { chrome: 'chrome://extensions', edge: 'edge://extensions' };
 const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
-const providerRoles = new Map([['claude', 'reviewer'], ['grok', 'scout'], ['gemini', 'researcher'], ['chatgpt', 'reviewer']]);
+const providerRoles = new Map([['claude', 'reviewer'], ['grok', 'scout'], ['gemini', 'researcher'], ['chatgpt', 'reviewer'], ['muse-cli', 'reviewer'], ['dot', 'reviewer']]);
+const chatNames = new Map([['muse-cli', 'muse.ai'], ['dot', 'Dot']]);
 const execFileAsync = promisify(execFile);
 const capHours = new Map([['1h', 1], ['5h', 5], ['tomorrow', 24]]);
 const assets = new Map([
@@ -56,6 +59,10 @@ const assets = new Map([
   ['/pane-tree.mjs', ['pane-tree.mjs', 'text/javascript; charset=utf-8']],
   ['/context-meter.mjs', ['context-meter.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-theme.mjs', ['terminal-theme.mjs', 'text/javascript; charset=utf-8']],
+  ['/terminal-roles.mjs', ['terminal-roles.mjs', 'text/javascript; charset=utf-8']],
+  ['/agent-name.mjs', ['agent-name.mjs', 'text/javascript; charset=utf-8']],
+  ['/muse-theme.mjs', ['muse-theme.mjs', 'text/javascript; charset=utf-8']],
+  ['/pane-color.mjs', ['pane-color.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-media.mjs', ['terminal-media.mjs', 'text/javascript; charset=utf-8']],
   ['/terminal-feed.mjs', ['terminal-feed.mjs', 'text/javascript; charset=utf-8']],
   ['/paste-guard.mjs', ['paste-guard.mjs', 'text/javascript; charset=utf-8']],
@@ -93,6 +100,7 @@ const assets = new Map([
   ['/assets/agents/muse.svg', ['assets/agents/muse.svg', 'image/svg+xml']],
   ['/assets/agents/muse-cli.svg', ['assets/agents/muse-cli.svg', 'image/svg+xml']],
   ['/vendor/xterm.mjs', ['vendor/xterm.mjs', 'text/javascript; charset=utf-8']],
+  ['/vendor/addon-image.mjs', ['vendor/addon-image.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/xterm.css', ['vendor/xterm.css', 'text/css; charset=utf-8']],
 ]);
 
@@ -112,23 +120,14 @@ function resolveTerminalImage(rawPath, rangeRoot, allowedRoots) {
   const contentType = terminalImageTypes.get(ext);
   if (!contentType) return null;
   if (/^[\\/]{2}/.test(candidate)) return null;
-  const target = isAbsolute(candidate) ? resolve(candidate) : resolve(rangeRoot, candidate);
-  if (!existsSync(target)) return null;
-  let real;
-  try { real = realpathSync(target); } catch { return null; }
-  const norm = (value) => (process.platform === 'win32' ? value.toLowerCase() : value);
-  const realNorm = norm(real);
-  const allowed = allowedRoots.some((dir) => {
-    if (!dir || !existsSync(dir)) return false;
-    try {
-      const rootReal = norm(realpathSync(dir));
-      return realNorm === rootReal || realNorm.startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep);
-    } catch { return false; }
-  });
-  if (!allowed) return null;
-  const info = statSync(real);
-  if (!info.isFile() || info.size > 25_000_000) return null;
-  return { path: real, contentType, name: basename(real) };
+  const target = resolve(rangeRoot, candidate);
+  const root = allowedRoots.find((dir) => within(dir, target));
+  if (!root) return null;
+  try {
+    const file = scoped(root, relative(root, target));
+    if (!file.stat.isFile() || file.stat.size > 25_000_000) return null;
+    return { path: file.path, contentType, name: basename(file.path) };
+  } catch { return null; }
 }
 
 function tokenMatches(candidate, expected) {
@@ -306,7 +305,7 @@ function send(response, status, body, contentType = 'application/json; charset=u
     'Content-Type': contentType,
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; frame-src http://127.0.0.1:*",
+    'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; frame-src http://127.0.0.1:*",
   });
   response.end(contentType.startsWith('application/json') ? JSON.stringify(body) : body);
 }
@@ -473,7 +472,7 @@ export async function startWorkspace({
       const url = new URL(request.url, origin);
       const { pathname } = url;
       // Requests that arrive while shutting down would hit closed databases.
-      if (closePromise && pathname.startsWith('/api/')) return send(response, 503, { error: 'Workspace is closing' });
+      if (closePromise && pathname.startsWith('/api/')) return send(response, 503, { error: 'Workspace is closing.' });
       if (request.method === 'GET' && pathname === '/auth') {
         const nonce = url.searchParams.get('n');
         if (!bootstrapNonce || !nonce || nonce !== bootstrapNonce) {
@@ -507,13 +506,10 @@ export async function startWorkspace({
       if (request.method === 'GET' && pathname === '/api/terminal-image') {
         const rawPath = url.searchParams.get('path') ?? '';
         const rangeId = url.searchParams.get('rangeId') ?? '';
-        const ranges = control.snapshot().ranges ?? [];
-        const matchedRange = ranges.find((r) => r.id === rangeId);
-        const rangeRoot = matchedRange?.path || workspaceRoot;
+        const rangeRoot = workbench.rangeRoot(rangeId || undefined);
         const home = homedir();
         const allowedRoots = [
-          workspaceRoot,
-          ...ranges.map((r) => r.path),
+          rangeRoot,
           join(home, '.gemini'),
           join(home, '.codex'),
           join(home, '.claude'),
@@ -528,7 +524,8 @@ export async function startWorkspace({
           'content-security-policy': "default-src 'none'; sandbox",
         };
         if (url.searchParams.get('download') === '1' || resolved.contentType === 'image/svg+xml') {
-          headers['content-disposition'] = `attachment; filename="${resolved.name.replace(/["\\\r\n]/g, '_')}"`;
+          const name = encodeURIComponent(resolved.name).replaceAll("'", '%27').replaceAll('(', '%28').replaceAll(')', '%29').replaceAll('*', '%2A');
+          headers['content-disposition'] = `attachment; filename*=UTF-8''${name}`;
         }
         response.writeHead(200, headers);
         response.end(readFileSync(resolved.path));
@@ -600,12 +597,12 @@ export async function startWorkspace({
         return send(response, 200, { accounts, packets: await chatPackets(workspaceRoot) });
       }
       if (request.method === 'POST') {
-        if (closePromise) return send(response, 503, { error: 'Workspace is closing' });
+        if (closePromise) return send(response, 503, { error: 'Workspace is closing.' });
         if (request.headers.origin !== origin || request.headers['content-type'] !== 'application/json') {
           return send(response, 403, { error: 'Use the workspace to submit changes' });
         }
         const input = await readInput(request, pathname === '/api/control' ? 7_000_000 : 30_000);
-        if (closePromise) return send(response, 503, { error: 'Workspace is closing' });
+        if (closePromise) return send(response, 503, { error: 'Workspace is closing.' });
         if (pathname === '/api/mux-chat') {
           if (input.action === 'add') {
             if (!chatUrls.has(input.provider)) throw chatError('Select a supported chat provider.');
@@ -616,11 +613,12 @@ export async function startWorkspace({
             }
             const accounts = await listAccounts(muxAccountsFile);
             let number = accounts.filter((account) => account.provider === input.provider && account.surface === 'chat-manual').length + 1;
-            while (accounts.some((account) => account.label === `${input.provider} ${number}`)) number += 1;
+            const name = chatNames.get(input.provider) ?? input.provider;
+            while (accounts.some((account) => account.label === `${name} ${number}`)) number += 1;
             const customLabel = typeof input.label === 'string' ? input.label.trim() : '';
             const label = customLabel && customLabel.length <= 80 && !/[\x00-\x1f]/.test(customLabel)
               ? customLabel
-              : `${input.provider} ${number}`;
+              : `${name} ${number}`;
             const id = `${input.provider}-${randomUUID()}`;
             await addAccount(muxAccountsFile, {
               id, provider: input.provider, role: requestedRole ?? providerRoles.get(input.provider), label,

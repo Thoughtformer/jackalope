@@ -1,5 +1,6 @@
 // @ts-check
 
+import { recentKey } from './agent-name.mjs';
 /**
  * @typedef {Object} PaneNode
  * @property {string} [id]
@@ -17,11 +18,14 @@
  * @property {string} [terminalRef]
  * @property {{ agentId: string, id: string, approvalMode?: string }} [conversation]
  * @property {string} [active]
+ * @property {string} [bg]
+ * @property {string} [dot]
+ * @property {string} [muse]
  * @property {PaneNode[]} [tabs]
  * @property {PaneNode[]} [children]
  */
 
-export const tabKinds = new Set(['terminal']);
+export const tabKinds = new Set(['terminal', 'chat']);
 
 /**
  * @param {PaneNode | null | undefined} node
@@ -130,7 +134,8 @@ export function newPane(kind) {
  * @returns {PaneNode}
  */
 export function paneGroup(pane) {
-  if (!pane.kind || !tabKinds.has(pane.kind)) return pane;
+  // Only terminals start out as a group; a chat pane becomes one when something is tabbed onto it.
+  if (pane.kind !== 'terminal') return pane;
   const { collapsed, previousRatio } = pane;
   delete pane.collapsed;
   delete pane.previousRatio;
@@ -142,9 +147,39 @@ export function paneGroup(pane) {
  * @returns {PaneNode | null | undefined}
  */
 export function migrateLayout(node) {
+  const layout = groupTerminals(node);
+  oneTabPerChat(layout);
+  return layout;
+}
+
+/**
+ * A chat account has one tab: removing it removes the account, so a second tab is never a real one.
+ * The pane that has it selected keeps it.
+ * @param {PaneNode | null | undefined} root
+ */
+function oneTabPerChat(root) {
+  /** @type {PaneNode[]} */
+  const chats = [];
+  visitPanes(root, (pane) => { if (pane.kind === 'chat') chats.push(pane); });
+  for (const id of new Set(chats.flatMap((pane) => pane.accounts ?? []))) {
+    const holders = chats.filter((pane) => pane.accounts?.includes(id));
+    const keeper = holders.find((pane) => pane.account === id) ?? holders[0];
+    for (const pane of holders) {
+      if (pane === keeper) continue;
+      pane.accounts = (pane.accounts ?? []).filter((other) => other !== id);
+      if (pane.account === id) pane.account = pane.accounts[0];
+    }
+  }
+}
+
+/**
+ * @param {PaneNode | null | undefined} node
+ * @returns {PaneNode | null | undefined}
+ */
+function groupTerminals(node) {
   if (!node || node.tabs) return node;
   if (node.children) {
-    node.children = /** @type {PaneNode[]} */ (node.children.map(migrateLayout));
+    node.children = /** @type {PaneNode[]} */ (node.children.map(groupTerminals));
     return node;
   }
   return paneGroup(node);
@@ -216,6 +251,7 @@ export function cloneCleanLayout(node) {
     if (item.collapsed) next.collapsed = true;
     if (item.previousRatio !== undefined) next.previousRatio = item.previousRatio;
     if (item.linkGroup) next.linkGroup = remapLink(item.linkGroup);
+    if (item.bg) next.bg = item.bg;
     if (item.kind === 'terminal' && typeof item.label === 'string' && item.label.trim()) next.label = item.label.trim();
     if (item.kind === 'chat') {
       const slots = Number.isInteger(item.slotCount) && /** @type {number} */ (item.slotCount) > 0
@@ -317,7 +353,7 @@ export function assignAgentTerminalsToPlaceholders(root, agentsToOpen, { activeP
 
   // Every agent's own pane is claimed before anyone else can take a blank one.
   const own = agentsToOpen.map((agent) => {
-    const mine = stopped.filter((pane) => pane.id && !claimed.has(pane.id) && (pane.conversation?.agentId ?? pane.startedAgent) === agent.id);
+    const mine = stopped.filter((pane) => pane.id && !claimed.has(pane.id) && recentKey(pane.conversation?.agentId ?? pane.startedAgent, pane) === agent.id);
     const pane = mine.find((entry) => entry.conversation?.id) ?? mine[0];
     if (pane?.id) claimed.add(pane.id);
     return pane;

@@ -85,7 +85,6 @@ export function createFirstRun(deps) {
   const workflow = tick('first-run-workflow', 'Add the Engineering loop workflow (writes a few files to the folder)');
   let step = 0;
   let connection = null;
-  let firefoxRequired = false;
   /** @type {ReturnType<typeof normalizeHelperOption>[] | null} */
   let helpers = null;
   const agents = new Set();
@@ -176,22 +175,19 @@ export function createFirstRun(deps) {
           if (connection) return;
           const controller = new AbortController();
           connection = controller;
-          firefoxRequired = false;
           note = museConnect
             ? (helper.id === 'muse-cli'
-              ? `Connecting muse.ai (unofficial). Sign in at muse.ai in Firefox; Jackalope copies that login and never types your password.`
+              ? `Connecting muse.ai (unofficial). Sign in at muse.ai in the browser window that opens; Jackalope copies that login and never types your password.`
               : `Connecting ${helper.label}… Sign in on Meta’s page. Jackalope never types your password.`)
             : `Installing ${helper.label}…`;
           render();
           const result = await action(helper, { signal: controller.signal, onNeedsUser: (message) => {
             if (controller.signal.aborted) return;
-            firefoxRequired = message.startsWith('Firefox required:');
             note = message;
             render();
           } });
           if (connection === controller) connection = null;
           if (controller.signal.aborted) return;
-          firefoxRequired = false;
           if (result?.ok === false) throw new Error(result.message);
           agents.add(helper.id);
           await loadHelpers();
@@ -253,8 +249,7 @@ export function createFirstRun(deps) {
       line.setAttribute('role', 'status');
       body.append(line);
     }
-    if (firefoxRequired) body.append(button('Get Firefox', () => deps.openFirefoxInstall(), 'link'));
-    if (connection) body.append(button('Cancel connection', () => { connection?.abort(); connection = null; firefoxRequired = false; note = 'Connection canceled.'; render(); }, 'link'));
+    if (connection) body.append(button('Cancel connection', () => { connection?.abort(); connection = null; note = 'Connection canceled.'; render(); }, 'link'));
     const foot = el('div', '', 'first-run-foot');
     if (step > 0) foot.append(button('Back', () => { step -= 1; render(); }, 'link'));
     foot.append(button('Skip setup', () => close('skipped'), 'link', 'first-run-skip'));

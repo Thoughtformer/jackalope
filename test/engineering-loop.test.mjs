@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -124,7 +124,7 @@ test('fresh Library seeds engineering-loop; edited Library copy is preserved and
   assert.match(preamble, /\.agent\/workflow\.md/);
   assert.match(preamble, /\.agent\/learnings\.md/);
   const roster = buildMusterRoster({ roles, project: 'project', profile });
-  assert.match(roster, /Workflow: engineering-loop \(\`\.agent\/workflow\.md\`; learnings in `\.agent\/learnings\.md`\)/);
+  assert.match(roster, /Workflow: engineering-loop \(`\.agent\/workflow\.md`; learnings in `\.agent\/learnings\.md`\)/);
 });
 
 test('no .agent/workflow.md and no workflow pointer for other workflows or when Off', (t) => {

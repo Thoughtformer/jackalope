@@ -95,10 +95,12 @@ test('a new fallback prompt glows after the previous one was acknowledged', () =
   assert.equal(next.seen, false);
 });
 
-test('glow persists across a redraw until working or seen interaction', () => {
+test('glow clears once no prompt is pending', () => {
   const on = nextAttentionState({ hostState: null, fallbackNeedsYou: true });
   const scrolled = nextAttentionState({ hostState: null, fallbackNeedsYou: false, previous: on });
-  assert.equal(scrolled.attention, true);
+  assert.equal(scrolled.attention, false);
+  assert.equal(nextAttentionState({ hostState: 'done', previous: on }).attention, false);
+  assert.equal(nextAttentionState({ hostState: 'idle', previous: on }).attention, false);
   const seen = nextAttentionState({ hostState: 'blocked', fallbackNeedsYou: false, previous: { attention: true, seen: true } });
   assert.equal(seen.attention, true);
   assert.equal(seen.seen, true);

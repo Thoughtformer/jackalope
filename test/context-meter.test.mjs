@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createWorkbench } from '../src/workbench.mjs';
-import { buildContextStatusCommand, contextLaunchArgs, inspectGrokStatusLine, parseContextPayload, readCodexContext, setGrokStatusLine } from '../src/context-usage.mjs';
+import { buildContextStatusCommand, contextLaunchArgs, inspectGrokStatusLine, parseContextPayload, readCodexContext, setGrokStatusLine, writeContextSnapshot } from '../src/context-usage.mjs';
 import { contextLabel, contextLevel, DEFAULT_THRESHOLDS } from '../public/context-meter.mjs';
 import { removeTemp, removeTempSync } from './remove-temp.mjs';
 
@@ -138,7 +138,7 @@ test('context: a launched agent is told where to report, and its pane then reads
 });
 
 test('a cleared or compacted window drops the old figure', async () => {
-  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { writeContextSnapshot, readContextSnapshot } = await import('../src/context-usage.mjs');
@@ -157,4 +157,28 @@ test('a cleared or compacted window drops the old figure', async () => {
     writeContextSnapshot(file, full);
     assert.equal(contextLabel(readContextSnapshot(file)), 'ctx 50% · 1k');
   } finally { removeTempSync(directory); }
+});
+
+test('context: Grok /new drops the old figure without waiting for a status line run', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'jk-ctx-grok-'));
+  const root = join(dir, 'project');
+  const oldHome = process.env.GROK_HOME;
+  process.env.GROK_HOME = join(dir, '.grok');
+  t.after(async () => {
+    if (oldHome === undefined) delete process.env.GROK_HOME; else process.env.GROK_HOME = oldHome;
+    await removeTemp(dir);
+  });
+  await mkdir(root, { recursive: true });
+  assert.equal(setGrokStatusLine(true).state, 'ours');
+  const inputs = [];
+  const startTerminal = async ({ log }) => ({ transport: 'herdr', format: 'ansi', active: true, log, input: (text) => inputs.push(text), resize() {}, async stop() {} });
+  const workbench = createWorkbench({ root, stateDirectory: join(dir, 'state'), homeDir: dir, startTerminal, roleDelivery: { delayMs: 5, maxWaitMs: 15, pollMs: 5 } });
+  const { id } = await workbench.handle('tool.terminalStart', { agent: 'grok' });
+  const file = /JACKALOPE_CONTEXT_FILE='([^']+)'/.exec(inputs[0])?.[1];
+  assert.ok(file, `launch line names the report file: ${inputs[0]}`);
+  writeContextSnapshot(file, { context_window: { context_tokens: 182_000, context_window_size: 256_000 } });
+  await workbench.handle('tool.terminalInput', { id, text: '/new' });
+  await workbench.handle('tool.terminalKeys', { id, keys: ['enter'] });
+  assert.deepEqual((await workbench.handle('tool.terminalRead', { id, offset: 0 })).context.value, { reset: true });
+  await workbench.handle('tool.terminalStop', { id });
 });

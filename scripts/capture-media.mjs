@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { initVersionHistory } from '../src/git-workspace.mjs';
@@ -120,6 +120,8 @@ async function prepareDemoProject() {
 function buildDemoVideos(ffmpeg, slides, tempDir) {
   const fontFile = 'C\\:/Windows/Fonts/segoeuib.ttf';
   const titledPaths = [];
+  const clipDir = process.argv[2];
+  const clip = clipDir ? readdirSync(clipDir).sort().map((name) => join(clipDir, name)) : [];
   for (let i = 0; i < slides.length; i += 1) {
     const { file, title } = slides[i];
     const outPng = join(tempDir, `slide-${String(i).padStart(2, '0')}.png`);
@@ -128,9 +130,16 @@ function buildDemoVideos(ffmpeg, slides, tempDir) {
     execFileSync(ffmpeg, ['-y', '-i', join(OUT_DIR, file), '-vf', vf, outPng], { stdio: 'pipe', windowsHide: true });
     titledPaths.push(outPng);
   }
+  const clipPaths = clip.map((frame, i) => {
+    const outPng = join(tempDir, `clip-${String(i).padStart(3, '0')}.png`);
+    const vf = `scale=1280:800:force_original_aspect_ratio=decrease,pad=1280:848:(1280-iw)/2:48+(800-ih)/2:#0c0e12,drawtext=fontfile='${fontFile}':text='Four agents working side by side':fontcolor=#e7edf5:fontsize=22:x=(w-text_w)/2:y=(48-text_h)/2`;
+    execFileSync(ffmpeg, ['-y', '-i', frame, '-vf', vf, outPng], { stdio: 'pipe', windowsHide: true });
+    return outPng;
+  });
 
   const concatFile = join(tempDir, 'slides.txt');
   const lines = [];
+  for (const p of clipPaths) lines.push(`file '${p.replace(/\\/g, '/')}'`, 'duration 0.25');
   for (const p of titledPaths) {
     lines.push(`file '${p.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`);
     lines.push('duration 4');
@@ -148,7 +157,7 @@ function buildDemoVideos(ffmpeg, slides, tempDir) {
   const palettePath = join(tempDir, 'palette.png');
   const gifPath = join(OUT_DIR, 'demo.gif');
   const encodeGif = (width) => {
-    const scaleFilter = `fps=2,scale=${width}:-1:flags=lanczos`;
+    const scaleFilter = `fps=4,scale=${width}:-1:flags=lanczos`;
     execFileSync(ffmpeg, [
       '-y', '-i', mp4Path, '-vf', `${scaleFilter},palettegen=stats_mode=diff`, palettePath,
     ], { stdio: 'pipe', windowsHide: true });
@@ -410,7 +419,7 @@ try {
 
   const slides = [
     { file: 'hero-control-room.png', title: 'J.A.C.K.A.L.O.P.E. — Local Meta-Harness Control Room' },
-    { file: 'summary-view.png', title: 'Live | Summary — What Each Agent Did and Is Doing' },
+    { file: 'summary-view.png', title: 'Summary Highlights — Asked, Changed, Tested, Done' },
     { file: 'new-project.png', title: 'New Project Setup with Folder Picker' },
     { file: 'recommendation-card.png', title: 'Post-Onboarding Next-Step Recommendation' },
     { file: 'files-diffs.png', title: 'Scoped Files, Editor, Changes & Live Diffs' },

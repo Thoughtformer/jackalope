@@ -2,17 +2,22 @@
 // @ts-ignore vendored xterm bundle
 import { contextLabel, contextLevel, readThresholds } from './context-meter.mjs';
 import { Terminal } from './vendor/xterm.mjs';
-import { visitPanes } from './pane-tree.mjs';
+// @ts-ignore vendored xterm add-on
+import { ImageAddon } from './vendor/addon-image.mjs';
+import './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
+import { dotName, resumeOptions } from './agent-name.mjs';
 import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
 import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
 import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt, matchesNeedsYouPrompt, modelChangeStillOpen, resolvePaneAgent, stallDecision, stripModelChangePrompt,
   isAgentProcessing,
+  liveRows,
   attentionPromptKey,
   nextAttentionState,
   nextOutputStreak,
   shouldAlertNeedsYou,
 } from './pane-terminal-detect.mjs';
+import { clearInputKeys, findInput } from './terminal-roles.mjs';
 import { defaultTerminalFeed } from './terminal-feed.mjs';
 import { mountPaneSummary } from './pane-summary.mjs';
 
@@ -36,6 +41,43 @@ function noteJackalopeContact(ok) {
 function isLostContactError(error) {
   const text = String(error?.message || error || '');
   return error?.name === 'TypeError' || /Failed to fetch|NetworkError|ECONNREFUSED|Missing or invalid workspace token/i.test(text);
+}
+
+// The Windows pseudo-terminal tells programs a cell is 10 by 20 pixels, so they size sixel pictures
+// for that. Drawn at full size they spill past the cells set aside and leave strips behind on scroll.
+/** @param {any} images */
+function fitSixel(images) {
+  const storage = /** @type {any} */ (images)._handlers.get('sixel')._storage;
+  const scale = () => {
+    const { width, height } = /** @type {any} */ (images)._renderer.cellSize;
+    return width > 0 && height > 0 ? { x: width / 10, y: height / 20 } : { x: 1, y: 1 };
+  };
+  const addImage = storage.addImage.bind(storage);
+  storage.addImage = (/** @type {any} */ picture) => {
+    const { x, y } = scale();
+    const fitted = document.createElement('canvas');
+    fitted.width = Math.max(1, Math.floor(picture.width * x));
+    fitted.height = Math.max(1, Math.floor(picture.height * y));
+    /** @type {CanvasRenderingContext2D} */ (fitted.getContext('2d')).drawImage(picture, 0, 0, fitted.width, fitted.height);
+    addImage(fitted);
+  };
+  const advanceCursor = storage.advanceCursor.bind(storage);
+  storage.advanceCursor = (/** @type {number} */ height) => advanceCursor(Math.floor(height * scale().y));
+}
+
+// Codex takes a picture off the screen and puts it back on every redraw, sending its data only once.
+// Kitty's lowercase "d=i" keeps that data, but the add-on throws it away, so the picture never returns.
+/** @param {any} images */
+export function keepKittyData(images) {
+  const handler = /** @type {any} */ (images)._handlers.get('kitty');
+  const remove = handler._handleDelete.bind(handler);
+  handler._handleDelete = (/** @type {any} */ command) => {
+    const stored = handler._kittyStorage.images;
+    const data = command.deleteSelector === 'i' ? stored.get(command.id) : undefined;
+    const result = remove(command);
+    if (data) stored.set(command.id, data);
+    return result;
+  };
 }
 
 /**
@@ -91,7 +133,7 @@ export function mountTerminalPane({
   assignedRole,
   copyRole,
   onAgentChange,
-  getLayout,
+
   isResizingDivider,
   leaves,
   terminalAgents,
@@ -100,7 +142,7 @@ export function mountTerminalPane({
   agentNeedsYouPatterns = {},
   attentionPattern = null,
   processingPattern,
-  focusTab,
+
   startShell,
   shellPlaceholder,
   renderAgent,
@@ -117,6 +159,9 @@ export function mountTerminalPane({
   const feedToken = {};
   /** @type {any} */
   let terminal;
+  /** @type {ReturnType<typeof findInput>} */
+  let typed = null;
+  let hoveredLink = '';
   let command = '';
   /** @type {string | undefined} */
   let agentHint;
@@ -138,14 +183,22 @@ export function mountTerminalPane({
   let shellSize;
   let firstOutput = false;
   const output = element('div', '', 'pane-output');
+  // A click drops the selection, so what is typed next is added rather than replacing it.
+  output.addEventListener('pointerdown', () => { typed = null; }, true);
   /** @type {number | undefined} */
   let fitFrame;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let resizeTimer;
   let disposed = false;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let fitTimer;
+  // Re-wrapping scrollback is slow, so fit once the size settles rather than on every frame of a drag.
   const queueResize = () => {
-    if (fitFrame || isResizingDivider()) return;
-    fitFrame = requestAnimationFrame(() => { fitFrame = undefined; safe(fit)(); });
+    if (isResizingDivider()) return;
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(() => {
+      if (!fitFrame) fitFrame = requestAnimationFrame(() => { fitFrame = undefined; safe(fit)(); });
+    }, 60);
   };
   const observer = new ResizeObserver(queueResize);
   observer.observe(output);
@@ -229,13 +282,14 @@ export function mountTerminalPane({
   let starting = false;
   leaf.adopting = false;
   function canResumePane() {
-    const conv = pane.conversation;
-    const agentId = conv?.agentId || pane.startedAgent;
-    return Boolean(conv?.id && agentId && canAgentResume(agentId));
+    const options = resumeOptions(pane);
+    return Boolean(options && canAgentResume(options.agent));
   }
   function resetStoppedUi() {
     feed.unregister(feedToken);
     pane.session = null;
+    leaf.openDot = null;
+    delete leaf.processingIndicator;
     firstOutput = false;
     delete leaf.context;
     delete leaf.contextKey;
@@ -278,7 +332,7 @@ export function mountTerminalPane({
     try {
       const size = fit() ?? {};
       if (disposed) return;
-      session = await startShell(rangeId, resume, size, { ...options, paneId: pane.id });
+      session = await startShell(rangeId, resume, size, { ...options, paneId: pane.id, ...(isAdopt ? { adoptDot: Boolean(pane.dot) } : {}) });
     } catch (error) {
       starting = false;
       leaf.adopting = false;
@@ -302,6 +356,10 @@ export function mountTerminalPane({
     }
     pane.session = session.id;
     const initialAgent = options?.agent || session.agent || pane.startedAgent || undefined;
+    if (options?.dot) {
+      pane.dot ||= 'Codex dot';
+      leaf.openDot = { tries: 0, at: 0 };
+    } else if (!isAdopt) delete pane.dot;
     const approvalMode = options?.approvalMode || session.approvalMode || 'ask';
     if (initialAgent) {
       startedAgent = initialAgent;
@@ -357,15 +415,8 @@ export function mountTerminalPane({
       const adopted = await job;
       if (adopted?.id || pane.session) return adopted;
     }
-    const conv = pane.conversation;
-    const agentId = conv?.agentId || pane.startedAgent;
-    if (!conv?.id || !agentId) return null;
-    return start(undefined, {
-      agent: agentId,
-      conversationId: conv.id,
-      approvalMode: conv.approvalMode ?? 'ask',
-      resumeConversation: true,
-    });
+    const options = resumeOptions(pane);
+    return options ? start(undefined, options) : null;
   }
   leaf.start = start;
   leaf.canResume = () => !disposed && !pane.session && !starting && !leaf.adopting && canResumePane();
@@ -391,8 +442,7 @@ export function mountTerminalPane({
     resumeBtn.hidden = !resumable;
     if (resumable) {
       const agentId = pane.conversation?.agentId || pane.startedAgent;
-      const label = agentLabels[agentId] ?? agentId;
-      resumeBtn.title = `Resume ${label} (${pane.conversation.id})`;
+      resumeBtn.title = pane.dot ? `Reopen ${pane.dot}` : `Resume ${agentLabels[agentId] ?? agentId} (${pane.conversation.id})`;
     }
     const uncapturedAgent = !pane.session && !starting && !resumable && pane.startedAgent ? (agentLabels[pane.startedAgent] ?? pane.startedAgent) : '';
     noCaptureNote.hidden = !uncapturedAgent;
@@ -450,7 +500,7 @@ export function mountTerminalPane({
       const key = rawPath.toLowerCase();
       if (seenMedia.has(key)) continue;
       const url = `/api/terminal-image?path=${encodeURIComponent(rawPath)}&rangeId=${encodeURIComponent(rangeId ?? '')}`;
-      const name = decodeURIComponent(rawPath.replace(/^file:\/\/\//i, '')).split(/[\\/]/).pop() || rawPath;
+      const name = (normalizeTerminalCandidate(rawPath) ?? rawPath).split(/[\\/]/).pop() || rawPath;
       const card = element('div', '', 'terminal-media-card');
       card.dataset.tip = rawPath;
       const openBtn = /** @type {HTMLButtonElement} */ (element('button', '', 'terminal-media-open'));
@@ -501,6 +551,8 @@ export function mountTerminalPane({
     if (result.output) {
       scanTerminalImages(result.output);
       terminal.write(result.output, () => {
+        if (pane.session !== id) return;
+        delete leaf.processingIndicator;
         if (!firstOutput && pane.session === id) { firstOutput = true; leaf.updateRole(); queueResize(); }
         summary.onOutput();
       });
@@ -512,7 +564,8 @@ export function mountTerminalPane({
       const turnedRed = level === 'red' && leaf.contextLevel !== 'red';
       leaf.contextKey = meterKey;
       leaf.contextLevel = level;
-      leaf.context = result.context;
+      // A dot is not the Codex session the context figure belongs to.
+      leaf.context = terminalAgents.get(pane.session)?.dotName ? undefined : result.context;
       const measured = terminalAgents.get(pane.session);
       if (measured) {
         if (turnedRed) { measured.contextAlert = true; }
@@ -558,7 +611,7 @@ export function mountTerminalPane({
     state.activity = result.lastOutputAt;
     const typingEcho = Boolean(state.lastTypingAt && result.lastOutputAt - state.lastTypingAt <= 400);
     if (!typingEcho) outputStreak = nextOutputStreak(outputStreak, result.lastOutputAt ?? 0);
-    const indicator = processingPattern.test(needsYouTail());
+    const indicator = Boolean(state.agent) && (leaf.processingIndicator ??= processingPattern.test(needsYouTail()));
     const working = Boolean(state.agent && !state.attention) && isAgentProcessing({ now, streak: outputStreak, indicator });
     if (state.working !== working) {
       state.working = working;
@@ -686,11 +739,56 @@ export function mountTerminalPane({
       cursorStyle: 'block', cursorBlink: false, cursorInactiveStyle: 'block',
       fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 14,
       convertEol: piped,
-      theme: buildTerminalTheme(),
+      // Dragging always selects, even in an agent that uses the mouse. Alt+click reaches the agent; the wheel still scrolls it.
+      mouseEventsRequireAlt: true,
+      theme: buildTerminalTheme(output),
+      // The default opens a blank window first, which the desktop app drops, so nothing happened.
+      // The address under the pointer is kept for the right-click menu: agents wrap long ones over several rows.
+      linkHandler: {
+        activate: (/** @type {MouseEvent} */ _event, /** @type {string} */ uri) => {
+          const url = normalizeTerminalUrl(uri);
+          if (url) void safe(() => post('tool.openExternal', { url }))();
+        },
+        hover: (/** @type {MouseEvent} */ _event, /** @type {string} */ uri) => { hoveredLink = uri; },
+        leave: () => { hoveredLink = ''; },
+      },
     });
-    const untrackTerminal = openTerminal(terminal, output);
+    const untrackTerminal = openTerminal(terminal, output, () => (pane.session ? terminalAgents.get(pane.session)?.agent : undefined));
+    // Pictures come from whatever runs in the pane, so their size and the memory kept are capped.
+    const images = new ImageAddon({ iipSupport: false, kittySupport: true, pixelLimit: 8_000_000, sixelSizeLimit: 8_000_000, kittySizeLimit: 8_000_000, storageLimit: 64 });
+    terminal.loadAddon(images);
+    fitSixel(images);
+    keepKittyData(images);
+    typed = null;
     terminal.attachCustomKeyEventHandler((/** @type {KeyboardEvent} */ event) => {
-      if (event.type === 'keydown' && event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'v') {
+      if (event.type !== 'keydown') return true;
+      const ctrl = event.ctrlKey && !event.altKey && !event.metaKey;
+      const key = event.key.toLowerCase();
+      if (ctrl && !event.shiftKey && key === 'a') {
+        if (!selectTyped()) return true;
+        event.preventDefault();
+        return false;
+      }
+      if (ctrl && key === 'v') return false;
+      // With text highlighted, Ctrl+C copies it instead of interrupting the agent.
+      if (ctrl && key === 'c' && terminal.hasSelection()) {
+        event.preventDefault();
+        void navigator.clipboard.writeText(terminal.getSelection());
+        typed = null;
+        terminal.clearSelection();
+        return false;
+      }
+      if (!typed || ['control', 'shift', 'alt', 'meta'].includes(key)) return true;
+      if (key === 'backspace' || key === 'delete') {
+        event.preventDefault();
+        // The Delete key: nothing is left after the cursor, so it only sets off the clearing.
+        terminal.input('\x1b[3~');
+        return false;
+      }
+      if (key === 'escape') {
+        event.preventDefault();
+        typed = null;
+        terminal.clearSelection();
         return false;
       }
       return true;
@@ -698,7 +796,18 @@ export function mountTerminalPane({
     const origDispose = terminal.dispose.bind(terminal);
     terminal.dispose = () => { untrackTerminal(); origDispose(); };
     queueResize();
-    terminal.onData((/** @type {string} */ text) => {
+    terminal.onData((/** @type {string} */ data) => {
+      let text = data;
+      /** @type {string[]} */
+      let clearing = [];
+      // Typing or pasting over a selected input replaces it; any other key just drops the selection.
+      if (typed) {
+        const replaces = !data.startsWith('\x1b') ? data >= ' ' : data.startsWith('\x1b[200~') || data === '\x1b[3~';
+        // Input over the server limit is refused, so keep what was typed.
+        if (replaces && new TextEncoder().encode(data).length <= 16384) { clearing = clearInputKeys(typed.count); text = clearing.join('') + data; }
+        typed = null;
+        terminal.clearSelection();
+      }
       const id = pane.session;
       if (!id) return;
       const submitted = /[\r\n]/.test(text);
@@ -733,7 +842,14 @@ export function mountTerminalPane({
       renderAgent(leaf);
       renderDogies();
       inputQueue = inputQueue.then(async () => {
-        await post('tool.terminalInput', { id, text });
+        const pause = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        for (const group of clearing) {
+          await post('tool.terminalInput', { id, text: group });
+          await pause(40);
+        }
+        // Text that arrives while the agent is still deleting is lost.
+        if (clearing.length && data !== '\x1b[3~') await pause(250);
+        await post('tool.terminalInput', { id, text: data });
         if (pane.session === id) feed.nudge();
       })
         .catch((error) => tell(error.message, true));
@@ -741,14 +857,33 @@ export function mountTerminalPane({
     if (section.getClientRects().length) terminal.focus();
     syncFeed();
   }
-  function visibleRows() {
+  /** Selects what is typed in the agent's input box. A plain shell does this itself. */
+  function selectTyped() {
+    if (!terminal || !pane.session || !terminalAgents.get(pane.session)?.agent) return false;
     const buffer = terminal.buffer.active;
-    const count = Math.min(40, terminal.rows);
-    return Array.from({ length: count }, (_, row) =>
-      buffer.getLine(buffer.viewportY + terminal.rows - count + row)?.translateToString(true) ?? '');
+    const rows = Array.from({ length: terminal.rows }, (_, i) => {
+      const line = buffer.getLine(buffer.baseY + i);
+      if (!line) return '';
+      let text = '';
+      for (let x = 0; x < terminal.cols; x += 1) {
+        const cell = line.getCell(x);
+        if (!cell || cell.getWidth() === 0) continue;
+        // Dim text is a hint the agent shows, not something you typed.
+        // One character per screen column, so a wide character does not shift the selection.
+        const width = cell.getWidth() || 1;
+        text += cell.isDim() ? ' '.repeat(width) : (cell.getChars() || ' ').padEnd(width, '\u200b').slice(0, width);
+      }
+      return text.trimEnd();
+    });
+    const found = findInput(rows, buffer.cursorY);
+    if (!found) return false;
+    terminal.scrollToBottom();
+    typed = found;
+    terminal.select(found.col, buffer.baseY + found.row, (found.endRow - found.row) * terminal.cols + found.endCol - found.col);
+    return true;
   }
-  function promptText(rows = visibleRows()) {
-    return rows.join('\n').trimEnd().split('\n').slice(-5).join('\n');
+  function visibleRows() {
+    return liveRows(terminal);
   }
   function needsYouTail(rows = visibleRows()) {
     return rows.join('\n').trimEnd().split('\n').slice(-6).join('\n');
@@ -818,9 +953,40 @@ export function mountTerminalPane({
     if (resolved.clearStarted) {
       startedAgent = undefined;
       delete pane.startedAgent;
+      delete pane.dot;
     }
     if (resolved.shellPrompt) setAgent(undefined);
     else if (resolved.agent) setAgent(resolved.agent);
+
+    const named = terminalAgents.get(pane.session);
+    if (named?.agent === 'codex') {
+      const dot = dotName(rows);
+      // Codex has no launch option for this, so /dot is typed once its input line is ready.
+      // Codex refuses it until its thread has started, so it is typed again while it says so.
+      if (dot) leaf.openDot = null;
+      const early = () => rows.some((row) => row.includes('Wait for the coding thread'));
+      if (leaf.openDot && dot === null && leaf.openDot.tries < 8 && Date.now() - leaf.openDot.at > 4000
+        && (leaf.openDot.tries === 0 || early())) {
+        leaf.openDot = { tries: leaf.openDot.tries + 1, at: Date.now() };
+        const id = pane.session;
+        void post('tool.terminalInput', { id, text: '/dot' })
+          .then(() => new Promise((resolve) => setTimeout(resolve, 600)))
+          .then(() => post('tool.terminalInput', { id, text: '\r' }))
+          .catch(() => {});
+      }
+      if (dot !== undefined && dot !== named.dotName) {
+        if (dot || named.dotName) void safe(() => post('tool.terminalAgent', { id: pane.session, agent: 'codex', dot: Boolean(dot) }))();
+        if (dot) pane.dot = dot;
+        else if (named.dotName) delete pane.dot;
+        store();
+        named.dotName = dot;
+        renderAgent(leaf);
+      }
+    } else if (named?.agent === 'muse-cli' && !named.museName && Date.now() - (named.museAsked ?? 0) > 60_000) {
+      // Asked again later when there was no answer, for example while still signing in.
+      named.museAsked = Date.now();
+      void post('tool.museName', {}).then((result) => { named.museName = result.name; if (result.name) { pane.muse = result.name; store(); } renderAgent(leaf); }).catch(() => {});
+    }
 
     const needsPaneAgent = detectNeedsPaneMarker(rows);
     if (needsPaneAgent && needsPaneAgent !== lastNeedsPaneMarker) {
@@ -831,6 +997,7 @@ export function mountTerminalPane({
     }
 
     const fullScreenTail = needsYouTail(rows);
+    leaf.processingIndicator = processingPattern.test(fullScreenTail);
     const agentPatterns = state?.agent ? (agentNeedsYouPatterns[state.agent] ?? []) : [];
     let fallbackNeedsYou = Boolean(state?.agent) && matchesNeedsYouPrompt(fullScreenTail, {
       agent: state?.agent,
@@ -863,7 +1030,7 @@ export function mountTerminalPane({
         processing: Boolean(state.agent) && isAgentProcessing({
           now: Date.now(),
           streak: outputStreak,
-          indicator: processingPattern.test(fullScreenTail),
+          indicator: leaf.processingIndicator,
         }),
         promptKey,
         previous: { attention: state.attention, seen: state.seen, acknowledgedKey: state.acknowledgedKey },
@@ -877,7 +1044,8 @@ export function mountTerminalPane({
       if (next.attention && fullScreenTail !== clearedPrompt) {
         if (!wasAttention && shouldAlertNeedsYou({ now: Date.now(), alertedAt: state.alertedAt ?? 0, lastInputAt: state.lastInputAt ?? 0 })) {
           state.alertedAt = Date.now();
-          notifyDesktop(`${agentLabels[state.agent] ?? state.agent} needs input`, 'An agent terminal is waiting for your response.', 'warning');
+          const titleLabel = (state.agent ? agentLabels[state.agent] ?? state.agent : '') || pane.terminalName || pane.label || 'Terminal';
+          notifyDesktop(`${titleLabel} needs input`, 'An agent terminal is waiting for your response.', 'warning');
           onTerminalAlert?.('attention', pane.session, pane.id);
           onNeedsYouEvent?.('shown', state.agent, pane.terminalName || agentLabels[state.agent] || 'Terminal');
         }
@@ -950,6 +1118,8 @@ export function mountTerminalPane({
       const selected = normalizeTerminalUrl(joined);
       if (selected) return selected;
     }
+    const linked = output.contains(/** @type {Node} */ (event.target)) ? normalizeTerminalUrl(hoveredLink) : null;
+    if (linked) return linked;
     const loc = terminalLineAtEvent(event);
     return loc ? extractTerminalUrlCandidate(loc.line, loc.col) : null;
   }
@@ -1007,7 +1177,20 @@ export function mountTerminalPane({
     }
     return actions;
   };
-  leaf.actions = [['Save scrollback…', async () => {
+  leaf.actions = [['Attach files…', () => {
+    if (!pane.session) { tell('Start a terminal session first.', true); return; }
+    const pick = document.createElement('input');
+    pick.type = 'file';
+    pick.multiple = true;
+    // Handed to the same path as a drop, so both put the saved file's name in the input box.
+    pick.addEventListener('change', () => {
+      if (!pick.files?.length) return;
+      const transfer = new DataTransfer();
+      for (const file of pick.files) transfer.items.add(file);
+      section.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+    });
+    pick.click();
+  }], ['Save scrollback…', async () => {
     if (!pane.session) { tell('Start a terminal session first.', true); return; }
     const res = await post('tool.terminalExport', { id: pane.session, rangeId });
     const agent = terminalAgents.get(pane.session)?.agent || 'shell';
@@ -1027,5 +1210,5 @@ export function mountTerminalPane({
   leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;
   leaf.resize = queueResize;
   document.fonts.ready.then(() => { if (!disposed) queueResize(); });
-  return () => { disposed = true; summary.dispose(); feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
+  return () => { disposed = true; summary.dispose(); feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); clearTimeout(fitTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
 }

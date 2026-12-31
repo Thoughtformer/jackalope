@@ -315,7 +315,7 @@ $('library-roles').after(jobSection);
   return { workflowSelect, workflowStart, jobList, syncWorkflowStart, renderJobs, startWorkflow, approveJob };
 }
 
-export function createUsageUi({ document, $, item, button, setContent, state, getProviders, getWorkbenchPanes, perform, tell, list, usageSettings, saveUsageSettings, measurable, usageNotReported, hasLocalUsageData, claudeStatusLineLabel, formatTokenCount, windowFor, percentFor, usageBar, updateDogieUsage, checkUsageAlerts }) {
+export function createUsageUi({ document, $, item, button, setContent, state, getProviders, getWorkbenchPanes, perform, tell, usageSettings, saveUsageSettings, measurable, usageNotReported, hasLocalUsageData, claudeStatusLineLabel, formatTokenCount, windowFor, usageBar, updateDogieUsage, checkUsageAlerts }) {
   let openProvider = null;
 let pendingClaudeConsent = null;
 const claudeUsageConsentDialog = /** @type {HTMLDialogElement} */ (item('dialog', undefined, 'doc-dialog claude-usage-consent-dialog'));

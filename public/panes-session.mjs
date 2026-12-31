@@ -1,5 +1,6 @@
 import { paintContextMeter, showContextDialog } from './context-meter.mjs';
-import { alertAgentId } from './alerts.mjs';
+import { recentKey, shownAgentName } from './agent-name.mjs';
+import './alerts.mjs';
 import { activePane, addAgentTabsToLayout, assignAgentTerminalsToPlaceholders, groupFor as groupForIn, paneGroup, replace, visitPanes } from './pane-tree.mjs';
 import { confirmProjectSetupDialog, openAgentTerminalsDialog, workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { SKILL_PACK_OPTIONS } from './guided-setup-logic.mjs';
@@ -48,13 +49,13 @@ export function defineSessionPanes(scope) {
       const plannedAgent = !state && pane.kind === 'terminal' ? pane.startedAgent : null;
       if (leaf && state && (state.agent || includeShells)) {
         if (state.agent && !state.startedAt) state.startedAt = state.activity || Date.now();
-        entries.push({ pane, agent: state.agent, name: scope.agentLabels[state.agent] ?? 'Shell',
-          model: state.model, attention: paneNeedsAttentionGlow(state), seen: state.seen, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
+        entries.push({ pane, agent: state.agent, name: shownAgentName(state, scope.agentLabels, state.agent, pane) ?? 'Shell',
+          model: state.dotName ? '' : state.model, attention: paneNeedsAttentionGlow(state), seen: state.seen, working: state.working, risky: Boolean(state.risky), approvalMode: state.approvalMode ?? 'ask', startedAt: state.startedAt || 0, activity: state.activity });
       }
-      else if (leaf && plannedAgent) entries.push({ pane, agent: plannedAgent, name: scope.agentLabels[plannedAgent] ?? pane.label ?? plannedAgent,
+      else if (leaf && plannedAgent) entries.push({ pane, agent: plannedAgent, name: shownAgentName(undefined, scope.agentLabels, plannedAgent, pane) ?? pane.label ?? plannedAgent,
         model: '', attention: false, working: false, risky: false, approvalMode: 'ask', startedAt: 0, activity: 0 });
       for (const account of leaf?.accounts?.() ?? []) {
-        entries.push({ pane, account: account.id, accountProvider: account.provider, agent: account.provider === 'chatgpt' ? 'codex' : account.provider, name: account.label, model: account.model, activity: scope.chatActivity.get(account.id) });
+        entries.push({ pane, account: account.id, accountProvider: account.provider, agent: ['chatgpt', 'dot'].includes(account.provider) ? 'codex' : account.provider, name: account.label, model: account.model, activity: scope.chatActivity.get(account.id) });
       }
     });
     return entries;
@@ -105,8 +106,35 @@ export function defineSessionPanes(scope) {
     return found;
   };
 
-  scope.syncResumeAllButton = function syncResumeAllButton() {
-    scope.resumeAllBtn.hidden = scope.resumableLeaves().length === 0;
+  /** Agents this Range had open that are not running now. */
+  scope.missingRecent = async function missingRecent(range) {
+    const running = new Set();
+    let dot = 'Codex dot';
+    visitPanes(range.id === scope.data.activeRange ? scope.layout : range.layout, (pane) => {
+      const agent = scope.terminalAgents.get(scope.paneSession(pane))?.agent;
+      if (agent) running.add(recentKey(agent, pane));
+      if (pane.dot) dot = pane.dot;
+    });
+    return [...await scope.recentFor(range)].filter((id) => !running.has(id))
+      .map((id) => ({ id, label: id === 'codex-dot' ? dot : scope.agentLabels[id] ?? id, approvalMode: 'ask' }));
+  };
+
+  scope.syncResumeAllButton = async function syncResumeAllButton() {
+    if (scope.resumableLeaves().length) { scope.resumeAllBtn.hidden = false; return; }
+    const range = scope.ready ? scope.activeRange() : null;
+    const missing = range ? await scope.missingRecent(range) : [];
+    if (!range || range.id === scope.data.activeRange) scope.resumeAllBtn.hidden = !missing.length && !scope.resumableLeaves().length;
+  };
+
+  scope.resumeAll = async function resumeAll() {
+    const range = scope.activeRange();
+    for (const leaf of scope.resumableLeaves()) {
+      // One agent that will not start must not leave the rest stopped.
+      try { if (leaf.canResume?.()) await leaf.resume(); } catch (error) { scope.tell(error.message, true); }
+    }
+    if (range.id !== scope.data.activeRange) return;
+    const missing = await scope.missingRecent(range);
+    if (missing.length) await scope.openAgentTabs(missing, { waitReady: false });
   };
 
   scope.syncWorkflowUpgrade = async function syncWorkflowUpgrade(rangeId) {
@@ -279,7 +307,12 @@ export function defineSessionPanes(scope) {
       isConnected: Boolean(scope.leaves.get(entry.pane.id)?.section.isConnected),
     }));
     const group = scope.activeRange();
-    if (scope.ready) void scope.changeRecent(group, entries.filter((entry) => !entry.account && entry.agent && scope.terminalAgents.get(scope.paneSession(entry.pane))?.agent).map((entry) => entry.agent));
+    if (scope.ready) {
+      const running = entries.filter((entry) => !entry.account && entry.agent && scope.terminalAgents.get(scope.paneSession(entry.pane))?.agent).map((entry) => recentKey(entry.agent, entry.pane));
+      // A dot pane looks like plain Codex until /dot, so that early entry is taken back.
+      const onlyDot = running.includes('codex-dot') && !entries.some((entry) => entry.agent === 'codex' && !entry.pane.dot);
+      void scope.changeRecent(group, running, onlyDot ? ['codex'] : []);
+    }
     const visible = scope.workbenchVisible();
     const folder = group.root.split(/[\\/]/).filter(Boolean).at(-1) ?? group.name;
     const { display, signature } = scope.buildDogiesRenderState({
@@ -364,9 +397,9 @@ export function defineSessionPanes(scope) {
     if (icon.dataset.agent !== (agent ?? '')) {
       icon.replaceWith(scope.paneMark(agent, running));
     }
-    leaf.section.querySelector('.pane-name').textContent = scope.agentLabels[agent] ?? (leaf.pane.label || 'Terminal');
+    leaf.section.querySelector('.pane-name').textContent = shownAgentName(state, scope.agentLabels, agent, leaf.pane) ?? (leaf.pane.label || 'Terminal');
     const needsAttention = paneNeedsAttentionGlow(state);
-    leaf.section.querySelector('.pane-attention').hidden = !(state?.agent && state.attention);
+    leaf.section.querySelector('.pane-attention').hidden = !needsAttention;
     leaf.section.toggleAttribute('data-attention', needsAttention);
     leaf.section.toggleAttribute('data-seen', needsAttention && Boolean(state.seen));
     leaf.section.querySelector('.terminal-jackalope')?.setAttribute('data-running', String(running));
@@ -453,7 +486,7 @@ export function defineSessionPanes(scope) {
   };
 
   scope.startShell = function startShell(rangeId, resume, size, options = {}) {
-    if (options.adoptRef) return scope.post('tool.terminalAdopt', { rangeId, terminalRef: options.adoptRef, ...size });
+    if (options.adoptRef) return scope.post('tool.terminalAdopt', { rangeId, terminalRef: options.adoptRef, dot: options.adoptDot, ...size });
     return scope.post('tool.terminalStart', { path: '', rangeId, predictions: scope.predictionsEnabled(), resume, ...size, ...options });
   };
 
@@ -554,7 +587,7 @@ export function defineSessionPanes(scope) {
       const session = scope.paneSession(pane);
       const state = session ? scope.terminalAgents.get(session) : null;
       if (state?.agent) {
-        open.push({ id: session, agent: state.agent, paneId: pane.id, approvalMode: state.approvalMode ?? 'ask' });
+        open.push({ id: session, agent: state.agent, key: recentKey(state.agent, pane), paneId: pane.id, approvalMode: state.approvalMode ?? 'ask' });
       }
     });
     return open;
@@ -597,7 +630,7 @@ export function defineSessionPanes(scope) {
 
     const open = scope.getOpenAgentTerminals();
     const reconnected = adoptingPaneIds.size
-      ? new Set(open.filter((t) => adoptingPaneIds.has(t.paneId)).map((t) => t.agent))
+      ? new Set(open.filter((t) => adoptingPaneIds.has(t.paneId)).map((t) => t.key))
       : null;
     const requested = reconnected?.size
       ? agentsToOpen.filter((item) => !reconnected.has(item.id))
@@ -605,7 +638,7 @@ export function defineSessionPanes(scope) {
     if (!requested.length) return { ok: true, opened: [] };
 
     const preferredPaneId = preferredAgentId
-      ? (open.find((t) => t.agent === preferredAgentId)?.paneId ?? null)
+      ? (open.find((t) => t.key === preferredAgentId)?.paneId ?? null)
       : null;
     const existingAgentPaneIds = open.map((t) => t.paneId);
     const activePaneIds = [];
@@ -630,7 +663,7 @@ export function defineSessionPanes(scope) {
 
     const plan = assignAgentTerminalsToPlaceholders(
       scope.layout,
-      requested.map((item) => ({ ...item, label: scope.agentLabels[item.id] ?? item.id })),
+      requested.map((item) => ({ ...item, label: scope.agentLabels[item.id] ?? item.label ?? item.id })),
       { activePaneIds, roleByAgent },
     );
 
@@ -668,9 +701,11 @@ export function defineSessionPanes(scope) {
         await scope.post('tool.projectApprovalSet', { rangeId: range.id, agentId: item.id, mode: 'auto', confirmed: true }).catch(() => {});
       }
       // An agent going back into its own pane picks up the saved conversation.
-      const saved = pane.conversation?.agentId === item.id && leaf.canResume?.() ? pane.conversation : null;
+      const dot = item.id === 'codex-dot';
+      const saved = !dot && pane.conversation?.agentId === item.id && leaf.canResume?.() ? pane.conversation : null;
       const session = await leaf.start(undefined, {
-        agent: item.id,
+        agent: dot ? 'codex' : item.id,
+        ...(dot ? { dot: true } : {}),
         approvalMode: item.approvalMode ?? 'ask',
         ...(saved ? { conversationId: saved.id, resumeConversation: true } : {}),
       });
@@ -701,7 +736,7 @@ export function defineSessionPanes(scope) {
           autoApproveReason: m?.autoApprove?.reason ?? null,
         };
       });
-    const openSet = new Set(scope.getOpenAgentTerminals().map((t) => t.agent));
+    const openSet = new Set(scope.getOpenAgentTerminals().map((t) => t.key));
     const missingReady = readyList.filter((a) => !openSet.has(a.id));
     if (!missingReady.length) {
       if (ignoreDontAsk) scope.tell('All ready agents already have terminals open in this folder.');

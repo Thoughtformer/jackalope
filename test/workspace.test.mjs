@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -59,7 +59,7 @@ test('a project note can become a job with real CLI evidence and survive a resta
   }
   assert.equal(snapshot.jobs[0].status, 'verified');
   assert.equal(snapshot.jobs[0].exitCode, 0);
-  assert.match(snapshot.jobs[0].output, /PASS  Core runtime integrity verified/);
+  assert.match(snapshot.jobs[0].output, /PASS {2}Core runtime integrity verified/);
   assert.equal((await post(origin, checkRoute, {}, token)).status, 409);
 
   await workspace.close();
@@ -90,6 +90,28 @@ test('the workspace enforces payload limits and JSON object validation', async (
     body: '[]',
   });
   assert.equal(arrayBody.status, 400);
+});
+
+test('/api/terminal-image resolves only the selected Range and its ordinary image files', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'jk-image-root-'));
+  const project = await mkdtemp(join(tmpdir(), 'jk-image-project-'));
+  const workspace = await startWorkspace({ port: 0, workspaceRoot: root, stateDirectory: join(root, 'state'), quotaPollMs: 0 });
+  t.after(async () => { await workspace.close(); await removeTemp(project); await removeTemp(root); });
+  const { origin, token } = workspace;
+  const id = crypto.randomUUID();
+  assert.equal((await post(origin, '/api/control', { action: 'tool.rangeSave', id, root: project }, token)).status, 200);
+  await writeFile(join(root, 'same.png'), 'workspace');
+  await writeFile(join(project, 'same.png'), 'project');
+  await writeFile(join(project, '猫.svg'), '<svg/>');
+  await link(join(root, 'same.png'), join(project, 'linked.png'));
+  const image = (path, rangeId = id) => get(origin, '/api/terminal-image?' + new URLSearchParams({ path, rangeId }), token);
+  assert.equal(await (await image('same.png')).text(), 'project');
+  assert.equal((await image('same.png', crypto.randomUUID())).status, 404);
+  assert.equal((await image(join(root, 'same.png'))).status, 404);
+  assert.equal((await image('linked.png')).status, 404);
+  const svg = await image('猫.svg');
+  assert.equal(svg.status, 200);
+  assert.match(svg.headers.get('content-disposition'), /UTF-8''%E7%8C%AB.svg/);
 });
 
 test('/api/terminal-image enforces token, nosniff+CSP headers, SVG attachment, and blocks tmpdir escapes', async (t) => {

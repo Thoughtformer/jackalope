@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { validatePaneLayout } from '../src/pane-layout.mjs';
 import {
   activePane,
   cloneCleanLayout,
@@ -150,4 +151,23 @@ test('pane-tree: keepTerminals never drops an open terminal when the layout chan
   const same = { id: 'g3', tabs: [open[0]], active: 'a' };
   assert.equal(keepTerminals(same, [open[0]]), same);
   assert.deepEqual(ids(same), ['a']);
+});
+
+test('pane-tree: migrateLayout leaves one tab per chat account, in the pane showing it', () => {
+  const tree = migrateLayout({
+    direction: 'right',
+    children: [
+      { id: 'c1', kind: 'chat', accounts: ['dot', 'muse'], account: 'dot' },
+      { id: 'c2', kind: 'chat', accounts: ['muse'], account: 'muse' },
+    ],
+  });
+  assert.deepEqual(tree.children.map((pane) => pane.accounts), [['dot'], ['muse']]);
+});
+
+test('pane-tree: chat panes can be tabbed, and the grouped layout is accepted when saved', () => {
+  const layout = migrateLayout({ direction: 'right', children: [{ id: 'c1', kind: 'chat' }, { id: 't1', kind: 'terminal' }] });
+  assert.equal(layout.children[0].id, 'c1', 'a lone chat pane stays a plain pane');
+  const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const tabbed = { id: ids[0], tabs: [{ id: ids[1], kind: 'chat' }, { id: ids[2], kind: 'chat' }], active: ids[2] };
+  assert.equal(validatePaneLayout(tabbed).tabs.length, 2);
 });

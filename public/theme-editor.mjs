@@ -1,4 +1,6 @@
 // @ts-check
+import { TEXT_ROLES } from './terminal-roles.mjs';
+import { repaintPaneColors } from './pane-color.mjs';
 
 /** @typedef {{ name: string, colors: Record<string, string>, logo: string }} ThemeEntry */
 
@@ -194,6 +196,8 @@ export function createThemeEditor({
   /** @type {Record<string, string>} */
   let themeColors = {};
   let themeLogo = defaultLogoChroma;
+  /** Terminal text colors you chose yourself, kept per theme. @type {Record<string, Record<string, string>>} */
+  let textColors = {};
   /** @type {Record<string, ThemeEntry>} */
   const customThemes = {};
   let themeQueue = Promise.resolve();
@@ -211,7 +215,7 @@ export function createThemeEditor({
   const baseline = () => presets[themeId] || customThemes[themeId] || presets[DEFAULT_THEME_ID];
 
   function saveAppearance() {
-    const themeSettings = JSON.parse(JSON.stringify({ selected: themeId, colors: themeColors, logo: themeLogo, custom: customThemes }));
+    const themeSettings = JSON.parse(JSON.stringify({ selected: themeId, colors: themeColors, logo: themeLogo, custom: customThemes, textColors }));
     themeQueue = themeQueue.then(() => post('preference.save', { preferences: { themeSettings } })).catch((error) => tell(error.message, true));
   }
 
@@ -257,6 +261,7 @@ export function createThemeEditor({
     for (const key of tokenNames) document.documentElement.style.setProperty('--' + key, themeColors[key]);
     applyUsageRoles(themeColors);
     const logoReady = setLogoChroma(themeLogo);
+    repaintPaneColors();
     syncTerminalTheme();
     themeRows.replaceChildren();
     for (const [title, keys] of /** @type {Array<[string, string[]]>} */ ([['Core Shell & Chrome', tokenNames.slice(0, 6)], ['Text, Icons & Controls', tokenNames.slice(6)]])) {
@@ -283,6 +288,7 @@ export function createThemeEditor({
             document.documentElement.dataset.colorScheme = scheme;
             document.documentElement.style.colorScheme = scheme;
           }
+          repaintPaneColors();
           syncTerminalTheme();
           reset.hidden = input.value === baseline().colors[key];
           updateModified();
@@ -293,8 +299,48 @@ export function createThemeEditor({
       }
       themeRows.append(section);
     }
+    renderTextColors();
     deleteTheme.disabled = !customThemes[themeId];
     return logoReady;
+  }
+
+  function renderTextColors() {
+    const chosen = textColors[themeId] ?? {};
+    const section = item('details');
+    section.append(item('summary', 'Terminal Text Colors'));
+    const painter = document.createElement('canvas').getContext?.('2d', { willReadFrequently: true });
+    const themed = painter && getComputedStyle(document.documentElement);
+    for (const [role, label] of TEXT_ROLES) {
+      if (chosen[role]) document.documentElement.style.setProperty('--role-' + role, chosen[role]);
+      else document.documentElement.style.removeProperty?.('--role-' + role);
+      const row = item('label', null, 'theme-token');
+      row.append(item('span', label));
+      const reset = button('↺', () => { delete chosen[role]; renderTheme(); saveAppearance(); });
+      reset.className = 'btn btn-icon btn-compact';
+      reset.title = 'Follow the theme';
+      reset.hidden = !chosen[role];
+      const input = /** @type {HTMLInputElement} */ (item('input'));
+      input.type = 'color';
+      input.setAttribute('aria-label', label);
+      // The theme's own choice is a mix of two colors, so paint it to read it back as one.
+      if (painter && themed) {
+        const [mix, share] = /** @type {Record<string, [string, number]>} */ ({ code: ['#2fbf71', 0.65], skill: ['#b06cff', 0.7], tool: ['#17b8d8', 0.65] })[role] ?? [];
+        painter.fillStyle = themed.getPropertyValue(role === 'user' ? '--attention' : '--ink').trim() || '#888888';
+        painter.fillRect(0, 0, 1, 1);
+        if (mix) { painter.globalAlpha = share; painter.fillStyle = mix; painter.fillRect(0, 0, 1, 1); painter.globalAlpha = 1; }
+        input.value = chosen[role] ?? '#' + [...painter.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((n) => n.toString(16).padStart(2, '0')).join('');
+      }
+      input.addEventListener('input', () => {
+        chosen[role] = input.value;
+        textColors[themeId] = chosen;
+        document.documentElement.style.setProperty('--role-' + role, input.value);
+        reset.hidden = false;
+        saveAppearance();
+      });
+      row.append(reset, input);
+      section.append(row);
+    }
+    themeRows.append(section);
   }
 
   /** @param {string} id */
@@ -314,6 +360,10 @@ export function createThemeEditor({
 
   /** @param {any} saved */
   function load(saved) {
+    textColors = {};
+    for (const [id, roles] of Object.entries(saved?.textColors ?? {})) {
+      textColors[id] = Object.fromEntries(Object.entries(roles ?? {}).filter(([role, color]) => TEXT_ROLES.some(([known]) => known === role) && /^#[0-9a-f]{6}$/i.test(String(color))));
+    }
     if (saved && typeof saved === 'object') {
       for (const [id, entry] of Object.entries(saved.custom || {})) {
         try {

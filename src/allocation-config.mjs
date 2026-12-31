@@ -203,9 +203,8 @@ export function writeAllocationProfileAtomic(filePath, content, { now = new Date
   const targetFile = path.resolve(filePath);
   const text = String(content ?? '');
   validateTomlSyntax(text, targetFile);
-  let parsed;
   try {
-    parsed = parseRoutingToml(text);
+    parseRoutingToml(text);
   } catch (error) {
     throw configError(targetFile, `malformed TOML: ${error instanceof Error ? error.message : String(error)}`);
   }

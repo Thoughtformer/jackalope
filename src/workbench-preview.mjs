@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { browserSession } from './test-browser.mjs';
-import { GIT_MISSING_MESSAGE, getGitCapability, git } from './git-workspace.mjs';
+import { GIT_MISSING_MESSAGE, getGitCapability } from './git-workspace.mjs';
 import { listShippedStarterLayouts, loadShippedStarterLayout } from './starter-templates.mjs';
 import { execute, windows, fault } from './workbench-common.mjs';
 import { scoped } from './scoped-path.mjs';

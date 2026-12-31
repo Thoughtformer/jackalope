@@ -21,6 +21,7 @@ sealed class WorkbenchHost : Form
     const int WindowStyle = -16;
     const int ChildStyle = 0x40000000;
     const int BorderAndPopupStyles = unchecked((int)0x80CF0000);
+    const uint AsyncWindowPos = 0x4000;
     const uint RefreshFrame = 0x0020 | 0x0010 | 0x0004 | 0x0002 | 0x0001;
     readonly Uri origin;
     readonly string workspace;
@@ -47,6 +48,7 @@ sealed class WorkbenchHost : Form
     Queue<string> ownedServerLogs;
     object ownedServerLogLock;
     Rectangle updatePill;
+    readonly List<Rectangle> menus = new List<Rectangle>();
     readonly string userDataDir = ThemedIcon.GetUserDataDir(Environment.GetEnvironmentVariable("JACKALOPE_USER_DATA_DIR"), null);
     string currentIconPath;
     NotifyIcon trayIcon;
@@ -61,6 +63,9 @@ sealed class WorkbenchHost : Form
         public string Browser;
         public int OriginalStyle;
         public int RepaintGeneration;
+        public Size DockedSize;
+        public string Clip = "";
+        public bool NeedsRepaint;
     }
 
     sealed class ChatOpenTrace
@@ -548,13 +553,28 @@ sealed class WorkbenchHost : Form
             ApplyWindowIconHandles();
             SyncWindowRelaunchProperties();
         };
-        SizeChanged += (sender, args) => PostWindowState();
+        SizeChanged += (sender, args) => {
+            if (inMoveSize && !sizingWindow) SetSizing(true);
+            SetDrawing(WindowState != FormWindowState.Minimized);
+            PostWindowState();
+        };
         workbench.DefaultBackgroundColor = Color.FromArgb(17, 19, 24);
         Controls.Add(workbench);
+        ResizeBegin += (sender, args) => inMoveSize = true;
+        ResizeEnd += (sender, args) => {
+            inMoveSize = false;
+            if (!sizingWindow) return;
+            SetSizing(false);
+            UpdateDockedWindows();
+        };
+        WatchLinkWindows();
         Shown += async (sender, args) => {
             try {
                 var environment = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateAsync(
-                    userDataFolder: Path.Combine(workspace, ".jackalope", "desktop-workbench"));
+                    userDataFolder: Path.Combine(workspace, ".jackalope", "desktop-workbench"),
+                    // A minimized window draws nothing, but its timers must keep their normal pace.
+                    options: new Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions(
+                        "--disable-background-timer-throttling --disable-features=IntensiveWakeUpThrottling"));
                 await workbench.EnsureCoreWebView2Async(environment);
                 if (!nativeFrame) {
                     try { workbench.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = true; } catch {}
@@ -1081,9 +1101,19 @@ sealed class WorkbenchHost : Form
             SendMessage(Handle, 0x00A1, (IntPtr)2, IntPtr.Zero);
         } else if (action == "chat.layout") {
             slots.Clear();
+            object dragging;
+            draggingDivider = message.TryGetValue("dragging", out dragging) && Boolean.Equals(dragging, true);
             object overlay;
             updatePill = Rectangle.Empty;
             if (message.TryGetValue("updatePill", out overlay)) TryBounds(overlay as Dictionary<string, object>, out updatePill);
+            menus.Clear();
+            object shownMenus;
+            if (message.TryGetValue("menus", out shownMenus) && shownMenus is object[]) {
+                foreach (var item in (object[])shownMenus) {
+                    Rectangle menu;
+                    if (TryBounds(item as Dictionary<string, object>, out menu)) menus.Add(menu);
+                }
+            }
             object list;
             if (message.TryGetValue("slots", out list) && list is object[]) {
                 foreach (var item in (object[])list) {
@@ -1316,8 +1346,21 @@ sealed class WorkbenchHost : Form
         } catch { return false; }
     }
 
+    // A chat page lays itself out again at every new size, so during a drag it is only cropped.
+    bool draggingDivider, inMoveSize, sizingWindow;
+
+    // The web view rebuilds the title bar's drag region at every new size, which stalls the window.
+    // The page drops that region while an edge is being dragged and restores it on release.
+    void SetSizing(bool sizing)
+    {
+        sizingWindow = sizing;
+        if (workbench.CoreWebView2 != null)
+            workbench.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { type = "window.sizing", sizing }));
+    }
+
     void UpdateDockedWindows()
     {
+        var hold = draggingDivider || sizingWindow;
         foreach (var item in chats) {
             Rectangle bounds;
             if (!slots.TryGetValue(item.Key, out bounds)) {
@@ -1325,45 +1368,81 @@ sealed class WorkbenchHost : Form
                 item.Value.Panel.Hide();
                 continue;
             }
-            bool wasVisible = item.Value.Panel.Visible;
-            var previousBounds = item.Value.Panel.Bounds;
-            item.Value.Panel.Bounds = bounds;
-            var previousRegion = item.Value.Panel.Region;
-            if (updatePill.IntersectsWith(bounds)) {
-                var clip = Rectangle.Intersect(updatePill, bounds);
-                clip.Offset(-bounds.X, -bounds.Y);
+            var chat = item.Value;
+            bool wasVisible = chat.Panel.Visible;
+            var previousBounds = chat.Panel.Bounds;
+            // What lies over this chat: the update notice and any open menu, relative to the chat.
+            var covered = new List<Rectangle>();
+            foreach (var over in new List<Rectangle>(menus) { updatePill }) {
+                var part = Rectangle.Intersect(over, bounds);
+                if (part.IsEmpty) continue;
+                part.Offset(-bounds.X, -bounds.Y);
+                covered.Add(part);
+            }
+            var clip = String.Join(";", covered);
+            // Every layout message used to move, restack and repaint every chat, which flashed and lagged.
+            if (wasVisible && previousBounds == bounds && chat.Clip == clip && (hold || chat.DockedSize == bounds.Size)) continue;
+            chat.Panel.Bounds = bounds;
+            var previousRegion = chat.Panel.Region;
+            if (covered.Count > 0) {
                 var region = new Region(new Rectangle(Point.Empty, bounds.Size));
-                region.Exclude(clip);
-                item.Value.Panel.Region = region;
-            } else if (previousRegion != null) item.Value.Panel.Region = null;
+                foreach (var part in covered) region.Exclude(part);
+                chat.Panel.Region = region;
+            } else if (previousRegion != null) chat.Panel.Region = null;
             if (previousRegion != null) previousRegion.Dispose();
-            MoveDockedWindow(item.Value.Window, bounds.Width, bounds.Height);
-            item.Value.Panel.Show();
-            item.Value.Panel.BringToFront();
-            if (!wasVisible || previousBounds.Location != bounds.Location) RefreshDockedWindow(item.Value);
+            chat.Clip = clip;
+            if (hold && wasVisible) { ++chat.RepaintGeneration; continue; }
+            if (chat.DockedSize != bounds.Size) {
+                chat.DockedSize = bounds.Size;
+                MoveDockedWindow(chat.Window, bounds.Width, bounds.Height);
+            }
+            if (!wasVisible) {
+                chat.Panel.Show();
+                chat.Panel.BringToFront();
+            }
+            RefreshDockedWindow(chat, !wasVisible);
         }
     }
 
-    async void RefreshDockedWindow(DockedChat chat)
+    // Runs once, after the layout has stopped changing.
+    async void RefreshDockedWindow(DockedChat chat, bool shown)
     {
         var window = chat.Window;
         var generation = ++chat.RepaintGeneration;
-        foreach (int delay in new[] { 100, 500, 900 }) {
-            await Task.Delay(delay);
-            if (generation != chat.RepaintGeneration || chat.Panel.IsDisposed || !IsWindow(window)) return;
-            if (!chat.Panel.Visible) continue;
-            var size = chat.Panel.ClientSize;
-            SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, RefreshFrame);
-            RedrawWindow(window, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0080 | 0x0100);
+        chat.NeedsRepaint |= shown;
+        await Task.Delay(250);
+        if (generation != chat.RepaintGeneration || chat.Panel.IsDisposed || !IsWindow(window) || !chat.Panel.Visible) return;
+        var size = chat.Panel.ClientSize;
+        if (chat.NeedsRepaint) {
+            // A window that has just been shown can stay blank until its size changes.
+            chat.NeedsRepaint = false;
+            SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, RefreshFrame | AsyncWindowPos);
             MoveDockedWindow(window, size.Width + 1, size.Height);
-            MoveDockedWindow(window, size.Width, size.Height);
+        } else {
+            // Tells the browser where it is on screen now, without laying the page out again.
+            MoveDockedWindow(window, size.Width, size.Height, 1);
         }
+        MoveDockedWindow(window, size.Width, size.Height);
     }
 
-    static void MoveDockedWindow(IntPtr window, int width, int height)
+    // Asynchronous, so a busy browser never stalls the app's own window.
+    static void MoveDockedWindow(IntPtr window, int width, int height, int offset = 0)
     {
         var pad = Math.Max(0, GetSystemMetrics(32) + GetSystemMetrics(92));
-        MoveWindow(window, -pad, 0, width + pad * 2, height + pad, true);
+        SetWindowPos(window, IntPtr.Zero, offset - pad, 0, width + pad * 2, height + pad,
+            0x0004 | 0x0010 | AsyncWindowPos); // SWP_NOZORDER | SWP_NOACTIVATE
+    }
+
+    // Nothing is drawn while minimized. Terminals, timers and network traffic carry on.
+    void SetDrawing(bool drawing)
+    {
+        if (workbench.Visible == drawing) return;
+        var hadFocus = ActiveControl == workbench;
+        workbench.Visible = drawing;
+        foreach (var chat in chats.Values) {
+            if (IsWindow(chat.Window)) ShowWindowAsync(chat.Window, drawing ? 8 : 0); // SW_SHOWNA, SW_HIDE
+        }
+        if (drawing && hadFocus) workbench.Focus();
     }
 
     static WebClient CreateApiClient(Uri apiOrigin)
@@ -1633,6 +1712,51 @@ sealed class WorkbenchHost : Form
         return new DockedChat { Panel = panel, Window = window, OriginalStyle = original };
     }
 
+    // A link opened from a chat gets its own window in that chat's browser, which was started off screen:
+    // it arrives minimized or out of sight. Bring each such window to the person, once.
+    static void SurfaceLinkWindows(HashSet<uint> chatProcesses, HashSet<IntPtr> handled)
+    {
+        foreach (var window in BrowserWindows(true)) {
+            uint pid;
+            GetWindowThreadProcessId(window, out pid);
+            // Only full browser windows: menus and tooltips have no sizing frame or title.
+            if (!chatProcesses.Contains(pid) || handled.Contains(window) ||
+                (GetWindowLong(window, WindowStyle) & 0x00040000) == 0 || WindowTitle(window).Length == 0) continue;
+            handled.Add(window);
+            ShowWindow(window, 9); // SW_RESTORE
+            var area = Screen.PrimaryScreen.WorkingArea;
+            RECT rect;
+            if (GetWindowRect(window, out rect) &&
+                !OnAnyScreen(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom)))
+                SetWindowPos(window, IntPtr.Zero, area.X + area.Width / 10, area.Y + area.Height / 10,
+                    area.Width * 4 / 5, area.Height * 4 / 5, 0x0004); // SWP_NOZORDER
+            SetForegroundWindow(window);
+        }
+    }
+
+    static bool OnAnyScreen(Rectangle bounds)
+    {
+        foreach (var screen in Screen.AllScreens) if (screen.WorkingArea.IntersectsWith(bounds)) return true;
+        return false;
+    }
+
+    void WatchLinkWindows()
+    {
+        var timer = new System.Windows.Forms.Timer { Interval = 500 };
+        var handled = new HashSet<IntPtr>();
+        timer.Tick += (sender, args) => {
+            var processes = new HashSet<uint>();
+            foreach (var chat in chats.Values) {
+                uint pid;
+                handled.Add(chat.Window);
+                if (IsWindow(chat.Window) && GetWindowThreadProcessId(chat.Window, out pid) != 0) processes.Add(pid);
+            }
+            if (processes.Count > 0) SurfaceLinkWindows(processes, handled);
+        };
+        FormClosed += (sender, args) => timer.Dispose();
+        timer.Start();
+    }
+
     static void CloseChat(DockedChat chat)
     {
         if (IsWindow(chat.Window)) {
@@ -1746,6 +1870,7 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder title, int limit);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int size);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
@@ -1758,7 +1883,6 @@ sealed class WorkbenchHost : Form
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr window, int index, int value);
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr window, IntPtr updateRect, IntPtr updateRegion, uint flags);
-    [DllImport("user32.dll")] static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool redraw);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
@@ -1768,6 +1892,8 @@ sealed class WorkbenchHost : Form
     [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref MARGINS margins);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attr, ref int attrValue, int attrSize);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out RECT rect);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wp, IntPtr lp);
     [DllImport("user32.dll", EntryPoint = "SetClassLongPtrW")] static extern IntPtr SetClassLongPtr(IntPtr window, int index, IntPtr value);

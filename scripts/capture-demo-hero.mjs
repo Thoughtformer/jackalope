@@ -16,12 +16,19 @@ const SCRIPTS = {
   grok: ['Grok Build', '38;5;183', ['Fetch release notes', 'Comparing two tide data sources', 'Cited 4 sources', 'Summary ready for review', 'Waiting for the next task']],
 };
 
-const step = (id, title, detail, state = 'done', output) => ({ id, kind: title === 'Message' ? 'message' : 'command', title, detail, state, output });
+// Highlights, as the Summary view shows them: the request, what changed, the tests and the outcome, with times.
+const at = (minute) => new Date(2026, 0, 1, 10, minute).toISOString();
+const turn = (id, minute, asked, changed, tested, result) => [
+  { id: `${id}p`, kind: 'prompt', title: `Prompt: ${asked}`, at: at(minute), state: 'done' },
+  { id: `${id}c`, kind: 'terminal', title: `Changed: ${changed}`, at: at(minute + 2), state: 'done' },
+  { id: `${id}t`, kind: 'terminal', title: `Tests: ${tested}`, at: at(minute + 3), state: 'done' },
+  { id: `${id}m`, kind: 'message', title: 'Message', detail: result, at: at(minute + 4), state: 'done' },
+];
 const SUMMARIES = {
-  claude: [step('c1', 'Read', 'src/tides/forecast.mjs'), step('c2', 'Edit', 'src/tides/forecast.mjs'), step('c3', 'Bash', 'node --test test/forecast.test.mjs', 'done', '12 passed'), step('c4', 'Message', 'Cached the station list and added one retry on timeout'), step('c5', 'Bash', 'node --test test/stations.test.mjs', 'running')],
-  agy: [step('a1', 'list_dir', 'public/chart'), step('a2', 'edit_file', 'public/chart/legend.mjs'), step('a3', 'Message', 'Contrast check passed in dark and light themes'), step('a4', 'write_file', 'docs/legend.md', 'running')],
-  codex: [step('x1', 'grep_search', 'stationId'), step('x2', 'edit_file', 'src/map/layers.mjs'), step('x3', 'exec_command', 'npm test', 'done', '48 passed'), step('x4', 'Message', 'Map pins now stay put when you zoom')],
-  grok: [step('g1', 'web_fetch', 'tide data release notes'), step('g2', 'Read', 'docs/data-sources.md'), step('g3', 'Message', 'Compared two tide data sources and cited four'), step('g4', 'Message', 'Summary ready for review')],
+  claude: [...turn('c1', 2, 'Retry the forecast when a station times out', 'forecast.mjs', '12 passed', 'Cached the station list and added one retry on timeout'), ...turn('c2', 14, 'Show the last update time', 'header.mjs, forecast.mjs', '14 passed', 'The header now says when the tides were last fetched')],
+  codex: turn('x1', 4, 'Stop map pins jumping on zoom', 'layers.mjs', '48 passed', 'Map pins now stay put when you zoom'),
+  agy: turn('a1', 6, 'Draft a chart legend', 'legend.mjs, legend.md', '9 passed', 'Contrast check passed in dark and light themes'),
+  grok: [{ id: 'g1p', kind: 'prompt', title: 'Prompt: Which tide data source should we use?', at: at(8), state: 'done' }, { id: 'g1m', kind: 'message', title: 'Message', detail: 'Compared two sources and cited four references', at: at(12), state: 'done' }],
 };
 
 // A neutral folder, so no user name appears in the picture.
@@ -40,7 +47,7 @@ let next = 0;
 const order = ['claude', 'codex', 'agy', 'grok'];
 // Invented context figures, written where a real agent's status line would write them.
 const context = { claude: [34, 68000], codex: [52, 141000], agy: [21, 214000], grok: [47, 120000] };
-const startTerminal = async ({ log, agentId, args, env }) => {
+const startTerminal = async ({ log, agentId, args }) => {
   const agent = SCRIPTS[agentId] ? agentId : order[next++ % order.length];
   const [name, color, lines] = SCRIPTS[agent];
   log.append(`${paint(`1;${color}`, `● ${name}`)}  ${paint('2', 'tidepool-atlas')}\r\n\r\n`);
@@ -120,6 +127,15 @@ try {
   const shot = async (name) => writeFile(join(OUT, `${name}.png`), Buffer.from((await cdp('Page.captureScreenshot', {})).data, 'base64'));
   await mkdir(OUT, { recursive: true });
   await shot('hero-control-room');
+  // A short clip of the four panes working, for the start of the demo video.
+  const clip = process.argv[3];
+  if (clip) {
+    await mkdir(clip, { recursive: true });
+    for (let i = 0; i < 24; i += 1) {
+      await writeFile(join(clip, `${String(i).padStart(3, '0')}.png`), Buffer.from((await cdp('Page.captureScreenshot', {})).data, 'base64'));
+      await sleep(200);
+    }
+  }
   // The same four panes switched to Summary, fed invented records in place of real session files.
   await evaluate(`(() => {
     const feeds = ${JSON.stringify(SUMMARIES)};

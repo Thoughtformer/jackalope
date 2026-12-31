@@ -188,14 +188,16 @@ small { color: var(--muted); }
 body[data-desktop-host="true"]:not([data-native-frame="true"]) .masthead {
   padding-right: 0;
   user-select: none;
+}
+body[data-desktop-host="true"]:not([data-native-frame="true"]):not([data-window-sizing]) .masthead {
   app-region: drag;
   -webkit-app-region: drag;
 }
-body[data-desktop-host="true"]:not([data-native-frame="true"]) .masthead :is(button, a, input, select, textarea, [role="button"]) {
+body[data-desktop-host="true"]:not([data-native-frame="true"]):not([data-window-sizing]) .masthead :is(button, a, input, select, textarea, [role="button"]) {
   app-region: no-drag;
   -webkit-app-region: no-drag;
 }
-body[data-desktop-host="true"]:not([data-native-frame="true"]) .masthead #win-maximize {
+body[data-desktop-host="true"]:not([data-native-frame="true"]):not([data-window-sizing]) .masthead #win-maximize {
   app-region: drag;
   -webkit-app-region: drag;
 }
@@ -793,6 +795,24 @@ body.is-pane-dragging :is(.pane-body, .pane-output, .xterm, .native-chat-surface
   background-color: var(--ink);
   color: var(--well);
 }
+.xterm .xterm-rows .xterm-bold { font-weight: bold; }
+.xterm .xterm-rows .xterm-italic { font-style: italic; }
+.xterm .xterm-rows span.xterm-dim { opacity: .55 !important; }
+.xterm .xterm-selection div { position: absolute; background: color-mix(in srgb, var(--phosphor) 35%, transparent); }
+/* Who wrote each row. Defaults follow the theme; Appearance can replace any of them. */
+.pane-output {
+  --text-user: var(--role-user, var(--attention));
+  --text-reply: var(--role-reply, var(--ink));
+  --text-code: var(--role-code, color-mix(in srgb, #2fbf71 65%, var(--ink)));
+  --text-skill: var(--role-skill, color-mix(in srgb, #b06cff 70%, var(--ink)));
+  --text-tool: var(--role-tool, color-mix(in srgb, #17b8d8 65%, var(--ink)));
+}
+/* Your text is one color throughout. Replies and output keep the colors the agent chose, such as highlighted code. */
+.pane-output .xterm-rows > div[data-role="user"] span:not(.xterm-cursor, .xterm-dim) { color: var(--text-user) !important; }
+.pane-output .xterm-rows > div[data-role="reply"] span:not(.xterm-cursor, .xterm-dim, [class*="xterm-fg-"], [data-own-color]) { color: var(--text-reply); }
+.pane-output .xterm-rows > div[data-role="code"] span:not(.xterm-cursor, .xterm-dim, [class*="xterm-fg-"], [data-own-color]) { color: var(--text-code); }
+.pane-output .xterm-rows > div[data-role="skill"] span:not(.xterm-cursor) { color: var(--text-skill) !important; }
+.pane-output .xterm-rows > div[data-role="tool"] span:not(.xterm-cursor) { color: var(--text-tool) !important; }
 .xterm .xterm-rows .xterm-cursor-outline { outline: 1px solid var(--ink); outline-offset: -1px; }
 .xterm .xterm-rows .xterm-cursor-bar { border-inline-start: 1px solid var(--ink); }
 .xterm .xterm-rows .xterm-cursor-underline { border-bottom: 1px solid var(--ink); }
@@ -986,7 +1006,7 @@ img.agent-mark { display: block; width: 16px; height: 16px; object-fit: contain;
 .pane-group[data-multiple] > .workbench-pane { border: 0; border-radius: 0; }
 .pane-group[data-multiple]:has(> [data-focused]:not([hidden])) { border-color: var(--phosphor); }
 .pane-group[data-multiple][data-collapsed] > .workbench-pane,
-.pane-group[data-multiple] > .workbench-pane > .pane-header,
+.pane-group[data-multiple] > .workbench-pane > .pane-header:not(.chat-header),
 .pane-group[data-multiple] .workbench-pane :is(.pane-toggle, .pane-link, #toggle-files, #editor-heading, #preview-heading, #files-heading) { display: none; }
 .group-tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .group-tab { flex: none; display: flex; align-items: center; position: relative; }
@@ -2760,6 +2780,26 @@ dialog.first-run:focus { outline: none; }
 .pane-summary[data-agent="theme-2"] { --summary-dot-color: var(--attention); }
 .pane-summary[data-agent="theme-3"] { --summary-dot-color: var(--phosphor-bright); }
 
+.summary-scope {
+  position: sticky;
+  top: 0;
+  float: right;
+  z-index: 1;
+  min-height: 0;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  border-radius: 3px;
+  background: var(--well);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.summary-time {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
 .summary-list {
   display: flex;
   flex-direction: column;

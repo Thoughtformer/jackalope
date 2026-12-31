@@ -146,8 +146,11 @@ export function appendPathEnv(env = process.env, extraDirs = [], { platform = pr
   return out;
 }
 
-export function powershellTerminalBootstrap(shimDir, { basePath = '', disablePredictions = false } = {}) {
-  const parts = [];
+export function powershellTerminalBootstrap(shimDir, { basePath = '', disablePredictions = false, museTuiDir = null } = {}) {
+  // The pane reports itself as Ghostty, so Claude Code would send thumbnails it cannot place.
+  const parts = ["$env:CLAUDE_CODE_IMAGE_THUMBNAILS='0'"];
+  // Jackalope's panes draw sixel. Left to itself Muse picks coarse text blocks there.
+  if (museTuiDir) parts.push(`$env:MUSE_CLI_TUI_DIR='${museTuiDir.replaceAll("'", "''")}'`, "$env:OPENTUI_IMAGE_PROTOCOL='sixel'");
   const mergedInput = [shimDir, basePath].filter(Boolean).join(';');
   if (mergedInput) {
     const b64 = Buffer.from(mergedInput.slice(0, 12000), 'utf8').toString('base64');

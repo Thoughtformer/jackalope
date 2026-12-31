@@ -1,6 +1,7 @@
 import { test } from 'node:test';
+import { paneNeedsAttentionGlow } from '../public/pane-terminal-detect.mjs';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startWorkspace } from '../src/server.mjs';
@@ -197,4 +198,9 @@ test('Dogie state marks needs=true when attention is set and clears it when atte
   assert.equal(cleared.display.length, 1);
   assert.equal(cleared.display[0].needs, false);
   assert.notEqual(withAttention.signature, cleared.signature);
+});
+
+test('a blocked pane glows even when its agent was not recognized', () => {
+  assert.equal(paneNeedsAttentionGlow({ attention: true, hostStatus: { state: 'blocked' } }), true);
+  assert.equal(paneNeedsAttentionGlow({ attention: true, hostStatus: null }), false);
 });

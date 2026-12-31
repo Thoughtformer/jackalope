@@ -12,16 +12,28 @@
 
 ![J.A.C.K.A.L.O.P.E. control room](docs/assets/showcase/hero-control-room.png)
 
-![Live | Summary view: one short line per action in each agent's pane](docs/assets/showcase/summary-view.png)
+![Live | Summary view: highlights of what was asked, changed and tested in each agent's pane](docs/assets/showcase/summary-view.png)
 
 </div>
 
 **J.A.C.K.A.L.O.P.E.** is a local, Windows-first **meta-harness** and **CLI multiplexer** — one control room that runs, coordinates, and checks AI coding agents (Claude Code, Codex, Antigravity, Gemini CLI, Grok) side by side. Built with **zero npm dependencies** on **Node.js >= 24 (ESM)** and a native **C# WebView2** host.
 
+**[Download](https://github.com/Thoughtformer/jackalope/releases/latest) · [Install, update or reinstall](docs/INSTALL.md)**
+
+## What's new in 0.6.0
+
+- **Summary Highlights.** An agent's pane can show just your requests, what changed, how the tests went and what came of it, with times. **Show all** lists every step.
+- **Muse and Dots.** muse.ai and your Codex Dot run beside your coding agents, with their web pages docked as chats.
+- **Chat tabs.** Drag one chat pane onto another, or onto a terminal, to tab them together.
+- **Lighter and steadier.** Docked chats no longer flash while you resize, and a minimized window stops drawing while your agents keep working.
+
+Everything else, release by release, is in the [changelog](CHANGELOG.md).
+
 ## What you get
 
-- **One window.** Paid CLI agents (plus local Ollama or LM Studio through Codex) and docked free web chats (ChatGPT, Claude, Gemini, Grok) beside Files, Editor, Changes, Log Editor, Compare, Preview and Tasks. Panes can be dragged, linked, zoomed (`Alt+Z`), undone and saved as layouts.
-- **Live or Summary.** Switch any agent's terminal to a plain list of what it finished and what it is doing now, one line each, and keep typing in the terminal underneath. (On `main`; arrives in the next download.)
+- **One window.** Paid CLI agents (plus local Ollama or LM Studio through Codex) and docked web chats (ChatGPT, Claude, Gemini, Grok, Meta Muse, OpenAI Dot) beside Files, Editor, Changes, Log Editor, Compare, Preview and Tasks. Panes can be dragged, linked, zoomed (`Alt+Z`), undone and saved as layouts.
+- **Live or Summary.** Switch any agent's terminal to a plain list of what you asked for, what changed and how it turned out, and keep typing in the terminal underneath.
+- **Muse and Dots.** Run muse.ai and your Codex Dot beside your coding agents, with their real web pages docked as chats.
 - **See what each agent has left.** Usage bars per agent, a context window meter with Compact and New session, and a distinct sound and glow when one finishes or needs you.
 - **A team, not a pile of terminals.** Give agents roles with backups. An agent under 5% quota is skipped and a plain *Why* line explains each choice. A searchable per-project record shows who did what.
 - **Check the work.** Run one task in several agents in isolated Git worktrees, verify each with your own command, and apply the winner. Guards block protected paths, out-of-scope edits, failed checks and obvious secrets.
@@ -32,37 +44,18 @@
 
 A **Range** is a project folder with its own layout. A **Dogie** is a running agent or chat account in the sidebar.
 
-## Install on Windows (ZIP)
+## Install on Windows
 
-1. Open the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest) and download `jackalope-v0.5.1-win-x64.zip` and `SHA256SUMS.txt`.
-2. Verify the checksum (`Get-FileHash .\jackalope-v*-win-x64.zip -Algorithm SHA256`) against `SHA256SUMS.txt`.
-3. Extract the ZIP and double-click `Jackalope.Desktop.exe` (Node.js is bundled). The build is unsigned, so SmartScreen may ask for **More info, Run anyway**.
-4. Answer the four first-run questions: your project, your agents, any web chats and a layout.
-5. **Updating later:** One-click in-app updates (**Update now** → Ed25519 signature + SHA-256 verification → **Restart to update**) start with updates **after v0.5.0** on Windows ZIP installs (never automatic; git clones keep `git pull`). Users on **v0.4.0** update to the latest version by hand (back up `.jackalope` and extract the new ZIP over the same folder) or reinstall.
+1. Download `jackalope-v0.6.0-win-x64.zip` from the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest).
+2. Extract it to a folder you will keep.
+3. Double-click `Jackalope.Desktop.exe`. Node.js is included. The build is unsigned, so Windows may ask for **More info**, then **Run anyway**.
+4. Answer the four questions: project, agents, web chats, layout.
 
-Already have Jackalope? See [Update an existing install](#update-an-existing-install).
+**Already have it?** Open **Settings → About & Updates → Update now**.
 
-## Update an existing install
+**Reinstalling?** Keep the `.jackalope` folder inside your Jackalope folder: it holds your projects, layouts and chat sign-ins.
 
-Jackalope has no installer or uninstaller. Update in place. **Do not delete your Jackalope folder or extract to a new one:** your projects, layouts and chat sign-ins are in its `.jackalope` folder.
-
-**Downloaded ZIP**
-1. Close Jackalope (check the tray icon).
-2. Copy the `.jackalope` folder somewhere safe.
-3. Download the new ZIP from the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest).
-4. Extract it **over your existing Jackalope folder** and choose to replace files.
-5. Run `Jackalope.Desktop.exe`.
-
-If you already extracted to a new folder, copy `.jackalope` from the old folder into the new one while Jackalope is closed.
-
-**Git clone**
-1. Close Jackalope.
-2. In the Jackalope folder, run:
-   ```powershell
-   git pull --ff-only origin main
-   pwsh -NoProfile -File desktop\build.ps1
-   ```
-3. Open Jackalope as usual.
+Step-by-step for first install, update, reinstall and starting over: **[docs/INSTALL.md](docs/INSTALL.md)**.
 
 ## Run from source
 
@@ -138,7 +131,7 @@ J.A.C.K.A.L.O.P.E. listens on `127.0.0.1` only, behind a per-launch session (`Ht
 Unattended agent execution is enabled only by manifests in the built-in `agents/` folder or `~/.mux/agents`. Project folders can add terminal-pane agents but cannot enable unattended execution or change a trusted agent's binary. Provider credentials are stripped from agent environments.
 
 ## Provider Terms of Service & Affiliation
-J.A.C.K.A.L.O.P.E. launches official provider CLIs and docks your own local browser sessions using manual handoffs — it does not scrape APIs, automate web logins, or pool credentials. You are responsible for ensuring your account count, usage, and workflows comply with each AI provider's Terms of Service. Not affiliated with or endorsed by Anthropic, OpenAI, Google, xAI, or Microsoft.
+J.A.C.K.A.L.O.P.E. launches official provider CLIs and docks your own local browser sessions using manual handoffs — it does not scrape APIs, automate web logins, or pool credentials. You are responsible for ensuring your account count, usage, and workflows comply with each AI provider's Terms of Service. Not affiliated with or endorsed by Anthropic, OpenAI, Google, Meta, xAI, or Microsoft.
 
 ## Roadmap / Coming soon
 Planned: native desktop apps for Linux and macOS with the same experience as the Windows app, including a native window, docked chat panes, notifications and installers. The Windows app uses Windows-only components, so the native shell will be rebuilt in a cross-platform language rather than ported. There is no committed date.
