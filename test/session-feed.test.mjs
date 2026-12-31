@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,6 +30,60 @@ test('reads Aider project history and refreshes after an append', () => {
     assert.deepEqual(sessionFeed('aider', undefined, { workspace }).map((b) => b.detail),
       ['Fix the bug', 'Fixed it.', 'Explain it', 'Here is why.']);
   } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
+
+test('Muse ownership finds the last of 30 files held by a child within one scan', { skip: process.platform !== 'win32', timeout: 25000 }, async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'muse-ownership-'));
+  const folder = join(home, '.local', 'share', 'muse');
+  mkdirSync(folder, { recursive: true });
+  const db = new DatabaseSync(join(folder, 'session-index.db'));
+  let file;
+  try {
+    db.exec('CREATE TABLE sessions (session_id TEXT, workspace_root TEXT, session_log_path TEXT)');
+    const insert = db.prepare('INSERT INTO sessions VALUES (?, ?, ?)');
+    for (let i = 0; i < 30; i++) {
+      file = join(folder, 'saved ' + i + '.jsonl');
+      writeFileSync(file, '{}');
+      insert.run(i === 29 ? id : crypto.randomUUID(), home, file);
+    }
+  } finally { db.close(); }
+  const holder = spawn(process.execPath, ['-e', 'require("node:fs").openSync(process.argv[1],"r+"); console.log("ready"); setInterval(()=>{},1000)', file],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  try {
+    await once(holder.stdout, 'data');
+    const before = Date.now();
+    const result = await resolveRecordConversation({ agent: 'muse', home, projectRoot: home, shellPid: process.pid });
+    const elapsed = Date.now() - before;
+    t.diagnostic('30 files took ' + elapsed + ' ms');
+    assert.deepEqual(result, { id, file });
+    assert.ok(elapsed < 15000);
+  } finally {
+    if (holder.exitCode === null && holder.signalCode === null) {
+      const exited = once(holder, 'exit');
+      holder.kill();
+      await exited;
+    }
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('Summary waits 30 seconds after a timed-out scan unless the agent changes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 });
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(new DOMException('timeout', 'TimeoutError')));
+  const session = { agent: 'muse', active: true };
+  const actions = createTerminalActions({ stateDirectory: '.', sessions: new Map([['term', session]]), item: (map, key) => map.get(key), resolveSessionConversation: () => null });
+  const refresh = () => actions['tool.sessionFeed']({ id: 'term' });
+  await refresh();
+  assert.equal(timeout.mock.callCount(), 1);
+  t.mock.timers.tick(29999);
+  await refresh();
+  assert.equal(timeout.mock.callCount(), 1);
+  t.mock.timers.tick(1);
+  await refresh();
+  assert.equal(timeout.mock.callCount(), 2);
+  session.agent = 'gemini';
+  await refresh();
+  assert.equal(timeout.mock.callCount(), 3);
 });
 
 test('Muse attaches only the matching live workspace and reports run states', async () => {

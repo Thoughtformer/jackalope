@@ -58,3 +58,33 @@ test('a failed catalog or agent check cannot replace a complete result with a pa
   failure = null;
   assert.deepEqual(await setupActions.loadHelpers(), []);
 });
+
+test('late skill installation reports success and dismisses the offer after switching projects', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const banner = { hidden: false };
+  globalThis.document = { getElementById: () => banner };
+  t.after(() => { delete globalThis.document; });
+  let active = 'A';
+  const install = Promise.withResolvers();
+  const messages = [], calls = [];
+  const { setupActions } = createAppSetup({
+    tell: (message, error) => messages.push({ message, error }),
+    workbenchPanes: { activeRangeId: () => active, getOpenAgentTerminals: () => [], openAgentTabs: async () => ({ ok: true }) },
+    post: async action => {
+      calls.push(action);
+      return action === 'tool.skillsInstall' ? install.promise : {};
+    },
+  });
+  const team = buildTeam(['codex'], recommendTeam(['codex']));
+  const done = setupActions.startTeam({ team, project: { rangeId: active }, tools: { hc: true }, picks: {}, ready: ['codex'] }, () => {});
+  await new Promise(setImmediate);
+  t.mock.timers.tick(60_000);
+  await done;
+  active = 'B';
+  install.resolve({ results: [{ agent: 'codex', status: 'installed' }] });
+  await new Promise(setImmediate);
+  assert.equal(messages.at(-1).error, false, messages.at(-1).message);
+  assert.match(messages.at(-1).message, /Skills installed/);
+  assert.ok(banner.hidden);
+  assert.equal(calls.at(-1), 'tool.skillsDismiss');
+});

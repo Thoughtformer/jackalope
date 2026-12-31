@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { isValidConversationId } from './agent-registry.mjs';
-import { ownershipScan, pidInTree, verifyCodexLockOwner } from './codex-lock.mjs';
+import { ownershipScan, pidInTree, ownedFiles } from './codex-lock.mjs';
 import { windows } from './workbench-common.mjs';
 import { pidAlive } from './pid-alive.mjs';
 
@@ -16,6 +16,18 @@ function workspaceMatches(workspaceUris, projectRoot) {
   if (!Array.isArray(uris)) return false;
   const want = pathToFileURL(resolve(projectRoot)).href.replace(/\/+$/, '').toLowerCase();
   return uris.some((uri) => String(uri ?? '').replace(/\/+$/, '').toLowerCase() === want);
+}
+
+async function liveCandidates(candidates, shellPid, scan, verify) {
+  if (verify) {
+    const matches = [];
+    for (const candidate of candidates) {
+      if (await verify({ file: candidate.file, conversationId: candidate.id, shellPid }) === true) matches.push(candidate);
+    }
+    return matches;
+  }
+  const live = new Set(await ownedFiles(candidates.map(c => c.file), shellPid, scan));
+  return candidates.filter(c => live.has(c.file));
 }
 
 /**
@@ -36,26 +48,20 @@ export async function resolveAgyConversation({
   if (!verifyLiveProcess && !pidAlive(shellPid)) return null;
   const indexPath = join(home, '.gemini', 'antigravity-cli', 'conversation_summaries.db');
   if (!existsSync(indexPath)) return null;
-  const verify = verifyLiveProcess ?? (({ conversationId, shellPid: pid }) => verifyCodexLockOwner({
-    shellPid: pid, scan,
-    lockPath: join(home, '.gemini', 'antigravity-cli', 'conversations', `${conversationId}.db`),
-  }));
   // Limit live checks: skip files untouched since the pane opened.
   const stale = (id) => since > 0 && !(statSync(join(home, '.gemini', 'antigravity-cli', 'conversations', `${id}.db`), { throwIfNoEntry: false })?.mtimeMs >= since - 15000);
   let db;
   try {
     db = new DatabaseSync(indexPath, { readOnly: true });
     const rows = db.prepare('SELECT conversation_id, workspace_uris FROM conversation_summaries').all();
-    const matches = [];
+    const candidates = [];
     for (const row of rows) {
       const id = row.conversation_id;
       if (!isValidConversationId(id) || !workspaceMatches(row.workspace_uris, projectRoot) || stale(id)) continue;
-      if (scan.signal.aborted) return null;
-      if (await verify({ conversationId: id, shellPid }) !== true) continue;
-      matches.push(id);
-      if (matches.length > 1) return null;
+      candidates.push({ id, file: join(home, '.gemini', 'antigravity-cli', 'conversations', id + '.db') });
     }
-    return matches.length === 1 ? matches[0] : null;
+    const matches = await liveCandidates(candidates, shellPid, scan, verifyLiveProcess);
+    return matches.length === 1 ? matches[0].id : null;
   } catch {
     return null;
   } finally {
@@ -67,8 +73,7 @@ export async function resolveAgyConversation({
 export async function resolveRecordConversation({ agent, projectRoot, shellPid, home = homedir(), scan = ownershipScan(), verifyLiveProcess } = {}) {
   if (!projectRoot || !Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
   if (!verifyLiveProcess && !pidAlive(shellPid)) return null;
-  const verify = verifyLiveProcess ?? (({ file }) => verifyCodexLockOwner({ shellPid, scan, lockPath: file }));
-  const matches = [];
+  const candidates = [];
   const samePath = (a, b) => resolve(a.replace(/^\\\\\?\\/, '')).toLowerCase() === resolve(b).toLowerCase();
   let db;
   try {
@@ -76,8 +81,8 @@ export async function resolveRecordConversation({ agent, projectRoot, shellPid, 
       db = new DatabaseSync(join(home, '.local', 'share', 'muse', 'session-index.db'), { readOnly: true });
       for (const row of db.prepare('SELECT session_id, workspace_root, session_log_path FROM sessions').all()) {
         if (scan.signal.aborted) return null;
-        if (isValidConversationId(row.session_id) && typeof row.workspace_root === 'string' && typeof row.session_log_path === 'string' && samePath(row.workspace_root, projectRoot) && await verify({ file: row.session_log_path, conversationId: row.session_id, shellPid }) === true) {
-          matches.push({ id: row.session_id, file: row.session_log_path });
+        if (isValidConversationId(row.session_id) && typeof row.workspace_root === 'string' && typeof row.session_log_path === 'string' && samePath(row.workspace_root, projectRoot)) {
+          candidates.push({ id: row.session_id, file: row.session_log_path });
         }
       }
     } else if (agent === 'gemini' || agent === 'gemini-cli') {
@@ -96,14 +101,17 @@ export async function resolveRecordConversation({ agent, projectRoot, shellPid, 
           if (!/^session-.*\.json$/.test(name)) continue;
           const file = join(chats, name);
           if (scan.signal.aborted) return null;
-          if (await verify({ file, shellPid }) !== true) continue;
-          const record = JSON.parse(readFileSync(file, 'utf8'));
-          if (isValidConversationId(record.sessionId) && record.projectHash === hash) matches.push({ id: record.sessionId, file });
+          candidates.push({ file, hash });
         }
       }
     }
+    const matches = await liveCandidates(candidates, shellPid, scan, verifyLiveProcess);
+    if (matches.length !== 1) return null;
+    if (agent === 'muse') return matches[0];
+    const { file, hash } = matches[0];
+    const record = JSON.parse(readFileSync(file, 'utf8'));
+    return isValidConversationId(record.sessionId) && record.projectHash === hash ? { id: record.sessionId, file } : null;
   } catch { return null; } finally { try { db?.close(); } catch {} }
-  return matches.length === 1 ? matches[0] : null;
 }
 
 // Claude Code notes each running session in ~/.claude/sessions/<pid>.json. A pane whose conversation

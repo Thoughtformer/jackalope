@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, openSync, closeSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -390,7 +390,7 @@ test('Finding 4: two workbenches on the same folder with different state directo
   });
 });
 
-test('Finding 5: tool.terminalStop resolves and persists conversation to layout.json even when tool.terminalRead was never called', async () => {
+for (const mode of ['pane', 'app']) test('slow ownership on ' + mode + ' close saves the conversation without a terminal read', async (t) => {
   await withTempDir('jk-sess-f5-', async (dir) => {
     const root = join(dir, 'project');
     const stateDirectory = join(dir, 'state');
@@ -406,7 +406,11 @@ test('Finding 5: tool.terminalStop resolves and persists conversation to layout.
       stateDirectory,
       homeDir,
       startTerminal,
-      verifySessionProcess: ({ shellPid, conversationId }) => lockOwners.get(conversationId) === shellPid,
+      verifySessionProcess: async ({ shellPid, conversationId }) => {
+        await new Promise(resolve => setTimeout(resolve, 4000));
+        const { session } = created[0];
+        return session.active && !session.inputs.length && lockOwners.get(conversationId) === shellPid;
+      },
     });
     try {
       const rangeId = '11111111-1111-4111-8111-111111111111';
@@ -431,9 +435,12 @@ test('Finding 5: tool.terminalStop resolves and persists conversation to layout.
       lockOwners.set(stopId, created[0].shellPid);
       writeCodexRollout(homeDir, { id: stopId, cwd: root, baseInstructionsBytes: 30000 });
 
-      // Stop WITHOUT ever calling tool.terminalRead
-      await wb.handle('tool.terminalStop', { id: started.id });
-      const loaded = await wb.handle('state.load');
+      created[0].session.inputs.length = 0;
+      const before = Date.now();
+      if (mode === 'app') await wb.handle('app.shutdown');
+      else await wb.handle('tool.terminalStop', { id: started.id });
+      t.diagnostic(mode + ' close took ' + (Date.now() - before) + ' ms');
+      const loaded = JSON.parse(readFileSync(join(stateDirectory, 'layout.json'), 'utf8'));
       assert.equal(loaded.ranges[0].layout.tabs[0].conversation?.id, stopId);
     } finally {
       await wb.close();

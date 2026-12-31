@@ -604,25 +604,33 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
   }
 
   async function stopTerminals() {
-    await Promise.allSettled(pendingTerminals);
+    // The host waits 30s. Reserve 1.5s for the owned-PID fallback and
+    // leave 2s for the desktop flush, request and response.
+    let timer;
+    const deadline = new Promise(done => { timer = setTimeout(done, 26_500).unref(); });
+    const withinDeadline = work => Promise.race([work, deadline]);
+    // In-flight launches cannot send a new agent command once closing starts.
+    // Match all live panes (up to 15s) while waiting for those launches.
+    await withinDeadline(Promise.allSettled([
+      ...pendingTerminals, ...[...sessions.values()].map(session => resolveSessionConversation(session)),
+    ]));
     const terminals = [...sessions.values()];
-    const captures = terminals.map((session) => resolveSessionConversation(session));
-    if (captures.some((value) => value instanceof Promise)) await Promise.race([Promise.allSettled(captures), wait(1500)]);
     const agents = terminals.filter((session) => session.active && session.agent);
     if (agents.length) {
       for (const session of agents) {
         try { session.input(agentExit[session.agent] + '\r'); } catch {}
       }
-      await wait(3000);
+      await withinDeadline(wait(3000));
       for (const session of agents) {
         if (!session.active) continue;
         for (let attempt = 0; attempt < 2; attempt++) {
           try { session.input('\x03'); } catch {}
         }
       }
-      await wait(2000);
+      await withinDeadline(wait(2000));
     }
-    await Promise.allSettled(terminals.map(({ id }) => actions['tool.terminalStop']({ id })));
+    await withinDeadline(Promise.allSettled(terminals.map(({ id }) => actions['tool.terminalStop']({ id }))));
+    clearTimeout(timer);
     await Promise.allSettled(terminals.map(async ({ identity }) => killOwnedPid(await identity)));
   }
 
