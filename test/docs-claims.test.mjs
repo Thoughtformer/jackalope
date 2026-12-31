@@ -65,15 +65,11 @@ test('GUIDE and README counts match themes, skills, pane kinds, and package vers
   assert.ok(readme.includes(`jackalope-v${pkg.version}-win-x64.zip`));
 });
 
-test('GUIDE section 4 matches Git install on the Git step and skip after 5bab756', () => {
+test('GUIDE section 4 describes the one-screen setup and nothing from the old wizard', () => {
   const setup = section(guide, '## 4. Guided first-run setup');
-  assert.equal(setup.includes('Nothing is installed or written to disk until you click **Set it up**'), false);
-  assert.match(setup, /Install Git/);
-  assert.match(setup, /Git step/);
-  assert.match(setup, /skip/i);
-  assert.match(setup, /Set it up/);
-  assert.equal(/and \*\*Git\*\* when Git is missing/.test(setup), false);
-  assert.match(setup, /Git[^\n]*skip/i);
+  for (const label of ['Start working', 'Change team', 'Skip for now', 'Update my team']) assert.ok(setup.includes(`**${label}**`), label);
+  assert.equal(/Set it up|Git step|wizard/.test(setup), false);
+  assert.match(setup, /Git[^\n]*skipped/);
 });
 
 test('GUIDE privacy sentence names GitHub skill catalog fetches', () => {

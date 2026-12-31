@@ -142,8 +142,6 @@ test('shipped catalog: Muse Code official installer, pinned PyPI muse-cli, unoff
 
   const firstRun = readFileSync(new URL('../public/first-run.mjs', import.meta.url), 'utf8');
   assert.match(firstRun, /const AGENTS = \['claude', 'codex', 'agy', 'grok', 'muse', 'muse-cli'\]/);
-  const wizard = readFileSync(new URL('../public/guided-setup.mjs', import.meta.url), 'utf8');
-  assert.match(wizard, /helper\.id === 'muse' \|\| helper\.id === 'muse-cli'/);
   assert.equal(normalizeHelperOption({ id: 'muse-cli', label: 'muse.ai', shipped: true, autoInstall: true }).catalogId, 'muse-cli');
   assert.equal(normalizeHelperOption({ id: 'muse-cli', label: 'muse.ai' }).description.includes('Unofficial'), true);
 });
@@ -354,7 +352,7 @@ test('command/banner detection, permission-bypass flags, project team, and cloud
   assert.match(roster, /muse-cli send/);
 
   const cloudBrief = buildRolePreamble({ roles: ['researcher'], project: 'demo', profile: {}, agentId: 'muse-cli' });
-  assert.match(cloudBrief, /cannot read local files or run commands/);
+  assert.match(cloudBrief, /cannot read files or run commands on this PC/);
   assert.doesNotMatch(cloudBrief, /Read your charter now/);
 
   await withTempDir('jk-muse-wb-', async (dir) => {
@@ -397,7 +395,7 @@ test('command/banner detection, permission-bypass flags, project team, and cloud
       await new Promise((r) => setTimeout(r, 40));
       assert.match(created[0].session.inputs[0], /muse '--approval-mode' 'on-request'/);
       assert.match(created[1].session.inputs[0], /^muse-cli\r/m);
-      assert.match(created[1].session.inputs[1] ?? '', /cannot read local files or run commands/);
+      assert.match(created[1].session.inputs[1] ?? '', /cannot read files or run commands on this PC/);
 
       const musterText = readFileSync(join(root, '.agent', 'muster.md'), 'utf8');
       assert.match(musterText, /\| Builder \| muse \|/);

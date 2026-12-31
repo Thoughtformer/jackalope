@@ -45,7 +45,6 @@ import {
 } from './agent-dialogs.mjs';
 import './project-team-dialog.mjs';
 import { showStageViewDialog } from './stage-view.mjs';
-import './guided-setup-logic.mjs';
 import { syncTerminalTheme } from './terminal-theme.mjs';
 import './paste-guard.mjs';
 import { createAwayDigestController } from './away-digest.mjs';
@@ -1034,8 +1033,8 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
     return selected ? { sessionId: selected.id, paneId: selected.entry.pane.id, rangeId: data.activeRange } : {};
   }, activeRangeId() { return ready ? data.activeRange : null; },
     /** Picks a folder and makes it the active Range. */
-    async openFolder() {
-      const root = (await pickFolder())?.[0];
+    async openFolder(path) {
+      const root = path ?? (await pickFolder())?.[0];
       if (!ready || !root) return false;
       let range = data.ranges.find((entry) => entry.root === root);
       if (!range) {
@@ -1043,6 +1042,21 @@ export function createWorkbenchPanes({ root, bindDrop, chatAction, post, tell, o
         range.layout = null;
         data.ranges.push(range);
       }
+      selectRange(range);
+      return true;
+    },
+    /** The optional skill packs, asked for from the Library. */
+    showSkillPacks() {
+      showWorkbench();
+      return scope.syncSkillOffer({ asked: true });
+    },
+    /** Creates a project folder, or opens it when an earlier setup already did. */
+    async startProject({ parent, name, path, exists }) {
+      if (exists) return this.openFolder(path);
+      if (!ready) return false;
+      const range = await post('tool.projectCreate', { id: crypto.randomUUID(), name, parent });
+      range.layout = null;
+      data.ranges.push(range);
       selectRange(range);
       return true;
     },

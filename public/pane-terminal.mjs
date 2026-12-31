@@ -332,7 +332,7 @@ export function mountTerminalPane({
     try {
       const size = fit() ?? {};
       if (disposed) return;
-      session = await startShell(rangeId, resume, size, { ...options, paneId: pane.id, ...(isAdopt ? { adoptDot: Boolean(pane.dot) } : {}) });
+      session = await startShell(rangeId, resume, size, { ...options, paneId: pane.id, ...(isAdopt ? { adoptDot: Boolean(pane.dot), job: pane.job } : {}) });
     } catch (error) {
       starting = false;
       leaf.adopting = false;
@@ -365,6 +365,8 @@ export function mountTerminalPane({
       startedAgent = initialAgent;
       pane.startedAgent = initialAgent;
     }
+    if (options?.job) pane.job = options.job;
+    else if (!isAdopt) delete pane.job;
     if (session.terminalName) pane.terminalName = session.terminalName;
     if (session.terminalRef) pane.terminalRef = session.terminalRef;
     if (session.conversation?.id) {

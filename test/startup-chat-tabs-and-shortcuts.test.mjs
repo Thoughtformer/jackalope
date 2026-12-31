@@ -66,58 +66,34 @@ test('startup with installed agents has no uncaught errors, registers Alt+Space 
       await wait('document.getElementById("guided-setup-dialog")?.open === true', 'welcome opened');
       await wait('Boolean(document.querySelector(".workbench-pane[data-kind=chat]"))', 'chat pane rendered');
 
-      // 1. Add chat accounts via guided setup while modal is open (welcome -> guided setup)
-            await wait('document.getElementById("guided-setup-dialog")?.open === true', 'wizard opened');
-      for (let i = 0; i < 6; i += 1) {
-        const title = await evaluate('document.getElementById("guided-setup-title")?.textContent || ""');
-        if (title === 'Which AI helpers will you use?') break;
-        await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary")?.click()');
-      }
-      await wait('document.getElementById("guided-setup-title")?.textContent === "Which AI helpers will you use?"', 'helpers step');
-      await evaluate(`(() => {
-        for (const box of document.querySelectorAll('#guided-setup-dialog .guided-setup-option input[type=checkbox]')) {
-          if (box.checked) box.click();
-        }
-      })()`);
-      await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary").click()');
-      await wait('document.querySelector("#guided-setup-dialog .guided-setup-choice-row")', 'chats step');
-      await evaluate(`(() => {
-        const dlg = document.getElementById('guided-setup-dialog');
-        Array.from(dlg.querySelectorAll('.guided-setup-choice-row button')).find((b) => b.textContent === 'Yes').click();
-        for (const name of ['Claude', 'ChatGPT']) {
-          const row = Array.from(dlg.querySelectorAll('.guided-setup-option')).find((r) => r.textContent.includes(name));
-          row.querySelector('input[type=checkbox]').click();
-        }
-      })()`);
-      for (let i = 0; i < 16; i += 1) {
-        const atLast = await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary")?.textContent === "Set it up"');
-        if (atLast) break;
+      // 1. One chat added normally, a second one behind the open setup screen
+      const openedChat = (provider) => `window.__wvMessages.some((m) => m.action === "chat.open" && m.account.startsWith("${provider}-"))`;
+      const leaveSetup = async () => {
+        await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-skip").click()');
+        await wait('!document.getElementById("guided-setup-dialog")?.open', 'setup closed');
+      };
+      const addChat = async (provider) => {
+        await evaluate('[...document.querySelectorAll(".workbench-pane[data-kind=chat] button")].find((b) => b.textContent === "Add a chat").click()');
+        await wait('document.querySelector(".account-popover select")', 'add chat form');
         await evaluate(`(() => {
-          const dlg = document.getElementById('guided-setup-dialog');
-          const next = dlg.querySelector('.guided-setup-foot .primary');
-          if (next?.disabled) dlg.querySelectorAll('.guided-setup-choice')[1]?.click();
-          dlg.querySelector('.guided-setup-foot .primary').click();
+          const form = document.querySelector('.account-popover');
+          form.querySelector('[aria-label=Provider]').value = '${provider}';
+          form.requestSubmit();
         })()`);
-      }
-      await wait('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary")?.textContent === "Set it up"', 'review step');
-      await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-foot .primary").click()');
-      await wait('Boolean(document.querySelector("#guided-setup-dialog .guided-setup-done"))', 'wizard done');
+        await wait(`[...document.querySelectorAll('.workbench-pane[data-kind=chat] [role=tab]')].some((t) => t.textContent.startsWith('${provider}'))`, `${provider} tab`);
+      };
+      await leaveSetup();
+      await addChat('claude');
+      await wait(openedChat('claude'), 'the first chat opened');
+      await evaluate('document.getElementById("run-setup-again-btn").click()');
+      await wait('document.getElementById("guided-setup-dialog")?.open === true', 'setup opened again');
+      await addChat('chatgpt');
+      await sleep(300);
+      assert.equal(await evaluate(openedChat('chatgpt')), false, 'chat.open should not fire behind an open modal dialog');
 
-      // While modal is still open, chat.open must NOT have fired yet
-      const opensWhileModalOpen = await evaluate('window.__wvMessages.filter((m) => m.action === "chat.open").length');
-      assert.equal(opensWhileModalOpen, 0, 'chat.open should not fire behind an open modal dialog');
-
-      // Close wizard -> docked chat tab must automatically send chat.open!
-      await evaluate('document.querySelector("#guided-setup-dialog .guided-setup-close").click()');
-      await wait('!document.getElementById("guided-setup-dialog")', 'wizard closed');
-      await wait('window.__wvMessages.some((m) => m.action === "chat.open")', 'active chat tab opened after modal closed');
-
-      // Clicking the second chat tab (ChatGPT) must also send chat.open for ChatGPT
-      await evaluate(`(() => {
-        const tab = Array.from(document.querySelectorAll('.workbench-pane[data-kind=chat] [role=tab]')).find((t) => t.textContent.includes('ChatGPT'));
-        tab.click();
-      })()`);
-      await wait('window.__wvMessages.filter((m) => m.action === "chat.open").length >= 2', 'second chat tab opened');
+      // Closing setup opens the selected chat tab by itself
+      await leaveSetup();
+      await wait(openedChat('chatgpt'), 'active chat tab opened after setup closed');
       const openedAccounts = await evaluate('window.__wvMessages.filter((m) => m.action === "chat.open").map((m) => m.account)');
       assert.ok(openedAccounts.some((id) => id.startsWith('claude-')), `Expected claude chat.open, got ${JSON.stringify(openedAccounts)}`);
       assert.ok(openedAccounts.some((id) => id.startsWith('chatgpt-')), `Expected chatgpt chat.open, got ${JSON.stringify(openedAccounts)}`);

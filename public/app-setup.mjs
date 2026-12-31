@@ -1,21 +1,17 @@
 import { showInstallGitDialog } from './agent-dialogs.mjs';
+import { teamAgents, teamPanes, teamRoutes } from './team-logic.mjs';
+import { savePicks } from './team-watch.mjs';
+
+// Skill installs come from the network; past this they finish in the background.
+const SKILL_WAIT_MS = 60_000;
 
 export function createAppSetup({
   post,
   tell,
   $,
   workbenchPanes,
-  getSkillLibrary,
-  refreshSkillLibrary,
-  showView,
-  keybindingsController,
-  themeEditor,
-  muxChatAction,
-  getAboutInfo,
-  loadAboutInfo,
-  openDocDialog,
-  copyPlainText,
   getDocVersion,
+  onSettled,
 }) {
   function rememberWelcomeChoice(choice) {
     const docVersion = getDocVersion();
@@ -97,78 +93,15 @@ export function createAppSetup({
       }
       return [...byId.values()];
     },
-    async loadSkills() {
-      const skillLibrary = getSkillLibrary();
-      const res = await post('skills.library', {
-        rangeId: workbenchPanes.activeRangeId?.(),
-        running: skillLibrary.detected,
-      }).catch(() => ({ detected: [], skills: [] }));
-      const detected = Array.isArray(res?.detected) ? res.detected : [];
-      const skills = Array.isArray(res?.skills) ? res.skills : [];
-      return skills.map((s) => {
-        const installed = Array.isArray(s.installed) ? s.installed : [];
-        const eligible = detected.filter((id) => !installed.includes(id));
-        return {
-          name: s.name,
-          source: s.source || 'Library',
-          summary: s.summary || '',
-          installed,
-          eligible,
-          detected,
-        };
-      });
-    },
-    loadGitStatus: () => post('git.status', {}),
     installGit: () => showInstallGitDialog({ post, tell }),
-    async installGitAuto() {
-      const res = await post('git.install', { consent: true }).catch((err) => ({ ok: false, error: err?.message }));
-      if (res?.ok && res?.git?.available) {
-        window.dispatchEvent(new CustomEvent('jackalope:git-changed', { detail: res.git }));
-        return { ok: true };
-      }
-      const deadline = Date.now() + 15_000;
-      while (Date.now() < deadline) {
-        const latest = await post('git.recheck', {}).catch(() => null);
-        if (latest?.available) {
-          window.dispatchEvent(new CustomEvent('jackalope:git-changed', { detail: latest }));
-          return { ok: true };
-        }
-        await new Promise((r) => setTimeout(r, 1500));
-      }
-      return { ok: false, message: res?.error || 'Could not install Git automatically.' };
-    },
-    recheckGit: () => post('git.recheck', {}),
     signInAgent: async (agent) => {
-      const res = await post('agents.signIn', { id: agent.id });
-      if (res?.mode === 'terminal' && typeof showView === 'function') showView('workbench');
-      return res;
+      return post('agents.signIn', { id: agent.id });
     },
-    pollAgentSignInStatuses: async () => {
-      const res = await post('agents.catalog').catch(() => ({ entries: [] }));
-      return Array.isArray(res?.entries) ? res.entries : [];
-    },
-    getKeybindings: () => keybindingsController.getBindings(),
-    getCurrentThemeId: () => themeEditor.getCurrentThemeId(),
-    previewTheme: (themeId) => themeEditor.previewTheme(themeId),
-    saveTheme: async (themeId) => { themeEditor.selectTheme(themeId); },
     async installHelper(helper, opts) {
       return runHelperOnboard(helper, opts, 'install-only');
     },
     async connectHelper(helper, opts) {
       return runHelperOnboard(helper, opts, 'full');
-    },
-    cancelOnboardingRun: (runId) => post('agents.add.cancel', { runId }),
-    openLogFolder: (filePath) => post('tool.openLogFolder', filePath ? { filePath } : {}),
-    getHandbookPath: async () => {
-      const info = getAboutInfo() || await loadAboutInfo();
-      return info?.agentHandbookPath || '';
-    },
-    openHandbookFolder: () => post('tool.openHandbookFolder', {}),
-    openGuide: () => openDocDialog('guide'),
-    copyDetails: (text) => copyPlainText(text),
-    async addChatProfile({ provider, label, tier = 'free', role = 'reviewer' }) {
-      const res = await muxChatAction('add', { provider, label, tier, role, autoCreatePane: true });
-      return { docked: Boolean(res?.docked) };
     },
     async saveRouting(routes) {
       try {
@@ -186,10 +119,6 @@ export function createAppSetup({
         return { ok: false, message: 'Could not save helper jobs and routing. Please try again.', details: error?.message || String(error) };
       }
     },
-    async declineSkillPacks() {
-      hideSkillOffer();
-      await post('tool.skillsDismiss', {}).catch(() => {});
-    },
     async installSkillPacks(packs) {
       const { results } = await post('tool.skillsInstall', { confirmed: true, packs });
       hideSkillOffer();
@@ -203,73 +132,57 @@ export function createAppSetup({
         details: failed.map((r) => `${r.agent}: ${r.detail}`).join('\n'),
       };
     },
-    async installSkill(skillName, helpers) {
-      const skillLibrary = getSkillLibrary();
-      const rangeId = workbenchPanes.activeRangeId?.();
-      const alias = (id) => {
-        const clean = String(id || '').trim().toLowerCase();
-        if (clean === 'claude-code' || clean === 'claude') return 'claude';
-        if (clean === 'antigravity' || clean === 'agy') return 'agy';
-        return clean;
-      };
-      const requested = [...new Set((Array.isArray(helpers) ? helpers : []).map(alias).filter(Boolean))];
-      const running = [...new Set([...(skillLibrary.detected || []), ...requested])];
-      const current = await post('skills.library', { rangeId, running }).catch(() => null);
-      const detected = Array.isArray(current?.detected) ? current.detected : running;
-      const existing = Array.isArray(current?.skills) ? current.skills.find((entry) => entry.name === skillName) : null;
-      if (!existing) {
-        return {
-          ok: false,
-          unrecoverable: true,
-          chooseAgents: false,
-          message: `${skillName} is not available in your skill library.`,
-        };
-      }
-      const alreadyInstalled = Array.isArray(existing.installed) ? existing.installed : [];
-      const candidates = requested.length ? requested : detected;
-      const eligible = candidates.filter((id) => detected.includes(id) && !alreadyInstalled.includes(id));
-      if (!eligible.length) {
-        if (alreadyInstalled.length > 0 && detected.every((id) => alreadyInstalled.includes(id))) {
-          return { ok: true, skipped: true, message: 'Already installed for all your agents.' };
-        }
-        return {
-          ok: false,
-          unrecoverable: true,
-          chooseAgents: true,
-          message: 'No eligible agents are available for this skill.',
-        };
-      }
-      const errors = [];
-      let installedCount = 0;
-      for (const id of eligible) {
-        try {
-          await post('skills.libraryInstall', {
-            rangeId,
-            running: detected,
-            name: skillName,
-            agents: [id],
-          });
-          installedCount += 1;
-        } catch (err) {
-          errors.push(`${id}: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-      await refreshSkillLibrary().catch(() => {});
-      if (installedCount === 0 && errors.length) {
-        return {
-          ok: false,
-          unrecoverable: true,
-          chooseAgents: true,
-          message: errors[0],
-          details: errors.join('\n'),
-        };
-      }
-      return { ok: true };
+    async recommend(agents) {
+      const found = await post('tool.teamRecommend', { agents });
+      // An agent that signed in a moment ago has not listed its models yet.
+      if (!['codex', 'agy'].some((id) => found.models[id] && !found.models[id].lead)) return found;
+      await post('provider.refresh').catch(() => null);
+      return post('tool.teamRecommend', { agents });
     },
-    onOpenProject() {
-      showView('workbench');
-      const addBtn = $('range-add');
-      if (addBtn && addBtn.getAttribute('aria-expanded') !== 'true') addBtn.click();
+    async loadProject() {
+      const rangeId = workbenchPanes.activeRangeId();
+      const [folder, current] = await Promise.all([post('tool.setupFolder', { rangeId }), post('tool.teamGet', { rangeId })]);
+      const agent = (role) => current.roles?.[role]?.agent;
+      return { ...folder, team: current.hasTeam && !folder.suggested ? { orchestrator: agent('orchestrator'), builder: agent('builder'), reviewer: agent('reviewer'), explorer: agent('explorer') } : null };
+    },
+    async loadTools() {
+      const [git, hc] = await Promise.all([post('git.status', {}).catch(() => null), post('tool.herdrVersion', {}).catch(() => null)]);
+      return { git: Boolean(git?.available), hc: Boolean(hc?.version) };
+    },
+    /** Save the team in the project, give its agents their skills, and open their panes. */
+    async startTeam({ team, project, picks, dot, tools, ready }, onStep) {
+      if (project.suggested && !await workbenchPanes.startProject(project.suggested)) throw new Error('Could not open the project folder. Choose another one.');
+      const rangeId = workbenchPanes.activeRangeId();
+      const agents = teamAgents(team);
+      const status = await post('tool.projectSetupStatus', { rangeId });
+      await post('tool.projectSetupRun', { rangeId, consent: true, createInitialCommit: Boolean(status.needsInitialCommit), createStarterProfile: true, readyAgents: agents });
+      // A project that already had a team keeps its other settings; only the jobs shown can change.
+      const { roles } = team;
+      const edits = project.team ? { orchestrator: team.lead, builder: team.builder, reviewer: team.reviewer, explorer: team.explorer } : {
+        ...roles, enabled: true, workflow: 'engineering-loop',
+        backup: Object.fromEntries(Object.entries(team.backup).map(([role, id]) => [role, id === roles[role] ? null : id])),
+      };
+      await post('tool.teamSave', { rangeId, edits: { team: edits } });
+      savePicks(rangeId, picks);
+      const routing = await setupActions.saveRouting(teamRoutes(team));
+      if (routing?.ok === false) tell(routing.message, true);
+
+      onStep('Adding skills. This can take a minute');
+      const skills = setupActions.installSkillPacks(['jackalope']).catch((error) => ({ ok: false, message: error?.message }));
+      const outcome = await Promise.race([skills, new Promise((done) => { setTimeout(done, SKILL_WAIT_MS, 'slow'); })]);
+      if (outcome === 'slow') void skills.then((late) => tell(late?.ok === false ? late.message : 'Skills installed. Restart open agents to load them.', late?.ok === false));
+      else if (outcome?.ok === false) tell(outcome.message, true);
+
+      onStep('Opening your agents');
+      const open = workbenchPanes.getOpenAgentTerminals();
+      // A pane someone opened without a job already does all of its agent's jobs.
+      const isOpen = (pane) => open.some((entry) => entry.key === pane.id && (!pane.job?.role || !entry.job || entry.job === pane.job.role));
+      const panes = [...teamPanes(team, { canMessage: tools.hc }), ...(dot ? [{ id: 'codex-dot', approvalMode: 'ask' }] : [])].filter((pane) => !isOpen(pane));
+      if (panes.length) {
+        const opened = await workbenchPanes.openAgentTabs(panes, { waitReady: false });
+        if (opened?.ok === false && opened.reason) tell(opened.reason, true);
+      }
+      onSettled?.(ready);
     },
     onComplete(status) {
       rememberWelcomeChoice(status);

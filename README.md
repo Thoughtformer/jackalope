@@ -22,7 +22,7 @@
 
 ## What's new in 0.6.1
 
-- **Full first-run setup.** Pick a project folder and connect your agents first, then get roles, routing and a workflow based on the agents that are ready. Muse Code, muse.ai and Dot are optional.
+- **One-click team.** Setup finds your agents and suggests who leads, builds, reviews and researches. With one subscription, each job gets its own model and pane; with more, the jobs are spread over them. Muse Code, muse.ai and Dot are optional.
 - **Much lighter.** Panes waiting for you use about a quarter of the processor time they did.
 - **Nothing extra to install.** PowerShell 7 now comes inside the download, so shells just work.
 - **Chats really close.** Closing a chat pane or its project also closes the browser behind it.

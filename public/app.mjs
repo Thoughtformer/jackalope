@@ -12,6 +12,7 @@ import { createAlertController, providerAlertAgentId } from './alerts.mjs';
 import { createInfoPopover, workflowRequirementsDialog } from './agent-dialogs.mjs';
 import { showSkippedNextStep } from './first-run.mjs';
 import { createGuidedSetup } from './guided-setup.mjs';
+import { createTeamWatch } from './team-watch.mjs';
 import { NO_AGENT_DETECTED_NOTE } from './guided-setup-logic.mjs';
 import { measureChromeRects } from './window-chrome.mjs';
 
@@ -1598,17 +1599,8 @@ const { rememberWelcomeChoice, dismissWelcome, setupActions } = createAppSetup({
   tell,
   $,
   workbenchPanes,
-  getSkillLibrary: () => skillLibrary,
-  refreshSkillLibrary,
-  showView,
-  keybindingsController,
-  themeEditor,
-  muxChatAction,
-  getAboutInfo,
-  loadAboutInfo,
-  openDocDialog,
-  copyPlainText,
   getDocVersion,
+  onSettled: (ready) => teamWatch.settle(ready),
 });
 const offerNextStep = () => showSkippedNextStep({
   loadHelpers: setupActions.loadHelpers,
@@ -1619,21 +1611,31 @@ const offerNextStep = () => showSkippedNextStep({
 const guidedSetup = createGuidedSetup({
   ...setupActions,
   canPickFolder: Boolean(native),
-  openFolder: () => workbenchPanes.openFolder(),
+  openFolder: (path) => workbenchPanes.openFolder(path),
   newProject: () => workbenchPanes.newProject(),
-  startHistory: () => post('tool.initVersionHistory', { rangeId: workbenchPanes.activeRangeId() }),
-  loadHcStatus: () => post('tool.herdrVersion', {}).then((res) => ({ available: Boolean(res?.version) })).catch(() => ({ available: false })),
-  recheckHc: () => post('tool.herdrVersion', {}).then((res) => ({ available: Boolean(res?.version) })).catch(() => ({ available: false })),
   openHcUpdates: () => {
     if (native) native.postMessage({ action: 'core.openUpdates' });
     else window.open('https://github.com/herdrdev/herdr-core/releases/latest', '_blank', 'noopener,noreferrer');
   },
-  openAgents: (agents) => workbenchPanes.openAgentTabs(agents, { waitReady: false }),
   onComplete: (status) => {
     setupActions.onComplete(status);
-    if (status === 'skipped') void offerNextStep();
+    if (status !== 'skipped') return;
+    void offerNextStep();
+    // Learns which agents are here now, so one that signs in later is noticed.
+    void teamWatch.check({ force: true });
   },
 });
+const teamWatch = createTeamWatch({
+  loadHelpers: setupActions.loadHelpers,
+  recommend: setupActions.recommend,
+  loadTeam: () => post('tool.teamGet', { rangeId: workbenchPanes.activeRangeId() }),
+  rangeId: () => workbenchPanes.activeRangeId(),
+  setupOpen: () => guidedSetup.isOpen(),
+  startTeam: setupActions.startTeam,
+  loadTools: setupActions.loadTools,
+  tell,
+});
+$('skill-packs')?.addEventListener('click', () => workbenchPanes.showSkillPacks());
 
 refresh();
 agentOnboarding.refresh();

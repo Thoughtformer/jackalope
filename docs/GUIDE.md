@@ -9,9 +9,9 @@ Jackalope is a local **meta-harness** and **CLI multiplexer** for AI coding agen
 If this is your first time opening Jackalope, follow these four steps:
 
 1. Unzip the Windows release folder and double-click `Jackalope.Desktop.exe`.
-2. Setup opens by itself. Pick your project folder, then the AI helpers you use. You can skip it and come back later with **Finish setup** or **Settings → Run setup again**.
-3. Follow the steps. Jackalope installs the AI helpers you pick, sets up your starting layout, and opens a closing **Sign in to your agents** panel when it finishes.
-4. Click **Open a project** on the last screen, or close it and start working. To add another project folder (called a **Range**), click **+** beside **Ranges**.
+2. Setup opens by itself, finds your agents and suggests a team. Click **Start working** to accept it. You can skip it and come back later with **Finish setup** or **Settings → Run setup again**.
+3. No agent yet? Click **Install** on one you have an account for, then its glowing **Sign in** button.
+4. Your agents open in the workbench, ready for a task. To add another project folder (called a **Range**), click **+** beside **Ranges**.
 
 Nothing leaves your computer except requests to the AI tools you choose, GitHub skill catalog and skill-pack downloads, optional agent or Git installs you approve, and an optional once-a-day check for new Jackalope releases. You can turn off the update check in **Settings**.
 
@@ -157,35 +157,31 @@ Jackalope runs on Linux and macOS in **browser workbench** mode (`npm start` or 
 
 ## 4. Guided first-run setup
 
-The first run opens the setup wizard: choose a project folder, connect your agents (Muse Code, muse.ai and Dot are optional), then accept or change the recommended roles, routing and workflow. Run it again from **Settings → Run setup again**.
+Setup opens by itself the first time. It looks for the agents on your PC, suggests a team in one sentence, and waits for you to click **Start working**. Click **Skip for now** to leave it; **Finish setup** or **Settings → Run setup again** brings it back.
 
-In the longer wizard, clicking **Install Git** on the Git step can install Git before the review. Click **Next** to skip Git; skipping does not install Git. Other choices are applied when you click **Set it up** on the review step.
+### When an agent is ready
 
-### Step by step
+- **The team:** Jackalope decides who leads, builds, reviews and researches, based on the subscriptions you have. Click **Change team** to pick someone else for a job, and **Done changing** when you are finished.
+- **One subscription:** each job runs on a different model from that subscription, in its own pane. With ChatGPT, for example, the newest Astra model leads and reviews, Sol builds and Luna researches. With Claude it is Opus, Sonnet and Haiku. This needs herdr-core, which lets panes hand work to each other. Without it you get one pane that does everything.
+- **Two or more subscriptions:** the jobs are spread over them, so the agent that reviews is not the one that built, and each job still gets a fitting model.
+- **Dot and muse.ai** are optional. They give second opinions, and each has its own Linux computer in the cloud that your lead agent knows how to use.
+- **Project folder:** click **Change folder** to open another folder or start a new project.
 
-- **Install Git (shown only when Git is missing):** Click **Install Git** to install via `winget` (or follow the download page fallback). After the installer finishes, Jackalope re-checks automatically for about 15 seconds, shows **Git installed**, and advances to the next step on its own. Click **Next** to skip Git for now.
-- **Which AI helpers will you use?** Tick the helpers you want (Claude Code, Codex, Antigravity, Muse Code, muse.ai, or an unlisted helper). Already-installed helpers are tagged **Found on this computer**; others are tagged **Not installed yet**.
-- **Do you also use AI chat websites?** Pick **Yes** or **No**. If **Yes**, tick Claude, ChatGPT, Gemini, Grok, Meta Muse, OpenAI Dot, or Other and choose **Free** or **Paid** for each.
-- **Want to use a workflow?** Pick **Yes, use the recommended one** or **No thanks**.
-- **Want to give your helpers jobs?** Pick **Yes** to review and adjust Planner, Explorer, Builder, and Reviewer assignments (including up to 3 ordered choices per job with **+ Add a backup**), or **No**.
-- **Want Jackalope to choose who gets which job?** Pick **Yes, suggest it** or **No, I'll do it myself**.
-- **Want to add some skills?** If no agent is installed and able to list skills yet, Jackalope shows a short note explaining that you can open **Library → Skills** after an agent is connected, with **Next** ready. If an agent is already installed and can list skills, you can pick **Yes, show me a few** or **No**.
-- **Passing work between helpers**, **Keyboard shortcuts**, **Pick a look** (live theme preview that reverts if you cancel), and **Move things around** introduce the workbench.
-- **Here's what I'll set up:** Reviews every choice, shows the exact install command for any helper being installed, and lists skipped choices clearly. Click **Set it up** to begin.
+**Start working** saves the team, adds Jackalope's own skills and the plan, build, review workflow, and opens the panes. It writes `AGENTS.md` and `jackalope.toml` in the project folder.
 
-### Progress step and closing Sign-in panel
+### When no agent is ready
 
-1. The heading changes to **Setting everything up for you...** above the animated progress bar.
-2. Jackalope lists **one automatic row per item**: each agent being installed (**Claude Code**, **Codex**, **Antigravity**, **Muse Code**, **muse.ai**, moving from `Installing` to `Installed` with elapsed time), each browser chat, saving helper jobs and routing, saving the chosen look, and **Git** only when Git is still missing and was not skipped. There are no separate "Connect" rows and no warnings for agents you have not signed in to yet.
-3. A row shows a warning only if Jackalope itself failed to complete it, with **Try again**, **Copy details**, and **Open log folder**.
-4. If every automatic row succeeded, the summary says **You're all set!**. If one or more automatic rows failed, it says **Almost there: N thing(s) need attention** (never "all set") with **Continue without these**.
-5. When automatic rows finish, a closing **Sign in to your agents** panel appears with each installed agent, its live status pill, one compact **Sign in** button each, and one **I'll do this later** button for all of them. Signing in is optional and never blocks the wizard.
+Setup lists the agents it can install. Click **Install** on one you have an account for. When the install finishes, its **Sign in** button glows: click it and sign in in your browser. The team appears as soon as the sign-in is done. Muse Code, muse.ai and Dot are in the same list.
 
-### Auto-detection after installs
+### When your agents change later
 
-Whenever you install Git or a manual-install agent, Jackalope automatically re-checks known install locations and `PATH` for about 15 seconds and advances on its own. There is no manual "Check again" button. Only if the tool is still not found after ~15 seconds does a small fallback appear: *"We couldn't find Git yet. If you installed it another way, click here."*
+If another agent signs in, or one in your team stops being available, a bar at the top of the workbench suggests a new team. Nothing changes until you click **Update my team**. Jobs you picked yourself stay as they are while that agent is available. Each change is suggested once.
 
-> **Details (developers):** Wizard state and apply logic live in `public/guided-setup-logic.mjs` and `public/guided-setup.mjs`. Per-agent install locks are separate so installs run in parallel without blocking each other. `pollUntilDetected` handles the 15-second re-check window (`INSTALL_RECHECK_WINDOW_MS = 15000`, `INSTALL_RECHECK_INTERVAL_MS = 1500`).
+### Good to have
+
+Under **Worth adding**, setup offers Git (lets you undo what agents change) and herdr-core when they are missing. Both can be skipped. More skill packs are in **Library → Skills → More skill packs**.
+
+> **Details (developers):** The screen is `public/guided-setup.mjs`, the team rules are in `public/team-logic.mjs`, later suggestions are in `public/team-watch.mjs`, and the model for each job comes from `src/role-policy.mjs`.
 
 ---
 
@@ -415,7 +411,7 @@ Open **Settings → About & Updates** to see:
 A skill is a small set of instructions that teaches an AI helper how to handle a recurring task well.
 
 - Open **Library → Skills** to search, filter (by source, installed status, or agent), create, import, export, or install skills.
-- **Why skills appear after an agent is connected:** Skills are discovered from your detected agents' skill folders plus Jackalope's local library. On a fresh machine with 0 agents installed, guided setup shows a plain note pointing to **Library → Skills** instead of an empty list, and updates live as soon as an agent is installed.
+- **Why skills appear after an agent is connected:** Skills are discovered from your detected agents' skill folders plus Jackalope's local library. Until an agent is connected, **Library → Skills** has nothing to show; it fills in as soon as one is installed.
 
 ---
 
@@ -497,7 +493,7 @@ Jackalope runs all background probes and Node server processes with hidden windo
 
 ### Git is missing
 
-Jackalope runs without Git, with **Changes**, **Compare**, and **Ledger** paused until Git is installed. Click **Install Git** in guided setup, in any Git notice, or in **Settings → About & Updates**.
+Jackalope runs without Git, with **Changes**, **Compare**, and **Ledger** paused until Git is installed. Install it from setup, or click **Install Git** in any Git notice or in **Settings → About & Updates**.
 
 ### Clean-machine test (Windows Sandbox)
 
@@ -602,7 +598,7 @@ For `engineering-loop` projects, a compact **Tasks** button sits beside the **Or
 
 The pack's user-only skills (`grill-with-docs`, `to-spec`, `to-tickets`, `handoff`, `improve-codebase-architecture`) are typed in the agent's own terminal: `/mattpocock-skills:<skill>` in Claude Code, `$<skill>` in Codex, `/<skill>` elsewhere.
 
-**Installing the skill packs (optional, highly recommended):** Tick the packs you want during guided setup, or in the offer shown to existing users. Jackalope uses each agent's own installer and installs only what is missing.
+**Installing the skill packs (optional, highly recommended):** Open **Library → Skills → More skill packs** and tick the ones you want. Jackalope's own skills are added during setup. Jackalope uses each agent's own installer and installs only what is missing.
 
 | Pack | What it is for | Installed automatically for |
 |---|---|---|

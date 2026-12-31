@@ -215,14 +215,14 @@ export function defineSessionPanes(scope) {
     scope.recommendBanner.hidden = false;
   };
 
-  scope.syncSkillOffer = async function syncSkillOffer() {
-    if (!scope.ready || scope.skillsChecked) return;
+  scope.syncSkillOffer = async function syncSkillOffer({ asked = false } = {}) {
+    if (!scope.ready || (scope.skillsChecked && !asked)) return;
     scope.skillsChecked = true;
     let status = null;
     try { status = await scope.post('tool.skillsStatus', {}); } catch {}
-    if (!status?.offer) return;
+    if (!status || (!status.offer && !asked)) return;
     const missing = status.agents.filter((a) => a.installed && (a.missing?.length || !a.version)).map((a) => a.agent);
-    if (!missing.length) return;
+    if (!missing.length) { if (asked) scope.tell('Every skill pack is already installed.'); return; }
     const heading = status.whatsNew ? "What's new: optional workflow skill packs" : 'Add the recommended workflow skill packs?';
     const text = scope.element('div', '', 'workflow-upgrade-text');
     text.append(scope.element('strong', heading),
@@ -261,7 +261,7 @@ export function defineSessionPanes(scope) {
       try { await scope.post('tool.skillsDismiss', {}); } catch {}
     }, 'btn btn-compact quiet');
     actions.append(installBtn, skipBtn);
-    scope.skillBanner.append(text, actions);
+    scope.skillBanner.replaceChildren(text, actions);
     scope.skillBanner.hidden = false;
   };
 
@@ -486,7 +486,7 @@ export function defineSessionPanes(scope) {
   };
 
   scope.startShell = function startShell(rangeId, resume, size, options = {}) {
-    if (options.adoptRef) return scope.post('tool.terminalAdopt', { rangeId, terminalRef: options.adoptRef, dot: options.adoptDot, ...size });
+    if (options.adoptRef) return scope.post('tool.terminalAdopt', { rangeId, terminalRef: options.adoptRef, dot: options.adoptDot, job: options.job, ...size });
     return scope.post('tool.terminalStart', { path: '', rangeId, predictions: scope.predictionsEnabled(), resume, ...size, ...options });
   };
 
@@ -587,7 +587,7 @@ export function defineSessionPanes(scope) {
       const session = scope.paneSession(pane);
       const state = session ? scope.terminalAgents.get(session) : null;
       if (state?.agent) {
-        open.push({ id: session, agent: state.agent, key: recentKey(state.agent, pane), paneId: pane.id, approvalMode: state.approvalMode ?? 'ask' });
+        open.push({ id: session, agent: state.agent, key: recentKey(state.agent, pane), job: pane.job?.role ?? null, paneId: pane.id, approvalMode: state.approvalMode ?? 'ask' });
       }
     });
     return open;
@@ -706,6 +706,7 @@ export function defineSessionPanes(scope) {
       const session = await leaf.start(undefined, {
         agent: dot ? 'codex' : item.id,
         ...(dot ? { dot: true } : {}),
+        ...(item.job ? { job: item.job } : {}),
         approvalMode: item.approvalMode ?? 'ask',
         ...(saved ? { conversationId: saved.id, resumeConversation: true } : {}),
       });
@@ -759,7 +760,8 @@ export function defineSessionPanes(scope) {
     // First-run setup adds the project partway through; its own questions come first.
     const wizard = /** @type {HTMLDialogElement | null} */ (document.getElementById('guided-setup-dialog'));
     if (wizard?.open) {
-      wizard.addEventListener('close', () => void scope.onboardRangeProject(range), { once: true });
+      // Finished setup has already done all of this.
+      wizard.addEventListener('close', () => { if (wizard.returnValue !== 'completed') void scope.onboardRangeProject(range); }, { once: true });
       return;
     }
     try {

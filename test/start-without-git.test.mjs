@@ -15,11 +15,6 @@ import {
 } from '../src/git-workspace.mjs';
 import { getGitInstallPlan, installGitWithWinget } from '../src/git-install.mjs';
 import { readActivity } from '../src/activity-record.mjs';
-import {
-  WIZARD_COPY,
-  createInitialWizardState,
-  findBannedJargon,
-} from '../public/guided-setup-logic.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
 async function withTempDir(prefix, fn) {
@@ -268,22 +263,6 @@ test('installGitWithWinget enforces consent, logs Activity on install, and provi
     assert.equal(activity[0].eventType, 'tool.installed');
     assert.match(activity[0].detail, /Installed Git/);
   });
-});
-
-test('guided setup includes skippable Git step when Git is missing and has zero banned jargon', () => {
-  const missingState = createInitialWizardState({ helpers: [], gitAvailable: false });
-  assert.equal(missingState.showGitStep, true);
-  assert.equal(missingState.gitAvailable, false);
-
-  const readyState = createInitialWizardState({ helpers: [], gitAvailable: true });
-  assert.equal(readyState.showGitStep, false);
-  assert.equal(readyState.gitAvailable, true);
-
-  for (const val of Object.values(WIZARD_COPY.gitStep)) {
-    if (typeof val === 'string') {
-      assert.deepEqual(findBannedJargon(val), [], `Banned jargon in gitStep: ${val}`);
-    }
-  }
 });
 
 test('NodeRuntime.cs error-dialog message selection (early exit vs timeout) and collapsible technical details', async () => {

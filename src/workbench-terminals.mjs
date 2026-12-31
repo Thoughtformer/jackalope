@@ -11,6 +11,7 @@ import { knownAgentBinDirectories } from './providers.mjs';
 import { isAutoApproveAvailable, isValidConversationId, loadTrustedRegistry } from './agent-registry.mjs';
 import { appendActivity } from './activity-record.mjs';
 import { profileVersion } from './project-team.mjs';
+import { cleanJob, modelLaunchArgs } from './role-policy.mjs';
 import { predictableTerminalName } from './workflow-requirements.mjs';
 import { windows, validId, fault } from './workbench-common.mjs';
 import { scoped } from './scoped-path.mjs';
@@ -72,7 +73,8 @@ export function createTerminalActions(context) {
     };
   }
   return {
-    'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28, agent, terminalName, approvalMode, paneId, conversationId, resumeConversation = false, dot = false }) => {
+    'tool.terminalStart': async ({ path = '', predictions = false, rangeId, resume, cols = 100, rows = 28, agent, terminalName, approvalMode, paneId, conversationId, resumeConversation = false, dot = false, job: requestedJob }) => {
+      const job = cleanJob(requestedJob);
       validateTerminalSize(cols, rows);
       if (resume !== undefined && (typeof resume !== 'string' || resume.length > 4096 || !agentRegistry.matchesResume(resume))) throw fault(400, 'Invalid resume command.');
       if (conversationId !== undefined && conversationId !== null && resumeConversation !== true) {
@@ -98,7 +100,7 @@ export function createTerminalActions(context) {
         effectiveMode = requestedMode === 'auto' && isAutoApproveAvailable(manifest) ? 'auto' : 'ask';
         if (!resolvedName) {
           const activeNames = new Set([...sessions.values()].filter((s) => s.active && s.terminalName).map((s) => s.terminalName));
-          resolvedName = predictableTerminalName(folder.path, normalizedId, activeNames);
+          resolvedName = predictableTerminalName(folder.path, job?.role ? `${normalizedId}-${job.role}` : normalizedId, activeNames);
         }
       }
       if (isResuming) {
@@ -141,7 +143,7 @@ export function createTerminalActions(context) {
         : windows ? `$env:${CONTEXT_FILE_ENV}='${contextFile.replaceAll("'", "''")}'; ` : `${CONTEXT_FILE_ENV}='${contextFile.replaceAll("'", `'\\''`)}' `;
       const launchLine = manifest
         ? contextPrefix + buildAgentLaunchLine(manifest, effectiveMode, {
-          extraArgs: isDot ? ['--enable', 'tui_dots'] : contextArgs,
+          extraArgs: isDot ? ['--enable', 'tui_dots'] : [...modelLaunchArgs(manifest.id, job ?? {}), ...contextArgs],
           conversationId: initialConversation?.id ?? null,
           resumeConversation: isResuming,
         })
@@ -188,6 +190,7 @@ export function createTerminalActions(context) {
           shell,
           agent: manifest?.id,
           terminalName: resolvedName,
+          ...(job ? { job } : {}),
           approvalMode: effectiveMode,
           conversation: initialConversation,
           captureTracker,
@@ -241,7 +244,7 @@ export function createTerminalActions(context) {
     },
 
     // Reattach a pane to a terminal that outlived the window that started it (crash or force-quit).
-    'tool.terminalAdopt': async ({ rangeId, terminalRef, dot, cols = 100, rows = 28 }) => {
+    'tool.terminalAdopt': async ({ rangeId, terminalRef, dot, job, cols = 100, rows = 28 }) => {
       validateTerminalSize(cols, rows);
       const root = rangeRoot(rangeId);
       if ([...sessions.values()].some((s) => s.active && s.name === terminalRef)) throw fault(409, 'This terminal is already open.');
@@ -256,7 +259,7 @@ export function createTerminalActions(context) {
         const approvalMode = session.labels?.jk_mode === 'auto' ? 'auto' : 'ask';
         const id = randomUUID();
         sessions.set(id, Object.assign(session, {
-          id, rangeId, projectRoot: root, path: '', shell: record.argv?.[0] ?? (windows ? powerShellExecutable({ appRoot }) : '/bin/sh'),
+          id, rangeId, ...(cleanJob(job) ? { job: cleanJob(job) } : {}), projectRoot: root, path: '', shell: record.argv?.[0] ?? (windows ? powerShellExecutable({ appRoot }) : '/bin/sh'),
           dot: session.labels?.jk_dot === '1' || dot === true,
           agent, terminalName: undefined, approvalMode, contextAgent: CONTEXT_AGENTS.has(manifest?.binary) && agent ? manifest.binary : undefined, lastInputAt: 0, profileVersion: profileVersion(root),
         }));

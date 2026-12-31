@@ -24,23 +24,29 @@ export function dotName(rows) {
  */
 export const recentKey = (agent, pane) => (agent === 'codex' && pane?.dot ? 'codex-dot' : agent);
 
-/** @param {{dot?: string, startedAgent?: string, conversation?: {agentId: string, id: string, approvalMode?: string}}} pane */
+/** @param {{dot?: string, startedAgent?: string, job?: object, conversation?: {agentId: string, id: string, approvalMode?: string}}} pane */
 export function resumeOptions(pane) {
   const conv = pane.conversation;
   const agent = conv?.agentId || pane.startedAgent;
   if (recentKey(agent, pane) === 'codex-dot') return { agent: 'codex', dot: true, approvalMode: 'ask' };
   if (!conv?.id || !agent) return null;
-  return { agent, conversationId: conv.id, approvalMode: conv.approvalMode ?? 'ask', resumeConversation: true };
+  return { agent, conversationId: conv.id, approvalMode: conv.approvalMode ?? 'ask', resumeConversation: true, ...(pane.job ? { job: pane.job } : {}) };
 }
+
+/** @type {Record<string, string>} */
+const JOB_NAMES = { lead: 'Lead', builder: 'Builder', reviewer: 'Reviewer', explorer: 'Research' };
 
 /**
  * @param {{ agent?: string, dotName?: string | null, museName?: string | null } | undefined} state
  * @param {Record<string, string>} labels
  * @param {string | undefined} agent
- * @param {{ dot?: string | null, muse?: string | null } | undefined} [pane]
+ * @param {{ dot?: string | null, muse?: string | null, job?: { role?: string } } | undefined} [pane]
  */
 export function shownAgentName(state, labels, agent = state?.agent, pane = undefined) {
   if (agent === 'codex' && (state?.dotName || pane?.dot)) return state?.dotName || pane?.dot;
   const label = agent ? labels[agent] : undefined;
-  return (agent === 'muse-cli' && (state?.museName || pane?.muse)) || label;
+  const name = (agent === 'muse-cli' && (state?.museName || pane?.muse)) || label;
+  // One subscription can fill several panes, so the job tells them apart.
+  const job = JOB_NAMES[pane?.job?.role ?? ''];
+  return name && job ? `${name} · ${job}` : name;
 }

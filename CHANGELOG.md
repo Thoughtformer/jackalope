@@ -4,12 +4,16 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
-- Buttons in setup are no longer cut off along their left edge.
+- Setup is one screen instead of twelve steps. Jackalope finds your agents, suggests a team in one sentence, and **Start working** does the rest.
+- With one subscription, each job now runs on a model that suits it, in its own pane. For ChatGPT: Astra leads and reviews, Sol builds, Luna researches. With more subscriptions, the jobs are spread over them.
+- When another agent signs in, or one in your team stops being available, Jackalope suggests a new team. Nothing changes until you accept.
+- After an agent is installed, its Sign in button glows so you know what to do next.
+- Jackalope's own skills are added during setup. Other skill packs are one click away in Library > Skills > More skill packs.
+- The lead agent now knows that Dot and muse.ai each have their own Linux computer in the cloud, what to use it for, and what never to send there.
+- Panes are named after their job, such as Codex · Builder, and keep that job and model when you reopen them.
 - Setup no longer says Ollama and LM Studio are on your computer when only Codex is.
 - The team-rules question waits until setup is finished instead of opening on top of it.
-- Leaving every skill pack unticked in setup is remembered, so the workbench does not ask again.
 - When Jackalope cannot write to a folder, it now names the folder and the reason instead of "Workspace request failed".
-- The setup text says that chats beside your helpers are a Windows feature, and the Guide describes the current first run.
 
 ## [0.6.1] - 2026-12-31
 
