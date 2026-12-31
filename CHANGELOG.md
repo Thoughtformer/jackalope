@@ -3,6 +3,13 @@
 All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-31
+
+**Updating:** Settings → About & Updates → Update now. **New install or reinstall:** [step-by-step guide](https://github.com/Thoughtformer/jackalope/blob/main/docs/INSTALL.md).
+
+Highlights: setup is one screen that suggests your team, each job runs on a model that suits it, and Summary no longer freezes typing.
+
 - Updating a suggested team keeps your workflow, other roles and backups unless a backup now holds that same job.
 - Switching projects clears the previous team suggestion and stops setup from saving it in the wrong folder.
 - Groups with many terminal tabs refresh more smoothly.

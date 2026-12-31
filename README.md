@@ -20,12 +20,12 @@
 
 **[Download](https://github.com/Thoughtformer/jackalope/releases/latest) · [Install, update or reinstall](docs/INSTALL.md)**
 
-## What's new in 0.6.1
+## What's new in 0.7.0
 
-- **One-click team.** Setup finds your agents and suggests who leads, builds, reviews and researches. With one subscription, each job gets its own model and pane; with more, the jobs are spread over them. Muse Code, muse.ai and Dot are optional.
-- **Much lighter.** Panes waiting for you use about a quarter of the processor time they did.
-- **Nothing extra to install.** PowerShell 7 now comes inside the download, so shells just work.
-- **Chats really close.** Closing a chat pane or its project also closes the browser behind it.
+- **One-screen setup.** Jackalope finds your agents, suggests a team in one sentence, and **Start working** does the rest.
+- **The right model for each job.** Even with one subscription, the lead, builder and researcher can each run on a different model in their own pane. With more subscriptions, the jobs are spread over them.
+- **Your team keeps up.** When an agent signs in or stops being available, Jackalope suggests a new team. Nothing changes until you accept.
+- **Smoother.** Summary no longer freezes typing in other terminals, and groups with many tabs refresh more smoothly.
 
 Everything else, release by release, is in the [changelog](CHANGELOG.md).
 
@@ -48,10 +48,10 @@ A **Range** is a project folder with its own layout. A **Dogie** is a running ag
 
 Node.js and PowerShell 7 are inside the ZIP.
 
-1. Download `jackalope-v0.6.1-win-x64.zip` from the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest).
+1. Download `jackalope-v0.7.0-win-x64.zip` from the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest).
 2. Extract it to a folder you will keep.
 3. Double-click `Jackalope.Desktop.exe`. The build is unsigned, so Windows may ask for **More info**, then **Run anyway**.
-4. Follow the first-run setup screens.
+4. Setup suggests a team. Click **Start working**.
 
 **Already have it?** Open **Settings → About & Updates → Update now**.
 
