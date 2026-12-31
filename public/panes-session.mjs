@@ -389,7 +389,7 @@ export function defineSessionPanes(scope) {
     return track;
   };
 
-  scope.renderAgent = function renderAgent(leaf) {
+  scope.renderAgent = function renderAgent(leaf, groups) {
     const icon = leaf.section.querySelector('.pane-mark, .agent-mark');
     const state = scope.terminalAgents.get(leaf.pane.session);
     const agent = state?.agent ?? leaf.pane.startedAgent;
@@ -411,7 +411,8 @@ export function defineSessionPanes(scope) {
     if (groupHeader && group && activePane(group) === leaf.pane) {
       groupHeader.querySelector('.terminal-jackalope')?.setAttribute('data-running', String(running));
     }
-    if (group) scope.updateTabLabels(group);
+    if (group && groups) groups.add(group);
+    else if (group) scope.updateTabLabels(group);
   };
 
   scope.openContextDialog = function openContextDialog(leaf) {
@@ -432,7 +433,9 @@ export function defineSessionPanes(scope) {
   };
 
   scope.renderAgentActivity = function renderAgentActivity() {
-    for (const leaf of scope.leaves.values()) if (leaf.kind === 'terminal') scope.renderAgent(leaf);
+    const groups = new Set();
+    for (const leaf of scope.leaves.values()) if (leaf.kind === 'terminal') scope.renderAgent(leaf, groups);
+    for (const group of groups) scope.updateTabLabels(group);
     scope.renderDogies();
     scope.syncAgentHoursDisplay();
   };

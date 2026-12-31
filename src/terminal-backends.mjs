@@ -306,7 +306,8 @@ export async function startPipeTerminal(root, shell, args, log, env = sanitizedE
   session.input = (bytes) => child.stdin.write(bytes.replace(/\r/g, '\n'));
   session.resize = () => { throw fault(409, 'This shell does not support terminal resizing.'); };
   session.stop = async () => {
-    if (session.active) child.kill();
+    // A broken input marks the session inactive while the shell is still running.
+    if (child.exitCode === null && child.signalCode === null) child.kill();
     await closed;
   };
   return session;

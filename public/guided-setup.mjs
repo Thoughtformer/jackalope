@@ -66,6 +66,7 @@ export function createGuidedSetup(deps) {
   let scanStep = 0;
   /** @type {any[]} */
   let entries = [];
+  let checkFailed = false;
   /** @type {any} */
   let project = { root: '', suggested: null, team: null };
   let tools = { git: true, hc: true };
@@ -102,8 +103,13 @@ export function createGuidedSetup(deps) {
   const ready = () => agents().filter((a) => a.state === 'ready').map((a) => a.id);
   const name = (/** @type {string} */ id) => agents().find((a) => a.id === id)?.label ?? id;
 
+  /** A failed check keeps the last complete list: it does not mean the agents are gone. */
+  async function findAgents() {
+    try { entries = await deps.loadHelpers(); checkFailed = false; } catch { checkFailed = true; }
+  }
+
   async function refresh({ helpers = true } = {}) {
-    if (helpers) entries = await deps.loadHelpers().catch(() => entries);
+    if (helpers) await findAgents();
     const candidates = teamCandidates(ready());
     recommendation = candidates.length ? await deps.recommend(candidates).catch(() => null) : null;
     team = buildTeam(ready(), recommendation, picks);
@@ -194,7 +200,7 @@ export function createGuidedSetup(deps) {
       const deadline = Date.now() + SIGN_IN_WAIT_MS;
       while (!signal.aborted && isOpen() && Date.now() < deadline) {
         await new Promise((resolve) => { setTimeout(resolve, 2500); });
-        entries = await deps.loadHelpers().catch(() => entries);
+        await findAgents();
         const now = entries.map((entry) => describeAgent(entry, { installedNow, confirmed })).find((a) => a?.id === agent.id);
         if (now?.state === 'ready') return { ok: true };
       }
@@ -338,12 +344,13 @@ export function createGuidedSetup(deps) {
   /** @param {HTMLElement} page */
   function teamPage(page) {
     const all = agents();
-    const status = message ? el('p', message, 'setup-message') : null;
+    const status = message || checkFailed ? el('p', message, 'setup-message') : null;
+    if (checkFailed) status?.append(message ? ' ' : '', 'Jackalope could not check your agents. ', button('Check again', async () => { await refresh(); render(); }, 'setup-link'));
     if (!team) {
       const none = !all.some((a) => a.state === 'ready' || a.state === 'signin' && a.id !== 'dot');
       const chatOnly = ready().find((id) => CHAT_ADVISERS.includes(id));
-      page.append(el('h1', 'One thing needed: an agent'),
-        el('p', chatOnly ? `${name(chatOnly)} gives second opinions. Add a coding agent to do the work.`
+      page.append(el('h1', checkFailed && none ? 'Could not check your agents' : 'One thing needed: an agent'),
+        el('p', checkFailed && none ? 'This does not mean they are missing.' : chatOnly ? `${name(chatOnly)} gives second opinions. Add a coding agent to do the work.`
           : none ? 'Jackalope found none on this PC. Pick one you have an account for, and it will do the rest.'
             : 'Sign in to one, and Jackalope will do the rest.', 'setup-muted'));
       if (status) page.append(status);
@@ -420,13 +427,12 @@ export function createGuidedSetup(deps) {
       installedNow = new Set(); confirmed = new Set(); busy = new Map(); team = null;
       dialog.showModal();
       render();
-      const [helpers, foundTools] = await Promise.all([
-        deps.loadHelpers().catch(() => []),
+      const [, foundTools] = await Promise.all([
+        findAgents(),
         deps.loadTools().catch(() => tools),
         loadProject(),
       ]);
       if (run !== opening) return;
-      entries = helpers;
       tools = foundTools;
       scanStep = 1;
       render();

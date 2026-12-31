@@ -171,3 +171,21 @@ test('pane-tree: chat panes can be tabbed, and the grouped layout is accepted wh
   const tabbed = { id: ids[0], tabs: [{ id: ids[1], kind: 'chat' }, { id: ids[2], kind: 'chat' }], active: ids[2] };
   assert.equal(validatePaneLayout(tabbed).tabs.length, 2);
 });
+
+test('activity sweep refreshes each tab group once and single renders immediately', async () => {
+  const { defineSessionPanes } = await import('../public/panes-session.mjs');
+  const groups = [{}, {}], updates = [];
+  const scope = { leaves: new Map(), terminalAgents: new Map(), agentLabels: {}, agentBusy: () => false };
+  defineSessionPanes(scope);
+  scope.groupFor = (pane) => groups[pane.id % 2];
+  scope.updateTabLabels = (group) => updates.push(group);
+  scope.renderDogies = scope.syncAgentHoursDisplay = () => {};
+  for (let id = 0; id < 8; id++) {
+    const section = { closest: () => null, toggleAttribute() {}, querySelector: () => ({ dataset: { agent: '' }, setAttribute() {}, querySelector: () => null }) };
+    scope.leaves.set(id, { kind: 'terminal', pane: { id }, section });
+  }
+  scope.renderAgentActivity();
+  assert.deepEqual(updates, groups);
+  scope.renderAgent(scope.leaves.get(1));
+  assert.deepEqual(updates, [...groups, groups[1]]);
+});

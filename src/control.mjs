@@ -340,6 +340,8 @@ export function createControl({ root, stateDirectory, base, adapters, clock = Da
 
   return {
     handle, recover, refresh,
+    /** @param {string} id The models a provider offers, without building a whole snapshot. */
+    models: (id) => providers.find((provider) => provider.id === id)?.modelDetails ?? [],
     /** Provider id -> why it cannot take work right now (not installed or signed in, or out of usage). */
     unavailableProviders() {
       const current = state();

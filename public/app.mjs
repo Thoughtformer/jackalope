@@ -894,10 +894,11 @@ function showView(name) {
 
 const alertController = createAlertController({ post, tell });
 const workbenchTools = createWorkbenchUi({ $, button, item, post, tell, showEditor: () => workbenchPanes.showEditor() });
+let teamWatch;
 const workbenchPanes = createWorkbenchPanes({
   root: $('workbench-panes'), bindDrop: workbenchTools.bindDrop, chatAction: muxChatAction, post, tell,
   openRoleTarget, assignedRole, copyRole,
-  onFiles: workbenchTools.open, openFile: workbenchTools.openFile, onRange: workbenchTools.setRange, showWorkbench: () => showView('workbench'),
+  onFiles: workbenchTools.open, openFile: workbenchTools.openFile, onRange: (id) => { teamWatch?.rangeChanged(id); workbenchTools.setRange(id); }, showWorkbench: () => showView('workbench'),
   pickFolder: () => pick('pickFolder', { description: 'Choose a Range folder' }),
   onAgentChange: (session, agent) => { post('provider.detected', { session, agent }).then(refresh).catch((error) => tell(error.message, true)); },
   onAlert: (type, paneEl, agentId) => alertController.fireAlert(type, paneEl, agentId),
@@ -1625,10 +1626,10 @@ const guidedSetup = createGuidedSetup({
     void teamWatch.check({ force: true });
   },
 });
-const teamWatch = createTeamWatch({
+teamWatch = createTeamWatch({
   loadHelpers: setupActions.loadHelpers,
   recommend: setupActions.recommend,
-  loadTeam: () => post('tool.teamGet', { rangeId: workbenchPanes.activeRangeId() }),
+  loadTeam: (rangeId) => post('tool.teamGet', { rangeId }),
   rangeId: () => workbenchPanes.activeRangeId(),
   setupOpen: () => guidedSetup.isOpen(),
   startTeam: setupActions.startTeam,

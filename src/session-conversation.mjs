@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { isValidConversationId } from './agent-registry.mjs';
-import { listProcessParents, pidInTree, verifyCodexLockOwner } from './codex-lock.mjs';
+import { ownershipScan, pidInTree, verifyCodexLockOwner } from './codex-lock.mjs';
 import { windows } from './workbench-common.mjs';
 import { pidAlive } from './pid-alive.mjs';
 
@@ -23,12 +23,13 @@ function workspaceMatches(workspaceUris, projectRoot) {
  * workspace and a live process in the pane's tree holds that conversation db.
  * Zero or more than one match is not attached.
  */
-export function resolveAgyConversation({
+export async function resolveAgyConversation({
   projectRoot,
   shellPid,
   home = homedir(),
   verifyLiveProcess,
   since,
+  scan = ownershipScan(),
 } = {}) {
   if (typeof projectRoot !== 'string' || !projectRoot) return null;
   if (!Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
@@ -36,10 +37,10 @@ export function resolveAgyConversation({
   const indexPath = join(home, '.gemini', 'antigravity-cli', 'conversation_summaries.db');
   if (!existsSync(indexPath)) return null;
   const verify = verifyLiveProcess ?? (({ conversationId, shellPid: pid }) => verifyCodexLockOwner({
-    shellPid: pid,
+    shellPid: pid, scan,
     lockPath: join(home, '.gemini', 'antigravity-cli', 'conversations', `${conversationId}.db`),
   }));
-  // Each live check blocks the server for over a second: skip files untouched since the pane opened.
+  // Limit live checks: skip files untouched since the pane opened.
   const stale = (id) => since > 0 && !(statSync(join(home, '.gemini', 'antigravity-cli', 'conversations', `${id}.db`), { throwIfNoEntry: false })?.mtimeMs >= since - 15000);
   let db;
   try {
@@ -49,7 +50,8 @@ export function resolveAgyConversation({
     for (const row of rows) {
       const id = row.conversation_id;
       if (!isValidConversationId(id) || !workspaceMatches(row.workspace_uris, projectRoot) || stale(id)) continue;
-      if (verify({ conversationId: id, shellPid }) !== true) continue;
+      if (scan.signal.aborted) return null;
+      if (await verify({ conversationId: id, shellPid }) !== true) continue;
       matches.push(id);
       if (matches.length > 1) return null;
     }
@@ -62,10 +64,10 @@ export function resolveAgyConversation({
 }
 
 // Never associate a record with a pane unless its live process holds that file.
-export function resolveRecordConversation({ agent, projectRoot, shellPid, home = homedir(), verifyLiveProcess } = {}) {
+export async function resolveRecordConversation({ agent, projectRoot, shellPid, home = homedir(), scan = ownershipScan(), verifyLiveProcess } = {}) {
   if (!projectRoot || !Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
   if (!verifyLiveProcess && !pidAlive(shellPid)) return null;
-  const verify = verifyLiveProcess ?? (({ file }) => verifyCodexLockOwner({ shellPid, lockPath: file }));
+  const verify = verifyLiveProcess ?? (({ file }) => verifyCodexLockOwner({ shellPid, scan, lockPath: file }));
   const matches = [];
   const samePath = (a, b) => resolve(a.replace(/^\\\\\?\\/, '')).toLowerCase() === resolve(b).toLowerCase();
   let db;
@@ -73,7 +75,8 @@ export function resolveRecordConversation({ agent, projectRoot, shellPid, home =
     if (agent === 'muse') {
       db = new DatabaseSync(join(home, '.local', 'share', 'muse', 'session-index.db'), { readOnly: true });
       for (const row of db.prepare('SELECT session_id, workspace_root, session_log_path FROM sessions').all()) {
-        if (isValidConversationId(row.session_id) && typeof row.workspace_root === 'string' && typeof row.session_log_path === 'string' && samePath(row.workspace_root, projectRoot) && verify({ file: row.session_log_path, conversationId: row.session_id, shellPid }) === true) {
+        if (scan.signal.aborted) return null;
+        if (isValidConversationId(row.session_id) && typeof row.workspace_root === 'string' && typeof row.session_log_path === 'string' && samePath(row.workspace_root, projectRoot) && await verify({ file: row.session_log_path, conversationId: row.session_id, shellPid }) === true) {
           matches.push({ id: row.session_id, file: row.session_log_path });
         }
       }
@@ -92,7 +95,8 @@ export function resolveRecordConversation({ agent, projectRoot, shellPid, home =
         for (const name of names) {
           if (!/^session-.*\.json$/.test(name)) continue;
           const file = join(chats, name);
-          if (verify({ file, shellPid }) !== true) continue;
+          if (scan.signal.aborted) return null;
+          if (await verify({ file, shellPid }) !== true) continue;
           const record = JSON.parse(readFileSync(file, 'utf8'));
           if (isValidConversationId(record.sessionId) && record.projectHash === hash) matches.push({ id: record.sessionId, file });
         }
@@ -104,7 +108,7 @@ export function resolveRecordConversation({ agent, projectRoot, shellPid, home =
 
 // Claude Code notes each running session in ~/.claude/sessions/<pid>.json. A pane whose conversation
 // Jackalope did not choose itself (a reattached terminal, or `claude` typed by hand) is matched to it.
-export function resolveClaudeConversation({ projectRoot, shellPid, home = homedir(), parents } = {}) {
+export async function resolveClaudeConversation({ projectRoot, shellPid, home = homedir(), scan = ownershipScan(), parents } = {}) {
   if (!projectRoot || !Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
   const directory = join(home, '.claude', 'sessions');
   const here = resolve(projectRoot).toLowerCase();
@@ -118,7 +122,7 @@ export function resolveClaudeConversation({ projectRoot, shellPid, home = homedi
       } catch {}
     }
     if (!candidates.length) return null;
-    const table = parents ?? (windows ? listProcessParents() : null);
+    const table = parents ?? (windows ? await scan.parents() : null);
     if (!table) return null;
     const matches = candidates.filter((record) => table.has(record.pid) && pidInTree(record.pid, shellPid, table));
     return matches.length === 1 ? matches[0].sessionId : null;

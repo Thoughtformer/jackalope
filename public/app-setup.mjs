@@ -1,6 +1,6 @@
 import { showInstallGitDialog } from './agent-dialogs.mjs';
 import { teamAgents, teamPanes, teamRoutes } from './team-logic.mjs';
-import { savePicks } from './team-watch.mjs';
+import { savePicks, teamProject } from './team-watch.mjs';
 
 // Skill installs come from the network; past this they finish in the background.
 const SKILL_WAIT_MS = 60_000;
@@ -81,8 +81,8 @@ export function createAppSetup({
   const setupActions = {
     async loadHelpers() {
       const [catalogRes, listRes] = await Promise.all([
-        post('agents.catalog').catch(() => ({ entries: [] })),
-        post('agents.list').catch(() => ({ agents: [] })),
+        post('agents.catalog'),
+        post('agents.list'),
       ]);
       // The install catalog and the agent registry name some agents differently; the catalog wins.
       const byId = new Map();
@@ -103,24 +103,29 @@ export function createAppSetup({
     async connectHelper(helper, opts) {
       return runHelperOnboard(helper, opts, 'full');
     },
-    async saveRouting(routes) {
+    async saveRouting(routes, checkProject) {
       try {
         await post('preference.save', { preferences: { routes } });
+        checkProject();
         await post('allocation.routesSave', { routes });
+        checkProject();
         const primaryBuilder = routes?.implementation?.[0];
         if (primaryBuilder) {
           await post('agents.change', { id: primaryBuilder, preset: 'building', placement: 'primary' });
+          checkProject();
         }
         const primaryReviewer = routes?.review?.[0];
         if (primaryReviewer && primaryReviewer !== primaryBuilder) {
           await post('agents.change', { id: primaryReviewer, preset: 'reviewing', placement: 'primary' });
+          checkProject();
         }
       } catch (error) {
         return { ok: false, message: 'Could not save helper jobs and routing. Please try again.', details: error?.message || String(error) };
       }
     },
-    async installSkillPacks(packs) {
+    async installSkillPacks(packs, checkProject) {
       const { results } = await post('tool.skillsInstall', { confirmed: true, packs });
+      checkProject();
       hideSkillOffer();
       await post('tool.skillsDismiss', {}).catch(() => {});
       const failed = results.filter((r) => r.status === 'failed');
@@ -142,8 +147,7 @@ export function createAppSetup({
     async loadProject() {
       const rangeId = workbenchPanes.activeRangeId();
       const [folder, current] = await Promise.all([post('tool.setupFolder', { rangeId }), post('tool.teamGet', { rangeId })]);
-      const agent = (role) => current.roles?.[role]?.agent;
-      return { ...folder, team: current.hasTeam && !folder.suggested ? { orchestrator: agent('orchestrator'), builder: agent('builder'), reviewer: agent('reviewer'), explorer: agent('explorer') } : null };
+      return teamProject({ ...folder, rangeId }, current);
     },
     async loadTools() {
       const [git, hc] = await Promise.all([post('git.status', {}).catch(() => null), post('tool.herdrVersion', {}).catch(() => null)]);
@@ -151,25 +155,46 @@ export function createAppSetup({
     },
     /** Save the team in the project, give its agents their skills, and open their panes. */
     async startTeam({ team, project, picks, dot, tools, ready }, onStep) {
-      if (project.suggested && !await workbenchPanes.startProject(project.suggested)) throw new Error('Could not open the project folder. Choose another one.');
-      const rangeId = workbenchPanes.activeRangeId();
+      let rangeId = project.rangeId;
+      const checkProject = () => {
+        if (!rangeId || rangeId !== workbenchPanes.activeRangeId()) throw new Error('The project changed. Open setup again for this project.');
+      };
+      checkProject();
+      if (project.suggested) {
+        rangeId = await workbenchPanes.startProject(project.suggested);
+        if (!rangeId) throw new Error('Could not open the project folder. Choose another one.');
+        checkProject();
+        project.rangeId = rangeId;
+        project.suggested = null;
+      }
       const agents = teamAgents(team);
       const status = await post('tool.projectSetupStatus', { rangeId });
+      checkProject();
       await post('tool.projectSetupRun', { rangeId, consent: true, createInitialCommit: Boolean(status.needsInitialCommit), createStarterProfile: true, readyAgents: agents });
+      checkProject();
       // A project that already had a team keeps its other settings; only the jobs shown can change.
       const { roles } = team;
       const edits = project.team ? { orchestrator: team.lead, builder: team.builder, reviewer: team.reviewer, explorer: team.explorer } : {
         ...roles, enabled: true, workflow: 'engineering-loop',
         backup: Object.fromEntries(Object.entries(team.backup).map(([role, id]) => [role, id === roles[role] ? null : id])),
       };
+      if (project.team) {
+        const conflicts = Object.keys(edits).filter((role) => edits[role] && project.roles[role]?.backup === edits[role]);
+        if (conflicts.length) edits.backup = Object.fromEntries(conflicts.map((role) => [role, null]));
+      }
       await post('tool.teamSave', { rangeId, edits: { team: edits } });
+      checkProject();
       savePicks(rangeId, picks);
-      const routing = await setupActions.saveRouting(teamRoutes(team));
+      const routing = await setupActions.saveRouting(teamRoutes(team), checkProject);
+      checkProject();
       if (routing?.ok === false) tell(routing.message, true);
 
       onStep('Adding skills. This can take a minute');
-      const skills = setupActions.installSkillPacks(['jackalope']).catch((error) => ({ ok: false, message: error?.message }));
-      const outcome = await Promise.race([skills, new Promise((done) => { setTimeout(done, SKILL_WAIT_MS, 'slow'); })]);
+      const skills = setupActions.installSkillPacks(['jackalope'], checkProject).catch((error) => ({ ok: false, message: error?.message }));
+      let timer;
+      const outcome = await Promise.race([skills, new Promise((done) => { timer = setTimeout(done, SKILL_WAIT_MS, 'slow'); })]);
+      clearTimeout(timer);
+      checkProject();
       if (outcome === 'slow') void skills.then((late) => tell(late?.ok === false ? late.message : 'Skills installed. Restart open agents to load them.', late?.ok === false));
       else if (outcome?.ok === false) tell(outcome.message, true);
 
@@ -180,6 +205,7 @@ export function createAppSetup({
       const panes = [...teamPanes(team, { canMessage: tools.hc }), ...(dot ? [{ id: 'codex-dot', approvalMode: 'ask' }] : [])].filter((pane) => !isOpen(pane));
       if (panes.length) {
         const opened = await workbenchPanes.openAgentTabs(panes, { waitReady: false });
+        checkProject();
         if (opened?.ok === false && opened.reason) tell(opened.reason, true);
       }
       onSettled?.(ready);

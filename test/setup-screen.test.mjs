@@ -33,7 +33,7 @@ async function openSetup(t, state) {
       let body = {}; try { body = JSON.parse(options?.body ?? '{}'); } catch {}
       const reply = (result) => new Response(JSON.stringify({ result }), { status: 200, headers: { 'content-type': 'application/json' } });
       switch (body.action) {
-        case 'agents.catalog': return reply({ entries: Object.entries(labels).map(([id, label]) => ({ id, label, shipped: true, autoInstall: true, installed: Boolean(agentStates[id]), state: agentStates[id] ?? 'not_installed' })) });
+        case 'agents.catalog': if (agentStates.offline) return new Response('{}', { status: 500 }); return reply({ entries: Object.entries(labels).map(([id, label]) => ({ id, label, shipped: true, autoInstall: true, installed: Boolean(agentStates[id]), state: agentStates[id] ?? 'not_installed' })) });
         case 'agents.list': return reply({ agents: [] });
         case 'agents.add.start': agentStates[body.catalogId] = 'needs_signin'; return reply({ runId: 'run' });
         case 'agents.add.status': return reply({ status: 'completed' });
@@ -85,4 +85,15 @@ test('no agent: install, a glowing Sign in button, then a team', { skip: process
   assert.match(await app.text(), /Opus will lead and review, Sonnet will build and Haiku will research/);
   assert.equal(await app.evaluate(`(() => { const d = document.getElementById('guided-setup-dialog'); return d.scrollWidth > d.clientWidth; })()`), false);
   assert.deepEqual(app.errors, []);
+});
+
+test('a failed check says so, and Check again finds the agents', { skip: process.platform !== 'win32' }, async (t) => {
+  const app = await openSetup(t, { codex: 'ready', offline: true });
+  await app.wait(`document.getElementById('guided-setup-title')?.textContent === 'Could not check your agents'`, 'the failed check');
+  assert.match(await app.text(), /Jackalope could not check your agents\. Check again/);
+  assert.ok(await app.click('Check again'));
+  await app.evaluate(`agentStates.offline = false`);
+  assert.ok(await app.click('Check again'));
+  await app.wait(`document.getElementById('guided-setup-title')?.textContent === 'You’re ready'`, 'the suggested team');
+  assert.doesNotMatch(await app.text(), /could not check/);
 });

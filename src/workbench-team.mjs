@@ -164,7 +164,10 @@ export function createTeamActions(context) {
     // Setup asks before it knows which project to use, so this takes the connected agents instead.
     'tool.teamRecommend': ({ agents }) => {
       if (!Array.isArray(agents) || agents.length > 32 || agents.some((id) => typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/.test(id))) throw fault(400, 'Provide the connected agents.');
-      const models = Object.fromEntries(agents.map((id) => [id, Object.fromEntries(Object.keys(JOB_ROLES).map((job) => [job, jobModel(id, job, getModels(id))]))]));
+      const models = Object.fromEntries(agents.map((id) => {
+        const offered = getModels(id);
+        return [id, Object.fromEntries(Object.keys(JOB_ROLES).map((job) => [job, jobModel(id, job, offered)]))];
+      }));
       return { ...recommendTeam(agents), models };
     },
     'tool.teamSave': ({ rangeId, edits }) => {
