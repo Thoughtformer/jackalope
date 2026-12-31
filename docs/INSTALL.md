@@ -17,7 +17,7 @@ For Windows. Pick the one line that describes you:
 6. If Windows says it protected your PC, click **More info**, then **Run anyway**. The app is not code-signed yet.
 7. Follow the first-run setup screens. Done.
 
-You do not need to install Node.js; it is inside the ZIP. From the next release PowerShell 7 is too. For v0.6.0, install it first with `winget install Microsoft.PowerShell`. To keep the app handy, right-click its taskbar button while it runs and choose **Pin to taskbar**.
+You do not need to install Node.js or PowerShell 7; both are inside the ZIP. To keep the app handy, right-click its taskbar button while it runs and choose **Pin to taskbar**.
 
 ## Update
 

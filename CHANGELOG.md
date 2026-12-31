@@ -4,6 +4,12 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-31
+
+**Updating:** Settings → About & Updates → Update now. The download is bigger (about 160 MB) because PowerShell 7 is now inside. **New install or reinstall:** [step-by-step guide](https://github.com/Thoughtformer/jackalope/blob/main/docs/INSTALL.md).
+
+Highlights: the full first-run setup is back, Jackalope is much lighter, shells work without installing PowerShell 7, and closed chats no longer keep running.
+
 - Jackalope is much lighter while panes are waiting for you: the glow looks the same but uses about a quarter of the processor time it did.
 - A chat's browser can no longer be left running. Windows now ends it if the chat is closed while opening, fails to open, or Jackalope itself stops unexpectedly.
 - Closing a chat pane, or removing its project, now quits the chat's browser. Before, each closed chat (such as muse.ai or Dot) kept about eight browser processes running unseen until Jackalope closed.
