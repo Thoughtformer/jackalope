@@ -394,13 +394,10 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     if (!key || ((!last || checked) && session.ownerMiss?.key === key && Date.now() - session.ownerMiss.at < 5000)) return null;
     const { agent, captureTracker } = session;
     return scanSession(session, async (scan) => {
-      const fresh = [];
-      for (const record of candidates) {
-        const owned = await checkSessionProcess({ shellPid, conversationId: record.id, scan });
-        if (scan.failed || scan.signal.aborted || !session.active || session.agent !== agent || session.captureTracker !== captureTracker) return null;
-        if (owned === true) fresh.push(record);
-        if (fresh.length > 1) return null;
-      }
+      const owned = await Promise.all(candidates.map((record) => checkSessionProcess({ shellPid, conversationId: record.id, scan })));
+      if (scan.failed || scan.signal.aborted || !session.active || session.agent !== agent || session.captureTracker !== captureTracker) return null;
+      const fresh = candidates.filter((_, i) => owned[i] === true);
+      if (fresh.length > 1) return null;
       if (!fresh.length) {
         session.ownerMiss = { key, at: Date.now() };
         return null;
@@ -617,10 +614,10 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     const deadline = new Promise(done => { timer = setTimeout(done, 26_500).unref(); });
     const withinDeadline = work => Promise.race([work, deadline]);
     // In-flight launches cannot send a new agent command once closing starts.
-    // Match all live panes (up to 15s) while waiting for those launches.
-    await withinDeadline(Promise.allSettled([
-      ...pendingTerminals, ...[...sessions.values()].map(session => resolveSessionConversation(session)),
-    ]));
+    // Match all live panes while waiting for those launches, leaving agents 5s to exit.
+    const matched = Promise.allSettled([...sessions.values()].map(session => resolveSessionConversation(session)));
+    const matchLimit = new Promise(done => { setTimeout(done, 21_000).unref(); });
+    await withinDeadline(Promise.allSettled([...pendingTerminals, Promise.race([matched, matchLimit])]));
     const terminals = [...sessions.values()];
     const agents = terminals.filter((session) => session.active && session.agent);
     if (agents.length) {

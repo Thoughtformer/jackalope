@@ -30,8 +30,12 @@ public static class RmLock {
       uint needed = 0, count = 0, reboot = 0;
       int res = RmGetList(handle, out needed, ref count, null, ref reboot);
       if (needed == 0) return "";
-      count = needed; var info = new RM_PROCESS_INFO[count];
-      res = RmGetList(handle, out needed, ref count, info, ref reboot);
+      RM_PROCESS_INFO[] info; int tries = 0;
+      // 234: another program opened the file between the two calls, so the list grew.
+      do {
+        count = needed; info = new RM_PROCESS_INFO[count];
+        res = RmGetList(handle, out needed, ref count, info, ref reboot);
+      } while (res == 234 && ++tries < 20);
       if (res != 0) return "";
       var pids = new int[count];
       for (int i = 0; i < count; i++) pids[i] = info[i].Process.dwProcessId;
@@ -41,7 +45,6 @@ public static class RmLock {
 }
 "@
 `;
-export const RM_HOLDERS_SCRIPT = RM_TYPE + '[RmLock]::Holders($env:JACKALOPE_LOCK_PATH)';
 
 export function windowsPowerShell() {
   return join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -56,14 +59,6 @@ function probe(args, options, input = '') {
     child.stdout?.unref();
     child.stderr?.unref();
   });
-}
-
-export async function listRestartManagerHolders(lockPath, signal = AbortSignal.timeout(15000)) {
-  const out = await probe(['-NoProfile', '-NonInteractive', '-Command', RM_HOLDERS_SCRIPT], {
-    encoding: 'utf8', signal, maxBuffer: 1024 * 1024,
-    env: { ...process.env, JACKALOPE_LOCK_PATH: lockPath },
-  });
-  return String(out).trim().split(',').map((part) => Number(part.trim())).filter((pid) => Number.isSafeInteger(pid) && pid > 0);
 }
 
 const parentScript = 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }';
@@ -87,15 +82,53 @@ foreach ($path in $paths) {
 if ($found) { ${parentScript} }
 `;
 
-export async function ownedFiles(files, shellPid, scan) {
-  if (!windows || !files.length || scan.signal.aborted) return [];
+async function fileHolders(files, signal) {
   const out = await probe(['-NoProfile', '-NonInteractive', '-Command', batchScript],
-    { encoding: 'utf8', signal: scan.signal, maxBuffer: 4 * 1024 * 1024 }, JSON.stringify(files));
+    { encoding: 'utf8', signal, maxBuffer: 4 * 1024 * 1024 }, JSON.stringify(files));
   const lines = out.trim().split(/\r?\n/);
   const holders = lines.splice(0, files.length);
-  if (holders.length !== files.length || holders.some(line => !line.startsWith(':'))) return [];
-  const parents = parentTable(lines.join('\n'));
-  return files.filter((_, i) => holders[i].slice(1).split(',').some(pid => pidInTree(Number(pid), shellPid, parents)));
+  if (holders.length !== files.length || holders.some(line => !line.startsWith(':'))) throw new Error('Could not read who holds these files.');
+  return { holders: holders.map(line => line.slice(1).split(',').map(Number)), parents: parentTable(lines.join('\n')) };
+}
+
+export async function ownedFiles(files, shellPid, scan) {
+  if (!windows || !files.length || scan.signal.aborted) return [];
+  const { holders, parents } = await fileHolders(files, scan.signal);
+  return files.filter((_, i) => holders[i].some(pid => pidInTree(pid, shellPid, parents)));
+}
+
+// Panes that ask together share one check: separate ones are slow and show up as holders in each other's answers.
+let waiting = [];
+let checking = false;
+
+function lockHolders(file, signal) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    waiting.push({ file, signal, resolve, reject });
+    if (!checking) {
+      checking = true;
+      setImmediate(checkWaiting);
+    }
+  });
+}
+
+async function checkWaiting() {
+  const asked = waiting.filter(({ signal }) => !signal.aborted);
+  waiting = [];
+  if (!asked.length) { checking = false; return; }
+  // Stop early only when nobody is waiting for the answer any more.
+  const unwanted = new AbortController();
+  const left = new Set(asked.map(({ signal }) => signal));
+  for (const signal of left) signal.addEventListener('abort', () => { left.delete(signal); if (!left.size) unwanted.abort(); }, { once: true });
+  const files = [...new Set(asked.map(({ file }) => file))];
+  try {
+    const { holders, parents } = await fileHolders(files, unwanted.signal);
+    for (const { file, resolve } of asked) resolve({ pids: holders[files.indexOf(file)], parents });
+  } catch (error) {
+    for (const { reject } of asked) reject(error);
+  }
+  void checkWaiting();
 }
 
 export async function listProcessParents(signal = AbortSignal.timeout(15000)) {
@@ -133,10 +166,8 @@ export async function verifyCodexLockOwner({ shellPid, lockPath, scan = ownershi
   if (!windows || !Number.isSafeInteger(shellPid) || shellPid <= 0) return false;
   if (typeof lockPath !== 'string' || !lockPath || !existsSync(lockPath)) return false;
   try {
-    const holders = await listRestartManagerHolders(lockPath, scan.signal);
-    if (!holders.length) return false;
-    const parents = await scan.parents();
-    return holders.some((pid) => pidInTree(pid, shellPid, parents));
+    const { pids, parents } = await lockHolders(lockPath, scan.signal);
+    return pids.some((pid) => pidInTree(pid, shellPid, parents));
   } catch {
     scan.failed = true;
     return false;

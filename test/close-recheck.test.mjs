@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -105,4 +106,41 @@ test('closing a pane keeps its conversation when a new pane opens during the che
   await wait(50);
   await pane.wb.handle('tool.terminalStart', { rangeId, agent: 'codex', paneId: '33333333-3333-4333-8333-333333333333' });
   assert.equal((await stop).conversation?.id, mine);
+});
+
+test('closing the app keeps every new conversation in one folder, with real Windows locks', { skip: process.platform !== 'win32', timeout: 60000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'jk-close-locks-'));
+  const [root, stateDirectory, homeDir] = ['project', 'state', 'home'].map((name) => join(dir, name));
+  const locks = join(homeDir, '.codex', 'thread-writer-locks'), records = join(homeDir, '.codex', 'sessions', '2026', '12', '27');
+  for (const path of [root, stateDirectory, homeDir, locks, records]) mkdirSync(path, { recursive: true });
+  const panes = [1, 2, 3, 4].map((n) => ({ paneId: `22222222-2222-4222-8222-22222222222${n}`, conversation: `01a2b99f-1a80-7350-b884-77777777777${n}` }));
+  // Each stands in for one Codex: it holds its own lock file until it is stopped.
+  for (const pane of panes) {
+    pane.lock = join(locks, `${pane.conversation}.lock`);
+    writeFileSync(pane.lock, '');
+    pane.holder = spawn(process.execPath, ['-e', 'require("node:fs").openSync(process.argv[1], "r+"); console.log("held"); setInterval(() => {}, 1000)', pane.lock], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  }
+  let started = 0;
+  const wb = createWorkbench({
+    root, stateDirectory, homeDir,
+    startTerminal: async ({ log }) => {
+      const session = { transport: 'herdr', format: 'ansi', active: true, shellPid: panes[started++].holder.pid, identity: Promise.resolve(null), log, name: 'codex', labels: { jk_agent: 'codex' }, input() {}, resize() {}, async stop() { session.active = false; } };
+      return session;
+    },
+  });
+  t.after(async () => {
+    await wb.close();
+    await Promise.all(panes.map(({ holder }) => new Promise((done) => { holder.once('exit', done); holder.kill(); })));
+    await removeTemp(dir);
+  });
+  await Promise.all(panes.map(({ holder }) => new Promise((done) => holder.stdout.once('data', done))));
+  await wb.handle('tool.rangeSave', { id: rangeId, name: 'project', root });
+  await wb.handle('state.save', { state: { activeRange: rangeId, ranges: [{ id: rangeId, layout: { id: '55555555-5555-4555-8555-555555555555', tabs: panes.map(({ paneId: id }) => ({ id, kind: 'terminal', startedAgent: 'codex' })), active: panes[0].paneId } }] } });
+  for (const pane of panes) await wb.handle('tool.terminalStart', { rangeId, agent: 'codex', paneId: pane.paneId });
+  for (const { conversation } of panes) {
+    writeFileSync(join(records, `rollout-${conversation}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id: conversation, session_id: conversation, cwd: root, timestamp: new Date().toISOString(), originator: 'codex-tui', source: 'vscode' } }) + '\n');
+  }
+  await wb.handle('app.shutdown');
+  const tabs = JSON.parse(readFileSync(join(stateDirectory, 'layout.json'), 'utf8')).ranges[0].layout.tabs;
+  assert.deepEqual(tabs.map((tab) => tab.conversation?.id), panes.map(({ conversation }) => conversation));
 });
