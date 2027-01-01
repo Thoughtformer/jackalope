@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { updateGitExclude } from './mux/kit.mjs';
 import { hcExecutable } from './model-check.mjs';
 
@@ -195,14 +195,15 @@ async function prepareMessage(message, cwd = process.cwd()) {
   const directory = join(folder, '.agent', 'messages');
   if (message.length > 500 || /[\r\n]/.test(message)) {
     let root;
+    let prefix = '';
     try {
-      root = (await execFileAsync('git', ['-C', folder, 'rev-parse', '--show-toplevel'], { windowsHide: true, encoding: 'utf8' })).stdout.trim();
+      const { stdout } = await execFileAsync('git', ['-C', folder, 'rev-parse', '--show-toplevel', '--show-prefix'], { windowsHide: true, encoding: 'utf8' });
+      [root, prefix = ''] = stdout.split(/\r?\n/);
     } catch (error) {
       if (error.code !== 128) throw error;
     }
     if (root) {
-      const nested = relative(root, folder).replaceAll('\\', '/');
-      const pattern = `/${nested ? nested + '/' : ''}.agent/`;
+      const pattern = `/${prefix}.agent/`;
       const exclusion = await updateGitExclude(root, { patterns: [pattern], confirm: true });
       if (!exclusion.updated && exclusion.reason !== 'already-present') throw new Error('Could not exclude message files from Git.');
     }

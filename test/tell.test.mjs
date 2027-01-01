@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isUnsent, runTell } from '../src/tell.mjs';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -93,11 +93,18 @@ test('a message file is excluded in a git project', async (t) => {
   for (const part of ['objects', 'refs/heads', 'info']) mkdirSync(join(dir, '.git', part), { recursive: true });
   writeFileSync(join(dir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   writeFileSync(join(dir, '.git', 'config'), '[core]\nrepositoryformatversion = 0\n');
-  const hc = fakeHc({ states: [['working', 1]] });
-  let output = '';
-  assert.equal(await runTell(['a', 'x'.repeat(501), '--cwd', dir], { runHc: hc.run, write: text => output += text }), 0, output);
-  const name = readdirSync(join(dir, '.agent', 'messages'))[0];
-  assert.equal(execFileSync('git', ['-C', dir, 'check-ignore', '.agent/messages/' + name], { encoding: 'utf8' }).trim(), '.agent/messages/' + name);
+  // The same project reached by another name, as with a linked folder or a short Windows path, and a folder inside it.
+  const linked = `${dir}-link`;
+  symlinkSync(dir, linked, 'junction');
+  t.after(() => rmSync(linked, { force: true, recursive: true }));
+  mkdirSync(join(dir, 'inner'));
+  for (const folder of [linked, join(linked, 'inner')]) {
+    const hc = fakeHc({ states: [['working', 1]] });
+    let output = '';
+    assert.equal(await runTell(['a', 'x'.repeat(501), '--cwd', folder], { runHc: hc.run, write: text => output += text }), 0, output);
+    const name = readdirSync(join(folder, '.agent', 'messages'))[0];
+    assert.equal(execFileSync('git', ['-C', folder, 'check-ignore', '.agent/messages/' + name], { encoding: 'utf8' }).trim(), '.agent/messages/' + name);
+  }
 });
 
 test('a draft replacing a footer line is never submitted', () => {
