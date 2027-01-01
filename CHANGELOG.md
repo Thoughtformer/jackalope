@@ -4,6 +4,10 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-31
+
+**Updating:** Settings → About & Updates → Update now. **New install or reinstall:** [step-by-step guide](https://github.com/Thoughtformer/jackalope/blob/main/docs/INSTALL.md).
+
 - Switching projects while skills install no longer makes a successful installation look like a failure.
 - Summary finds live Muse, Gemini and Antigravity conversations in large histories and waits 30 seconds before retrying a failed check.
 - Closing a pane soon after starting Codex keeps its conversation: undo the close (Ctrl+Z) and choose **Resume**. Closing Jackalope that soon keeps it too.
