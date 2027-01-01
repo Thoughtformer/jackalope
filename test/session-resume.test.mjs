@@ -870,7 +870,7 @@ for (const undo of ['after', 'before']) test(`headless Edge UI: closing a Codex 
     // The real lock check runs against a real lock held below this process; only its answer is held back.
     const { created, startTerminal } = makeFakeTerminalFactory({ basePid: process.pid });
     const { execFile } = childProcess;
-    childProcess.execFile = (file, args, options, done) => execFile(file, args, options, options?.env?.JACKALOPE_LOCK_PATH
+    childProcess.execFile = (file, args, options, done) => execFile(file, args, options, String(args?.at(-1)).includes('[RmLock]::Holders')
       ? (...result) => setTimeout(() => done(...result), 4000) : done);
     syncBuiltinESMExports();
     const { PATH: prevPath, USERPROFILE: prevHome } = process.env;
