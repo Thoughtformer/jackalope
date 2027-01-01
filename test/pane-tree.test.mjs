@@ -120,6 +120,33 @@ test('pane-tree: createLayoutHistory enforces 20-step cap, undo/redo bounds, and
   assert.equal(history.step('r1', cur, -1).id, 'p7');
 });
 
+test('pane-tree: layout history keeps a conversation found after its pane closed', () => {
+  const history = createLayoutHistory();
+  const found = { agentId: 'codex', id: 'found', approvalMode: 'ask' };
+  const other = { agentId: 'codex', id: 'other' };
+  const layout = (...tabs) => ({ id: 'g', tabs: tabs.map((pane) => ({ kind: 'terminal', ...pane })), active: tabs[0].id });
+  const ids = (node) => node.tabs.map((pane) => pane.conversation?.id);
+  history.record('r1', layout({ id: 'a' }, { id: 'b' }));
+  history.record('r1', layout({ id: 'a', conversation: other }, { id: 'b' }));
+  history.record('r1', layout({ id: 'a' }, { id: 'b', conversation: found }));
+  history.record('r1', layout({ id: 'b' }));
+  history.record('r2', layout({ id: 'a' }));
+  history.record('r2', layout({ id: 'b' }));
+
+  const live = layout({ id: 'a' }, { id: 'b' });
+  history.attachConversation('r1', 'a', found, live);
+  assert.deepEqual(ids(live), ['found', undefined], 'a pane already brought back gets it');
+  const busy = layout({ id: 'a', conversation: other });
+  history.attachConversation('r1', 'a', found, busy);
+  assert.deepEqual(ids(busy), ['other'], 'a different conversation is never replaced');
+
+  assert.deepEqual(ids(history.step('r1', live, -1)), [undefined, 'found'], 'never one conversation in two panes');
+  assert.deepEqual(ids(history.step('r1', live, -1)), ['other', undefined]);
+  assert.deepEqual(ids(history.step('r1', live, -1)), ['found', undefined]);
+  assert.deepEqual(ids(history.step('r2', live, -1)), [undefined], 'other Ranges are untouched');
+  history.attachConversation('none', 'a', found, undefined);
+});
+
 test('pane-tree: keepTerminals never drops an open terminal when the layout changes', () => {
   const open = ['a', 'b', 'c'].map((id) => ({ id, kind: 'terminal', session: `s-${id}` }));
   const ids = (tree) => {

@@ -312,7 +312,8 @@ export function createTerminalActions(context) {
                 : await resolveAgyConversation({ ...options, since: session.startedAt ?? Date.now() - 86_400_000 });
               value = match ? { agentId: claude ? 'claude' : 'agy', id: match } : null;
             }
-            if (scan.failed || scan.signal.aborted || !session.active || session.agent !== startedAgent) return null;
+            if (!session.active || session.stopping || session.agent !== startedAgent) return null;
+            if (scan.failed || scan.signal.aborted) value = null;
             session.recordMatch = { agent, value, at: Date.now() };
             return value;
           });
@@ -433,9 +434,10 @@ export function createTerminalActions(context) {
       if (session && rangeId !== undefined && session.rangeId !== undefined && rangeId !== session.rangeId) throw fault(404, 'Terminal is not in this Range.');
       if (session) {
         session.stopping = true;
-        const capture = resolveSessionConversation(session);
-        if (capture instanceof Promise) {
-          await Promise.race([capture.catch(() => null), new Promise((done) => setTimeout(done, 1500).unref())]);
+        // App shutdown already captured all panes before asking their agents to exit.
+        if (!isClosing()) {
+          const capture = resolveSessionConversation(session);
+          if (capture instanceof Promise) await capture.catch(() => null);
         }
         session.scan?.controller.abort();
         if (session.conversation) persistConversationsToSavedLayout([session]);
@@ -453,7 +455,7 @@ export function createTerminalActions(context) {
           });
         } catch {}
       }
-      return { stopped: true };
+      return { stopped: true, ...(session?.conversation ? { conversation: session.conversation } : {}) };
     },
 
   };

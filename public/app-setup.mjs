@@ -123,9 +123,8 @@ export function createAppSetup({
         return { ok: false, message: 'Could not save helper jobs and routing. Please try again.', details: error?.message || String(error) };
       }
     },
-    async installSkillPacks(packs, checkProject) {
+    async installSkillPacks(packs) {
       const { results } = await post('tool.skillsInstall', { confirmed: true, packs });
-      checkProject();
       hideSkillOffer();
       await post('tool.skillsDismiss', {}).catch(() => {});
       const failed = results.filter((r) => r.status === 'failed');
@@ -190,7 +189,7 @@ export function createAppSetup({
       if (routing?.ok === false) tell(routing.message, true);
 
       onStep('Adding skills. This can take a minute');
-      const skills = setupActions.installSkillPacks(['jackalope'], checkProject).catch((error) => ({ ok: false, message: error?.message }));
+      const skills = setupActions.installSkillPacks(['jackalope']).catch((error) => ({ ok: false, message: error?.message }));
       let timer;
       const outcome = await Promise.race([skills, new Promise((done) => { timer = setTimeout(done, SKILL_WAIT_MS, 'slow'); })]);
       clearTimeout(timer);

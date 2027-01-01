@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, openSync, closeSync, writeFileSync } from 'node:fs';
+import childProcess, { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -390,7 +391,7 @@ test('Finding 4: two workbenches on the same folder with different state directo
   });
 });
 
-test('Finding 5: tool.terminalStop resolves and persists conversation to layout.json even when tool.terminalRead was never called', async () => {
+for (const mode of ['pane', 'app']) test('slow ownership on ' + mode + ' close saves the conversation without a terminal read', async (t) => {
   await withTempDir('jk-sess-f5-', async (dir) => {
     const root = join(dir, 'project');
     const stateDirectory = join(dir, 'state');
@@ -406,7 +407,11 @@ test('Finding 5: tool.terminalStop resolves and persists conversation to layout.
       stateDirectory,
       homeDir,
       startTerminal,
-      verifySessionProcess: ({ shellPid, conversationId }) => lockOwners.get(conversationId) === shellPid,
+      verifySessionProcess: async ({ shellPid, conversationId }) => {
+        await new Promise(resolve => setTimeout(resolve, 4000));
+        const { session } = created[0];
+        return session.active && !session.inputs.length && lockOwners.get(conversationId) === shellPid;
+      },
     });
     try {
       const rangeId = '11111111-1111-4111-8111-111111111111';
@@ -431,9 +436,12 @@ test('Finding 5: tool.terminalStop resolves and persists conversation to layout.
       lockOwners.set(stopId, created[0].shellPid);
       writeCodexRollout(homeDir, { id: stopId, cwd: root, baseInstructionsBytes: 30000 });
 
-      // Stop WITHOUT ever calling tool.terminalRead
-      await wb.handle('tool.terminalStop', { id: started.id });
-      const loaded = await wb.handle('state.load');
+      created[0].session.inputs.length = 0;
+      const before = Date.now();
+      if (mode === 'app') await wb.handle('app.shutdown');
+      else await wb.handle('tool.terminalStop', { id: started.id });
+      t.diagnostic(mode + ' close took ' + (Date.now() - before) + ' ms');
+      const loaded = JSON.parse(readFileSync(join(stateDirectory, 'layout.json'), 'utf8'));
       assert.equal(loaded.ranges[0].layout.tabs[0].conversation?.id, stopId);
     } finally {
       await wb.close();
@@ -840,6 +848,99 @@ test('headless Edge UI: 1 stopped terminal + 1 empty pane + 3 agents replaces em
       process.env.PATH = prevPath;
       if (browser) await browser.close();
       await runtime.close();
+    }
+  });
+});
+
+for (const undo of ['after', 'before']) test(`headless Edge UI: closing a Codex pane and undoing it ${undo} the slow ownership check finishes offers Resume`, { skip: process.platform !== 'win32', timeout: 90000 }, async () => {
+  await withTempDir('jk-close-undo-', async (dir) => {
+    const workspaceRoot = join(dir, 'workspace'), stateDirectory = join(dir, 'state'), shimDir = join(dir, 'fake'), homeDir = join(dir, 'home');
+    for (const d of [workspaceRoot, stateDirectory, shimDir, homeDir]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(shimDir, 'codex.cmd'), '@echo off\r\n');
+    const rangeId = '11111111-1111-4111-8111-111111111111';
+    const codexPane = '22222222-2222-4222-8222-222222222221';
+    const otherPane = '22222222-2222-4222-8222-222222222222';
+    const conversationId = '01a2b99f-1a80-7350-b884-666666666666';
+    const layoutFile = join(stateDirectory, 'layout.json');
+    writeFileSync(layoutFile, JSON.stringify({ schemaVersion: 1, activeRange: rangeId, ranges: [{ id: rangeId, name: 'workspace', root: workspaceRoot,
+      layout: { id: '33333333-3333-4333-8333-333333333333', active: codexPane, tabs: [
+        { id: codexPane, kind: 'terminal', startedAgent: 'codex' },
+        { id: otherPane, kind: 'terminal', label: 'Notes' }] } }] }));
+
+    // The real lock check runs against a real lock held below this process; only its answer is held back.
+    const { created, startTerminal } = makeFakeTerminalFactory({ basePid: process.pid });
+    const { execFile } = childProcess;
+    childProcess.execFile = (file, args, options, done) => execFile(file, args, options, String(args?.at(-1)).includes('[RmLock]::Holders')
+      ? (...result) => setTimeout(() => done(...result), 4000) : done);
+    syncBuiltinESMExports();
+    const { PATH: prevPath, USERPROFILE: prevHome } = process.env;
+    process.env.PATH = `${shimDir};${prevPath}`;
+    process.env.USERPROFILE = homeDir;
+    let runtime, browser, holder;
+    try {
+      runtime = await startWorkspace({ port: 0, workspaceRoot, stateDirectory, startTerminal, muxAccountsFile: join(dir, 'mux', 'accounts.toml'), updateCacheFile: join(dir, 'u.json'), adapters: { discoverProviders: async () => [] } });
+      process.env.USERPROFILE = prevHome;
+      browser = await browserSession(join(dir, 'edge'));
+      const { cdp, evaluate, wait, clickElement, key } = browser;
+      await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+        try { localStorage.setItem('jackalope-setup-choice', 'skipped'); localStorage.setItem('jackalope-skip-splash', 'true'); } catch {}
+        const realFetch = window.fetch.bind(window);
+        window.fetch = async (url, init) => {
+          const response = await realFetch(url, init);
+          if (typeof init?.body === 'string' && init.body.includes('"tool.terminalStop"')) setTimeout(() => { window.stopFinished = true; }, 300);
+          return response;
+        };` });
+      await cdp('Emulation.setDeviceMetricsOverride', { width: 1360, height: 860, deviceScaleFactor: 1, mobile: false });
+      await cdp('Page.navigate', { url: runtime.bootstrapUrl });
+      const tabs = 'document.querySelectorAll("#workbench-panes .group-tab").length';
+      await wait(`${tabs} === 2`, 'two tabs mounted');
+      const post = (action, extra = {}) => evaluate(`fetch('/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:${JSON.stringify(JSON.stringify({ action, ...extra }))}}).then(r=>r.json()).then(d=>d.result)`);
+      await post('tool.projectSettingsSave', { rangeId, recentAgents: ['codex'] });
+      await cdp('Page.reload', {});
+      await wait(`${tabs} === 2`, 'two tabs reloaded');
+      await evaluate(`document.querySelector('.sidebar-row[aria-current=true]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:100,clientY:200}))`);
+      const reopen = `[...document.querySelectorAll('button')].find(b=>/^Reopen (?!recent)/.test(b.textContent)&&!b.hidden)`;
+      await wait(`Boolean(${reopen})`, 'Codex offered');
+      await evaluate(`${reopen}.click()`);
+      const section = `document.querySelector('#workbench-panes [data-pane="${codexPane}"]')`;
+      await wait(`Boolean(${section}?.querySelector('.xterm'))`, 'Codex started in its pane');
+      for (let i = 0; i < 50 && !created[0]?.session.inputs.length; i += 1) await new Promise((r) => setTimeout(r, 100));
+      assert.equal(created[0]?.agentId, 'codex');
+
+      writeCodexRollout(homeDir, { id: conversationId, cwd: workspaceRoot });
+      holder = spawn(process.execPath, ['-e', 'require("node:fs").openSync(process.argv[1],"r+"); console.log("LOCKED"); setInterval(()=>{},1000);',
+        join(homeDir, '.codex', 'thread-writer-locks', `${conversationId}.lock`)], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      await new Promise((ready, failed) => { holder.stdout.once('data', ready); holder.once('error', failed); });
+
+      // Terminal tabs hide their ×, so the close button a user reaches is the one in the tab's menu.
+      await evaluate(`document.querySelector('#workbench-panes .group-tab').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:400,clientY:200}))`);
+      await evaluate(`[...document.querySelectorAll('.pane-menu button')].find((b) => b.textContent === 'Close pane').id = 'close-codex'`);
+      await clickElement('#close-codex');
+      await wait(`!${section}`, 'pane closed');
+      if (undo === 'after') await wait('window.stopFinished', 'stop finished');
+      else assert.equal(created[0].session.active, true, 'the check is still running');
+      await key('z', 'KeyZ', 90, 2);
+      await wait(`Boolean(${section})`, 'undo brought the pane back');
+      if (undo === 'before') await wait('window.stopFinished', 'stop finished');
+      const resume = `${section}?.querySelector('.pane-resume-btn:not([hidden])')`;
+      await wait(`${resume}?.title.includes(${JSON.stringify(conversationId)})`, 'Resume offered with the right conversation');
+      assert.equal(await evaluate(`document.querySelectorAll('[data-pane="${codexPane}"]').length`), 1, 'one copy of the pane');
+
+      await new Promise((r) => setTimeout(r, 800));
+      const saved = JSON.parse(readFileSync(layoutFile, 'utf8')).ranges[0].layout.tabs;
+      assert.deepEqual(saved.map((pane) => pane.conversation?.id), [conversationId, undefined]);
+      await evaluate(`${resume}.click()`);
+      for (let i = 0; i < 50 && !created[1]?.session.inputs.length; i += 1) await new Promise((r) => setTimeout(r, 100));
+      assert.match(created[1]?.session.inputs.join('') ?? '', new RegExp(`resume.*${conversationId}`));
+      assert.deepEqual(browser.errors, []);
+    } finally {
+      process.env.PATH = prevPath;
+      process.env.USERPROFILE = prevHome;
+      childProcess.execFile = execFile;
+      syncBuiltinESMExports();
+      holder?.kill();
+      if (browser) await browser.close();
+      await runtime?.close();
     }
   });
 });

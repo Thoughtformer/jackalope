@@ -561,14 +561,19 @@ test('Live | Summary toggle, bullets, live terminal typing, find/jump, themes an
       const section = document.querySelector('[data-pane="p-claude"]');
       section.style.setProperty('height', '180px');
       section.style.setProperty('width', '240px');
-      await new Promise((r) => setTimeout(r, 80));
+      // Measured before the question below, which hides the summary.
+      let summaryRect, stageRect;
+      for (const end = performance.now() + 5000; ;) {
+        await new Promise((r) => requestAnimationFrame(r));
+        summaryRect = section.querySelector('.pane-summary').getBoundingClientRect();
+        stageRect = section.querySelector('.pane-terminal-stage').getBoundingClientRect();
+        if ((summaryRect.height > 60 && stageRect.bottom - summaryRect.bottom >= 36) || performance.now() > end) break;
+      }
 
       window.summaryHarness.writeOutput('claude', '\\r\\nDo you want to proceed?', { state: 'blocked' });
       await new Promise((r) => setTimeout(r, 80));
       window.summaryHarness.panes.claude.leaf.detectAgent();
 
-      const summaryRect = section.querySelector('.pane-summary').getBoundingClientRect();
-      const stageRect = section.querySelector('.pane-terminal-stage').getBoundingClientRect();
       const lightDotColor = getComputedStyle(section.querySelector('.summary-dot')).color;
       const hasAttention = section.hasAttribute('data-attention');
 

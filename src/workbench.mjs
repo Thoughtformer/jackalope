@@ -356,16 +356,23 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     }
   }
 
-  function resolveSessionConversation(session, { throttled = false } = {}) {
+  function resolveSessionConversation(session, { throttled = false, checked = false } = {}) {
     if (!session) return null;
     if (session.conversation) return session.conversation;
     if (!session.captureTracker || session.agent !== 'codex' || !session.projectRoot) return null;
-    if (session.scan) return session.scan.result;
+    // Closing is the last chance to match, so an earlier miss or a scan that began too soon is not the final word.
+    const last = closing || session.stopping;
+    if (session.scan) {
+      const { signal, result } = session.scan;
+      return !last ? result : result.then((found) =>
+        found ?? (signal.aborted || !session.active ? null : resolveSessionConversation(session, { checked: true })));
+    }
     const unresolvedPeers = [...sessions.values()].filter((other) =>
       other.active && !other.conversation && other.captureTracker
       && other.agent === session.agent && sameWorkspaceFolder(other.projectRoot, session.projectRoot),
     );
-    if (unresolvedPeers.length !== 1 || unresolvedPeers[0].id !== session.id) return null;
+    // On closing, the owner check alone decides, so another new pane in the folder does not cost this one its conversation.
+    if (!last && (unresolvedPeers.length !== 1 || unresolvedPeers[0].id !== session.id)) return null;
     if (session.captureTracker.strategy !== 'codex-jsonl') return null;
     const shellPid = session.shellPid;
     if (!Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
@@ -384,28 +391,26 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     );
     // The owner check starts PowerShell, so a failed one is not retried on every refresh.
     const key = candidates.map((record) => record.id).join();
-    if (!key || (session.ownerMiss?.key === key && Date.now() - session.ownerMiss.at < 5000)) return null;
+    if (!key || ((!last || checked) && session.ownerMiss?.key === key && Date.now() - session.ownerMiss.at < 5000)) return null;
     const { agent, captureTracker } = session;
+    // The first PowerShell start after a reboot can take many seconds. Closing waits for this check, whoever started it.
     return scanSession(session, async (scan) => {
-      const fresh = [];
-      for (const record of candidates) {
-        const owned = await checkSessionProcess({ shellPid, conversationId: record.id, scan });
-        if (scan.failed || scan.signal.aborted || !session.active || session.agent !== agent || session.captureTracker !== captureTracker) return null;
-        if (owned === true) fresh.push(record);
-        if (fresh.length > 1) return null;
-      }
+      const owned = await Promise.all(candidates.map((record) => checkSessionProcess({ shellPid, conversationId: record.id, scan })));
+      if (scan.failed || scan.signal.aborted || !session.active || session.agent !== agent || session.captureTracker !== captureTracker) return null;
+      const fresh = candidates.filter((_, i) => owned[i] === true);
+      if (fresh.length > 1) return null;
       if (!fresh.length) {
         session.ownerMiss = { key, at: Date.now() };
         return null;
       }
-      if ([...sessions.values()].some((other) => other !== session && other.active && !other.conversation && other.captureTracker
+      if (!closing && !session.stopping && [...sessions.values()].some((other) => other !== session && other.active && !other.conversation && other.captureTracker
         && other.agent === agent && sameWorkspaceFolder(other.projectRoot, session.projectRoot))) return null;
       if (!tryClaimConversation(fresh[0].id)) return null;
       session.conversation = { agentId: agent, id: fresh[0].id, approvalMode: session.approvalMode ?? 'ask' };
       session.captureTracker = null;
       persistConversationsToSavedLayout([session]);
       return session.conversation;
-    });
+    }, 20_000);
   }
 
 
@@ -604,25 +609,33 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
   }
 
   async function stopTerminals() {
-    await Promise.allSettled(pendingTerminals);
+    // The host waits 30s. Reserve 1.5s for the owned-PID fallback and
+    // leave 2s for the desktop flush, request and response.
+    let timer;
+    const deadline = new Promise(done => { timer = setTimeout(done, 26_500).unref(); });
+    const withinDeadline = work => Promise.race([work, deadline]);
+    // In-flight launches cannot send a new agent command once closing starts.
+    // Match all live panes while waiting for those launches, leaving agents 5s to exit.
+    const matched = Promise.allSettled([...sessions.values()].map(session => resolveSessionConversation(session)));
+    const matchLimit = new Promise(done => { setTimeout(done, 21_000).unref(); });
+    await withinDeadline(Promise.allSettled([...pendingTerminals, Promise.race([matched, matchLimit])]));
     const terminals = [...sessions.values()];
-    const captures = terminals.map((session) => resolveSessionConversation(session));
-    if (captures.some((value) => value instanceof Promise)) await Promise.race([Promise.allSettled(captures), wait(1500)]);
     const agents = terminals.filter((session) => session.active && session.agent);
     if (agents.length) {
       for (const session of agents) {
         try { session.input(agentExit[session.agent] + '\r'); } catch {}
       }
-      await wait(3000);
+      await withinDeadline(wait(3000));
       for (const session of agents) {
         if (!session.active) continue;
         for (let attempt = 0; attempt < 2; attempt++) {
           try { session.input('\x03'); } catch {}
         }
       }
-      await wait(2000);
+      await withinDeadline(wait(2000));
     }
-    await Promise.allSettled(terminals.map(({ id }) => actions['tool.terminalStop']({ id })));
+    await withinDeadline(Promise.allSettled(terminals.map(({ id }) => actions['tool.terminalStop']({ id }))));
+    clearTimeout(timer);
     await Promise.allSettled(terminals.map(async ({ identity }) => killOwnedPid(await identity)));
   }
 
