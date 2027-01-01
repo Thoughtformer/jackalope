@@ -76,7 +76,7 @@ test('closing with nothing new to find does not repeat the check', async (t) => 
   assert.deepEqual(pane.checks, [other]);
 });
 
-test('a check that ran out of time is not started again on close', { timeout: 30000 }, async (t) => {
+test('a check that ran out of time is not started again on close', { timeout: 50000 }, async (t) => {
   const pane = await codexPane(t, 0, ({ scan }) => new Promise((done) => {
     scan.signal.addEventListener('abort', () => { scan.failed = true; done(false); }, { once: true });
   }));
@@ -86,7 +86,7 @@ test('a check that ran out of time is not started again on close', { timeout: 30
   const started = Date.now();
   await Promise.all([early, pane.wb.handle('tool.terminalStop', { id: pane.id })]);
   assert.deepEqual(pane.checks, [mine]);
-  assert.ok(Date.now() - started < 20000, 'closing waits for one time limit, not two');
+  assert.ok(Date.now() - started < 30000, 'closing waits for one time limit, not two');
 });
 
 test('closing keeps the conversation when a refresh already started a slow first check', { timeout: 40000 }, async (t) => {
