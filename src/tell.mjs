@@ -45,15 +45,21 @@ export function isUnsent(screen, message, { allowPasted = true } = {}) {
   const start = lines.findLastIndex((line) => /^[›❯>](?:\s|$)/.test(line));
   if (start < 0) return false;
   const box = lines.slice(start);
-  // Codex shows a long paste only as its length, which is our message plus the tag.
-  const pasted = /^[›❯>]\s*\[Pasted Content (\d+) chars\]$/.exec(box[0]);
-  const end = pasted ? 0 : box.findIndex((line) => line.endsWith('</hc>'));
+  // Codex shows a long paste as its length, sometimes after the first lines of the text.
+  const end = box.findIndex((line) => /<\/hc>$|\[Pasted Content \d+ chars\]$/.test(line));
   if (end < 0 || MENU.test(box.slice(end + 1).join('\n'))) return false;
   // Anything typed after our message would be submitted with it.
   if (/[^\s─━╰╯╌-]/.test(box[end + 1] ?? '')) return false;
-  if (pasted) return allowPasted && pasted[1] > message.length && pasted[1] < message.length + 200;
   const squash = (text) => text.replace(/[\s│┃|]+/g, '');
   const text = squash(box.slice(0, end + 1).join(' '));
+  const pasted = /^[›❯>](?:<hcfrom=[^>]*>(.*))?\[PastedContent(\d+)chars\]$/.exec(text);
+  if (pasted) {
+    const hidden = Number(pasted[2]);
+    if (pasted[1] === undefined) return allowPasted && hidden > message.length && hidden < message.length + 200;
+    // Codex's count can be off by a character or two, so the visible part must match and the length come close.
+    const whole = `${message}</hc>`;
+    return [-2, -1, 0, 1, 2].some((off) => squash(whole.slice(0, whole.length - hidden + off)) === pasted[1]);
+  }
   return /^[›❯>]<hcfrom=/.test(text) && text.endsWith(`>${squash(message)}</hc>`);
 }
 

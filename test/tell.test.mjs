@@ -120,6 +120,15 @@ test('--wait on a busy agent does not report its current job as the answer', asy
   assert.equal(hc.calls.some(([name]) => name === 'wait'), false);
 });
 
+test('a long message shown partly as text and partly as a length is recognised exactly', () => {
+  const message = `Final check, read only. ${'x'.repeat(1832)}`;
+  const box = (head, hidden) => `› <hc from="t1 lead">${head}[Pasted Content ${hidden} chars]\n\n  model · folder`;
+  assert.equal(isUnsent(box('Final check,\n  read only. ', 1837), message), true);
+  assert.equal(isUnsent(box('Final check,\n  read only. ', 1838), message), true);
+  assert.equal(isUnsent(box('Final check,\n  read only. ', 1900), message), false);
+  assert.equal(isUnsent(box('Another note. ', 1837), message), false);
+});
+
 test('a long paste that was in the box before the send is never submitted', async () => {
   const hc = fakeHc({ states: [['idle', 4]], screen: '› [Pasted Content 2100 chars]\n\n  model · folder' });
   await tell(['codex', 'x'.repeat(2048)], hc.run);
