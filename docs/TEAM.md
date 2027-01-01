@@ -100,15 +100,13 @@ hc ls
 #    Jackalope detects it, marks the Planner as Needs you, and offers to open the tab.
 
 # 3. Delegate to the visible terminal
-hc send myproj-codex "Read .agent/tasks/<id>.md and implement it within owned_paths. Write .agent/results/<id>.md (max 15 lines, include prompts:). Do not run git write commands."
+jackalope tell myproj-codex "Read .agent/tasks/<id>.md and implement it within owned_paths. Write .agent/results/<id>.md (max 15 lines, include prompts:). Do not run git write commands."
 
-# 4. Confirm every send: immediately read the terminal to verify the agent started working
-hc read myproj-codex
-# If the note is still sitting unsent in the input box, send Enter and read again:
-hc keys myproj-codex enter
-hc read myproj-codex
-# After two attempts, STOP and tell the user.
-# If the Builder shows a trust or permission prompt, STOP and tell the user to answer it.
+#    It checks the pane, sends, and confirms the agent started. Add --wait to get the answer too.
+
+# 4. Act only on a problem it reports:
+#    not-started: STOP and tell the user. Enter was already pressed if the note was left unsent.
+#    needs-you: STOP and tell the user to answer the prompt.
 # Never approve prompts yourself and never use `hc send --force`.
 
 # 5. Wait without polling or sleeping

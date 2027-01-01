@@ -16,7 +16,7 @@ const BUILDING_KINDS = new Set(['implementation', 'fix', 'testing', 'scaffold', 
 const DEMANDING_KINDS = new Set(['security', 'architecture']);
 const LAST_LINES = 40;
 
-function hcExecutable() {
+export function hcExecutable() {
   if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
     const installed = join(process.env.LOCALAPPDATA, 'Programs', 'herdr-core', 'hc.exe');
     if (existsSync(installed)) return installed;

@@ -56,6 +56,7 @@ function usage() {
     '  jackalope gate approve <id> <stage>          Refused: approve on the Tasks screen',
     '  jackalope gate review <id> --by <agent> --standards pass|fail --spec pass|fail [--self]',
     '  jackalope model check --task <kind> [--simple] [--failed] [--agent <id>] [--current <model>] [--terminal <ref>]',
+    '  jackalope tell <terminal>[,<terminal>] "<message>" [--wait] [--timeout <s>]  Message agents and confirm they started',
     '  jackalope skills [install [pack...]]         Show or install skill packs: jackalope, mattpocock, pstack',
     '  jackalope handoff <file> [--out <path>]      Produce a secret-redacted handoff packet',
     '  jackalope guide [--json]                     Print the path to docs/GUIDE.md',
@@ -246,6 +247,12 @@ async function main() {
         ? `${s.agent}: ${Object.entries(s.packs).map(([pack, v]) => `${pack}=${v ?? 'not installed'}`).join(', ')}`
         : `${s.agent}: agent not installed`);
     }
+    return;
+  }
+
+  if (command === 'tell') {
+    const { runTell } = await import('../src/tell.mjs');
+    process.exitCode = await runTell(rest);
     return;
   }
 

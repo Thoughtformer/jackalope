@@ -1,0 +1,140 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { hcExecutable } from './model-check.mjs';
+
+const execFileAsync = promisify(execFile);
+const START_MS = 15000;
+const POLL_MS = 200;
+const UNSENT_MS = 1000;
+// hc holds a message for up to a minute while a person is typing in that pane.
+const SEND_MS = 90000;
+const MENU = /press enter to|enter (?:to )?(?:select|confirm)|esc (?:to )?(?:back|cancel|go back)|\(y\/n\)/i;
+const USAGE = 'Usage: jackalope tell <terminal>[,<terminal>...] "<message>" [--wait] [--timeout <seconds>]';
+
+async function defaultRunHc(argv, timeout = 6000) {
+  const { stdout } = await execFileAsync(hcExecutable(), argv, {
+    timeout, maxBuffer: 4_000_000, windowsHide: true, encoding: 'utf8',
+  });
+  return stdout;
+}
+
+function parseArgs(argv) {
+  const options = { wait: false, timeout: 100 };
+  const words = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--wait') options.wait = true;
+    else if (argv[i] === '--timeout') options.timeout = Number(argv[i += 1]);
+    else words.push(argv[i]);
+  }
+  const targets = [...new Set((words[0] ?? '').split(',').map((name) => name.trim()).filter(Boolean))];
+  const message = words[1]?.trim();
+  if (words.length !== 2 || !targets.length || !message || !(options.timeout > 0)) return null;
+  return { ...options, targets, message };
+}
+
+function lastLines(text, count) {
+  return String(text).trimEnd().split(/\r?\n/).slice(-count).join('\n');
+}
+
+/** True when our own message is still in the agent's input box: the last prompt on screen holds it. */
+export function isUnsent(screen, message) {
+  const lines = String(screen).split(/\r?\n/).map((line) => line.replace(/^[\s│┃|]+/, ''));
+  const start = lines.findLastIndex((line) => /^[›❯>](?:\s|$)/.test(line));
+  if (start < 0 || MENU.test(lines.slice(start).join('\n').replace(/<hc [\s\S]*<\/hc>/, ''))) return false;
+  const squash = (text) => text.replace(/[\s│┃|]+/g, '');
+  const box = squash(lines.slice(start).join(' '));
+  return box.includes(squash(message).slice(-60)) || /^[›❯>]\[Pasted(?:text|Content)/i.test(box);
+}
+
+async function tellOne(target, { message, wait, timeout }, { runHc, sleep, now }) {
+  const look = async () => JSON.parse(await runHc(['get', target, '--json']));
+  const screen = async (count) => lastLines(await readScreen(runHc, target), count);
+  const needsYou = async () => ({ result: 'needs-you', detail: 'It is waiting for an answer from the user. Do not answer it yourself.', screen: await screen(15) });
+
+  let before;
+  try {
+    before = await look();
+  } catch (error) {
+    if (!/not_found|no terminal/i.test(`${error?.stdout ?? ''}${error?.stderr ?? ''}${error?.message ?? ''}`)) throw error;
+    return { result: 'missing', detail: `NEEDS PANE: ${target}` };
+  }
+  const state = before.status?.state;
+  if (before.state !== 'live' || !state) return { result: 'not-sent', detail: 'No agent is running in this pane.' };
+  if (state === 'blocked') return { ...(await needsYou()), sent: false };
+  const shown = await screen(15);
+  const footer = shown.split('\n').filter((line) => line.trim()).slice(-3).join('\n');
+  if (state !== 'working' && MENU.test(footer)) {
+    return { result: 'needs-you', sent: false, detail: 'A menu or question is open in this pane. Ask the user to close it.', screen: shown };
+  }
+
+  // Watch while hc sends: some agents swallow the Enter that follows a paste, and the text just sits there.
+  let deadline = Infinity;
+  let failure;
+  runHc(['send', target, message, '--json'], SEND_MS).then(() => { deadline = now() + START_MS; }, (error) => { failure = error; });
+
+  let started = state === 'working' ? 'queued' : '';
+  let unsentSince = 0;
+  let pressed = false;
+  while (!started || deadline === Infinity) {
+    if (failure) throw failure;
+    const seen = await look();
+    if (seen.status?.state === 'blocked') return { ...(await needsYou()), sent: true };
+    if (seen.status?.state === 'working' || seen.turn > before.turn) started ||= 'started';
+    else if (now() >= deadline) {
+      return { result: 'not-started', sent: true, detail: 'Sent, but it has not started. Tell the user; do not send it twice.', screen: await screen(15) };
+    } else if (!pressed && isUnsent(await readScreen(runHc, target), message)) {
+      unsentSince ||= now();
+      if (now() - unsentSince >= UNSENT_MS && ['idle', 'done'].includes((await look()).status?.state)) {
+        pressed = true;
+        await runHc(['keys', target, 'enter', '--json']);
+      }
+    } else unsentSince = 0;
+    await sleep(POLL_MS);
+  }
+  if (!wait) return { result: started, sent: true };
+
+  const ended = JSON.parse(await runHc(['wait', target, '--timeout', String(timeout), '--json'], timeout * 1000 + 10000));
+  if (ended.status === 'blocked') return { ...(await needsYou()), sent: true };
+  if (ended.reason === 'timeout') return { result: 'still-working', sent: true, detail: `Still working after ${timeout} s. Wait again with: hc wait ${target}` };
+  return { result: 'finished', sent: true, screen: await screen(40) };
+}
+
+async function readScreen(runHc, target) {
+  const raw = await runHc(['read', target, '--json']);
+  try {
+    const parsed = JSON.parse(raw);
+    return typeof parsed === 'string' ? parsed : parsed.text ?? parsed.screen ?? raw;
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Hand a message to one or more agents in a single step: check the pane, send,
+ * and confirm the agent started. Presses Enter once if the message is still unsent
+ * in the input box; never answers a prompt or a menu.
+ * @returns {Promise<number>} 0 when every agent has the message and started
+ */
+export async function runTell(argv, {
+  write = (text) => process.stdout.write(text),
+  runHc = defaultRunHc,
+  sleep = (ms) => new Promise((done) => { setTimeout(done, ms); }),
+  now = Date.now,
+} = {}) {
+  const options = parseArgs(argv);
+  if (!options) {
+    write(`${USAGE}\n`);
+    return 1;
+  }
+  const results = await Promise.all(options.targets.map(async (target) => {
+    try {
+      return { target, ...(await tellOne(target, options, { runHc, sleep, now })) };
+    } catch (error) {
+      return { target, result: 'error', detail: `${lastLines(error?.message ?? error, 1)} The message may have been sent; check with: hc read ${target}` };
+    }
+  }));
+  for (const { target, result, detail, screen } of results) {
+    write(`${target}: ${result}${detail ? `. ${detail}` : ''}\n${screen ? `${screen}\n` : ''}`);
+  }
+  return results.every(({ result }) => ['started', 'queued', 'finished', 'still-working'].includes(result)) ? 0 : 1;
+}
