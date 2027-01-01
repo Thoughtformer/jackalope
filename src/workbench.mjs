@@ -393,6 +393,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     const key = candidates.map((record) => record.id).join();
     if (!key || ((!last || checked) && session.ownerMiss?.key === key && Date.now() - session.ownerMiss.at < 5000)) return null;
     const { agent, captureTracker } = session;
+    // The first PowerShell start after a reboot can take many seconds, and closing gets no second chance.
     return scanSession(session, async (scan) => {
       const owned = await Promise.all(candidates.map((record) => checkSessionProcess({ shellPid, conversationId: record.id, scan })));
       if (scan.failed || scan.signal.aborted || !session.active || session.agent !== agent || session.captureTracker !== captureTracker) return null;
@@ -409,7 +410,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
       session.captureTracker = null;
       persistConversationsToSavedLayout([session]);
       return session.conversation;
-    });
+    }, last ? 20_000 : undefined);
   }
 
 

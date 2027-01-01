@@ -152,10 +152,10 @@ export function ownershipScan(signal = AbortSignal.timeout(15000)) {
   return { signal, parents: () => table ??= listProcessParents(signal) };
 }
 
-export function scanSession(session, run) {
+export function scanSession(session, run, limit = 15000) {
   if (session.scan) return session.scan.result;
   const controller = new AbortController();
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(limit)]);
   const scan = ownershipScan(signal);
   const result = run(scan).finally(() => { session.scan = null; });
   session.scan = { controller, signal, result };

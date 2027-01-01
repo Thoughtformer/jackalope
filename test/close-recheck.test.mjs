@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import test from 'node:test';
-import { createWorkbench } from '../src/workbench.mjs';
+import { createWorkbench, verifyCodexLockOwner } from '../src/workbench.mjs';
 import { removeTemp } from './remove-temp.mjs';
 
 const rangeId = '11111111-1111-4111-8111-111111111111';
@@ -89,6 +89,12 @@ test('a check that ran out of time is not started again on close', { timeout: 30
   assert.ok(Date.now() - started < 20000, 'closing waits for one time limit, not two');
 });
 
+test('closing allows a slow first check more time than an ordinary refresh', { timeout: 40000 }, async (t) => {
+  const pane = await codexPane(t, 0, async () => { await wait(17000); return true; });
+  pane.record(mine);
+  assert.equal((await pane.wb.handle('tool.terminalStop', { id: pane.id })).conversation?.id, mine);
+});
+
 test('closing a pane keeps its conversation while another new pane is open in the folder', async (t) => {
   const holder = new Map([[other, 81001], [mine, 81000]]);
   const pane = await codexPane(t, 0, async ({ conversationId, shellPid }) => holder.get(conversationId) === shellPid);
@@ -140,6 +146,8 @@ test('closing the app keeps every new conversation in one folder, with real Wind
   for (const { conversation } of panes) {
     writeFileSync(join(records, `rollout-${conversation}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id: conversation, session_id: conversation, cwd: root, timestamp: new Date().toISOString(), originator: 'codex-tui', source: 'vscode' } }) + '\n');
   }
+  // A fresh machine's first PowerShell start is slow. This test is about several panes, so that start is done first.
+  await verifyCodexLockOwner({ shellPid: process.pid, lockPath: panes[0].lock, scan: { signal: AbortSignal.timeout(30000) } });
   await wb.handle('app.shutdown');
   const tabs = JSON.parse(readFileSync(join(stateDirectory, 'layout.json'), 'utf8')).ranges[0].layout.tabs;
   assert.deepEqual(tabs.map((tab) => tab.conversation?.id), panes.map(({ conversation }) => conversation));
