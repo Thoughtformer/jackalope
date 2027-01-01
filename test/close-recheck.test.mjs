@@ -13,18 +13,19 @@ const other = '01a2b99f-1a80-7350-b884-444444444444';
 const mine = '01a2b99f-1a80-7350-b884-555555555555';
 
 /** A Codex pane whose ownership check answers from `owned`, after `delay` ms. */
-async function codexPane(t, delay) {
+async function codexPane(t, delay, check) {
   const dir = mkdtempSync(join(tmpdir(), 'jk-close-recheck-'));
   const [root, stateDirectory, homeDir] = ['project', 'state', 'home'].map((name) => join(dir, name));
   for (const path of [root, stateDirectory, homeDir]) mkdirSync(path);
   const owned = new Set(), checks = [];
+  let pid = 81000;
   const wb = createWorkbench({
     root, stateDirectory, homeDir,
     startTerminal: async ({ log }) => {
-      const session = { transport: 'herdr', format: 'ansi', active: true, shellPid: 81000, identity: Promise.resolve(null), log, name: 'codex', labels: { jk_agent: 'codex' }, input() {}, resize() {}, async stop() { session.active = false; } };
+      const session = { transport: 'herdr', format: 'ansi', active: true, shellPid: pid++, identity: Promise.resolve(null), log, name: 'codex', labels: { jk_agent: 'codex' }, input() {}, resize() {}, async stop() { session.active = false; } };
       return session;
     },
-    verifySessionProcess: async ({ conversationId }) => { checks.push(conversationId); await wait(delay); return owned.has(conversationId); },
+    verifySessionProcess: async ({ conversationId, shellPid, scan }) => { checks.push(conversationId); if (check) return check({ conversationId, shellPid, scan }); await wait(delay); return owned.has(conversationId); },
   });
   t.after(async () => { await wb.close(); await removeTemp(dir); });
   await wb.handle('tool.rangeSave', { id: rangeId, name: 'project', root });
@@ -72,4 +73,36 @@ test('closing with nothing new to find does not repeat the check', async (t) => 
   await wait(50);
   await Promise.all([early, pane.wb.handle('tool.terminalStop', { id: pane.id })]);
   assert.deepEqual(pane.checks, [other]);
+});
+
+test('a check that ran out of time is not started again on close', { timeout: 30000 }, async (t) => {
+  const pane = await codexPane(t, 0, ({ scan }) => new Promise((done) => {
+    scan.signal.addEventListener('abort', () => { scan.failed = true; done(false); }, { once: true });
+  }));
+  pane.record(mine);
+  const early = pane.wb.handle('tool.terminalRead', { id: pane.id });
+  await wait(50);
+  const started = Date.now();
+  await Promise.all([early, pane.wb.handle('tool.terminalStop', { id: pane.id })]);
+  assert.deepEqual(pane.checks, [mine]);
+  assert.ok(Date.now() - started < 20000, 'closing waits for one time limit, not two');
+});
+
+test('closing a pane keeps its conversation while another new pane is open in the folder', async (t) => {
+  const holder = new Map([[other, 81001], [mine, 81000]]);
+  const pane = await codexPane(t, 0, async ({ conversationId, shellPid }) => holder.get(conversationId) === shellPid);
+  const second = await pane.wb.handle('tool.terminalStart', { rangeId, agent: 'codex', paneId: '33333333-3333-4333-8333-333333333333' });
+  pane.record(mine);
+  pane.record(other);
+  assert.equal((await pane.wb.handle('tool.terminalStop', { id: pane.id })).conversation?.id, mine);
+  assert.equal((await pane.wb.handle('tool.terminalStop', { id: second.id })).conversation?.id, other);
+});
+
+test('closing a pane keeps its conversation when a new pane opens during the check', async (t) => {
+  const pane = await codexPane(t, 0, async ({ conversationId, shellPid }) => { await wait(300); return conversationId === mine && shellPid === 81000; });
+  pane.record(mine);
+  const stop = pane.wb.handle('tool.terminalStop', { id: pane.id });
+  await wait(50);
+  await pane.wb.handle('tool.terminalStart', { rangeId, agent: 'codex', paneId: '33333333-3333-4333-8333-333333333333' });
+  assert.equal((await stop).conversation?.id, mine);
 });

@@ -125,7 +125,7 @@ export function scanSession(session, run) {
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
   const scan = ownershipScan(signal);
   const result = run(scan).finally(() => { session.scan = null; });
-  session.scan = { controller, result };
+  session.scan = { controller, signal, result };
   return result;
 }
 

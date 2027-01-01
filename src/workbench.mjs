@@ -363,15 +363,16 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
     // Closing is the last chance to match, so an earlier miss or a scan that began too soon is not the final word.
     const last = closing || session.stopping;
     if (session.scan) {
-      const { controller, result } = session.scan;
+      const { signal, result } = session.scan;
       return !last ? result : result.then((found) =>
-        found ?? (controller.signal.aborted || !session.active ? null : resolveSessionConversation(session, { checked: true })));
+        found ?? (signal.aborted || !session.active ? null : resolveSessionConversation(session, { checked: true })));
     }
     const unresolvedPeers = [...sessions.values()].filter((other) =>
       other.active && !other.conversation && other.captureTracker
       && other.agent === session.agent && sameWorkspaceFolder(other.projectRoot, session.projectRoot),
     );
-    if (unresolvedPeers.length !== 1 || unresolvedPeers[0].id !== session.id) return null;
+    // On closing, the owner check alone decides, so another new pane in the folder does not cost this one its conversation.
+    if (!last && (unresolvedPeers.length !== 1 || unresolvedPeers[0].id !== session.id)) return null;
     if (session.captureTracker.strategy !== 'codex-jsonl') return null;
     const shellPid = session.shellPid;
     if (!Number.isSafeInteger(shellPid) || shellPid <= 0) return null;
@@ -404,7 +405,7 @@ export function createWorkbench({ root, stateDirectory, appRoot, cliNodePath, cl
         session.ownerMiss = { key, at: Date.now() };
         return null;
       }
-      if ([...sessions.values()].some((other) => other !== session && other.active && !other.conversation && other.captureTracker
+      if (!closing && !session.stopping && [...sessions.values()].some((other) => other !== session && other.active && !other.conversation && other.captureTracker
         && other.agent === agent && sameWorkspaceFolder(other.projectRoot, session.projectRoot))) return null;
       if (!tryClaimConversation(fresh[0].id)) return null;
       session.conversation = { agentId: agent, id: fresh[0].id, approvalMode: session.approvalMode ?? 'ask' };
