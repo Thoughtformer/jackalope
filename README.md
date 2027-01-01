@@ -20,12 +20,13 @@
 
 **[Download](https://github.com/Thoughtformer/jackalope/releases/latest) · [Install, update or reinstall](docs/INSTALL.md)**
 
-## What's new in 0.7.0
+## What's new in 0.7
 
 - **One-screen setup.** Jackalope finds your agents, suggests a team in one sentence, and **Start working** does the rest.
 - **The right model for each job.** Even with one subscription, the lead, builder and researcher can each run on a different model in their own pane. With more subscriptions, the jobs are spread over them.
 - **Your team keeps up.** When an agent signs in or stops being available, Jackalope suggests a new team. Nothing changes until you accept.
 - **Smoother.** Summary no longer freezes typing in other terminals, and groups with many tabs refresh more smoothly.
+- **Conversations are kept (0.7.1).** Closing a pane soon after starting Codex no longer loses the chat. Press Ctrl+Z, then **Resume**.
 
 Everything else, release by release, is in the [changelog](CHANGELOG.md).
 
@@ -48,7 +49,7 @@ A **Range** is a project folder with its own layout. A **Dogie** is a running ag
 
 Node.js and PowerShell 7 are inside the ZIP.
 
-1. Download `jackalope-v0.7.0-win-x64.zip` from the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest).
+1. Download `jackalope-v0.7.1-win-x64.zip` from the [latest release](https://github.com/Thoughtformer/jackalope/releases/latest).
 2. Extract it to a folder you will keep.
 3. Double-click `Jackalope.Desktop.exe`. The build is unsigned, so Windows may ask for **More info**, then **Run anyway**.
 4. Setup suggests a team. Click **Start working**.
