@@ -36,14 +36,23 @@ function lastLines(text, count) {
   return String(text).trimEnd().split(/\r?\n/).slice(-count).join('\n');
 }
 
-/** True when our own message is still in the agent's input box: the last prompt on screen holds it. */
+/**
+ * True when the last input box on screen holds our message and nothing else. hc wraps
+ * each message in an <hc> tag, so a person's draft before, after or instead of it never matches.
+ */
 export function isUnsent(screen, message) {
-  const lines = String(screen).split(/\r?\n/).map((line) => line.replace(/^[\s│┃|]+/, ''));
+  const lines = String(screen).split(/\r?\n/).map((line) => line.replace(/^[\s│┃|]+|[\s│┃|]+$/g, ''));
   const start = lines.findLastIndex((line) => /^[›❯>](?:\s|$)/.test(line));
-  if (start < 0 || MENU.test(lines.slice(start).join('\n').replace(/<hc [\s\S]*<\/hc>/, ''))) return false;
+  if (start < 0) return false;
+  const box = lines.slice(start);
+  // Codex shows a long paste only as its length, which is our message plus the tag.
+  const pasted = /^[›❯>]\s*\[Pasted Content (\d+) chars\]$/.exec(box[0]);
+  const end = pasted ? 0 : box.findIndex((line) => line.endsWith('</hc>'));
+  if (end < 0 || MENU.test(box.slice(end + 1).join('\n'))) return false;
+  if (pasted) return pasted[1] > message.length && pasted[1] < message.length + 200;
   const squash = (text) => text.replace(/[\s│┃|]+/g, '');
-  const box = squash(lines.slice(start).join(' '));
-  return box.includes(squash(message).slice(-60)) || /^[›❯>]\[Pasted(?:text|Content)/i.test(box);
+  const text = squash(box.slice(0, end + 1).join(' '));
+  return /^[›❯>]<hcfrom=/.test(text) && text.endsWith(`>${squash(message)}</hc>`);
 }
 
 async function tellOne(target, { message, wait, timeout }, { runHc, sleep, now }) {
@@ -76,21 +85,25 @@ async function tellOne(target, { message, wait, timeout }, { runHc, sleep, now }
   let unsentSince = 0;
   let pressed = false;
   while (!started || deadline === Infinity) {
-    if (failure) throw failure;
     const seen = await look();
-    if (seen.status?.state === 'blocked') return { ...(await needsYou()), sent: true };
+    const blocked = seen.status?.state === 'blocked';
+    if (failure && blocked) return { ...(await needsYou()), detail: 'It is waiting for an answer from the user, so the message was not delivered. Do not answer it yourself.', sent: false };
+    if (failure) throw failure;
+    if (blocked && deadline < Infinity) return { ...(await needsYou()), sent: true };
     if (seen.status?.state === 'working' || seen.turn > before.turn) started ||= 'started';
-    else if (now() >= deadline) {
+    else if (blocked) { /* let the send settle first */ } else if (now() >= deadline) {
       return { result: 'not-started', sent: true, detail: 'Sent, but it has not started. Tell the user; do not send it twice.', screen: await screen(15) };
     } else if (!pressed && isUnsent(await readScreen(runHc, target), message)) {
       unsentSince ||= now();
-      if (now() - unsentSince >= UNSENT_MS && ['idle', 'done'].includes((await look()).status?.state)) {
+      if (now() - unsentSince >= UNSENT_MS && ['idle', 'done'].includes((await look()).status?.state)
+        && isUnsent(await readScreen(runHc, target), message)) {
         pressed = true;
         await runHc(['keys', target, 'enter', '--json']);
       }
     } else unsentSince = 0;
     await sleep(POLL_MS);
   }
+  if (started === 'queued') return { result: started, sent: true, detail: 'It was already working, so this waits its turn.' };
   if (!wait) return { result: started, sent: true };
 
   const ended = JSON.parse(await runHc(['wait', target, '--timeout', String(timeout), '--json'], timeout * 1000 + 10000));

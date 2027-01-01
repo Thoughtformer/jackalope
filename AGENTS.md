@@ -74,10 +74,10 @@ Do not loop or retry beyond this.
 - Visible terminals (`hc`): Every agent works in its own visible terminal in the project folder; NEVER start hidden background sessions with `hc run --bg`.
   1. Find the target agent's terminal with `hc ls` (by name `<project>-<agent>` or matching cwd + agent).
   2. If the target terminal does not exist, print one line `NEEDS PANE: <agent>` and STOP (Jackalope will prompt the user to open it).
-  3. Delegate in one step with the Tell command in `.agent/muster.md` (`jackalope tell <target> "<message>"`). It checks the pane, sends, and confirms the agent started, so do not read the pane before or after it. Several agents: `<target>,<target>`. Add `--wait` only when you have nothing else to do until the answer.
+  3. Delegate in one step with the Tell command in `.agent/muster.md` (`jackalope tell <target> "<message>"`). It checks the pane, sends, and confirms the agent started, so sending needs no extra `hc read`. Several agents: `<target>,<target>`. Add `--wait` only when you have nothing else to do until the answer.
   4. `not-started`: STOP and tell the user, with the screen it printed. It has already pressed Enter for you if your text was left unsent. Never send the message twice.
   5. `needs-you`: STOP and tell the user to answer it — never approve prompts yourself and never use `hc send --force`.
-  6. Wait for completion with `hc wait <target>` (never sleep-poll). Without the Tell command, use `hc send`, then `hc read`; if your text is still in the input box, press Enter once with `hc keys <target> enter`.
+  6. Unless `--wait` already gave you the answer, wait with `hc wait <target>` (never sleep-poll). Without the Tell command, use `hc send`, then `hc read`; if your text is still in the input box, press Enter once with `hc keys <target> enter`.
 - What stays local: `.agent/` (task and result notes) and `.jackalope/` (settings and the activity record) are scratch and local by design and are excluded from git; the work itself is committed by the Planner.
 - Usage first: check an agent's remaining usage (Usage view) before giving it work.
 - Communication: Reply to the user tersely. When writing a task or prompt for another agent, write it in full clear sentences.

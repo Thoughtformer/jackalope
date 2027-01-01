@@ -93,13 +93,31 @@ test('presses Enter once when the agent left the message unsent', async () => {
 
 test('only our own text in the last input box counts as unsent', () => {
   assert.equal(isUnsent(UNSENT, 'build it'), true);
-  assert.equal(isUnsent('│ > <hc from="t1">build it</hc> │', 'build it'), true);
-  assert.equal(isUnsent('› [Pasted Content 2048 chars]', 'x'.repeat(2048)), true);
+  assert.equal(isUnsent('│ > <hc from="t1 lead">build it</hc> │', 'build it'), true);
+  assert.equal(isUnsent('› [Pasted Content 2100 chars]', 'x'.repeat(2048)), true);
   assert.equal(isUnsent(`${UNSENT}\n\n› Ask anything`, 'build it'), false);
-  assert.equal(isUnsent('› a draft the user is typing', 'build it'), false);
+  for (const draft of ['a draft', 'please build it', 'mine <hc from="t1">build it</hc>', '<hc from="t1">build it</hc> and more', '<hc from="t1">do not build it</hc>', '[Pasted Content 9000 chars]', '[Pasted text #1 +9 lines]']) {
+    assert.equal(isUnsent(`› ${draft}\n\n  model · folder`, 'build it'), false, draft);
+  }
   assert.equal(isUnsent('› 1. Yes, proceed (y)\n  2. No\n  Press enter to confirm or esc to cancel', 'build it'), false);
   assert.equal(isUnsent(`${UNSENT}\n› 1. Yes\n  Press enter to confirm`, 'build it'), false);
   assert.equal(isUnsent(`${UNSENT}\n  Would you like to run this?\n  Press enter to confirm`, 'build it'), false);
+});
+
+test('a prompt that stops the send is reported as not delivered', async () => {
+  const hc = fakeHc({ states: [['idle', 4], ['blocked', 4]] });
+  const { output } = await tell(['codex', 'hi'], async (argv) => {
+    if (argv[0] === 'send') throw new Error('blocked');
+    return hc.run(argv);
+  });
+  assert.match(output, /needs-you.*not delivered/);
+});
+
+test('--wait on a busy agent does not report its current job as the answer', async () => {
+  const hc = fakeHc({ states: [['working', 1]] });
+  const { output } = await tell(['codex', 'hi', '--wait'], hc.run);
+  assert.match(output, /codex: queued/);
+  assert.equal(hc.calls.some(([name]) => name === 'wait'), false);
 });
 
 test('a send that fails is reported', async () => {
