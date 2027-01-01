@@ -96,7 +96,7 @@ test('only our own text in the last input box counts as unsent', () => {
   assert.equal(isUnsent('│ > <hc from="t1 lead">build it</hc> │', 'build it'), true);
   assert.equal(isUnsent('› [Pasted Content 2100 chars]', 'x'.repeat(2048)), true);
   assert.equal(isUnsent(`${UNSENT}\n\n› Ask anything`, 'build it'), false);
-  for (const draft of ['a draft', 'please build it', 'mine <hc from="t1">build it</hc>', '<hc from="t1">build it</hc> and more', '<hc from="t1">do not build it</hc>', '[Pasted Content 9000 chars]', '[Pasted text #1 +9 lines]']) {
+  for (const draft of ['a draft', 'please build it', 'mine <hc from="t1">build it</hc>', '<hc from="t1">build it</hc> and more', '<hc from="t1">do not build it</hc>', '[Pasted Content 9000 chars]', '[Pasted text #1 +9 lines]', '<hc from="t1">build it</hc>\n  and more']) {
     assert.equal(isUnsent(`› ${draft}\n\n  model · folder`, 'build it'), false, draft);
   }
   assert.equal(isUnsent('› 1. Yes, proceed (y)\n  2. No\n  Press enter to confirm or esc to cancel', 'build it'), false);
@@ -118,6 +118,12 @@ test('--wait on a busy agent does not report its current job as the answer', asy
   const { output } = await tell(['codex', 'hi', '--wait'], hc.run);
   assert.match(output, /codex: queued/);
   assert.equal(hc.calls.some(([name]) => name === 'wait'), false);
+});
+
+test('a long paste that was in the box before the send is never submitted', async () => {
+  const hc = fakeHc({ states: [['idle', 4]], screen: '› [Pasted Content 2100 chars]\n\n  model · folder' });
+  await tell(['codex', 'x'.repeat(2048)], hc.run);
+  assert.equal(hc.calls.some(([name]) => name === 'keys'), false);
 });
 
 test('a send that fails is reported', async () => {

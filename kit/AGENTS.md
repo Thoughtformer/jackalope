@@ -48,7 +48,7 @@ Do not loop or retry beyond this.
   3. Delegate in one step with the Tell command in `.agent/muster.md` (`jackalope tell <target> "<message>"`). It checks the pane, sends, and confirms the agent started, so sending needs no extra `hc read`. Several agents: `<target>,<target>`. Add `--wait` only when you have nothing else to do until the answer.
   4. `not-started`: STOP and tell the user, with the screen it printed. It has already pressed Enter for you if your text was left unsent. Never send the message twice.
   5. `needs-you`: STOP and tell the user to answer it — never approve prompts yourself and never use `hc send --force`.
-  6. Unless `--wait` already gave you the answer, wait with `hc wait <target>` (never sleep-poll). Without the Tell command, use `hc send`, then `hc read`; if your text is still in the input box, press Enter once with `hc keys <target> enter`.
+  6. Unless `--wait` already gave you the answer, wait with `hc wait <target>` (never sleep-poll). Without the Tell command, use `hc send`, then `hc read`; if your text is still in the input box, press Enter with `hc keys <target> enter` and read again; after two attempts, STOP and tell the user.
 - What stays local: `.agent/` (task and result notes) and `.jackalope/` (settings and the activity record) are scratch and local by design and are excluded from git; the work itself is committed by the Planner.
 - Communication: Reply to the user tersely. When writing a task or prompt for another agent, write it in full clear sentences.
 <!-- /mux:managed -->

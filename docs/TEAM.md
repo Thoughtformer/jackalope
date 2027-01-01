@@ -106,6 +106,8 @@ jackalope tell myproj-codex "Read .agent/tasks/<id>.md and implement it within o
 
 # 4. Act only on a problem it reports:
 #    not-started: STOP and tell the user. Enter was already pressed if the note was left unsent.
+#      Without jackalope tell: hc send, hc read myproj-codex, and if the note is still in the input box,
+#      hc keys myproj-codex enter and read again. After two attempts, STOP and tell the user.
 #    needs-you: STOP and tell the user to answer the prompt.
 # Never approve prompts yourself and never use `hc send --force`.
 
