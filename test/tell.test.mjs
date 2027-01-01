@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { isUnsent, runTell } from '../src/tell.mjs';
 
 /** A pretend hc: `states` are what each look at the pane returns, the last one repeating. */
-function fakeHc({ states, screen = '› Ask anything', ended = { reason: 'status', status: 'idle' } }) {
+function fakeHc({ states, screen = '› Ask anything', before = '› Ask anything\n\n  model · folder', ended = { reason: 'status', status: 'idle' } }) {
   const calls = [];
   let looks = 0;
   return {
@@ -16,7 +16,7 @@ function fakeHc({ states, screen = '› Ask anything', ended = { reason: 'status
         looks += 1;
         return JSON.stringify({ state: 'live', status: state && { state }, turn });
       }
-      if (argv[0] === 'read') return JSON.stringify({ text: screen });
+      if (argv[0] === 'read') return JSON.stringify({ text: calls.some(([name]) => name === 'send') ? screen : before });
       if (argv[0] === 'wait') return JSON.stringify(ended);
       return '{}';
     },
@@ -48,7 +48,7 @@ test('a turn that ends between two looks still counts as started', async () => {
 test('sends nothing to a pane with an open prompt, an open menu or no agent', async () => {
   for (const [setup, expected] of [
     [{ states: [['blocked', 1]] }, /needs-you/],
-    [{ states: [['idle', 1]], screen: '› 1. Astra\n  2. Sol\n  enter select · esc back' }, /needs-you/],
+    [{ states: [['idle', 1]], before: '› 1. Astra\n  2. Sol\n  enter select · esc back' }, /needs-you/],
     [{ states: [[null, 0]] }, /not-sent/],
   ]) {
     const hc = fakeHc(setup);
@@ -60,7 +60,7 @@ test('sends nothing to a pane with an open prompt, an open menu or no agent', as
 });
 
 test('an answer that mentions a key is not mistaken for a menu', async () => {
-  const hc = fakeHc({ states: [['idle', 1], ['working', 1]], screen: 'Press enter to continue the installer.\n\n› Ask anything\n  model · folder\n  ? for shortcuts' });
+  const hc = fakeHc({ states: [['idle', 1], ['working', 1]], before: 'Press enter to continue the installer.\n\n› Ask anything\n  model · folder\n  ? for shortcuts' });
   assert.match((await tell(['codex', 'hi'], hc.run)).output, /codex: started/);
 });
 
@@ -130,8 +130,25 @@ test('a long message shown partly as text and partly as a length is recognised e
   assert.equal(isUnsent(box('Another note. ', 1837), message), false);
 });
 
+test('a message taller than the input box is recognised by its end', () => {
+  const message = Array.from({ length: 120 }, (_, i) => `step ${i};`).join(' ');
+  assert.equal(isUnsent(`› ${message.slice(-600)}</hc>`, message), true);
+  assert.equal(isUnsent(`› ${message.slice(-600)}</hc>`, `${message} more`), false);
+  assert.equal(isUnsent(`› ${message.slice(-50)}</hc>`, message), false);
+});
+
+test('sends nothing on top of a message that is still waiting, but does after an answer', async () => {
+  const stuck = fakeHc({ states: [['idle', 4]], before: UNSENT });
+  assert.match((await tell(['codex', 'next'], stuck.run)).output, /not-sent\. An earlier message/);
+  assert.equal(stuck.sent(), 0);
+  const stacked = fakeHc({ states: [['idle', 4]], before: `${UNSENT}\n  <hc from="t1">a\n  b\n  c\n  d</hc>` });
+  assert.match((await tell(['codex', 'next'], stacked.run)).output, /not-sent/);
+  const answered = fakeHc({ states: [['idle', 4], ['working', 4]], before: `${UNSENT}\n\n• one\n  two\n  three` });
+  assert.match((await tell(['codex', 'next'], answered.run)).output, /codex: started/);
+});
+
 test('a long paste that was in the box before the send is never submitted', async () => {
-  const hc = fakeHc({ states: [['idle', 4]], screen: '› [Pasted Content 2100 chars]\n\n  model · folder' });
+  const hc = fakeHc({ states: [['idle', 4]], before: '› [Pasted Content 2100 chars]\n\n  model · folder', screen: '› [Pasted Content 2100 chars]\n\n  model · folder' });
   await tell(['codex', 'x'.repeat(2048)], hc.run);
   assert.equal(hc.calls.some(([name]) => name === 'keys'), false);
 });

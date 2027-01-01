@@ -72,6 +72,9 @@ export function isUnsent(screen, message, before = null) {
     const whole = `${message}</hc>`;
     return [-2, -1, 0, 1, 2].some((off) => squash(whole.slice(0, whole.length - hidden + off)) === pasted[1]);
   }
+  // A message taller than the box is scrolled: only its end shows.
+  const shown = box.text.slice(1);
+  if (shown.length >= 200 && squash(`${message}</hc>`).endsWith(shown)) return true;
   return /^[›❯>]<hcfrom=/.test(box.text) && box.text.endsWith(`>${squash(message)}</hc>`);
 }
 
@@ -90,10 +93,15 @@ async function tellOne(target, { message, wait, timeout }, { runHc, sleep, now }
   const state = before.status?.state;
   if (before.state !== 'live' || !state) return { result: 'not-sent', detail: 'No agent is running in this pane.' };
   if (state === 'blocked') return { ...(await needsYou()), sent: false };
-  const shown = await screen(15);
+  const shown = await readScreen(runHc, target);
   const footer = shown.split('\n').filter((line) => line.trim()).slice(-3).join('\n');
   if (state !== 'working' && MENU.test(footer)) {
-    return { result: 'needs-you', sent: false, detail: 'A menu or question is open in this pane. Ask the user to close it.', screen: shown };
+    return { result: 'needs-you', sent: false, detail: 'A menu or question is open in this pane. Ask the user to close it.', screen: lastLines(shown, 15) };
+  }
+  // An answer below the last message means it was read; nothing but the footer means it is still waiting.
+  const waiting = inputBox(shown);
+  if (state !== 'working' && waiting?.text && (waiting.below.length <= 3 || waiting.below.some((line) => line.includes('<hc from=')))) {
+    return { result: 'not-sent', sent: false, detail: 'An earlier message is still unsent in its input box. Ask the user to send or clear it.', screen: lastLines(shown, 15) };
   }
 
   // Watch while hc sends: some agents swallow the Enter that follows a paste, and the text just sits there.
