@@ -4,6 +4,8 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+- Click a file name or web address in any terminal to open it. Right-click a file for **Open file** and **Show in Explorer**. Files that could run a program are shown in their folder instead of opened.
+- Files that Muse sends are downloaded to Downloads\\muse and opened. Files that Dot sends open when there is a copy on this PC; otherwise Jackalope says so and offers to open the ChatGPT app, because Codex cannot download them itself. Before, right-clicking one gave "was not found in this Range".
 - Agents hand work to each other faster: one `jackalope tell` step sends the message and confirms the other agent started, instead of three or more. If the other agent leaves the message unsent in its input box, as Codex often does, Jackalope presses Enter within about a second. It does not press Enter if you have typed something there. Long messages are passed as a small file so they always arrive whole. It can message several agents at once, and it stops and tells you when one is waiting for your answer. Muster your team again to give open projects the new instructions.
 
 ## [0.7.1] - 2026-12-31

@@ -11,7 +11,7 @@ export function fileCategory(name, isDirectory) {
   const ext = base.includes('.') ? base.slice(base.lastIndexOf('.')) : '';
   if (['.js','.mjs','.cjs','.ts','.tsx','.jsx','.py','.ps1','.sh','.bash','.bat','.cmd','.cs','.go','.rs','.java','.c','.h','.cpp','.hpp','.rb','.php','.html','.htm','.css','.scss','.sql'].includes(ext)) return 'code';
   if (['.json','.jsonc','.yaml','.yml','.toml','.ini','.env','.xml','.lock','.npmrc','.editorconfig'].includes(ext) || base.startsWith('.env') || base === '.gitignore') return 'config';
-  if (['.md','.txt','.rst','.log','.csv','.pdf'].includes(ext)) return 'doc';
+  if (['.md','.txt','.rst','.log','.csv','.pdf','.doc','.docx','.xls','.xlsx','.ppt','.pptx','.rtf','.odt','.ods','.odp'].includes(ext)) return 'doc';
   if (['.png','.jpg','.jpeg','.gif','.webp','.svg','.ico','.bmp','.mp4','.webm','.mp3','.wav','.woff','.woff2','.ttf'].includes(ext)) return 'media';
   return 'other';
 }
@@ -248,6 +248,68 @@ export function extractTerminalUrlCandidate(line, col) {
   return normalizeTerminalUrl(line.slice(left, right));
 }
 
+// The chat's own frame, which is not part of a file's name.
+const withoutFrame = (/** @type {string | undefined} */ text) => String(text ?? '').replace(/^[\s\u2500-\u259f]+|[\s\u2500-\u259f]+$/g, '');
+
+/**
+ * The file an agent sent from its own computer, when `row` is part of how its chat shows one.
+ * Dot: a paperclip and the name. Muse: a badge and the title, with "Download" under it.
+ * @param {ReadonlyArray<string>} rows
+ * @param {number} row
+ * @returns {string | null}
+ */
+export function sentFileAtRow(rows, row) {
+  const here = withoutFrame(rows[row]);
+  // The paperclip is drawn two cells wide, and an old character can show in the second one.
+  const clip = /^\u{1F4CE}\ufe0f?\S?\s+(\S.*)$/u.exec(here);
+  if (clip) {
+    let name = clip[1];
+    for (let next = row + 1; next <= row + 2 && !/\.[a-z0-9]{1,8}$/i.test(name); next += 1) {
+      const more = withoutFrame(rows[next]);
+      if (!more || /^\u{1F4CE}/u.test(more)) break;
+      name += ` ${more}`;
+    }
+    return /\.[a-z0-9]{1,8}$/i.test(name) ? name : null;
+  }
+  let end = -1;
+  for (let next = row; next <= row + 4 && next < rows.length; next += 1) {
+    const text = withoutFrame(rows[next]);
+    if (!text) break;
+    if (/\u2193 Download$/.test(text)) { end = next; break; }
+  }
+  for (let start = Math.min(row, end - 1); start >= 0 && start >= end - 4 && end > 0; start -= 1) {
+    const title = /^(?:IMG|VID|AUD|DOC|FILE)\s+(\S.*)$/.exec(withoutFrame(rows[start]));
+    if (title) return [title[1], ...rows.slice(start + 1, end).map(withoutFrame)].join(' ');
+    if (!withoutFrame(rows[start])) break;
+  }
+  return null;
+}
+
+/**
+ * Web addresses and files named in a line, for links that can be clicked.
+ * @param {string} line
+ * @returns {Array<{ start: number, end: number, kind: 'url' | 'file', value: string }>}
+ */
+export function findDocumentLinks(line) {
+  /** @type {Array<{ start: number, end: number, kind: 'url' | 'file', value: string }>} */
+  const links = [];
+  /** @param {number} start @param {number} end @param {'url' | 'file'} kind @param {string | null} value */
+  const add = (start, end, kind, value) => {
+    if (value && !links.some((link) => start < link.end && end > link.start)) links.push({ start, end, kind, value });
+  };
+  for (const match of line.matchAll(/https?:\/\/[^\s"'`<>]+/gi)) add(match.index, match.index + match[0].length, 'url', normalizeTerminalUrl(match[0]));
+  for (const match of line.matchAll(/file:\/\/\/[^\s"'`<>]+/gi)) add(match.index, match.index + match[0].length, 'file', normalizeTerminalCandidate(match[0]));
+  // A full Windows path may hold spaces, so it runs up to its extension.
+  for (const match of line.matchAll(/(?<![A-Za-z])[A-Za-z]:[\\/][^"'`<>|*?\t]+?\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9.\\/])/g)) {
+    if (fileCategory(match[0], false) !== 'other') add(match.index, match.index + match[0].length, 'file', match[0]);
+  }
+  for (const match of line.matchAll(/[^\s"'`<>|*?()[\]{}]+/g)) {
+    const value = normalizeTerminalCandidate(match[0]);
+    if (value && fileCategory(value, false) !== 'other') add(match.index, match.index + match[0].length, 'file', value);
+  }
+  return links;
+}
+
 const MAX_HARD_WRAP_LINES = 8;
 
 /**
@@ -465,7 +527,9 @@ export function showTerminalImageLightbox(url, rawPath, name) {
 /** @type {HTMLDialogElement | undefined} */
 let outsideRangeDialog;
 /** @param {string} targetPath */
-function confirmOutsideRange(targetPath) {
+const confirmOutsideRange = (targetPath) => confirmFile('This file is outside of your project range, are you sure you want to proceed?', targetPath, 'YES');
+/** @param {string} question @param {string} detail @param {string} yes */
+function confirmFile(question, detail, yes) {
   return new Promise((resolve) => {
     if (!outsideRangeDialog) {
       outsideRangeDialog = document.createElement('dialog');
@@ -475,10 +539,10 @@ function confirmOutsideRange(targetPath) {
     const dialog = outsideRangeDialog;
     dialog.replaceChildren();
     const msg = document.createElement('p');
-    msg.textContent = 'This file is outside of your project range, are you sure you want to proceed?';
+    msg.textContent = question;
     const pathEl = document.createElement('p');
     pathEl.className = 'meta';
-    pathEl.textContent = targetPath;
+    pathEl.textContent = detail;
     const actions = document.createElement('div');
     actions.className = 'row';
     /** @param {boolean} answer */
@@ -489,7 +553,7 @@ function confirmOutsideRange(targetPath) {
     const yesBtn = document.createElement('button');
     yesBtn.type = 'button';
     yesBtn.className = 'primary';
-    yesBtn.textContent = 'YES';
+    yesBtn.textContent = yes;
     yesBtn.addEventListener('click', () => finish(true));
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
@@ -520,6 +584,33 @@ export async function openInExplorer(post, params) {
       const ok = await confirmOutsideRange(String(params.path ?? ''));
       if (!ok) return;
       await post('tool.openExplorer', { ...params, allowOutside: true, native: false });
+      return;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Opens a document named in a terminal. A file an agent sent is fetched first when that is possible.
+ * @param {(action: string, payload?: any) => Promise<any>} post
+ * @param {(message: string) => void} tell
+ * @param {{ path: string, rangeId?: string, sent?: boolean, agent?: string, folder?: boolean }} params
+ */
+export async function openDocument(post, tell, params) {
+  if (params.sent && params.agent === 'muse-cli') tell(`Getting "${params.path}" from Muse\u2026`);
+  try {
+    const result = await post('tool.openDocument', params);
+    if (!result.direct && !params.folder) tell('This kind of file is shown in its folder, not opened.');
+    else if (params.sent && params.agent === 'muse-cli') tell(`Saved ${result.fullPath}`);
+  } catch (err) {
+    const error = /** @type {any} */ (err);
+    if (!params.sent && error?.status === 403 && /outside this Range/i.test(String(error.message))) {
+      if (await confirmOutsideRange(params.path)) await post('tool.openDocument', { ...params, allowOutside: true });
+      return;
+    }
+    if (params.sent && params.agent !== 'muse-cli' && error?.status === 404) {
+      const open = await confirmFile('This file is still on Dot\u2019s computer, and Codex cannot download it here. You can view it in the ChatGPT app. If you choose Download there, clicking its name here will open it too.', params.path, 'Open ChatGPT app');
+      if (open) await post('tool.openChatGptApp');
       return;
     }
     throw err;

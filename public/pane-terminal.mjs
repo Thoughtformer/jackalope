@@ -7,7 +7,7 @@ import { ImageAddon } from './vendor/addon-image.mjs';
 import './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
 import { dotName, resumeOptions } from './agent-name.mjs';
-import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
+import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, findDocumentLinks, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl, openDocument, openInExplorer, sentFileAtRow, showTerminalImageLightbox } from './terminal-media.mjs';
 import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
 import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt, matchesNeedsYouPrompt, modelChangeStillOpen, resolvePaneAgent, stallDecision, stripModelChangePrompt,
   isAgentProcessing,
@@ -771,6 +771,7 @@ export function mountTerminalPane({
     terminal.loadAddon(images);
     fitSixel(images);
     keepKittyData(images);
+    terminal.registerLinkProvider({ provideLinks: documentLinks });
     typed = null;
     terminal.attachCustomKeyEventHandler((/** @type {KeyboardEvent} */ event) => {
       if (event.type !== 'keydown') return true;
@@ -1094,6 +1095,72 @@ export function mountTerminalPane({
     },
     clear() { terminal?.clearSelection(); },
   };
+  /** One screen row as text, and the screen column of each character. Some characters fill two columns. */
+  function rowCells(/** @type {number} */ y) {
+    const line = terminal?.buffer.active.getLine(y);
+    let text = '';
+    /** @type {number[]} */
+    const columns = [];
+    for (let x = 0; line && x < line.length; x += 1) {
+      const cell = line.getCell(x);
+      if (!cell || cell.getWidth() === 0) continue;
+      const chars = cell.getChars() || ' ';
+      for (let i = 0; i < chars.length; i += 1) columns.push(x);
+      text += chars;
+    }
+    return { text, columns };
+  }
+  /** @param {number} y Row in the buffer. @returns {string | null} */
+  function sentFileAt(y) {
+    const from = Math.max(0, y - 4);
+    return sentFileAtRow(Array.from({ length: y - from + 5 }, (_, i) => rowCells(from + i).text), y - from);
+  }
+  const paneAgent = () => terminalAgents.get(pane.session ?? '')?.agent ?? '';
+  let lastOpened = { value: '', at: 0 };
+  /** Underlines file names and web addresses under the pointer; a click opens them. */
+  function documentLinks(/** @type {number} */ bufferRow, /** @type {(links: any[] | undefined) => void} */ done) {
+    const buffer = terminal?.buffer.active;
+    if (!buffer) { done(undefined); return; }
+    /** @param {string} value @param {() => Promise<any>} open */
+    const activate = (value, open) => () => {
+      // Dragging over a name selects it, and a double-click must not open it twice.
+      if (terminal?.hasSelection() || (lastOpened.value === value && Date.now() - lastOpened.at < 1500)) return;
+      lastOpened = { value, at: Date.now() };
+      void safe(open)();
+    };
+    const y = bufferRow - 1;
+    const sent = sentFileAt(y);
+    if (sent) {
+      const { text, columns } = rowCells(y);
+      const first = text.search(/[^\s\u2500-\u259f]/);
+      done([{ text: sent, range: { start: { x: columns[first] + 1, y: bufferRow }, end: { x: columns[text.trimEnd().length - 1] + 1, y: bufferRow } },
+        activate: activate(sent, () => openDocument(post, tell, { path: sent, sent: true, agent: paneAgent(), rangeId })) }]);
+      return;
+    }
+    let from = y;
+    while (from > 0 && buffer.getLine(from)?.isWrapped) from -= 1;
+    let text = '';
+    /** @type {Array<{ x: number, y: number }>} */
+    const places = [];
+    for (let r = from; r === from || buffer.getLine(r)?.isWrapped; r += 1) {
+      const row = rowCells(r);
+      text += row.text;
+      for (const x of row.columns) places.push({ x: x + 1, y: r + 1 });
+    }
+    done(findDocumentLinks(text).map((link) => ({
+      text: link.value,
+      range: { start: places[link.start], end: places[link.end - 1] },
+      activate: activate(link.value, () => {
+        if (link.kind === 'file') return openDocument(post, tell, { path: link.value, rangeId });
+        // An agent can break a long address over several rows; open all of it.
+        const at = places[link.start];
+        const first = Math.max(0, at.y - 17);
+        const rows = Array.from({ length: Math.min(buffer.length, at.y + 16) - first }, (_, i) => ({ text: buffer.getLine(first + i)?.translateToString(!buffer.getLine(first + i + 1)?.isWrapped) ?? '', isWrapped: Boolean(buffer.getLine(first + i)?.isWrapped) }));
+        const whole = joinWrappedTerminalRows(rows, at.y - 1 - first, at.x - 1, terminal.cols);
+        return post('tool.openExternal', { url: (whole && extractTerminalUrlCandidate(whole.line, whole.col)) ?? link.value });
+      }),
+    })));
+  }
   /** @param {MouseEvent} event */
   function terminalLineAtEvent(event) {
     if (!terminal) return null;
@@ -1121,7 +1188,8 @@ export function mountTerminalPane({
         isWrapped: r > windowStart && Boolean(buf.getLine(r)?.isWrapped),
       });
     }
-    return joinWrappedTerminalRows(rows, targetRow - windowStart, col, terminal.cols);
+    const joined = joinWrappedTerminalRows(rows, targetRow - windowStart, col, terminal.cols);
+    return joined && { ...joined, row: targetRow };
   }
   /** @param {MouseEvent} event */
   function urlCandidateAtEvent(event) {
@@ -1145,11 +1213,23 @@ export function mountTerminalPane({
       if (selected) return selected;
     }
     const loc = terminalLineAtEvent(event);
-    return loc ? extractTerminalFileCandidate(loc.line, loc.col) : null;
+    if (!loc) return null;
+    return findDocumentLinks(loc.line).find((link) => link.kind === 'file' && loc.col >= link.start && loc.col < link.end)?.value
+      ?? extractTerminalFileCandidate(loc.line, loc.col);
   }
   leaf.contextActions = (/** @type {MouseEvent} */ event) => {
     const summaryActions = summary.contextActions(event);
     if (summaryActions.length) return summaryActions;
+    const sentRow = terminalLineAtEvent(event)?.row;
+    const sent = sentRow === undefined ? null : sentFileAt(sentRow);
+    if (sent) {
+      const file = { path: sent, sent: true, agent: paneAgent(), rangeId };
+      return [
+        ['Open file', () => openDocument(post, tell, file)],
+        ['Show file in Explorer', () => openDocument(post, tell, { ...file, folder: true })],
+        ['Copy file name', async () => { await navigator.clipboard.writeText(sent); tell('File name copied.'); }],
+      ];
+    }
     const url = urlCandidateAtEvent(event);
     if (url) {
       let host = url;
@@ -1165,6 +1245,7 @@ export function mountTerminalPane({
     const label = shortName.length > 36 ? shortName.slice(0, 33) + '...' : shortName;
     /** @type {Array<[string, () => any]>} */
     const actions = [
+      ['Open file', () => openDocument(post, tell, { path: candidate, rangeId })],
       [`Open "${label}" in Explorer`, () => openInExplorer(post, { path: candidate, rangeId, select: true, fromTerminal: true })],
       ['Copy path', async () => {
         const res = await post('tool.resolveTerminalFile', { path: candidate, rangeId });
