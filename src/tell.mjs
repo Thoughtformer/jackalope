@@ -1,5 +1,9 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
+import { updateGitExclude } from './mux/kit.mjs';
 import { hcExecutable } from './model-check.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -9,7 +13,7 @@ const UNSENT_MS = 1000;
 // hc holds a message for up to a minute while a person is typing in that pane.
 const SEND_MS = 90000;
 const MENU = /press enter to|enter (?:to )?(?:select|confirm)|esc (?:to )?(?:back|cancel|go back)|\(y\/n\)/i;
-const USAGE = 'Usage: jackalope tell <terminal>[,<terminal>...] "<message>" [--wait] [--timeout <seconds>]';
+const USAGE = 'Usage: jackalope tell <terminal>[,<terminal>...] "<message>" [--cwd <folder>] [--wait] [--timeout <seconds>]';
 
 async function defaultRunHc(argv, timeout = 6000) {
   const { stdout } = await execFileAsync(hcExecutable(), argv, {
@@ -24,11 +28,12 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--wait') options.wait = true;
     else if (argv[i] === '--timeout') options.timeout = Number(argv[i += 1]);
+    else if (argv[i] === '--cwd') options.cwd = argv[i += 1];
     else words.push(argv[i]);
   }
   const targets = [...new Set((words[0] ?? '').split(',').map((name) => name.trim()).filter(Boolean))];
-  const message = words[1]?.trim();
-  if (words.length !== 2 || !targets.length || !message || !(options.timeout > 0)) return null;
+  const message = words[1];
+  if (words.length !== 2 || !targets.length || !message?.trim() || !(options.timeout > 0) || (argv.includes('--cwd') && !options.cwd)) return null;
   return { ...options, targets, message };
 }
 
@@ -62,23 +67,15 @@ function inputBox(screen) {
 export function isUnsent(screen, message, before = null) {
   const box = inputBox(screen);
   if (!box?.text || MENU.test(box.below.join('\n'))) return false;
-  if (before !== null && box.below.length > (inputBox(before)?.below.length ?? 0)) return false;
-  const pasted = /^[›❯>](?:<hcfrom=[^>]*>(.*))?\[PastedContent(\d+)chars\]$/.exec(box.text);
-  if (pasted) {
-    // Codex shows a long paste as its length, sometimes after the first lines of the text.
-    const hidden = Number(pasted[2]);
-    if (pasted[1] === undefined) return !before?.includes('[Pasted') && hidden > message.length && hidden < message.length + 200;
-    // Its count can be off by a character or two, so the visible part must match and the length come close.
-    const whole = `${message}</hc>`;
-    return [-2, -1, 0, 1, 2].some((off) => squash(whole.slice(0, whole.length - hidden + off)) === pasted[1]);
+  if (before !== null) {
+    // A footer may lose part of a line, but a few letters could be a person's draft.
+    const original = (inputBox(before)?.below ?? []).map(squash);
+    if (box.below.map(squash).some((line) => !original.some((old) => old === line || (line.length >= 12 && old.includes(line))))) return false;
   }
-  // A message taller than the box is scrolled: only its end shows.
-  const shown = box.text.slice(1);
-  if (shown.length >= 200 && squash(`${message}</hc>`).endsWith(shown)) return true;
   return /^[›❯>]<hcfrom=/.test(box.text) && box.text.endsWith(`>${squash(message)}</hc>`);
 }
 
-async function tellOne(target, { message, wait, timeout }, { runHc, sleep, now }) {
+async function tellOne(target, { wait, timeout }, { runHc, sleep, now, messageFor }) {
   const look = async () => JSON.parse(await runHc(['get', target, '--json']));
   const screen = async (count) => lastLines(await readScreen(runHc, target), count);
   const needsYou = async () => ({ result: 'needs-you', detail: 'It is waiting for an answer from the user. Do not answer it yourself.', screen: await screen(15) });
@@ -103,6 +100,8 @@ async function tellOne(target, { message, wait, timeout }, { runHc, sleep, now }
   if (state !== 'working' && waiting?.text && (waiting.below.length <= 3 || waiting.below.some((line) => line.includes('<hc from=')))) {
     return { result: 'not-sent', sent: false, detail: 'An earlier message is still unsent in its input box. Ask the user to send or clear it.', screen: lastLines(shown, 15) };
   }
+
+  const message = await messageFor();
 
   // Watch while hc sends: some agents swallow the Enter that follows a paste, and the text just sits there.
   let deadline = Infinity;
@@ -176,9 +175,11 @@ export async function runTell(argv, {
     write(`${USAGE}\n`);
     return 1;
   }
+  let prepared;
+  const messageFor = () => prepared ??= prepareMessage(options.message, options.cwd);
   const results = await Promise.all(options.targets.map(async (target) => {
     try {
-      return { target, ...(await tellOne(target, options, { runHc, sleep, now })) };
+      return { target, ...(await tellOne(target, options, { runHc, sleep, now, messageFor })) };
     } catch (error) {
       return { target, result: 'error', detail: `${lastLines(error?.message ?? error, 1)} The message may have been sent; check with: hc read ${target}` };
     }
@@ -187,4 +188,38 @@ export async function runTell(argv, {
     write(`${target}: ${result}${detail ? `. ${detail}` : ''}\n${screen ? `${screen}\n` : ''}`);
   }
   return results.every(({ result }) => ['started', 'queued', 'finished', 'still-working'].includes(result)) ? 0 : 1;
+}
+
+async function prepareMessage(message, cwd = process.cwd()) {
+  const folder = resolve(cwd);
+  const directory = join(folder, '.agent', 'messages');
+  if (message.length > 500 || /[\r\n]/.test(message)) {
+    let root;
+    try {
+      root = (await execFileAsync('git', ['-C', folder, 'rev-parse', '--show-toplevel'], { windowsHide: true, encoding: 'utf8' })).stdout.trim();
+    } catch (error) {
+      if (error.code !== 128) throw error;
+    }
+    if (root) {
+      const nested = relative(root, folder).replaceAll('\\', '/');
+      const pattern = `/${nested ? nested + '/' : ''}.agent/`;
+      const exclusion = await updateGitExclude(root, { patterns: [pattern], confirm: true });
+      if (!exclusion.updated && exclusion.reason !== 'already-present') throw new Error('Could not exclude message files from Git.');
+    }
+    await mkdir(directory, { recursive: true });
+  }
+  try {
+    for (const name of await readdir(directory)) {
+      if (!/^tell-[0-9a-f-]{36}\.md$/.test(name)) continue;
+      const path = join(directory, name);
+      if ((await stat(path)).mtimeMs < Date.now() - 7 * 86400000) await unlink(path);
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (message.length <= 500 && !/[\r\n]/.test(message)) return message;
+  const path = join(directory, `tell-${randomUUID()}.md`);
+  await writeFile(path, message, { encoding: 'utf8', flag: 'wx' });
+  // Forward slashes: some agents show "\\." as an escaped dot and lose the backslash.
+  return `Read ${path.replaceAll('\\', '/')} and do what it says.`;
 }

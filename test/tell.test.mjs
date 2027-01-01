@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isUnsent, runTell } from '../src/tell.mjs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 /** A pretend hc: `states` are what each look at the pane returns, the last one repeating. */
 function fakeHc({ states, screen = '› Ask anything', before = '› Ask anything\n\n  model · folder', ended = { reason: 'status', status: 'idle' } }) {
@@ -31,6 +35,78 @@ async function tell(argv, runHc) {
   });
   return { code, output };
 }
+
+test('long and multiline messages share one complete file, while 500 characters stay inline', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tell-108-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const message of ['x'.repeat(500), 'y'.repeat(501), 'one\ntwo']) {
+    const hc = fakeHc({ states: [['working', 1]] });
+    let output = '';
+    assert.equal(await runTell(['a,b', message, '--cwd', dir], { runHc: hc.run, write: s => output += s }), 0, output);
+    const sent = hc.calls.filter(([action]) => action === 'send');
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0][2], sent[1][2]);
+    if (message.length === 500) assert.equal(sent[0][2], message);
+    else {
+      const path = sent[0][2].match(/read (.+\.md) and do what it says/i)?.[1];
+      assert.ok(path, sent[0][2]);
+      assert.equal(readFileSync(path, 'utf8'), message);
+    }
+  }
+  assert.equal(readdirSync(join(dir, '.agent', 'messages')).length, 2);
+});
+
+test('no eligible target and unwritable messages path send nothing', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tell-108-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const blocked = fakeHc({ states: [['blocked', 1]] });
+  assert.equal(await runTell(['a', 'x'.repeat(501), '--cwd', dir], { runHc: blocked.run, write() {} }), 1);
+  assert.throws(() => readdirSync(join(dir, '.agent', 'messages')), { code: 'ENOENT' });
+  mkdirSync(join(dir, '.agent'));
+  writeFileSync(join(dir, '.agent', 'messages'), 'not a directory');
+  const ready = fakeHc({ states: [['working', 1]] });
+  assert.equal(await runTell(['a', 'x'.repeat(501), '--cwd', dir], { runHc: ready.run, write() {} }), 1);
+  assert.equal(ready.sent(), 0);
+});
+
+test('cleanup removes only old generated messages', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tell-108-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hc = fakeHc({ states: [['working', 1]] });
+  const run = () => runTell(['a', 'x'.repeat(501), '--cwd', dir], { runHc: hc.run, write() {} });
+  assert.equal(await run(), 0);
+  const folder = join(dir, '.agent', 'messages');
+  const old = join(folder, readdirSync(folder)[0]);
+  const other = join(folder, 'notes.md');
+  writeFileSync(other, 'keep');
+  const age = new Date(Date.now() - 8 * 86400000);
+  utimesSync(old, age, age);
+  utimesSync(other, age, age);
+  assert.equal(await run(), 0);
+  assert.throws(() => readFileSync(old), { code: 'ENOENT' });
+  assert.equal(readFileSync(other, 'utf8'), 'keep');
+});
+
+test('a message file is excluded in a git project', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tell-108-git-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const part of ['objects', 'refs/heads', 'info']) mkdirSync(join(dir, '.git', part), { recursive: true });
+  writeFileSync(join(dir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  writeFileSync(join(dir, '.git', 'config'), '[core]\nrepositoryformatversion = 0\n');
+  const hc = fakeHc({ states: [['working', 1]] });
+  let output = '';
+  assert.equal(await runTell(['a', 'x'.repeat(501), '--cwd', dir], { runHc: hc.run, write: text => output += text }), 0, output);
+  const name = readdirSync(join(dir, '.agent', 'messages'))[0];
+  assert.equal(execFileSync('git', ['-C', dir, 'check-ignore', '.agent/messages/' + name], { encoding: 'utf8' }).trim(), '.agent/messages/' + name);
+});
+
+test('a draft replacing a footer line is never submitted', () => {
+  const before = '› Ask anything\n\nmodel · folder';
+  assert.equal(isUnsent('› <hc from="t1">hello</hc>\n\nprivate draft', 'hello', before), false);
+  assert.equal(isUnsent('› <hc from="t1">hello</hc>\n\nfold', 'hello', before), false);
+  assert.equal(isUnsent('› <hc from="t1">hello</hc>\n\nmodel · folder', 'hello', before), true);
+  assert.equal(isUnsent('› <hc from="t1">hello</hc>\n\n7 warnings · f2', 'hello', '› Ask\n\n? for shortcuts   7 warnings · f2'), true);
+});
 
 test('sends once and reports the start as soon as the agent works', async () => {
   const hc = fakeHc({ states: [['idle', 4], ['idle', 4], ['working', 4]] });
@@ -94,7 +170,7 @@ test('presses Enter once when the agent left the message unsent', async () => {
 test('only our own text in the last input box counts as unsent', () => {
   assert.equal(isUnsent(UNSENT, 'build it'), true);
   assert.equal(isUnsent('│ > <hc from="t1 lead">build it</hc> │', 'build it'), true);
-  assert.equal(isUnsent('› [Pasted Content 2100 chars]', 'x'.repeat(2048)), true);
+  assert.equal(isUnsent('› [Pasted Content 2100 chars]', 'x'.repeat(2048)), false);
   assert.equal(isUnsent(`${UNSENT}\n\n› Ask anything`, 'build it'), false);
   for (const draft of ['a draft', 'please build it', 'mine <hc from="t1">build it</hc>', '<hc from="t1">build it</hc> and more', '<hc from="t1">do not build it</hc>', '[Pasted Content 9000 chars]', '[Pasted text #1 +9 lines]', '<hc from="t1">build it</hc>\n  and more', '<hc from="t1">build it</hc>\n\n  and more']) {
     assert.equal(isUnsent(`› ${draft}\n\n  model · folder`, 'build it', '› Ask\n\n  model · folder'), false, draft);
@@ -120,21 +196,8 @@ test('--wait on a busy agent does not report its current job as the answer', asy
   assert.equal(hc.calls.some(([name]) => name === 'wait'), false);
 });
 
-test('a long message shown partly as text and partly as a length is recognised exactly', () => {
-  const message = `Final check, read only. ${'x'.repeat(1832)}`;
-  const box = (head, hidden) => `› <hc from="t1 lead">${head}[Pasted Content ${hidden} chars]\n\n  model · folder`;
-  assert.equal(isUnsent(box('Final check,\n  read only. ', 1837), message), true);
-  assert.equal(isUnsent(box('Final check,\n  read only. ', 1838), message), true);
-  assert.equal(isUnsent(box('Final check,\n  read only. ', 1900), message), false);
-  assert.equal(isUnsent(box('Final check,\n  read only. ', '1837\n '), message), true);
-  assert.equal(isUnsent(box('Another note. ', 1837), message), false);
-});
-
-test('a message taller than the input box is recognised by its end', () => {
-  const message = Array.from({ length: 120 }, (_, i) => `step ${i};`).join(' ');
-  assert.equal(isUnsent(`› ${message.slice(-600)}</hc>`, message), true);
-  assert.equal(isUnsent(`› ${message.slice(-600)}</hc>`, `${message} more`), false);
-  assert.equal(isUnsent(`› ${message.slice(-50)}</hc>`, message), false);
+test('a wrapped short message is recognised in full', () => {
+  assert.equal(isUnsent('› <hc from="t1">read the\n  whole message</hc>', 'read the whole message'), true);
 });
 
 test('sends nothing on top of a message that is still waiting, but does after an answer', async () => {

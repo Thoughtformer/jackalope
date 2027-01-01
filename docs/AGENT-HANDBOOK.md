@@ -240,7 +240,7 @@ Shipped workflows (`kit/workflows/`): `engineering-loop` (default for new starte
 | `jackalope agents doctor` | Check onboarded agents for version/flag drift | `node bin/jackalope.mjs agents doctor` |
 | `jackalope routes [--json] [--allocation <f>]` | Show effective task routes and their source | `node bin/jackalope.mjs routes --json` |
 | `jackalope verify [--cwd <dir>]` | Run `verify_command` from `jackalope.toml` | `node bin/jackalope.mjs verify` |
-| `jackalope tell <terminal>[,<terminal>] "<message>" [--wait] [--timeout <s>]` | Message one or more agents in one step: checks the pane, sends, presses Enter if the message was left unsent, and confirms the start. Never answers a prompt | `node bin/jackalope.mjs tell myproj-codex "Read .agent/tasks/t1.md"` |
+| `jackalope tell <terminal>[,<terminal>] "<message>" [--cwd <folder>] [--wait] [--timeout <s>]` | Message one or more agents, checking the pane and confirming the start. Messages over 500 characters or with line breaks are saved under the sender's `.agent/messages/` and shared by file. Old Tell files are removed after seven days | `node bin/jackalope.mjs tell myproj-codex "Read .agent/tasks/t1.md"` |
 | `jackalope skills [install [pack...]]` | Show or install the packs `jackalope`, `mattpocock`, `pstack` | `node bin/jackalope.mjs skills` |
 | `jackalope gate <id> \| verify \| approve \| review` | Local evidence gate for `engineering-loop` tasks (`--self` for 1-agent teams) | `node bin/jackalope.mjs gate verify t1` |
 | `jackalope handoff <file> [--out <path>]` | Produce a secret-redacted handoff packet | `node bin/jackalope.mjs handoff .agent/note.md` |

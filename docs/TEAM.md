@@ -101,6 +101,9 @@ hc ls
 
 # 3. Delegate to the visible terminal
 jackalope tell myproj-codex "Read .agent/tasks/<id>.md and implement it within owned_paths. Write .agent/results/<id>.md (max 15 lines, include prompts:). Do not run git write commands."
+#    Messages over 500 characters or with line breaks are saved under the sender's
+#    .agent/messages/ and sent as a file reference. Use --cwd to choose that folder.
+#    Tell removes its own message files after seven days.
 
 #    It checks the pane, sends, and confirms the agent started. Add --wait to get the answer too.
 
