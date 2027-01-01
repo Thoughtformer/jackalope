@@ -89,10 +89,13 @@ test('a check that ran out of time is not started again on close', { timeout: 30
   assert.ok(Date.now() - started < 20000, 'closing waits for one time limit, not two');
 });
 
-test('closing allows a slow first check more time than an ordinary refresh', { timeout: 40000 }, async (t) => {
+test('closing keeps the conversation when a refresh already started a slow first check', { timeout: 40000 }, async (t) => {
   const pane = await codexPane(t, 0, async () => { await wait(17000); return true; });
   pane.record(mine);
-  assert.equal((await pane.wb.handle('tool.terminalStop', { id: pane.id })).conversation?.id, mine);
+  const refresh = pane.wb.handle('tool.terminalRead', { id: pane.id });
+  await wait(50);
+  const [stopped] = await Promise.all([pane.wb.handle('tool.terminalStop', { id: pane.id }), refresh]);
+  assert.equal(stopped.conversation?.id, mine);
 });
 
 test('closing a pane keeps its conversation while another new pane is open in the folder', async (t) => {
@@ -147,7 +150,7 @@ test('closing the app keeps every new conversation in one folder, with real Wind
     writeFileSync(join(records, `rollout-${conversation}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id: conversation, session_id: conversation, cwd: root, timestamp: new Date().toISOString(), originator: 'codex-tui', source: 'vscode' } }) + '\n');
   }
   // A fresh machine's first PowerShell start is slow. This test is about several panes, so that start is done first.
-  await verifyCodexLockOwner({ shellPid: process.pid, lockPath: panes[0].lock, scan: { signal: AbortSignal.timeout(30000) } });
+  assert.equal(await verifyCodexLockOwner({ shellPid: process.pid, lockPath: panes[0].lock, scan: { signal: AbortSignal.timeout(30000) } }), true);
   await wb.handle('app.shutdown');
   const tabs = JSON.parse(readFileSync(join(stateDirectory, 'layout.json'), 'utf8')).ranges[0].layout.tabs;
   assert.deepEqual(tabs.map((tab) => tab.conversation?.id), panes.map(({ conversation }) => conversation));
