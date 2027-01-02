@@ -280,7 +280,8 @@ export function matchesNeedsYouPrompt(text, { agent, attentionPattern = null, ag
  * @param {{ hostState?: string | null, fallbackNeedsYou?: boolean, modelChangeOpen?: boolean, tail?: string }} input
  */
 export function attentionPromptKey({ hostState = null, fallbackNeedsYou = false, modelChangeOpen = false, tail = '' } = {}) {
-  const body = String(tail ?? '').replace(/\s+/g, ' ').trim().slice(-400);
+  // Words only: the marker moving to another choice does not make it another question.
+  const body = String(tail ?? '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(-400);
   if (hostState === 'blocked') return `blocked:${body}`;
   if (modelChangeOpen) return `change:${body}`;
   if (fallbackNeedsYou || (hostState == null && body)) return `need:${body}`;

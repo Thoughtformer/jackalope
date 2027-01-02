@@ -93,6 +93,12 @@ test('answering or moving through a prompt never lights it up again', () => {
   assert.deepEqual([next.attention, next.seen], [true, false]);
 });
 
+test('the marker on another choice is still the same question', () => {
+  const key = (tail) => attentionPromptKey({ hostState: 'blocked', tail });
+  assert.equal(key('Proceed?\n❯ 1. Yes\n  2. No'), key('Proceed?\n  1. Yes\n❯ 2. No'));
+  assert.notEqual(key('Do you want to proceed?'), key('Do you want to make this edit?'));
+});
+
 test('after an answer, a known question lights up sooner than an unexplained blocked status', () => {
   const answer = { kind: 'answer', at: 1000 };
   assert.equal(recentTouch(answer, { now: 3000, asking: true }), 'answer');

@@ -171,7 +171,7 @@ export function createFileActions(context) {
     },
     'tool.openChatGptApp': async () => {
       if (!windows) throw fault(501, 'Open the ChatGPT app yourself on this system.');
-      const child = spawn('explorer.exe', ['shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App'], { detached: true, stdio: 'ignore', env: sanitizedEnv() });
+      const child = spawn('explorer.exe', ['shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App'], { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
       await once(child, 'spawn');
       child.unref();
       return { opened: true };

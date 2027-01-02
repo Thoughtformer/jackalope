@@ -270,7 +270,6 @@ export function mountTerminalPane({
     if (!state || state.seen || !(state.attention || state.contextAlert)) return;
     state.seen = true;
     state.contextAlert = false;
-    if (state.attention) touchPrompt('move');
     if (terminal) {
       state.acknowledgedKey = attentionPromptKey({
         hostState: state.hostStatus?.state ?? null,
@@ -551,7 +550,9 @@ export function mountTerminalPane({
   staleBadge.hidden = true;
   section.append(limited, roleNotice, staleBadge, empty, stage, mediaStrip);
   // The 2s poll is too slow for the glow: look again as soon as the screen or the host status changes.
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
   let glowTimer;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
   let settleTimer;
   /** How the person last used the prompt in this terminal. */
   let touch = { kind: /** @type {'answer' | 'move' | null} */ (null), at: 0 };
@@ -845,7 +846,7 @@ export function mountTerminalPane({
         const answered = state.attention && kind === 'answer';
         // "1" and then Enter is one answer, so the next question still counts as new.
         if (answered || (kind === 'answer' && touching() === 'answer')) touchPrompt('answer');
-        else if ((state.attention || touching()) && !(kind === 'report' && touching() === 'answer')) touchPrompt('move');
+        else if (kind !== 'report' && (state.attention || touching())) touchPrompt('move');
         if (submitted) {
           clearedPrompt = needsYouTail();
           answeredModelChange = extractModelChangePrompt(clearedPrompt) || answeredModelChange;
@@ -1325,5 +1326,5 @@ export function mountTerminalPane({
   leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;
   leaf.resize = queueResize;
   document.fonts.ready.then(() => { if (!disposed) queueResize(); });
-  return () => { disposed = true; summary.dispose(); feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); clearTimeout(fitTimer); clearTimeout(settleTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
+  return () => { disposed = true; summary.dispose(); feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); clearTimeout(fitTimer); clearTimeout(settleTimer); clearTimeout(glowTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
 }
