@@ -12,8 +12,11 @@ import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuar
 import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt, matchesNeedsYouPrompt, modelChangeStillOpen, resolvePaneAgent, stallDecision, stripModelChangePrompt,
   isAgentProcessing,
   liveRows,
+  ANSWER_SETTLE_MS,
   attentionPromptKey,
   nextAttentionState,
+  promptInputKind,
+  recentTouch,
   nextOutputStreak,
   shouldAlertNeedsYou,
 } from './pane-terminal-detect.mjs';
@@ -267,6 +270,7 @@ export function mountTerminalPane({
     if (!state || state.seen || !(state.attention || state.contextAlert)) return;
     state.seen = true;
     state.contextAlert = false;
+    if (state.attention) touchPrompt('move');
     if (terminal) {
       state.acknowledgedKey = attentionPromptKey({
         hostState: state.hostStatus?.state ?? null,
@@ -548,6 +552,15 @@ export function mountTerminalPane({
   section.append(limited, roleNotice, staleBadge, empty, stage, mediaStrip);
   // The 2s poll is too slow for the glow: look again as soon as the screen or the host status changes.
   let glowTimer;
+  let settleTimer;
+  /** How the person last used the prompt in this terminal. */
+  let touch = { kind: /** @type {'answer' | 'move' | null} */ (null), at: 0 };
+  const touching = (asking = false) => recentTouch(touch, { now: Date.now(), asking });
+  function touchPrompt(/** @type {'answer' | 'move'} */ kind) {
+    touch = { kind, at: Date.now() };
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(checkGlowSoon, ANSWER_SETTLE_MS);
+  }
   function checkGlowSoon() {
     glowTimer ??= setTimeout(() => { glowTimer = undefined; if (!disposed) leaf.detectAgent(true); }, 80);
   }
@@ -828,6 +841,11 @@ export function mountTerminalPane({
       if (state) {
         state.lastInputAt = Date.now();
         state.lastTypingAt = submitted ? 0 : state.lastInputAt;
+        const kind = promptInputKind(text);
+        const answered = state.attention && kind === 'answer';
+        // "1" and then Enter is one answer, so the next question still counts as new.
+        if (answered || (kind === 'answer' && touching() === 'answer')) touchPrompt('answer');
+        else if ((state.attention || touching()) && !(kind === 'report' && touching() === 'answer')) touchPrompt('move');
         if (submitted) {
           clearedPrompt = needsYouTail();
           answeredModelChange = extractModelChangePrompt(clearedPrompt) || answeredModelChange;
@@ -838,16 +856,16 @@ export function mountTerminalPane({
             state.stalled = false;
             delete section.dataset.stalled;
           }
-          if (state.attention) {
-            state.attention = false;
-            state.seen = true;
-            state.acknowledgedKey = attentionPromptKey({
-              hostState: state.hostStatus?.state ?? null,
-              fallbackNeedsYou: true,
-              tail: clearedPrompt,
-            });
-            onNeedsYouEvent?.('answered', state.agent, pane.terminalName || agentLabels[state.agent] || 'Terminal');
-          }
+        }
+        if (answered) {
+          state.attention = false;
+          state.seen = true;
+          state.acknowledgedKey = attentionPromptKey({
+            hostState: state.hostStatus?.state ?? null,
+            fallbackNeedsYou: true,
+            tail: needsYouTail(),
+          });
+          onNeedsYouEvent?.('answered', state.agent, pane.terminalName || agentLabels[state.agent] || 'Terminal');
         }
       }
       trackCommand(text);
@@ -1047,6 +1065,7 @@ export function mountTerminalPane({
           indicator: leaf.processingIndicator,
         }),
         promptKey,
+        touched: touching(fallbackNeedsYou || changeOpen),
         previous: { attention: state.attention, seen: state.seen, acknowledgedKey: state.acknowledgedKey },
       });
       const wasAttention = state.attention;
@@ -1054,6 +1073,8 @@ export function mountTerminalPane({
       state.attention = next.attention;
       state.seen = next.seen;
       state.acknowledgedKey = next.acknowledgedKey;
+      // The agent went back to work, so its next question is a new one and lights up at once.
+      if (hostState === 'working') touch.kind = null;
       if (wasAttention !== next.attention || wasSeen !== next.seen) renderAgent(leaf);
       if (next.attention && fullScreenTail !== clearedPrompt) {
         if (!wasAttention && shouldAlertNeedsYou({ now: Date.now(), alertedAt: state.alertedAt ?? 0, lastInputAt: state.lastInputAt ?? 0 })) {
@@ -1304,5 +1325,5 @@ export function mountTerminalPane({
   leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;
   leaf.resize = queueResize;
   document.fonts.ready.then(() => { if (!disposed) queueResize(); });
-  return () => { disposed = true; summary.dispose(); feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); clearTimeout(fitTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
+  return () => { disposed = true; summary.dispose(); feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); clearTimeout(fitTimer); clearTimeout(settleTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
 }

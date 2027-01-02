@@ -158,10 +158,9 @@ export function createFileActions(context) {
       return { url: href, opened: true };
     },
     /** Opens a document named in a terminal, or shows it in its folder. `sent` is a file an agent sent from its own computer. */
-    'tool.openDocument': async ({ path = '', rangeId, sent = false, agent = '', folder = false, allowOutside = false, dryRun = false }) => {
+    'tool.openDocument': async ({ path = '', rangeId, sent = false, agent = '', folder = false, allowOutside = false }) => {
       const fullPath = sent ? await sentFilePath(path, agent) : resolveTerminalFilePath(rangeRoot(rangeId), path, { allowOutside }).fullPath;
       const direct = !folder && opensDirectly(fullPath);
-      if (dryRun) return { fullPath, opened: false, direct };
       const [bin, args] = windows ? ['explorer.exe', [direct ? `"${fullPath}"` : `/select,"${fullPath}"`]]
         : process.platform === 'darwin' ? ['open', direct ? [fullPath] : ['-R', fullPath]]
           : ['xdg-open', [direct ? fullPath : dirname(fullPath)]];
