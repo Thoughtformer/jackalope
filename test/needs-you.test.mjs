@@ -96,6 +96,8 @@ test('answering or moving through a prompt never lights it up again', () => {
 test('the marker on another choice is still the same question', () => {
   const key = (tail) => attentionPromptKey({ hostState: 'blocked', tail });
   assert.equal(key('Proceed?\n❯ 1. Yes\n  2. No'), key('Proceed?\n  1. Yes\n❯ 2. No'));
+  assert.equal(key('Proceed? Waiting 59s 0:59'), key('Proceed? Waiting 1m 0s 1:00'));
+  assert.notEqual(key('Delete 12 files?'), key('Delete 13 files?'));
   assert.notEqual(key('Do you want to proceed?'), key('Do you want to make this edit?'));
 });
 
