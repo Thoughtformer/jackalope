@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attentionPromptKey, matchesNeedsYouPrompt, nextAttentionState, paneNeedsAttentionGlow } from '../public/pane-terminal-detect.mjs';
+import { attentionPromptKey, matchesNeedsYouPrompt, nextAttentionState, paneNeedsAttentionGlow, promptInputKind, recentTouch } from '../public/pane-terminal-detect.mjs';
 import { parseHostStatus } from '../src/terminal-backends.mjs';
 
 test('real Claude approval menu sets needs-you', () => {
@@ -73,6 +73,47 @@ test('Enter on a blocked prompt stays quiet until the question changes', () => {
   });
   assert.equal(nextQuestion.attention, true);
   assert.equal(nextQuestion.seen, false);
+});
+
+test('answering or moving through a prompt never lights it up again', () => {
+  const key = (tail) => attentionPromptKey({ hostState: 'blocked', tail });
+  const look = (tail, previous, touched) => nextAttentionState({ hostState: 'blocked', promptKey: key(tail), touched, previous });
+  const seen = { attention: true, seen: true, acknowledgedKey: key('Proceed? > Yes / No') };
+  // Moving the marker redraws the question. It stays seen, also once the screen has settled.
+  const moved = look('Proceed? Yes / > No', seen, 'move');
+  assert.equal(moved.seen, true);
+  assert.equal(look('Proceed? Yes / > No', moved, null).seen, true);
+  // After an answer the menu goes, while the host still says blocked for a moment.
+  const answered = { ...moved, attention: false };
+  const gone = look('Running the command', answered, 'answer');
+  assert.equal(gone.attention, false);
+  assert.equal(nextAttentionState({ hostState: 'working', previous: gone }).attention, false);
+  // Something else still being asked after that is a new question.
+  const next = look('Make this edit?', gone, null);
+  assert.deepEqual([next.attention, next.seen], [true, false]);
+});
+
+test('the marker on another choice is still the same question', () => {
+  const key = (tail) => attentionPromptKey({ hostState: 'blocked', tail });
+  assert.equal(key('Proceed?\n❯ 1. Yes\n  2. No'), key('Proceed?\n  1. Yes\n❯ 2. No'));
+  assert.equal(key('Proceed? Waiting 59s 0:59'), key('Proceed? Waiting 1m 0s 1:00'));
+  assert.notEqual(key('Delete 12 files?'), key('Delete 13 files?'));
+  assert.notEqual(key('Do you want to proceed?'), key('Do you want to make this edit?'));
+});
+
+test('after an answer, a known question lights up sooner than an unexplained blocked status', () => {
+  const answer = { kind: 'answer', at: 1000 };
+  assert.equal(recentTouch(answer, { now: 3000, asking: true }), 'answer');
+  assert.equal(recentTouch(answer, { now: 4000, asking: true }), null);
+  assert.equal(recentTouch(answer, { now: 8000 }), 'answer');
+  assert.equal(recentTouch(answer, { now: 9500 }), null);
+  assert.equal(recentTouch({ kind: 'move', at: 1000 }, { now: 4000 }), null);
+});
+
+test('single keys answer a prompt, and the terminal\'s own reports are not input', () => {
+  for (const data of ['\r', 'y', 'N', '2', '\x1b', 'yes\r']) assert.equal(promptInputKind(data), 'answer', JSON.stringify(data));
+  for (const data of ['\x1b[A', '\x1b[B', '\t', 'hello', 'k']) assert.equal(promptInputKind(data), 'move', JSON.stringify(data));
+  for (const data of ['\x1b[I', '\x1b[O', '\x1b[?1;2c', '\x1b[12;4R', '\x1b]11;rgb:0/0/0\x07']) assert.equal(promptInputKind(data), 'report', JSON.stringify(data));
 });
 
 test('a new fallback prompt glows after the previous one was acknowledged', () => {

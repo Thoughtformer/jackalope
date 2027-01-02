@@ -7,13 +7,16 @@ import { ImageAddon } from './vendor/addon-image.mjs';
 import './pane-tree.mjs';
 import { buildTerminalTheme, openTerminal } from './terminal-theme.mjs';
 import { dotName, resumeOptions } from './agent-name.mjs';
-import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl, openInExplorer, showTerminalImageLightbox } from './terminal-media.mjs';
+import { extractImagePaths, extractTerminalFileCandidate, extractTerminalUrlCandidate, findDocumentLinks, joinWrappedTerminalRows, normalizeTerminalCandidate, normalizeTerminalUrl, openDocument, openInExplorer, sentFileAtRow, showTerminalImageLightbox } from './terminal-media.mjs';
 import { analyzePaste, confirmRiskyPaste, hasPermissionBypassFlag, readPasteGuardSettings } from './paste-guard.mjs';
 import { detectCommandAgentHint, detectNeedsPaneMarker, extractModelChangePrompt, matchesNeedsYouPrompt, modelChangeStillOpen, resolvePaneAgent, stallDecision, stripModelChangePrompt,
   isAgentProcessing,
   liveRows,
+  ANSWER_SETTLE_MS,
   attentionPromptKey,
   nextAttentionState,
+  promptInputKind,
+  recentTouch,
   nextOutputStreak,
   shouldAlertNeedsYou,
 } from './pane-terminal-detect.mjs';
@@ -547,7 +550,18 @@ export function mountTerminalPane({
   staleBadge.hidden = true;
   section.append(limited, roleNotice, staleBadge, empty, stage, mediaStrip);
   // The 2s poll is too slow for the glow: look again as soon as the screen or the host status changes.
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
   let glowTimer;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let settleTimer;
+  /** How the person last used the prompt in this terminal. */
+  let touch = { kind: /** @type {'answer' | 'move' | null} */ (null), at: 0 };
+  const touching = (asking = false) => recentTouch(touch, { now: Date.now(), asking });
+  function touchPrompt(/** @type {'answer' | 'move'} */ kind) {
+    touch = { kind, at: Date.now() };
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(checkGlowSoon, ANSWER_SETTLE_MS);
+  }
   function checkGlowSoon() {
     glowTimer ??= setTimeout(() => { glowTimer = undefined; if (!disposed) leaf.detectAgent(true); }, 80);
   }
@@ -771,6 +785,7 @@ export function mountTerminalPane({
     terminal.loadAddon(images);
     fitSixel(images);
     keepKittyData(images);
+    terminal.registerLinkProvider({ provideLinks: documentLinks });
     typed = null;
     terminal.attachCustomKeyEventHandler((/** @type {KeyboardEvent} */ event) => {
       if (event.type !== 'keydown') return true;
@@ -827,6 +842,11 @@ export function mountTerminalPane({
       if (state) {
         state.lastInputAt = Date.now();
         state.lastTypingAt = submitted ? 0 : state.lastInputAt;
+        const kind = promptInputKind(text);
+        const answered = state.attention && kind === 'answer';
+        // "1" and then Enter is one answer, so the next question still counts as new.
+        if (answered || (kind === 'answer' && touching() === 'answer')) touchPrompt('answer');
+        else if (kind !== 'report' && (state.attention || touching())) touchPrompt('move');
         if (submitted) {
           clearedPrompt = needsYouTail();
           answeredModelChange = extractModelChangePrompt(clearedPrompt) || answeredModelChange;
@@ -837,16 +857,16 @@ export function mountTerminalPane({
             state.stalled = false;
             delete section.dataset.stalled;
           }
-          if (state.attention) {
-            state.attention = false;
-            state.seen = true;
-            state.acknowledgedKey = attentionPromptKey({
-              hostState: state.hostStatus?.state ?? null,
-              fallbackNeedsYou: true,
-              tail: clearedPrompt,
-            });
-            onNeedsYouEvent?.('answered', state.agent, pane.terminalName || agentLabels[state.agent] || 'Terminal');
-          }
+        }
+        if (answered) {
+          state.attention = false;
+          state.seen = true;
+          state.acknowledgedKey = attentionPromptKey({
+            hostState: state.hostStatus?.state ?? null,
+            fallbackNeedsYou: true,
+            tail: needsYouTail(),
+          });
+          onNeedsYouEvent?.('answered', state.agent, pane.terminalName || agentLabels[state.agent] || 'Terminal');
         }
       }
       trackCommand(text);
@@ -1046,6 +1066,7 @@ export function mountTerminalPane({
           indicator: leaf.processingIndicator,
         }),
         promptKey,
+        touched: touching(fallbackNeedsYou || changeOpen),
         previous: { attention: state.attention, seen: state.seen, acknowledgedKey: state.acknowledgedKey },
       });
       const wasAttention = state.attention;
@@ -1053,6 +1074,8 @@ export function mountTerminalPane({
       state.attention = next.attention;
       state.seen = next.seen;
       state.acknowledgedKey = next.acknowledgedKey;
+      // The agent went back to work, so its next question is a new one and lights up at once.
+      if (hostState === 'working') touch.kind = null;
       if (wasAttention !== next.attention || wasSeen !== next.seen) renderAgent(leaf);
       if (next.attention && fullScreenTail !== clearedPrompt) {
         if (!wasAttention && shouldAlertNeedsYou({ now: Date.now(), alertedAt: state.alertedAt ?? 0, lastInputAt: state.lastInputAt ?? 0 })) {
@@ -1094,6 +1117,72 @@ export function mountTerminalPane({
     },
     clear() { terminal?.clearSelection(); },
   };
+  /** One screen row as text, and the screen column of each character. Some characters fill two columns. */
+  function rowCells(/** @type {number} */ y) {
+    const line = terminal?.buffer.active.getLine(y);
+    let text = '';
+    /** @type {number[]} */
+    const columns = [];
+    for (let x = 0; line && x < line.length; x += 1) {
+      const cell = line.getCell(x);
+      if (!cell || cell.getWidth() === 0) continue;
+      const chars = cell.getChars() || ' ';
+      for (let i = 0; i < chars.length; i += 1) columns.push(x);
+      text += chars;
+    }
+    return { text, columns };
+  }
+  /** @param {number} y Row in the buffer. @returns {string | null} */
+  function sentFileAt(y) {
+    const from = Math.max(0, y - 4);
+    return sentFileAtRow(Array.from({ length: y - from + 5 }, (_, i) => rowCells(from + i).text), y - from);
+  }
+  const paneAgent = () => terminalAgents.get(pane.session ?? '')?.agent ?? '';
+  let lastOpened = { value: '', at: 0 };
+  /** Underlines file names and web addresses under the pointer; a click opens them. */
+  function documentLinks(/** @type {number} */ bufferRow, /** @type {(links: any[] | undefined) => void} */ done) {
+    const buffer = terminal?.buffer.active;
+    if (!buffer) { done(undefined); return; }
+    /** @param {string} value @param {() => Promise<any>} open */
+    const activate = (value, open) => () => {
+      // Dragging over a name selects it, and a double-click must not open it twice.
+      if (terminal?.hasSelection() || (lastOpened.value === value && Date.now() - lastOpened.at < 1500)) return;
+      lastOpened = { value, at: Date.now() };
+      void safe(open)();
+    };
+    const y = bufferRow - 1;
+    const sent = sentFileAt(y);
+    if (sent) {
+      const { text, columns } = rowCells(y);
+      const first = text.search(/[^\s\u2500-\u259f]/);
+      done([{ text: sent, range: { start: { x: columns[first] + 1, y: bufferRow }, end: { x: columns[text.trimEnd().length - 1] + 1, y: bufferRow } },
+        activate: activate(sent, () => openDocument(post, tell, { path: sent, sent: true, agent: paneAgent(), rangeId })) }]);
+      return;
+    }
+    let from = y;
+    while (from > 0 && buffer.getLine(from)?.isWrapped) from -= 1;
+    let text = '';
+    /** @type {Array<{ x: number, y: number }>} */
+    const places = [];
+    for (let r = from; r === from || buffer.getLine(r)?.isWrapped; r += 1) {
+      const row = rowCells(r);
+      text += row.text;
+      for (const x of row.columns) places.push({ x: x + 1, y: r + 1 });
+    }
+    done(findDocumentLinks(text).map((link) => ({
+      text: link.value,
+      range: { start: places[link.start], end: places[link.end - 1] },
+      activate: activate(link.value, () => {
+        if (link.kind === 'file') return openDocument(post, tell, { path: link.value, rangeId });
+        // An agent can break a long address over several rows; open all of it.
+        const at = places[link.start];
+        const first = Math.max(0, at.y - 17);
+        const rows = Array.from({ length: Math.min(buffer.length, at.y + 16) - first }, (_, i) => ({ text: buffer.getLine(first + i)?.translateToString(!buffer.getLine(first + i + 1)?.isWrapped) ?? '', isWrapped: Boolean(buffer.getLine(first + i)?.isWrapped) }));
+        const whole = joinWrappedTerminalRows(rows, at.y - 1 - first, at.x - 1, terminal.cols);
+        return post('tool.openExternal', { url: (whole && extractTerminalUrlCandidate(whole.line, whole.col)) ?? link.value });
+      }),
+    })));
+  }
   /** @param {MouseEvent} event */
   function terminalLineAtEvent(event) {
     if (!terminal) return null;
@@ -1121,7 +1210,8 @@ export function mountTerminalPane({
         isWrapped: r > windowStart && Boolean(buf.getLine(r)?.isWrapped),
       });
     }
-    return joinWrappedTerminalRows(rows, targetRow - windowStart, col, terminal.cols);
+    const joined = joinWrappedTerminalRows(rows, targetRow - windowStart, col, terminal.cols);
+    return joined && { ...joined, row: targetRow };
   }
   /** @param {MouseEvent} event */
   function urlCandidateAtEvent(event) {
@@ -1145,11 +1235,23 @@ export function mountTerminalPane({
       if (selected) return selected;
     }
     const loc = terminalLineAtEvent(event);
-    return loc ? extractTerminalFileCandidate(loc.line, loc.col) : null;
+    if (!loc) return null;
+    return findDocumentLinks(loc.line).find((link) => link.kind === 'file' && loc.col >= link.start && loc.col < link.end)?.value
+      ?? extractTerminalFileCandidate(loc.line, loc.col);
   }
   leaf.contextActions = (/** @type {MouseEvent} */ event) => {
     const summaryActions = summary.contextActions(event);
     if (summaryActions.length) return summaryActions;
+    const sentRow = terminalLineAtEvent(event)?.row;
+    const sent = sentRow === undefined ? null : sentFileAt(sentRow);
+    if (sent) {
+      const file = { path: sent, sent: true, agent: paneAgent(), rangeId };
+      return [
+        ['Open file', () => openDocument(post, tell, file)],
+        ['Show file in Explorer', () => openDocument(post, tell, { ...file, folder: true })],
+        ['Copy file name', async () => { await navigator.clipboard.writeText(sent); tell('File name copied.'); }],
+      ];
+    }
     const url = urlCandidateAtEvent(event);
     if (url) {
       let host = url;
@@ -1165,6 +1267,7 @@ export function mountTerminalPane({
     const label = shortName.length > 36 ? shortName.slice(0, 33) + '...' : shortName;
     /** @type {Array<[string, () => any]>} */
     const actions = [
+      ['Open file', () => openDocument(post, tell, { path: candidate, rangeId })],
       [`Open "${label}" in Explorer`, () => openInExplorer(post, { path: candidate, rangeId, select: true, fromTerminal: true })],
       ['Copy path', async () => {
         const res = await post('tool.resolveTerminalFile', { path: candidate, rangeId });
@@ -1223,5 +1326,5 @@ export function mountTerminalPane({
   leaf.cellSize = () => terminal?._core?._renderService?.dimensions?.css?.cell;
   leaf.resize = queueResize;
   document.fonts.ready.then(() => { if (!disposed) queueResize(); });
-  return () => { disposed = true; summary.dispose(); feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); clearTimeout(fitTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
+  return () => { disposed = true; summary.dispose(); feed.unregister(feedToken); observer.disconnect(); clearTimeout(resizeTimer); clearTimeout(fitTimer); clearTimeout(settleTimer); clearTimeout(glowTimer); if (fitFrame !== undefined) cancelAnimationFrame(fitFrame); terminal?.dispose(); };
 }

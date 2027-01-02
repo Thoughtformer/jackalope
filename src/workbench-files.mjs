@@ -9,6 +9,7 @@ import { resolveAgentHandbookPath, userDataDir } from './version.mjs';
 import { windows, fileLimit, uploadLimit, fault } from './workbench-common.mjs';
 import { within, fileSegment, scoped } from './scoped-path.mjs';
 import { sanitizedEnv } from './terminal-backends.mjs';
+import { opensDirectly, sentFilePath } from './sent-files.mjs';
 
 export function createFileActions(context) {
   const { rangeRoot, workspace, getJobs, stateDirectory, firstSeen, changeRoot, writeWorkspaceFile, resolveTerminalFilePath, validateExternalUrl } = context;
@@ -155,6 +156,25 @@ export function createFileActions(context) {
       await once(child, 'spawn');
       child.unref();
       return { url: href, opened: true };
+    },
+    /** Opens a document named in a terminal, or shows it in its folder. `sent` is a file an agent sent from its own computer. */
+    'tool.openDocument': async ({ path = '', rangeId, sent = false, agent = '', folder = false, allowOutside = false }) => {
+      const fullPath = sent ? await sentFilePath(path, agent) : resolveTerminalFilePath(rangeRoot(rangeId), path, { allowOutside }).fullPath;
+      const direct = !folder && opensDirectly(fullPath);
+      const [bin, args] = windows ? ['explorer.exe', [direct ? `"${fullPath}"` : `/select,"${fullPath}"`]]
+        : process.platform === 'darwin' ? ['open', direct ? [fullPath] : ['-R', fullPath]]
+          : ['xdg-open', [direct ? fullPath : dirname(fullPath)]];
+      const child = spawn(bin, args, { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: !windows, windowsVerbatimArguments: windows });
+      await once(child, 'spawn');
+      child.unref();
+      return { fullPath, opened: true, direct };
+    },
+    'tool.openChatGptApp': async () => {
+      if (!windows) throw fault(501, 'Open the ChatGPT app yourself on this system.');
+      const child = spawn('explorer.exe', ['shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App'], { detached: true, stdio: 'ignore', env: sanitizedEnv(), windowsHide: true });
+      await once(child, 'spawn');
+      child.unref();
+      return { opened: true };
     },
     'tool.openExplorer': async ({ path = '', rangeId, jobId, select = false, native = false, fromTerminal = false, allowOutside = false }) => {
       const baseRoot = jobId ? changeRoot(rangeId, jobId) : rangeRoot(rangeId);
