@@ -41,7 +41,7 @@ globalThis.window ??= {};
 
 const { buildDogiesRenderState } = await import('../public/ui-tools.mjs');
 
-async function withApp(fn) {
+async function withApp(fn, early = '') {
   const dir = await mkdtemp(join(tmpdir(), 'jackalope-attention-glow-'));
   const workspaceRoot = join(dir, 'workspace');
   const stateDirectory = join(dir, 'state');
@@ -60,6 +60,7 @@ async function withApp(fn) {
     // CI runners have animations turned off, which makes Edge report reduced motion.
     await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await cdp('Emulation.setDeviceMetricsOverride', { width: 960, height: 720, deviceScaleFactor: 1, mobile: false });
+    if (early) await cdp('Page.addScriptToEvaluateOnNewDocument', { source: early });
     await cdp('Page.navigate', { url: runtime.bootstrapUrl });
     await wait('Boolean(document.querySelector("#workbench-panes .workbench-pane"))', 'workbench');
     await wait('document.getElementById("guided-setup-dialog")?.open === true', 'welcome');
@@ -203,4 +204,44 @@ test('Dogie state marks needs=true when attention is set and clears it when atte
 test('a blocked pane glows even when its agent was not recognized', () => {
   assert.equal(paneNeedsAttentionGlow({ attention: true, hostStatus: { state: 'blocked' } }), true);
   assert.equal(paneNeedsAttentionGlow({ attention: true, hostStatus: null }), false);
+});
+
+// The host status is set by the test; everything else is the real app and a real terminal.
+const fakeHostStatus = `(() => {
+  window.hostState = 'idle';
+  const real = window.fetch;
+  window.fetch = async (...args) => {
+    const response = await real(...args);
+    const text = await response.clone().text();
+    if (!text.includes('"hostStatus"')) return response;
+    const swap = (value) => { if (value && typeof value === 'object') { if ('hostStatus' in value) value.hostStatus = { state: window.hostState, kind: null }; Object.values(value).forEach(swap); } return value; };
+    return new Response(JSON.stringify(swap(JSON.parse(text))), { status: response.status, headers: response.headers });
+  };
+})()`;
+
+test('answering a question puts the light out for good, even while the host still says blocked', { skip: needsTerminalEngine }, async () => {
+  await withApp(async ({ evaluate, cdp, clickElement, type, key }) => {
+    await waitFor(evaluate, `Boolean(document.querySelector("${visibleTerminal} .xterm-rows")?.textContent?.match(/PS .+>/))`, 'shell prompt');
+    await clickElement(`${visibleTerminal} .xterm`);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const show = async (text) => { await type(text); await key('Enter', 'Enter', 13); };
+    await show("cls; 'Proceed? 1. Yes 2. No'; $k = [Console]::ReadKey($true); cls; 'Running the command'; Start-Sleep 1; 'still going'; Start-Sleep 30");
+    await waitFor(evaluate, `/Proceed/.test(document.querySelector("${visibleTerminal} .xterm-rows").textContent) && !/ReadKey/.test(document.querySelector("${visibleTerminal} .xterm-rows").textContent)`, 'question shown');
+    await evaluate("window.hostState = 'blocked'");
+    const lit = `Boolean(document.querySelector("${visibleTerminal}[data-attention]:not([data-seen])"))`;
+    await waitFor(evaluate, lit, 'light on');
+    await evaluate(`(() => { window.lights = []; let was = ${lit}; new MutationObserver(() => { const now = ${lit}; if (now && !was) window.lights.push(Math.round(performance.now())); was = now; }).observe(document.querySelector("#workbench-panes"), { subtree: true, attributes: true, attributeFilter: ['data-attention', 'data-seen'] }); })()`);
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: '1', code: 'Digit1', text: '1', windowsVirtualKeyCode: 49 });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: '1', code: 'Digit1', windowsVirtualKeyCode: 49 });
+    await key('Enter', 'Enter', 13);
+    await waitFor(evaluate, `/still going/.test(document.querySelector("${visibleTerminal} .xterm-rows").textContent)`, 'answer taken');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await evaluate("window.hostState = 'working'");
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    assert.deepEqual(await evaluate('window.lights'), [], 'the light never comes back');
+    assert.equal(await evaluate(`Boolean(document.querySelector("${visibleTerminal}[data-attention]"))`), false);
+    // The next real question lights up as usual.
+    await evaluate("window.hostState = 'blocked'");
+    await waitFor(evaluate, lit, 'the next question lights up', 5000);
+  }, fakeHostStatus);
 });

@@ -4,6 +4,7 @@ All notable changes to J.A.C.K.A.L.O.P.E. are documented in this file.
 
 ## [Unreleased]
 
+- The moving light on an agent that needs you goes out as soon as you answer and no longer flashes again afterwards, or while you move through the choices. Answering with a single key such as **y** or **1** now counts as an answer, like Enter.
 - Agents hand work to each other faster: one `jackalope tell` step sends the message and confirms the other agent started, instead of three or more. If the other agent leaves the message unsent in its input box, as Codex often does, Jackalope presses Enter within about a second. It does not press Enter if you have typed something there. Long messages are passed as a small file so they always arrive whole. It can message several agents at once, and it stops and tells you when one is waiting for your answer. Muster your team again to give open projects the new instructions.
 
 ## [0.7.1] - 2026-12-31

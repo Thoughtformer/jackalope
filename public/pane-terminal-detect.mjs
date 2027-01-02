@@ -287,6 +287,19 @@ export function attentionPromptKey({ hostState = null, fallbackNeedsYou = false,
   return body;
 }
 
+/** The host can keep saying "blocked" for a moment after an answer, while the screen already changes. */
+export const ANSWER_SETTLE_MS = 2500;
+
+/**
+ * What input to an open prompt means: an answer, moving about in it, or a report the terminal sends by itself.
+ * @param {string} data
+ * @returns {'answer' | 'move' | 'report'}
+ */
+export function promptInputKind(data) {
+  if (/^\x1b(?:\[[?>]?[\d;]*[IOcRn]$|[\]P])/.test(data)) return 'report';
+  return /[\r\n]/.test(data) || /^(?:[ynap\d]|\x1b)$/i.test(data) ? 'answer' : 'move';
+}
+
 /**
  * Host `hc get` status.state is the main glow signal.
  * Regex is only used when the host reports no status, or for MODEL CHANGE when done.
@@ -298,8 +311,9 @@ export function attentionPromptKey({ hostState = null, fallbackNeedsYou = false,
  *   modelChangeOpen?: boolean,
  *   processing?: boolean,
  *   promptKey?: string,
+ *   touched?: 'answer' | 'move' | null,
  *   previous?: { attention?: boolean, seen?: boolean, acknowledgedKey?: string },
- * }} input
+ * }} input `touched` is how the person used the prompt within the last ANSWER_SETTLE_MS.
  */
 export function nextAttentionState({
   hostState = null,
@@ -307,6 +321,7 @@ export function nextAttentionState({
   modelChangeOpen = false,
   processing = false,
   promptKey = '',
+  touched = null,
   previous = {},
 } = {}) {
   const prev = {
@@ -322,6 +337,9 @@ export function nextAttentionState({
     || (hostState === 'done' && modelChangeOpen);
   const sameEpisode = Boolean(promptKey) && promptKey === prev.acknowledgedKey;
   if (wants) {
+    // Never light up again while it is being answered. Moving about only redraws the same question, so that
+    // counts as seen; after an answer, whatever is still asked once the screen settles is a new question.
+    if (touched) return { ...prev, acknowledgedKey: touched === 'move' && prev.seen ? promptKey : prev.acknowledgedKey };
     if (sameEpisode) return { attention: true, seen: true, acknowledgedKey: promptKey };
     if (prev.seen && !promptKey && !prev.acknowledgedKey) {
       return { attention: true, seen: true, acknowledgedKey: '' };
